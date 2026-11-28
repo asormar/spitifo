@@ -5,11 +5,11 @@
   flex: none;
   align-items: center;
   height: 22px;
-  padding: 0 9px;
+  padding: 0 var(--sp-2);
   border-radius: var(--r-pill);
   background: var(--s2);
   color: var(--mut);
-  font: 800 11.5px / 1 var(--font-body);
+  font: 800 var(--fs-micro) / 1 var(--font-body);
   white-space: nowrap;
 }
 

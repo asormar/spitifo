@@ -7,9 +7,9 @@
 .sfield {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   height: 44px;
-  padding: 0 6px 0 16px;
+  padding: 0 var(--sp-1) 0 var(--sp-4);
   border-radius: var(--r-pill);
   background: var(--s1);
   box-shadow: inset 0 0 0 1.5px var(--s3);
@@ -19,9 +19,9 @@
 
 /* La version de pantalla (telefono): mas alta, con sombra en vez de aro. */
 .sfield--big {
-  gap: 10px;
+  gap: var(--sp-2);
   height: 54px;
-  padding-left: 18px;
+  padding-left: var(--sp-4);
   box-shadow: var(--shadow);
 }
 
@@ -40,10 +40,10 @@
 
 .sfield.is-scanning .sfield__icon {
   color: var(--acc);
-  animation: scan 1.2s linear infinite;
+  animation: scan var(--app-pulse) var(--ease-linear) infinite;
 }
 
-/* 16 px en la pantalla: por debajo, iOS hace zoom al enfocar el campo. */
+/* 16 px en la pantalla (--app-field-font): por debajo, iOS hace zoom. */
 .sfield input {
   flex: 1;
   min-width: 0;
@@ -54,13 +54,13 @@
   background: none;
   box-shadow: none;
   color: var(--ink);
-  font: 600 14.5px var(--font-body);
+  font: 600 var(--app-field-font) var(--font-body);
   -webkit-appearance: none;
   appearance: none;
 }
 
 .sfield--big input {
-  font-size: 16px;
+  font-size: var(--app-field-font);
 }
 
 .sfield input::placeholder {
@@ -72,20 +72,20 @@
 .sfield__go {
   flex: none;
   height: 34px;
-  padding: 0 16px;
+  padding: 0 var(--sp-4);
   border: 0;
   border-radius: var(--r-pill);
   background: var(--acc);
   color: var(--acc-ink);
-  font: 800 13.5px var(--font-body);
+  font: 800 var(--fs-caption) var(--font-body);
   cursor: pointer;
   transition: var(--tr-press);
 }
 
 .sfield--big .sfield__go {
   height: 42px;
-  padding: 0 20px;
-  font-size: 14.5px;
+  padding: 0 var(--sp-5);
+  font-size: var(--fs-ui);
 }
 
 /* Dedo: el area de toque crece a 48px sin cambiar el glifo ni la altura visual
