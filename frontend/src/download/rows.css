@@ -419,7 +419,7 @@
   content: "";
   width: 7px;
   height: 7px;
-  border-radius: var(--r-sm);
+  border-radius: var(--download-stop-radius);
   background: var(--acc);
 }
 

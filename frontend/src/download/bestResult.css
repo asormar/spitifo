@@ -46,7 +46,7 @@
   width: 72px;
   height: 72px;
   border-radius: var(--r-cover);
-  font: 700 var(--fs-display) var(--font-display);
+  font: 700 var(--fs-headline) var(--font-display);
 }
 
 .cv.bestc__cv.cv--round {

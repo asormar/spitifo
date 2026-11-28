@@ -753,7 +753,7 @@
 .np--pane {
   inset: var(--sp-3) var(--sp-3) var(--mini-h) auto;
   z-index: 46;
-  width: var(--np-w, 340px);
+  width: var(--np-w);
   border-radius: var(--r-xl);
   box-shadow: var(--player-pane-shadow);
 }

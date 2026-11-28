@@ -228,7 +228,7 @@
   --player-near-dot: #ffd27a;
   --player-bad-dot: #ff9d96;
   --player-black: #000000;
-  --player-pink-glow: rgba(255, 79, 163, 0.35);
+  --player-pink-glow: 0 12px 28px rgba(255, 79, 163, 0.35);
   --player-cover-shadow: 0 22px 50px rgba(0, 0, 0, 0.45);
   --player-thumb-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
   --player-cover-sm-shadow: 0 3px 10px rgba(17, 17, 28, 0.22);
@@ -260,6 +260,8 @@
   --listen-breathe-lag: 200ms;
   --listen-eq-period: 900ms;
   --listen-eq-lag: 300ms;
+  --listen-eq-gap: 2px;
+  --listen-eq-radius: 1.5px;
   --listen-toast-dismiss: 5000ms;
   /* La Mezcla y la tarjeta de Explorar asoman del margen hasta 14 px del borde. */
   --listen-hero-inset: 14px;
@@ -275,6 +277,10 @@
   --download-breathe: 1200ms;
   --download-skeleton: 1600ms;
   --download-skel-step: -200ms;
+  /* Cuadrado de parar del anillo y casilla de la fila del artista. */
+  --download-stop-radius: 2px;
+  --download-box-radius: 8px;
+  --download-dismiss: 5000ms;
   /* zona download: fin */
 
   /* zona discover: inicio */
@@ -300,6 +306,8 @@
   --app-top-h: 64px;
   --app-mini-h: 112px;
   --app-vt-dx: 36px;
+  /* Ancho del panel de "Ahora suena": applyPrefs lo fija en documentElement. */
+  --np-w: 340px;
   /* Bucles ambientales y la cortina del cambio de tema. */
   --app-logo-spin: 3.2s;
   --app-spin: 700ms;
@@ -310,7 +318,7 @@
   /* Truco tecnico: apagar la animacion con prefers-reduced-motion. */
   --app-instant: 1ms;
   /* Campo de texto: por debajo de 16 px, iOS hace zoom al enfocar. */
-  --app-field-font: 16px;
+  --app-field-font: max(1rem, 16px);
   /* Sombras oscuras fijas: se ven igual en los dos temas. */
   --app-skip-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
   --app-lib-sync-shadow: 0 4px 14px rgba(0, 0, 0, 0.14);
@@ -385,7 +393,7 @@
   --player-near-dot: #ffd27a;
   --player-bad-dot: #ff9d96;
   --player-black: #000000;
-  --player-pink-glow: rgba(255, 79, 163, 0.35);
+  --player-pink-glow: 0 12px 28px rgba(255, 79, 163, 0.35);
   --player-cover-shadow: 0 22px 50px rgba(0, 0, 0, 0.45);
   --player-thumb-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
   --player-cover-sm-shadow: 0 3px 10px rgba(17, 17, 28, 0.22);

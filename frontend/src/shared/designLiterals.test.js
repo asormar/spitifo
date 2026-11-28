@@ -13,10 +13,13 @@ import { describe, expect, it } from "vitest";
  * una zona, entre las marcas de su zona) y se usa con var().
  *
  * Reglas y excepciones (lo que NO se cuenta):
- *   0 y los porcentajes, fr, vh/dvh, env(safe-area-*) y cualquier tamano que no
- *     sea px/rem no compite con una escala en px.
- *   Las llamadas var() enteras (nombre y reserva). Lo que hay alrededor en un
- *   calc() si se mide: calc(var(--sp-2) + 2px) cuenta el 2px.
+ *   0 (incluso 0px), los porcentajes, fr, vh/dvh, env(safe-area-*) y cualquier
+ *     tamano que no sea px/rem no compite con una escala en px. Los tamanos en
+ *     em tampoco: son relativos al texto de alrededor.
+ *   Las llamadas var() enteras (nombre y reserva), salvo la reserva: los numeros
+ *     distintos de cero con px/rem/ms/s tras la coma se cuentan aparte; 0px no
+ *     cuenta nunca. Lo que hay alrededor en un calc() si se mide:
+ *     calc(var(--sp-2) + 2px) cuenta el 2px.
  *   El atajo font: cuenta como font-size, salvo la tipografia fluida con clamp()
  *   y el interlineado que va tras la barra.
  *   Un borde de 1px no es espaciado.
@@ -39,6 +42,7 @@ const CHECKS = [
   "spacing off the 4px scale",
   "raw duration",
   "raw cubic-bezier / easing keyword",
+  "var() fallback literal",
   "960px breakpoint literal",
   "backdrop-filter",
   "@keyframes",
@@ -98,15 +102,45 @@ function maskExceptions(code) {
   return out;
 }
 
+/* La reserva de un var() tambien es codigo de componente: un literal con
+   unidad px/rem/ms/s compite con una escala. Solo se cuentan los distintos de
+   cero; un 0 con unidad nunca cuenta. Los porcentajes, em y los valores sin
+   unidad quedan fuera, y una reserva que es otra var() la cuenta su llamada. */
+function varFallbackLiterals(code) {
+  let total = 0;
+  for (const c of calls(code, "var")) {
+    const args = code.slice(c.args, c.end - 1);
+    let depth = 0;
+    let comma = -1;
+    for (let i = 0; i < args.length; i++) {
+      if (args[i] === "(") depth++;
+      else if (args[i] === ")") depth--;
+      else if (args[i] === "," && depth === 0) {
+        comma = i;
+        break;
+      }
+    }
+    if (comma < 0) continue;
+    let fallback = args.slice(comma + 1);
+    for (const inner of calls(fallback, "var")) fallback = blank(fallback, inner.start, inner.end);
+    for (const m of fallback.matchAll(/\b(\d+(?:\.\d+)?)(?:px|rem|ms|s)\b/g)) {
+      if (Number(m[1]) !== 0) total++;
+    }
+  }
+  return total;
+}
+
 function declarations(code, props) {
   const re = new RegExp(`(?<![\\w-])(?:${props})\\s*:\\s*([^;}]+)`, "g");
   return [...code.matchAll(re)].map((m) => m[1]);
 }
 
 const numbers = (text, unit) =>
-  [...text.matchAll(new RegExp(`\\b(\\d+(?:\\.\\d+)?)${unit}\\b`, "g"))].map((m) => Number(m[1]));
+  [...text.matchAll(new RegExp(`\\b(\\d+(?:\\.\\d+)?)${unit}\\b`, "g"))]
+    .map((m) => Number(m[1]))
+    .filter((n) => n !== 0);
 
-function count(code) {
+function count(code, original = code) {
   const out = Object.fromEntries(CHECKS.map((key) => [key, 0]));
 
   out["raw hex colour"] = [...code.matchAll(/#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})\b/gi)].length;
@@ -148,11 +182,15 @@ function count(code) {
 
   out["backdrop-filter"] = [...code.matchAll(/(?<![\w-])backdrop-filter\s*:/g)].length;
   out["@keyframes"] = [...code.matchAll(/@keyframes\b/g)].length;
+  out["var() fallback literal"] = varFallbackLiterals(original);
   return out;
 }
 
 const current = Object.fromEntries(
-  cssFiles().map(([key, path]) => [key, count(maskExceptions(stripComments(readFileSync(path, "utf8"))))])
+  cssFiles().map(([key, path]) => {
+    const code = stripComments(readFileSync(path, "utf8"));
+    return [key, count(maskExceptions(code), code)];
+  })
 );
 
 function totals(rows) {

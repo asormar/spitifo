@@ -734,11 +734,11 @@ html[data-vt="mode"]::view-transition-new(screen) {
 @media (--pc) {
   html[data-rp="docked"] .topbar,
   html[data-rp="over"] .topbar {
-    right: calc(var(--np-w, 340px) + var(--sp-6));
+    right: calc(var(--np-w) + var(--sp-6));
   }
 
   html[data-rp="docked"] .lnotice {
-    right: calc(var(--np-w, 340px) + var(--sp-6));
+    right: calc(var(--np-w) + var(--sp-6));
   }
 }
 
