@@ -236,6 +236,8 @@ export default function useNavController({ leaveNp, warm, onNavigate } = {}) {
       act(() => {
         if (!TAB_SET.has(t)) return;
         if (t === "discover") hooks.current.warm?.(t);
+        /* Como goTo: con Ahora suena abierto, primero se cierra su entrada. */
+        if (hooks.current.leaveNp?.(() => goTab(t))) return;
         const cur = ref.current;
         if (t === cur.tab) return;
         remember();

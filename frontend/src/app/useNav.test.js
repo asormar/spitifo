@@ -98,13 +98,13 @@ function browser(search, entries) {
   };
 }
 
-function start(search = "", entries) {
+function start(search = "", entries, opts) {
   const web = browser(search, entries);
   vi.stubGlobal("window", web.window);
   runtime.slots = [];
   const render = () => {
     runtime.at = 0;
-    const api = useNavController();
+    const api = useNavController(opts);
     runtime.effects.splice(0).forEach((fn) => fn());
     return api;
   };
@@ -302,5 +302,22 @@ describe("arrancar con ?page=", () => {
   it("una profundidad vieja en la raiz se descarta", () => {
     const s = start("", [{ state: { spitifoNav: 3 }, url: "?view=library" }]);
     expectAligned(s, []);
+  });
+});
+
+describe("goTab con Ahora suena abierto", () => {
+  it("cierra primero Ahora suena y luego cambia de pestana", () => {
+    let pending = null;
+    const leaveNp = vi.fn((then) => {
+      if (pending) return false;
+      pending = then;
+      return true;
+    });
+    const s = start("", undefined, { leaveNp });
+    s.run((nav) => nav.goTab("discover"));
+    expect(leaveNp).toHaveBeenCalledTimes(1);
+    expect(s.nav.tab).not.toBe("discover");
+    s.run(() => pending());
+    expect(s.nav.tab).toBe("discover");
   });
 });
