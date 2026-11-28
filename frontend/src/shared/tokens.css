@@ -240,6 +240,22 @@
   /* zona player: fin */
 
   /* zona listen: inicio */
+  /* Colores fijos en los dos temas: portadas, discos, velos y la Mezcla. */
+  --listen-white: #ffffff;
+  --listen-black: #000000;
+  --listen-ink-fixed: #11111c;
+  --listen-record-groove: #262638;
+  --listen-mezcla-blue: #3045ff;
+  --listen-hero-shade: #0a0e46;
+  /* Sombra de la portada: el rgb del tema (negro en oscuro). */
+  --listen-hero-shadow: #1e1e50;
+  /* Bucles ambientales y desfases que no estan en la escala de movimiento. */
+  --listen-spin-period: 2.4s;
+  --listen-breathe-period: 1.6s;
+  --listen-breathe-lag: 200ms;
+  --listen-eq-period: 900ms;
+  --listen-eq-lag: 300ms;
+  --listen-toast-dismiss: 5000ms;
   /* zona listen: fin */
 
   /* zona download: inicio */
@@ -335,6 +351,15 @@
   /* zona player: fin */
 
   /* zona listen: inicio */
+  /* Colores fijos en los dos temas: portadas, discos, velos y la Mezcla. */
+  --listen-white: #ffffff;
+  --listen-black: #000000;
+  --listen-ink-fixed: #11111c;
+  --listen-record-groove: #262638;
+  --listen-mezcla-blue: #3045ff;
+  --listen-hero-shade: #0a0e46;
+  /* Sombra de la portada: el rgb del tema (negro en oscuro). */
+  --listen-hero-shadow: #000000;
   /* zona listen: fin */
 
   /* zona download: inicio */
