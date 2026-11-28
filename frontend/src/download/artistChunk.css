@@ -299,7 +299,7 @@
   }
 }
 
-@media (min-width: 960px) {
+@media (--pc) {
   .aphero {
     flex-direction: row;
     text-align: left;

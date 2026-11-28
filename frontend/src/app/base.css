@@ -96,7 +96,7 @@ body.has-mini .app {
    shell.css) las paginas dejan sitio a su ancho + 24 de aire, en lugar del
    margen de 56. Desde 960 px, no solo desde 1200: la columna comparte la pagina
    en vez de flotar sobre ella. En anchuras grandes crece, no se topa. */
-@media (min-width: 960px) {
+@media (--pc) {
   html[data-rp="docked"] .app {
     padding-right: calc(var(--np-w, 340px) + 24px);
   }

@@ -268,7 +268,7 @@
   color: var(--bad-t);
 }
 
-@media (min-width: 960px) {
+@media (--pc) {
   .sh__box--sm .mlist {
     padding-bottom: 14px;
   }

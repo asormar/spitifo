@@ -126,7 +126,7 @@
 }
 
 /* Escritorio: una sola fila de tarjetas, todas del mismo ancho. */
-@media (min-width: 960px) {
+@media (--pc) {
   .alshelf {
     display: grid;
     grid-auto-flow: column;

@@ -222,7 +222,7 @@
 
 /* En PC sobra alto: la línea activa usa el paso Display, como el título del
    reproductor ampliado, y el panel derecho no necesita el transporte de abajo. */
-@media (min-width: 960px) {
+@media (--pc) {
   .np--pane .lyr__line.is-now {
     font-size: var(--fs-display);
   }

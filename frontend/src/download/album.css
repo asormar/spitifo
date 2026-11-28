@@ -352,7 +352,7 @@
   padding-left: 0;
 }
 
-@media (min-width: 960px) {
+@media (--pc) {
   .als__cv {
     width: 176px;
     height: 176px;

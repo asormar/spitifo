@@ -672,7 +672,7 @@ body.has-mini .lnotice {
   animation: none;
 }
 
-@media (min-width: 960px) {
+@media (--pc) {
   .ltoast {
     padding: 14px 18px;
   }

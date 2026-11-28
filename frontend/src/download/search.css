@@ -256,7 +256,7 @@
 
 /* --- Escritorio: la barra de controles en una fila, tres columnas de generos ---- */
 
-@media (min-width: 960px) {
+@media (--pc) {
   .tbar {
     flex-direction: row;
     flex-wrap: wrap;

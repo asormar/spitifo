@@ -892,7 +892,7 @@ button.allsongs__main {
 
 /* --- Escritorio: dos columnas ------------------------------------------------------------------------------- */
 
-@media (min-width: 960px) {
+@media (--pc) {
   /* Inicio: la pildora y los chips dentro del hero, el disco al lado. */
   .mezcla {
     height: 180px;

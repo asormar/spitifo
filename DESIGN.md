@@ -207,7 +207,7 @@ The phone is the primary layout: a single column with a side gutter of `clamp(16
 
 Spacing uses one 4px-based scale: 4, 8, 12, 16, 20, 24, 32, 40, 48 (`--sp-1` to `--sp-12`). Inside a row the gap is 12px; between rows 8px; between sections 32px on the phone and 40px on PC.
 
-Breakpoints: 960px (PC) and 1280px (wide PC). They are defined once and shared by CSS and JS; no stylesheet writes the number by hand.
+Breakpoints: 960px (PC) and 1280px (wide PC). They are defined once and shared by CSS and JS; no stylesheet writes the number by hand. The 960px pair lives in `frontend/src/shared/tokens.css` as `--pc` and `--pc-down`; `frontend/src/shared/viewport.js` holds the JS half (`PC_MIN`), and a test keeps both numbers equal.
 
 Touch targets are at least 48px in both directions on the phone, even when the visible shape is smaller.
 

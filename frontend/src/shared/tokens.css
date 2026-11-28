@@ -27,6 +27,11 @@
    texto), autoalojadas con @fontsource (main.jsx), la app funciona sin red.
    ========================================================================== */
 
+/* Cortes de ancho: definidos una sola vez aqui. viewport.js (PC_MIN) y su test
+   comprueban que el numero sigue siendo el mismo. */
+@custom-media --pc (min-width: 960px);
+@custom-media --pc-down (max-width: 959.98px);
+
 :root {
   color-scheme: light;
 

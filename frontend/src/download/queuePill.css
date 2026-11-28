@@ -76,7 +76,7 @@ body.has-queue.has-mini .lnotice {
   transition: transform var(--t-enter) var(--ease);
 }
 
-@media (min-width: 960px) {
+@media (--pc) {
   .qpike {
     left: var(--dock-l);
     right: 12px;

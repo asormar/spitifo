@@ -107,7 +107,7 @@
   }
 }
 
-@media (min-width: 960px) {
+@media (--pc) {
   .sh {
     display: grid;
     place-items: center;
@@ -161,7 +161,7 @@
   animation: pop var(--t-quick) var(--ease) both;
 }
 
-@media (min-width: 960px) {
+@media (--pc) {
   .sh__box--sm .sh__bar {
     padding: 20px 14px 10px 24px;
   }

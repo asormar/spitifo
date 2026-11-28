@@ -856,7 +856,7 @@
 
 /* --- Escritorio: la tabla --------------------------------------------------------- */
 
-@media (min-width: 960px) {
+@media (--pc) {
   .rhead {
     display: flex;
     align-items: flex-end;

@@ -29,7 +29,7 @@
   --vt-out-y: 0px;
 }
 
-@media (max-width: 959.98px) {
+@media (--pc-down) {
   body {
     --nav-h: calc(64px + env(safe-area-inset-bottom, 0px));
   }
@@ -42,7 +42,7 @@
 /* Escritorio: la ventana scrollea (no una columna interior), asi que el menu,
    la barra y el reproductor son fijos y el contenido pasa por debajo del
    cristal. El bloque se centra en el area que queda a la derecha del menu. */
-@media (min-width: 960px) {
+@media (--pc) {
   :root {
     --vt-dx: 0px;
     --vt-dy: 12px;
@@ -231,7 +231,7 @@ html[data-vt="mode"]::view-transition-new(screen) {
   padding: 8px 6px env(safe-area-inset-bottom, 0px);
 }
 
-@media (max-width: 959.98px) {
+@media (--pc-down) {
   .tabbar {
     display: grid;
   }
@@ -319,7 +319,7 @@ html[data-vt="mode"]::view-transition-new(screen) {
   min-width: 0;
 }
 
-@media (max-width: 959.98px) {
+@media (--pc-down) {
   body.nav-swipe .dots {
     display: flex;
   }
@@ -719,7 +719,7 @@ html[data-vt="mode"]::view-transition-new(screen) {
 /* Escritorio: el "Volver" de cada pagina, la cabecera de Inicio y el buscador
    de Buscar sobran, los pone el menu o la barra de arriba. El prefijo .app
    gana a las reglas base de las hojas de cada pantalla, que cargan despues. */
-@media (min-width: 960px) {
+@media (--pc) {
   .app :is(.hback, .settings__back, .apphead) {
     display: none;
   }
@@ -731,7 +731,7 @@ html[data-vt="mode"]::view-transition-new(screen) {
    columna comparte la pagina: lo fijo (barra y avisos) se aparta lo mismo que
    el contenido en base.css, así que nada queda tapado. En Descubrir sigue
    flotando ("over") porque allí no hay sitio para las dos. */
-@media (min-width: 960px) {
+@media (--pc) {
   html[data-rp="docked"] .topbar,
   html[data-rp="over"] .topbar {
     right: calc(var(--np-w, 340px) + 24px);
