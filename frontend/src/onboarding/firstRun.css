@@ -1,8 +1,8 @@
 /* Tarjeta de primera ejecucion. Solo entra en la pagina cuando se muestra. */
 
 .fr {
-  margin: 12px var(--gutter) 0;
-  padding: 20px;
+  margin: var(--sp-3) var(--gutter) 0;
+  padding: var(--sp-5);
   border-radius: var(--r-card);
   background: var(--s1);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--acc) 45%, transparent), var(--shadow-sm);
@@ -10,7 +10,7 @@
 }
 
 .fr__t {
-  margin: 0 0 16px;
+  margin: 0 0 var(--sp-4);
   font: 700 var(--fs-title) / 1.25 var(--font-display);
 }
 
@@ -25,12 +25,12 @@
   counter-increment: fr;
   display: grid;
   grid-template-columns: 26px 1fr;
-  gap: 3px 12px;
+  gap: var(--sp-1) var(--sp-3);
   align-items: center;
 }
 
 .fr__li + .fr__li {
-  margin-top: 15px;
+  margin-top: var(--sp-4);
 }
 
 .fr__li::before {
@@ -81,15 +81,15 @@
 .fr__f {
   display: flex;
   align-items: center;
-  gap: 12px;
-  margin-top: 20px;
+  gap: var(--sp-3);
+  margin-top: var(--sp-5);
 }
 
 .fr__f p {
   flex: 1;
   margin: 0;
   color: var(--mut);
-  font-size: 12px;
+  font-size: var(--fs-label);
 }
 
 .fr__btn {
@@ -106,7 +106,7 @@
 }
 
 .fr__btn:active {
-  transform: scale(0.97);
+  transform: scale(var(--press));
 }
 
 .fr__btn:focus-visible {

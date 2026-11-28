@@ -224,6 +224,18 @@
   /* zona download: fin */
 
   /* zona discover: inicio */
+  /* Medidas propias del mapa y de "Para ti", fuera de la escala comun. */
+  --discover-pad-base: calc(var(--sp-8) * 4);
+  --discover-map-seam: 1px;
+  --discover-sheet-zoom-top: 74px;
+  --discover-pill-top: 172px;
+  /* Bucles ambientales: se conserva el valor original. */
+  --discover-pulse-dur: 1.4s;
+  --discover-busy-dur: 1s;
+  /* Tinta fija sobre la portada de genero, igual en los dos temas. */
+  --discover-avatar-dark: #000000;
+  --discover-avatar-ink: #ffffff;
+  --discover-avatar-ink-dark: #11111c;
   /* zona discover: fin */
 
   /* zona app: inicio */
@@ -298,6 +310,10 @@
   /* zona download: fin */
 
   /* zona discover: inicio */
+  /* Colores de la portada de genero: los mismos en los dos temas. */
+  --discover-avatar-dark: #000000;
+  --discover-avatar-ink: #ffffff;
+  --discover-avatar-ink-dark: #11111c;
   /* zona discover: fin */
 
   /* zona app: inicio */
