@@ -221,6 +221,15 @@
   /* zona listen: fin */
 
   /* zona download: inicio */
+  /* Fondo y texto de la baldosa de genero en escritorio: los mismos en ambos temas. */
+  --download-gt-base: #11111c;
+  --download-gt-fg: #fff;
+  /* Bucles de descarga: giro del spinner, giro directo, pulso y esqueleto. */
+  --download-spinner: 700ms;
+  --download-ring-spin: 1000ms;
+  --download-breathe: 1200ms;
+  --download-skeleton: 1600ms;
+  --download-skel-step: -200ms;
   /* zona download: fin */
 
   /* zona discover: inicio */
@@ -295,6 +304,15 @@
   /* zona listen: fin */
 
   /* zona download: inicio */
+  /* Fondo y texto de la baldosa de genero en escritorio: los mismos en ambos temas. */
+  --download-gt-base: #11111c;
+  --download-gt-fg: #fff;
+  /* Bucles de descarga: giro del spinner, giro directo, pulso y esqueleto. */
+  --download-spinner: 700ms;
+  --download-ring-spin: 1000ms;
+  --download-breathe: 1200ms;
+  --download-skeleton: 1600ms;
+  --download-skel-step: -200ms;
   /* zona download: fin */
 
   /* zona discover: inicio */

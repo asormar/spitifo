@@ -7,28 +7,28 @@
 
 :root {
   /* Alto de la pildora mas su aire: lo que suben los avisos. */
-  --queue-h: 56px;
+  --queue-h: var(--row-h-pc);
 }
 
 .qpike {
   position: fixed;
   z-index: 46;
-  left: 10px;
-  right: 10px;
+  left: var(--sp-2);
+  right: var(--sp-2);
   bottom: calc(max(24px, env(safe-area-inset-bottom)) + var(--nav-h) + 8px);
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--sp-2);
   width: min(560px, calc(100% - 20px));
   min-height: 44px;
   margin: 0 auto;
-  padding: 8px 12px;
+  padding: var(--sp-2) var(--sp-3);
   border: 0;
-  border-radius: 18px;
+  border-radius: var(--r-cover);
   background: var(--ink);
   color: var(--on);
   box-shadow: var(--shadow);
-  font: 700 13px var(--font-body);
+  font: 700 var(--fs-caption) var(--font-body);
   text-align: left;
   cursor: pointer;
   animation: var(--rise-enter);
@@ -48,7 +48,7 @@ body.has-queue.has-mini .lnotice {
 }
 
 .qpike:active {
-  transform: scale(0.98);
+  transform: scale(var(--press-row));
 }
 
 .qpike__t {
@@ -62,7 +62,7 @@ body.has-queue.has-mini .lnotice {
 .qpike__bar {
   flex: 1 1 60px;
   height: 4px;
-  border-radius: 4px;
+  border-radius: var(--r-sm);
   background: color-mix(in srgb, var(--on) 25%, transparent);
   overflow: hidden;
 }
@@ -79,7 +79,7 @@ body.has-queue.has-mini .lnotice {
 @media (--pc) {
   .qpike {
     left: var(--dock-l);
-    right: 12px;
+    right: var(--sp-3);
     width: auto;
     max-width: none;
     margin: 0;

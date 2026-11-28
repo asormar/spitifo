@@ -6,20 +6,20 @@
 /* La barra, el cuerpo con scroll y el foco los comparte sheet.css con la
    hoja de discografia. Aqui solo lo que cambia en esta hoja. */
 .qsh__top {
-  padding: 2px 12px 10px 18px;
+  padding: 0 var(--sp-3) var(--sp-2) var(--sp-4);
 }
 
 /* Aviso de red caida: no es un error de la descarga, es un aviso. */
 .qsh__net {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin: 0 0 12px;
-  padding: 12px 14px;
+  gap: var(--sp-2);
+  margin: 0 0 var(--sp-3);
+  padding: var(--sp-3) var(--sp-3);
   border-radius: var(--r-inner);
   background: var(--near-bg);
   color: var(--near-t);
-  font: 600 13px / 1.45 var(--font-body);
+  font: 600 var(--fs-caption) / 1.45 var(--font-body);
 }
 
 .als__head {
@@ -27,8 +27,8 @@
   flex: none;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
-  padding: 4px 18px 10px;
+  gap: var(--sp-2);
+  padding: var(--sp-1) var(--sp-4) var(--sp-2);
   text-align: center;
 }
 
@@ -36,12 +36,12 @@
   width: 160px;
   height: 160px;
   border-radius: var(--r-card);
-  font-size: 46px;
+  font-size: var(--fs-display-xl);
 }
 
 .als__title {
   margin: 0;
-  font: 700 20px / 1.2 var(--font-display);
+  font: 700 var(--fs-title) / 1.2 var(--font-display);
   letter-spacing: -0.02em;
   overflow-wrap: anywhere;
 }
@@ -49,13 +49,13 @@
 .als__meta {
   margin: 0;
   color: var(--mut);
-  font-size: 13.5px;
+  font-size: var(--fs-caption);
 }
 
 .als__sums {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--sp-2);
   justify-content: center;
 }
 
@@ -64,8 +64,8 @@
 .als__acts {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-top: 6px;
+  gap: var(--sp-2);
+  margin-top: var(--sp-1);
 }
 
 /* El corazon de la cabecera usa el acento de los demas corazones guardados. */
@@ -77,10 +77,10 @@
 .als__match {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin: 10px 0 0;
+  gap: var(--sp-2);
+  margin: var(--sp-2) 0 0;
   color: var(--mut);
-  font-size: 12.5px;
+  font-size: var(--fs-label);
 }
 
 .als__match .sp {
@@ -96,10 +96,10 @@
   flex: none;
   align-items: center;
   height: 22px;
-  padding: 0 9px;
+  padding: 0 var(--sp-2);
   border: 0;
   border-radius: var(--r-pill);
-  font: 800 11.5px / 1 var(--font-body);
+  font: 800 var(--fs-micro) / 1 var(--font-body);
   white-space: nowrap;
 }
 
@@ -123,7 +123,7 @@
 /* El borde es del contenedor; la forma de la fila la da .rlist--compact. */
 .als__list {
   margin: 0;
-  padding: 4px 10px;
+  padding: var(--sp-1) var(--sp-2);
   border-radius: var(--r-card);
   background: var(--s1);
   box-shadow: inset 0 0 0 1.5px var(--s3);
@@ -133,7 +133,7 @@
 .altr {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--sp-2);
   min-height: 58px;
   border-bottom: 1px solid var(--line);
 }
@@ -146,7 +146,7 @@
   flex: none;
   width: 22px;
   color: var(--mut);
-  font-size: 13px;
+  font-size: var(--fs-caption);
   text-align: right;
 }
 
@@ -155,13 +155,13 @@
   flex: 1 1 auto;
   flex-direction: column;
   align-items: flex-start;
-  gap: 3px;
+  gap: var(--sp-1);
   min-width: 0;
 }
 
 .altr__tt b {
   max-width: 100%;
-  font-size: 14px;
+  font-size: var(--fs-ui);
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -176,9 +176,9 @@
 .altr__wait {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--sp-1);
   color: var(--mut);
-  font-size: 12px;
+  font-size: var(--fs-label);
 }
 
 .altr__wait .sp {
@@ -206,37 +206,37 @@
 /* --- Avisos ----------------------------------------------------------------- */
 
 .als__note {
-  margin: 12px 0 0;
-  padding: 12px 14px;
+  margin: var(--sp-3) 0 0;
+  padding: var(--sp-3) var(--sp-3);
   border-radius: var(--r-inner);
   background: var(--s2);
   color: var(--mut);
-  font-size: 13px;
+  font-size: var(--fs-caption);
   line-height: 1.45;
 }
 
 .als__err {
-  margin: 0 0 12px;
-  padding: 14px;
+  margin: 0 0 var(--sp-3);
+  padding: var(--sp-3);
   border-radius: var(--r-field);
   background: var(--bad-bg);
   color: var(--bad-t);
 }
 
 .als__err p {
-  margin: 0 0 8px;
-  font-size: 13.5px;
+  margin: 0 0 var(--sp-2);
+  font-size: var(--fs-caption);
   font-weight: 700;
 }
 
 .als__retry {
   min-height: 44px;
-  padding: 0 10px;
+  padding: 0 var(--sp-2);
   border: 0;
   border-radius: var(--r-sm);
   background: none;
   color: var(--bad-t);
-  font: 800 13px var(--font-body);
+  font: 800 var(--fs-caption) var(--font-body);
   cursor: pointer;
 }
 
@@ -245,9 +245,9 @@
 .qgrp {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  margin-bottom: 12px;
-  padding: 14px;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-3);
+  padding: var(--sp-3);
   border-radius: var(--r-card);
   background: var(--s1);
   box-shadow: inset 0 0 0 1.5px var(--s3);
@@ -256,14 +256,14 @@
 .qgrp__h {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--sp-3);
 }
 
 .qgrp__cv {
   width: 52px;
   height: 52px;
   border-radius: var(--r-sm);
-  font-size: 18px;
+  font-size: var(--fs-title);
 }
 
 .qgrp__h div {
@@ -274,7 +274,7 @@
 }
 
 .qgrp__h b {
-  font-size: 14px;
+  font-size: var(--fs-ui);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -282,12 +282,12 @@
 
 .qgrp__h span {
   color: var(--mut);
-  font-size: 12.5px;
+  font-size: var(--fs-label);
 }
 
 .qgrp__bar {
   height: 6px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: var(--s2);
   overflow: hidden;
 }
@@ -311,10 +311,10 @@
 .ql li {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--sp-2);
   min-height: 52px;
   border-top: 1px solid var(--line);
-  font-size: 13.5px;
+  font-size: var(--fs-caption);
 }
 
 .ql__tt {
@@ -333,17 +333,17 @@
 
 .ql__tt span {
   color: var(--mut);
-  font-size: 12.5px;
+  font-size: var(--fs-label);
 }
 
 .ql__retry,
 .ql__cancel {
   min-height: 44px;
-  padding: 0 8px;
+  padding: 0 var(--sp-2);
   border: 0;
   background: none;
   color: var(--acc);
-  font: 700 13px var(--font-body);
+  font: 700 var(--fs-caption) var(--font-body);
   cursor: pointer;
 }
 
