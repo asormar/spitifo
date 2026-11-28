@@ -16,7 +16,7 @@ import { artistView, relatedArtists } from "./entityLinks.js";
 import { useReco } from "../discover/reco.js";
 import { AlbumCard, Cover, ListCard, Mosaic, SectionHead, Shelf, coverOf } from "./cards.jsx";
 import { detailMeta, detailOf } from "./detail.js";
-import { loadAlbumTracklist, mergeAlbumTracks, mostCommonAlbumId } from "./albumTracks.js";
+import { loadAlbumTracklist, mergeAlbumTracks, mostCommonAlbumId, songsOfRows } from "./albumTracks.js";
 import { mosaicTones, songs } from "./home.js";
 import { skeleton } from "./LibraryGate.jsx";
 import { albumDeleteCopy } from "./deletion.js";
@@ -275,8 +275,8 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
 
   /* Origen de la cola: "Sonando desde" el album, el artista o la lista. */
   const from = `${kind}:${name}`;
-  const play = () => ctx.playGroup(shownRows.length ? shownRows : rows, false, from);
-  const shuffle = () => ctx.playGroup(shownRows.length ? shownRows : rows, true, from);
+  const play = () => ctx.playGroup(shownSongs.length ? shownSongs : rows, false, from);
+  const shuffle = () => ctx.playGroup(shownSongs.length ? shownSongs : rows, true, from);
 
   /* Buscar, filtrar y ordenar dentro de la pagina. El orden personalizado no
      ordena: deja las filas como las puso el usuario con el arrastre. */
@@ -285,6 +285,9 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
     const filtered = isList ? filterRows(base, { query, filters }) : base;
     return sortRows(filtered, sort);
   }, [album, albumRows, rows, isList, query, filters, sort]);
+  /* La cola son canciones: un album pinta filas envueltas. Estable, porque
+     SongRow es memo. */
+  const shownSongs = useMemo(() => (album ? songsOfRows(shownRows) : shownRows), [album, shownRows]);
   const onSortColumn = (key) => setSort((cur) => cycleSort(cur, key));
   const onSortMenu = (key) => setSort(key === "custom"
     ? null
@@ -510,7 +513,7 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
               if (row.type === "missing") {
                 return (
                   <MissingRow
-                    num={row.num}
+                    num={i + 1}
                     title={row.title}
                     table={pc ? kindOf : undefined}
                     onOpen={openAlbumSheet}
@@ -518,7 +521,7 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
                   />
                 );
               }
-              return ctx.song(row.entry, shownRows, {
+              return ctx.song(row.entry, shownSongs, {
                 enter,
                 num: i + 1,
                 from,

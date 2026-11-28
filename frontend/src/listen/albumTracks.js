@@ -56,6 +56,10 @@ export function mostCommonAlbumId(entries = []) {
   return best;
 }
 
+/* Lo que suena de una ficha de album: las canciones de las filas, en el orden
+   en que se ven. Las pistas que faltan no entran en la cola. */
+export const songsOfRows = (rows) => rows.filter((r) => r.type === "entry").map((r) => r.entry);
+
 const sameNo = (a, b) => a != null && b != null && Number(a) === Number(b);
 
 /* Cada pista de iTunes es nuestra si una cancion del album tiene su disco y su

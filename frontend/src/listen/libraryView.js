@@ -75,20 +75,25 @@ const fieldOf = (entry, key) => {
 };
 
 /* Copia ordenada con comparator estable: los empates conservan el orden de
-   la lista (el del usuario en una playlist). `dir` 0 no ordena nada. */
+   la lista (el del usuario en una playlist). `dir` 0 no ordena nada. Una fila
+   envuelta (album, "Lo que más escuchas") se ordena por su `entry`; las pistas
+   que faltan en un album van al final, en el orden del disco. */
 export function sortRows(rows, sort) {
   if (!sort?.key || !sort.dir) return rows.slice();
-  return rows
-    .map((entry, i) => ({ entry, i }))
+  const missing = (row) => row.type === "missing";
+  const owned = rows
+    .filter((row) => !missing(row))
+    .map((row, i) => ({ row, i }))
     .sort((a, b) => {
-      const x = fieldOf(a.entry, sort.key);
-      const y = fieldOf(b.entry, sort.key);
+      const x = fieldOf(a.row.entry ?? a.row, sort.key);
+      const y = fieldOf(b.row.entry ?? b.row, sort.key);
       const cmp = typeof x === "number"
         ? x - y
         : collator.compare(String(x), String(y));
       return (cmp || a.i - b.i) * sort.dir;
     })
-    .map(({ entry }) => entry);
+    .map(({ row }) => row);
+  return owned.concat(rows.filter(missing));
 }
 
 export const ariaSortOf = (sort, key) =>
