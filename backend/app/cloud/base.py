@@ -40,7 +40,7 @@ from ..saved import SavedBook, SavedFormatError
 from ..runtime import MEDIA_MIME_TYPES
 from ..storage import StoredFile, validate_key
 from .cache import AudioCache
-from .index_journal import IndexJournal, journal_path
+from .index_journal import IndexJournal, apply_changes, journal_path
 from .library_index import IndexEntry, IndexFormatError, LibraryIndex
 from .snapshot import RemoteFile, SmallFileSnapshot
 from .tokens import TokenSource, default_data_dir
@@ -714,6 +714,9 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         (`flush_index`): si no, la relectura pisaria la vista en memoria con
         lo que todavia NO esta en la nube y el cambio recien hecho
         desaparecia hasta el proximo escrito.
+
+        Toda relectura pone encima de la copia propia lo que el journal tiene
+        sin compactar (descargas y borrados): eso todavia no esta en la nube.
         """
         if force:
             self.flush_index()
@@ -753,17 +756,19 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
                 own_unreadable = False
                 merged = own.merge(merged)
             if not self._journal_loaded:
-                # Recuperacion tras un corte: lo que ya se subio a la nube pero
-                # cuyo registro quedo solo en el journal tiene que verse al
-                # reiniciar (data safety de las descargas en grupo).
+                # Primera carga: retomar la secuencia y los pendientes que dejo
+                # el proceso anterior.
                 self._journal_loaded = True
-                for entry in self._journal.load().values():
-                    if entry.deleted:
-                        own.remove(entry.key, entry.updated_at)
-                    else:
-                        own.upsert(entry)
-                if self._journal.stats()["pending"]:
-                    merged = own.merge(merged)
+                self._journal.load()
+            # En CADA carga, no solo en la primera: lo anotado solo en el
+            # journal no esta en la nube. `_index_lock` esta tomado, asi que no
+            # entra una linea nueva a mitad, y `drop_applied` solo saca lineas
+            # cuya subida termino (`flush_index` pide este lock antes de darla
+            # por hecha): lo que falte aqui ya esta en lo leido de la nube.
+            cambios, _seq = self._journal.snapshot()
+            if cambios:
+                own = apply_changes(own, cambios)
+                merged = own.merge(merged)
             self._index = merged
             self._index_at = self._clock()
             self._own_index_id = own_id
@@ -817,6 +822,14 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
                 # fallo, esa si hay que terminarla al compactar.
             else:
                 self._own_dirty = True
+                # Si el journal aun tiene una linea de una clave que cambia
+                # aqui (p. ej. se borra algo recien bajado), se anota tambien el
+                # estado nuevo: la linea vieja no puede volver a aplicarse,
+                # aunque la subida falle o el reloj se haya atrasado.
+                pendientes, _seq = self._journal.snapshot()
+                self._journal.append(
+                    [own.entries[k] for k in pendientes
+                     if k in own.entries and own.entries[k] != antes.get(k)])
         if not journal and not batching:
             self.flush_index()
 
@@ -859,21 +872,19 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         seq mayor y se conserva para la siguiente compactacion.
         """
         with self._journal_compact_lock:
+            if self._index is None and self._journal.snapshot()[0]:
+                # Sin haber leido nada, el indice propio en memoria esta vacio:
+                # subirlo pisaria el de la nube.
+                self._load_index()
             with self._index_lock:
                 if self._own_unreadable:
                     # Pisaria una biblioteca que no pudimos leer: mejor dejar
                     # el journal para la proxima compactacion.
                     return
-            cambios, seq = self._journal.snapshot()
-            if cambios:
-                with self._index_lock:
-                    # La vista en memoria ya trae estos cambios, pero una
-                    # relectura por TTL pudo traer una copia vieja: reaplicar.
-                    for key, value in cambios.items():
-                        if isinstance(value, IndexEntry):
-                            self._own.upsert(value)
-                        else:
-                            self._own.remove(key, value)
+                cambios, seq = self._journal.snapshot()
+                if cambios:
+                    # La vista en memoria ya los trae; reaplicar no cuesta.
+                    self._own = apply_changes(self._own, cambios)
                     self._index = self._own.merge(self._index or LibraryIndex())
                     self._own_dirty = True
             if self._own_dirty:
