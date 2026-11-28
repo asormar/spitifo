@@ -186,9 +186,10 @@ A cool, near-neutral ground with two saturated voices that never share a job.
 **Character:** Unbounded is wide, round and loud, like a record label; it is used sparingly for titles and numbers. Onest is a calm, slightly humanist grotesque that keeps lists and menus easy to scan.
 
 ### Hierarchy
-- **Display XL** (Unbounded 800, 44px, 1.02): the Now Playing title on PC and the album/artist hero on PC.
-- **Display** (Unbounded 700, 28px, 1.08): album, artist and playlist titles on the phone; screen titles on PC.
-- **Headline** (Unbounded 700, 22px, 1.15): screen titles on the phone (Inicio, Tu biblioteca, Buscar).
+- **Display XL** (Unbounded 800, 44px, 1.02): the album/artist hero and the song count on Tu biblioteca, both on PC.
+- **Page title** (Unbounded 700, fluid from 26 to 34px with the window, `--fs-page`): the title at the top of Tu biblioteca, Ajustes and the album, artist and playlist pages. It grows with the window instead of jumping at 960px, as these titles did before the token migration.
+- **Display** (Unbounded 700, 28px, 1.08): big names and numbers inside a screen: the song count on Tu biblioteca, the Now Playing title on a wide window, the genre name in the open map sheet. Page titles use the Page title size above.
+- **Headline** (Unbounded 700, 22px, 1.15): one step below Display: the counts on the library tiles, the genre name on the map card.
 - **Title** (Unbounded 700, 18px, 1.2): section headings (shelves, groups) and card titles.
 - **Body** (Onest 500, 15px, 1.4): song titles in rows (at 700), paragraphs, sheet text. Paragraphs stop at 65ch.
 - **UI** (Onest 700, 14px, 1.2): buttons, menu items, inputs, tabs on PC.
@@ -197,7 +198,7 @@ A cool, near-neutral ground with two saturated voices that never share a job.
 - **Micro** (Onest 700, 11px, 1.2): verdict and source badges, tab bar labels, timestamps. Nothing is ever smaller than 11px.
 
 ### Named Rules
-**The Nine Sizes Rule.** Only the nine sizes above exist. No half pixels (12.5, 13.5, 14.5) and no one-off sizes; a new need maps to the nearest step.
+**The Nine Sizes Rule.** Only the nine sizes above exist, plus the fluid page title. No half pixels (12.5, 13.5, 14.5) and no one-off sizes; a new need maps to the nearest step.
 
 **The Loud Face Rule.** Unbounded never sets running text, buttons or metadata, and never more than one Unbounded line competes on a screen region.
 
@@ -207,12 +208,12 @@ The phone is the primary layout: a single column with a side gutter of `clamp(16
 
 Spacing uses one 4px-based scale: 4, 8, 12, 16, 20, 24, 32, 40, 48 (`--sp-1` to `--sp-12`). Inside a row the gap is 12px; between rows 8px; between sections 32px on the phone and 40px on PC.
 
-Breakpoints: 960px (PC) and 1280px (wide PC). They are defined once and shared by CSS and JS; no stylesheet writes the number by hand.
+Breakpoints: 960px (PC) and 1280px (wide PC). They are defined once and shared by CSS and JS; no stylesheet writes the number by hand. The 960px pair lives in `frontend/src/shared/tokens.css` as `--pc` and `--pc-down`; `frontend/src/shared/viewport.js` holds the JS half (`PC_MIN`), and a test keeps both numbers equal.
 
 Touch targets are at least 48px in both directions on the phone, even when the visible shape is smaller.
 
 ### Named Rules
-**The Scale-Only Rule.** Every gap, padding and margin is a spacing token. A literal px spacing in component CSS is a bug.
+**The Scale-Only Rule.** Every gap, padding and margin is a spacing token. A literal px spacing in component CSS is a bug. The same goes for colours, type sizes, radii, durations and curves: `frontend/src/shared/designLiterals.test.js` fails the build on any of them. A value with no token goes to `tokens.css`, between the markers of its zone when only one area uses it.
 
 ## Elevation & Depth
 

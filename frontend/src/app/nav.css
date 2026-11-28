@@ -6,7 +6,7 @@
 .logo {
   display: inline-flex;
   align-items: center;
-  font: 700 20px/1 var(--font-display);
+  font: 700 var(--fs-title)/1 var(--font-display);
   letter-spacing: -0.045em;
 }
 
@@ -14,7 +14,7 @@
   width: 0.84em;
   height: 0.84em;
   margin: 0.05em 0 0 0.05em;
-  animation: spin 3.2s linear infinite;
+  animation: spin var(--app-logo-spin) var(--ease-linear) infinite;
   animation-play-state: paused;
 }
 
@@ -61,7 +61,7 @@ html[data-vt="theme"]::view-transition-new(root) {
 }
 
 html[data-vt="theme"]::view-transition-new(root) {
-  animation: theme-curtain var(--t-scene) cubic-bezier(0.45, 0, 0.55, 1) both;
+  animation: theme-curtain var(--t-scene) var(--app-curtain-ease) both;
 }
 
 @keyframes theme-curtain {
@@ -106,11 +106,11 @@ html[data-vt="theme"]::view-transition-new(root) {
 
 /* Contador: tinta sobre rosa, como el glifo de los botones de reproduccion. */
 .count {
-  padding: 2px 8px;
+  padding: 0 var(--sp-2);
   border-radius: var(--r-pill);
   background: var(--action);
   color: var(--action-ink);
-  font-size: 12px;
+  font-size: var(--fs-label);
   font-weight: 700;
   line-height: 1.3;
 }

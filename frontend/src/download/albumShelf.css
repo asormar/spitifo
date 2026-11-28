@@ -8,27 +8,27 @@
 .alsec {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--sp-2);
 }
 
 .alhead {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--sp-3);
 }
 
 .alcount {
   color: var(--mut);
-  font-size: 13px;
+  font-size: var(--fs-caption);
 }
 
 .alshelf {
   display: flex;
-  gap: 12px;
+  gap: var(--sp-3);
   overflow-x: auto;
   margin: 0 calc(-1 * var(--gutter));
-  padding: 2px var(--gutter) 8px;
+  padding: var(--sp-1) var(--gutter) var(--sp-2);
   /* Igual que .shelf (home.css): sin scroll-padding el snap pega la primera
      tarjeta al borde de la pantalla. */
   scroll-snap-type: x proximity;
@@ -44,7 +44,7 @@
   display: flex;
   flex: none;
   flex-direction: column;
-  gap: 5px;
+  gap: var(--sp-1);
   width: 142px;
   padding: 0;
   border: 0;
@@ -58,7 +58,7 @@
 }
 
 .alcard:active {
-  transform: scale(0.97);
+  transform: scale(var(--press));
 }
 
 .alcard__cv {
@@ -67,7 +67,7 @@
   height: 142px;
   border-radius: var(--r-cover);
   overflow: hidden;
-  font-size: 34px;
+  font-size: var(--fs-display);
 }
 
 .alcard__cv img {
@@ -81,7 +81,7 @@
 .alcard__t {
   display: -webkit-box;
   overflow: hidden;
-  font-size: 14px;
+  font-size: var(--fs-ui);
   font-weight: 700;
   line-height: 1.25;
   -webkit-box-orient: vertical;
@@ -91,7 +91,7 @@
 
 .alcard__m {
   color: var(--mut);
-  font-size: 12.5px;
+  font-size: var(--fs-label);
   line-height: 1.3;
 }
 
@@ -104,7 +104,7 @@
 
 .shk .sh2 {
   align-self: flex-start;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: var(--s2);
   color: transparent;
 }
@@ -126,14 +126,14 @@
 }
 
 /* Escritorio: una sola fila de tarjetas, todas del mismo ancho. */
-@media (min-width: 960px) {
+@media (--pc) {
   .alshelf {
     display: grid;
     grid-auto-flow: column;
     grid-auto-columns: minmax(0, 1fr);
     overflow: visible;
     margin: 0;
-    padding: 2px 0 8px;
+    padding: var(--sp-1) 0 var(--sp-2);
   }
 
   .alcard {

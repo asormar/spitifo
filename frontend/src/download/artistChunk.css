@@ -6,14 +6,14 @@
 .apage {
   display: flex;
   flex-direction: column;
-  gap: 28px;
+  gap: var(--sp-6);
   /* El gutter de la app en movil, con tope en escritorio. */
-  padding: 18px var(--gutter) 40px;
+  padding: var(--sp-4) var(--gutter) var(--sp-10);
 }
 
 .apage--msg {
   align-items: center;
-  gap: 14px;
+  gap: var(--sp-3);
   min-height: 50vh;
   justify-content: center;
   color: var(--mut);
@@ -22,17 +22,17 @@
 
 .apage--msg p {
   margin: 0;
-  font-size: 14px;
+  font-size: var(--fs-ui);
 }
 
 .apbtn {
   min-height: 44px;
-  padding: 0 18px;
+  padding: 0 var(--sp-4);
   border: 0;
   border-radius: var(--r-pill);
   background: var(--s2);
   color: var(--acc);
-  font: 800 13px var(--font-body);
+  font: 800 var(--fs-caption) var(--font-body);
   cursor: pointer;
 }
 
@@ -42,7 +42,7 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 14px;
+  gap: var(--sp-3);
   text-align: center;
 }
 
@@ -54,9 +54,9 @@
 }
 
 .aphero__t p {
-  margin: 6px 0 0;
+  margin: var(--sp-1) 0 0;
   color: var(--mut);
-  font-size: 13.5px;
+  font-size: var(--fs-caption);
   line-height: 1.4;
 }
 
@@ -84,7 +84,7 @@
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 8px;
+  gap: var(--sp-2);
 }
 
 /* --- Rejilla de discos ----------------------------------------------------- */
@@ -92,7 +92,7 @@
 .aps {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--sp-3);
 }
 
 .aps .sh2 {
@@ -102,14 +102,14 @@
 .apgrid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px 12px;
+  gap: var(--sp-4) var(--sp-3);
 }
 
 .apcard {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 6px;
+  gap: var(--sp-1);
   min-height: 44px;
   padding: 0;
   border: 0;
@@ -122,16 +122,16 @@
 }
 
 .apcard:active {
-  transform: scale(0.97);
+  transform: scale(var(--press));
 }
 
 .acv.apcard__cv {
   width: 100%;
-  font-size: 34px;
+  font-size: var(--fs-display);
 }
 
 .apcard__t {
-  font-size: 14px;
+  font-size: var(--fs-ui);
   font-weight: 700;
   line-height: 1.25;
   overflow-wrap: anywhere;
@@ -139,18 +139,18 @@
 
 .apcard__m {
   color: var(--mut);
-  font-size: 12.5px;
+  font-size: var(--fs-label);
 }
 
 .apcard__pill {
   display: inline-flex;
   align-items: center;
   height: 22px;
-  padding: 0 9px;
+  padding: 0 var(--sp-2);
   border-radius: var(--r-pill);
   background: var(--acc);
   color: var(--acc-ink);
-  font: 800 11.5px / 1 var(--font-body);
+  font: 800 var(--fs-micro) / 1 var(--font-body);
 }
 
 .apcard__pill.is-full {
@@ -165,23 +165,23 @@
 .dsh__sub {
   flex: none;
   margin: 0;
-  padding: 0 18px 12px;
+  padding: 0 var(--sp-4) var(--sp-3);
   color: var(--mut);
-  font-size: 13px;
+  font-size: var(--fs-caption);
   line-height: 1.45;
 }
 
 .dsh__body {
-  padding: 0 18px 12px;
+  padding: 0 var(--sp-4) var(--sp-3);
 }
 
 .dgrp {
-  margin-bottom: 16px;
+  margin-bottom: var(--sp-4);
 }
 
 .dgrp__h {
-  margin: 0 0 8px;
-  font: 800 12px var(--font-body);
+  margin: 0 0 var(--sp-2);
+  font: 800 var(--fs-label) var(--font-body);
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--mut);
@@ -190,16 +190,16 @@
 .dgrp__rows {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--sp-1);
 }
 
 .dcrow {
   display: flex;
   align-items: center;
-  gap: 11px;
+  gap: var(--sp-3);
   width: 100%;
   min-height: 60px;
-  padding: 8px 10px;
+  padding: var(--sp-2) var(--sp-2);
   border: 0;
   border-radius: var(--r-inner);
   background: var(--s1);
@@ -217,7 +217,7 @@
 
 .acv.dcrow__cv {
   width: 44px;
-  font-size: 16px;
+  font-size: var(--fs-body);
   border-radius: var(--r-sm);
 }
 
@@ -225,12 +225,12 @@
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
-  gap: 3px;
+  gap: var(--sp-1);
   min-width: 0;
 }
 
 .dcrow__t b {
-  font-size: 13.5px;
+  font-size: var(--fs-caption);
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -239,7 +239,7 @@
 
 .dcrow__t span {
   color: var(--mut);
-  font-size: 12px;
+  font-size: var(--fs-label);
 }
 
 .dcrow__box {
@@ -248,7 +248,7 @@
   place-items: center;
   width: 26px;
   height: 26px;
-  border-radius: 8px;
+  border-radius: var(--download-box-radius);
   background: var(--s2);
   box-shadow: inset 0 0 0 1.5px var(--s3);
   color: var(--acc-ink);
@@ -262,7 +262,7 @@
 
 .dsh__foot {
   flex: none;
-  padding: 12px 18px 18px;
+  padding: var(--sp-3) var(--sp-4) var(--sp-4);
   background: var(--s1);
   box-shadow: inset 0 1.5px 0 0 var(--s3);
 }
@@ -270,10 +270,10 @@
 .dsh__total {
   display: flex;
   justify-content: center;
-  gap: 6px;
-  margin: 0 0 10px;
+  gap: var(--sp-1);
+  margin: 0 0 var(--sp-2);
   color: var(--mut);
-  font-size: 13px;
+  font-size: var(--fs-caption);
 }
 
 .dsh__total b {
@@ -299,14 +299,14 @@
   }
 }
 
-@media (min-width: 960px) {
+@media (--pc) {
   .aphero {
     flex-direction: row;
     text-align: left;
   }
 
   .aphero__t h1 {
-    font-size: 42px;
+    font-size: var(--fs-display-xl);
   }
 
   .apgrid {

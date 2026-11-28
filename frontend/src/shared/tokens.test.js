@@ -132,8 +132,8 @@ describe("theme parity", () => {
   });
 });
 
-/* La Mezcla de Inicio es azul #3045ff en los dos temas (home.css fuerza el
-   mismo azul en oscuro) con texto blanco. */
+/* La Mezcla de Inicio es azul #3045ff en los dos temas (--listen-mezcla-blue,
+   que home.css usa tambien en oscuro) con texto blanco. */
 describe("Mezcla hero", () => {
   const BLUE = [0x30, 0x45, 0xff, 1];
   const WHITE = [255, 255, 255, 1];
@@ -141,7 +141,9 @@ describe("Mezcla hero", () => {
 
   it("uses the same blue in both themes", () => {
     expect(color(light, "--acc")).toEqual(BLUE);
-    expect(home).toMatch(/:root\[data-theme="dark"\] \.mezcla \{\s*--hero: #3045ff;/);
+    expect(color(light, "--listen-mezcla-blue")).toEqual(BLUE);
+    expect(color(dark, "--listen-mezcla-blue")).toEqual(BLUE);
+    expect(home).toMatch(/:root\[data-theme="dark"\] \.mezcla \{\s*--hero: var\(--listen-mezcla-blue\);/);
   });
 
   it.each([
@@ -199,5 +201,8 @@ describe("typographic scale follows the system font size", () => {
   });
   it("dark inherits the same scale", () => {
     for (const [name] of PASOS) expect(dark[`--fs-${name}`]).toBe(light[`--fs-${name}`]);
+  });
+  it("page titles are fluid between 26 and 34 px, in rem", () => {
+    expect(light["--fs-page"]).toBe("clamp(1.625rem, 4.6vw, 2.125rem)");
   });
 });

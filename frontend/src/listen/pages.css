@@ -13,19 +13,19 @@
 .lpage {
   max-width: none;
   margin: 0 auto;
-  --rise: 10px;
+  --rise: var(--sp-2);
   animation: var(--rise-move);
 }
 
 .phead {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin: 6px 0 12px;
+  gap: var(--sp-2);
+  margin: var(--sp-1) 0 var(--sp-3);
 }
 
 .phead__act {
-  margin-bottom: 12px;
+  margin-bottom: var(--sp-3);
 }
 
 .hback {
@@ -50,7 +50,7 @@
 .phead__h {
   min-width: 0;
   margin: 0;
-  font: 700 26px / 1.15 var(--font-display);
+  font: 700 var(--fs-page) / 1.15 var(--font-display);
   letter-spacing: -0.035em;
   flex: 1;
   overflow: hidden;
@@ -65,8 +65,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  height: 56px;
-  margin: 0 -8px;
+  height: var(--row-h-pc);
+  margin: 0 calc(var(--sp-2) * -1);
 }
 
 /* Una sola cabecera para album, artista y lista. El lado de la portada y el
@@ -102,7 +102,7 @@
   width: var(--hero-h);
   height: var(--hero-h);
   border-radius: var(--r-lg);
-  box-shadow: 0 22px 44px rgba(var(--shadow-rgb), 0.22);
+  box-shadow: 0 22px 44px color-mix(in srgb, var(--listen-hero-shadow) 22%, transparent);
 }
 
 /* El artista solo cambia la forma de la portada: circulo en vez de tarjeta. */
@@ -170,7 +170,7 @@
 /* «Más de <artista>» sale bajo las acciones de la ficha de Escuchar. */
 .amore {
   align-self: flex-start;
-  margin-top: 4px;
+  margin-top: var(--sp-1);
 }
 
 .btn--pink {
@@ -181,23 +181,23 @@
 /* La tarjeta de las canciones: el filete empieza bajo el numero y no hay en la
    primera fila (la lista es virtual: nunca :first-child). */
 .tcard {
-  margin: 14px 0 0;
+  margin: var(--sp-3) 0 0;
   overflow: hidden;
-  border-radius: 24px;
+  border-radius: var(--r-card);
   background: var(--s1);
   box-shadow: var(--shadow);
 }
 
 .tcard .srow {
-  padding-left: 8px;
+  padding-left: var(--sp-2);
 }
 
 .tcard .vrow:not([aria-posinset="1"]) .srow::before {
   content: "";
   position: absolute;
   top: 0;
-  right: 16px;
-  left: 56px;
+  right: var(--sp-4);
+  left: var(--row-h-pc);
   height: 1px;
   background: var(--line);
 }
@@ -208,13 +208,13 @@
   place-items: center;
   width: 26px;
   color: var(--dim);
-  font: 700 13.5px / 1 var(--font-display);
+  font: 700 var(--fs-caption) / 1 var(--font-display);
   letter-spacing: -0.03em;
   font-variant-numeric: tabular-nums;
 }
 
 .srow--n .srow__main {
-  gap: 10px;
+  gap: var(--sp-2);
 }
 
 /* Pistas que faltan: misma fila y columnas, sin reproduccion. El numero y el
@@ -239,12 +239,12 @@
 .srow__miss {
   width: max-content;
   max-width: 100%;
-  padding: 2px 8px;
+  padding: var(--sp-1) var(--sp-2);
   overflow: hidden;
   border-radius: var(--r-pill);
   background: var(--s2);
   color: var(--mut);
-  font-size: 12px;
+  font-size: var(--fs-label);
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -252,16 +252,16 @@
 
 .srow__miss-dl {
   flex: none;
-  padding: 0 12px;
+  padding: 0 var(--sp-3);
 }
 
 .liner {
-  margin: 18px 0 0;
-  padding: 14px 16px;
-  border-radius: 18px;
+  margin: var(--sp-4) 0 0;
+  padding: var(--sp-3) var(--sp-4);
+  border-radius: var(--r-cover);
   background: var(--s1);
   color: var(--mut);
-  font-size: 13px;
+  font-size: var(--fs-caption);
   line-height: 1.55;
 }
 
@@ -271,23 +271,23 @@
 }
 
 .dalb {
-  margin-top: 14px;
+  margin-top: var(--sp-3);
 }
 
 /* --- Todas tus canciones --------------------------------------------------------------------- */
 
 .lpage > .allsongs {
-  margin-top: 4px;
+  margin-top: var(--sp-1);
 }
 
 .chips--sort {
   align-items: center;
-  margin: 14px 0 6px;
+  margin: var(--sp-3) 0 var(--sp-1);
 }
 
 .chips .lbl {
   color: var(--dim);
-  font-size: 13px;
+  font-size: var(--fs-caption);
   font-weight: 700;
 }
 
@@ -296,25 +296,25 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  margin: 6px 0 12px;
+  gap: var(--sp-4);
+  margin: var(--sp-1) 0 var(--sp-3);
 }
 
 .ph1__act {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--sp-2);
 }
 
 .ph1__act .cbtn {
-  width: 48px;
-  height: 48px;
+  width: var(--hit);
+  height: var(--hit);
 }
 
 .dmeta {
-  margin: 2px 0 0;
+  margin: var(--sp-1) 0 0;
   color: var(--mut);
-  font-size: 13px;
+  font-size: var(--fs-caption);
 }
 
 /* Encabezado de la tabla pegado bajo la barra de arriba; las columnas de
@@ -354,15 +354,14 @@
 
 /* --- Escritorio ------------------------------------------------------------------------------------ */
 
-@media (min-width: 960px) {
+@media (--pc) {
   /* Paginas. */
   .phead__h {
-    font-size: 34px;
     line-height: 1.1;
   }
 
   .chips--sort {
-    margin: 6px 0 14px;
+    margin: var(--sp-1) 0 var(--sp-3);
   }
 
   .dgrid {
@@ -417,7 +416,7 @@
   }
 
   .liner {
-    margin: 16px 0 0;
+    margin: var(--sp-4) 0 0;
     padding: 0;
     border-radius: 0;
     background: none;
@@ -436,11 +435,11 @@
   }
 
   .srow--n .srow__n {
-    font-size: 14px;
+    font-size: var(--fs-ui);
   }
 
   .dalb {
-    margin-top: 22px;
+    margin-top: var(--sp-5);
   }
 }
 

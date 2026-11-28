@@ -2,6 +2,8 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 import preact from "@preact/preset-vite";
+import postcssCustomMedia from "postcss-custom-media";
+import postcssGlobalData from "@csstools/postcss-global-data";
 
 /* La version instalada que muestra Ajustes (R2-install-e). scripts/set_version.py
    ya la deja en desktop/src-tauri/tauri.conf.json y en android/app/build.gradle.kts
@@ -46,6 +48,15 @@ export default defineConfig({
     cssMinify: "lightningcss",
   },
   css: {
+    /* Los custom media se definen una sola vez en tokens.css. Cada archivo CSS
+       se procesa por separado, asi que global-data inyecta esas definiciones
+       antes de que custom-media las sustituya (en dev y en build). */
+    postcss: {
+      plugins: [
+        postcssGlobalData({ files: [fileURLToPath(new URL("./src/shared/tokens.css", import.meta.url))] }),
+        postcssCustomMedia(),
+      ],
+    },
     lightningcss: { targets: { chrome: 111 << 16 } },
   },
   server: {

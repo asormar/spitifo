@@ -27,6 +27,11 @@
    texto), autoalojadas con @fontsource (main.jsx), la app funciona sin red.
    ========================================================================== */
 
+/* Cortes de ancho: definidos una sola vez aqui. viewport.js (PC_MIN) y su test
+   comprueban que el numero sigue siendo el mismo. */
+@custom-media --pc (min-width: 960px);
+@custom-media --pc-down (max-width: 959.98px);
+
 :root {
   color-scheme: light;
 
@@ -125,6 +130,9 @@
   --fs-headline: 1.375rem;
   --fs-display: 1.75rem;
   --fs-display-xl: 2.75rem;
+  /* Titulo de pagina (Tu biblioteca, Ajustes, las fichas): fluido entre 26 y
+     34 px, en rem para que siga el tamano de letra del sistema. */
+  --fs-page: clamp(1.625rem, 4.6vw, 2.125rem);
 
   /* Espaciado en pasos de 4px. */
   --sp-1: 4px;
@@ -182,6 +190,10 @@
      (descarga terminada, contador que sube). Nunca en controles de uso
      continuo. */
   --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  /* Curvas de los bucles (giros, barridos de carga, pulsos): las mismas
+     palabras de CSS, con nombre, para que ningun componente las escriba. */
+  --ease-linear: linear;
+  --ease-in-out: ease-in-out;
   /* Presion: ida rapida y seca, vuelta con un poco de rebote. El dedo ve un
      cambio de fondo ademas de la escala (§9). */
   --press-in: 90ms cubic-bezier(0.4, 0, 1, 1);
@@ -201,6 +213,116 @@
   --rise-both: rise var(--t-enter) var(--ease) both;
   --sec-move: var(--rise-move);
   --sec-enter: var(--rise-enter);
+
+  /* Tokens de zona (fase 21b). Cada zona escribe solo entre sus marcas, para
+     que las ramas en paralelo no se pisen. Un color nuevo va aqui y, con el
+     mismo nombre, entre las marcas de su zona en el bloque oscuro. */
+  /* zona player: inicio */
+  /* El reproductor siempre va sobre fondo oscuro, tambien en el tema claro. */
+  --player-dark: #0e0e18;
+  /* Tinta oscura sobre las piezas claras del reproductor (pestana activa, chips). */
+  --player-ink: #11111c;
+  --player-on-dark: #ffffff;
+  --player-surface: #1c1c2c;
+  --player-acc: #c9cfff;
+  --player-near-dot: #ffd27a;
+  --player-bad-dot: #ff9d96;
+  --player-black: #000000;
+  --player-pink-glow: 0 12px 28px rgba(255, 79, 163, 0.35);
+  --player-cover-shadow: 0 22px 50px rgba(0, 0, 0, 0.45);
+  --player-thumb-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
+  --player-cover-sm-shadow: 0 3px 10px rgba(17, 17, 28, 0.22);
+  --player-pane-shadow: 0 14px 40px rgba(17, 17, 28, 0.22);
+  --player-knob-shadow: 0 1px 4px rgba(30, 30, 80, 0.3);
+  --player-dock-shadow: 0 14px 36px rgba(30, 30, 80, 0.2);
+  --player-knob: 14px;
+  --player-chev: 36px;
+  --player-wide-top: 64px;
+  --player-ring-t: 1900ms;
+  --player-video-bg: #1c1c2c;
+  --player-video-ink: #e3e3f0;
+  --player-video-scrim: rgba(17, 17, 28, 0.55);
+  /* zona player: fin */
+
+  /* zona listen: inicio */
+  /* Colores fijos en los dos temas: portadas, discos, velos y la Mezcla. */
+  --listen-white: #ffffff;
+  --listen-black: #000000;
+  --listen-ink-fixed: #11111c;
+  --listen-record-groove: #262638;
+  --listen-mezcla-blue: #3045ff;
+  --listen-hero-shade: #0a0e46;
+  /* Sombra de la portada: el rgb del tema (negro en oscuro). */
+  --listen-hero-shadow: #1e1e50;
+  /* Bucles ambientales y desfases que no estan en la escala de movimiento. */
+  --listen-spin-period: 2.4s;
+  --listen-breathe-period: 1.6s;
+  --listen-breathe-lag: 200ms;
+  --listen-eq-period: 900ms;
+  --listen-eq-lag: 300ms;
+  --listen-eq-gap: 2px;
+  --listen-eq-radius: 1.5px;
+  --listen-toast-dismiss: 5000ms;
+  /* La Mezcla y la tarjeta de Explorar asoman del margen hasta 14 px del borde. */
+  --listen-hero-inset: 14px;
+  /* zona listen: fin */
+
+  /* zona download: inicio */
+  /* Fondo y texto de la baldosa de genero en escritorio: los mismos en ambos temas. */
+  --download-gt-base: #11111c;
+  --download-gt-fg: #fff;
+  /* Bucles de descarga: giro del spinner, giro directo, pulso y esqueleto. */
+  --download-spinner: 700ms;
+  --download-ring-spin: 1000ms;
+  --download-breathe: 1200ms;
+  --download-skeleton: 1600ms;
+  --download-skel-step: -200ms;
+  /* Cuadrado de parar del anillo y casilla de la fila del artista. */
+  --download-stop-radius: 2px;
+  --download-box-radius: 8px;
+  --download-dismiss: 5000ms;
+  /* zona download: fin */
+
+  /* zona discover: inicio */
+  /* Medidas propias del mapa y de "Para ti", fuera de la escala comun. */
+  --discover-pad-base: calc(var(--sp-8) * 4);
+  --discover-map-seam: 1px;
+  --discover-sheet-zoom-top: 74px;
+  --discover-pill-top: 172px;
+  /* Bucles ambientales: se conserva el valor original. */
+  --discover-pulse-dur: 1.4s;
+  --discover-busy-dur: 1s;
+  /* Tinta fija sobre la portada de genero, igual en los dos temas. */
+  --discover-avatar-dark: #000000;
+  --discover-avatar-ink: #ffffff;
+  --discover-avatar-ink-dark: #11111c;
+  /* zona discover: fin */
+
+  /* zona app: inicio */
+  /* Medidas del shell que otras hojas leen: se conservan exactas. */
+  --app-nav-w: 232px;
+  --app-nav-h: 64px;
+  --app-nav-h-swipe: 56px;
+  --app-top-h: 64px;
+  --app-mini-h: 112px;
+  --app-vt-dx: 36px;
+  /* Ancho del panel de "Ahora suena": applyPrefs lo fija en documentElement. */
+  --np-w: 340px;
+  /* Bucles ambientales y la cortina del cambio de tema. */
+  --app-logo-spin: 3.2s;
+  --app-spin: 700ms;
+  --app-spin-slow: 1.15s;
+  --app-pulse: 1.2s;
+  --app-breathe: 1.6s;
+  --app-curtain-ease: cubic-bezier(0.45, 0, 0.55, 1);
+  /* Truco tecnico: apagar la animacion con prefers-reduced-motion. */
+  --app-instant: 1ms;
+  /* Campo de texto: por debajo de 16 px, iOS hace zoom al enfocar. */
+  --app-field-font: max(1rem, 16px);
+  /* Sombras oscuras fijas: se ven igual en los dos temas. */
+  --app-skip-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
+  --app-lib-sync-shadow: 0 4px 14px rgba(0, 0, 0, 0.14);
+  /* zona app: fin */
 }
 
 :root[data-theme="dark"] {
@@ -258,4 +380,59 @@
   --genre-13: #f8962e;
   --genre-14: #56cd7a;
   --genre-15: #a8a0ff;
+
+  /* Colores de zona del tema oscuro (fase 21b): los mismos nombres que en
+     :root, cada zona entre sus marcas. */
+  /* zona player: inicio */
+  --player-dark: #0e0e18;
+  /* Tinta oscura sobre las piezas claras del reproductor (pestana activa, chips). */
+  --player-ink: #11111c;
+  --player-on-dark: #ffffff;
+  --player-surface: #1c1c2c;
+  --player-acc: #c9cfff;
+  --player-near-dot: #ffd27a;
+  --player-bad-dot: #ff9d96;
+  --player-black: #000000;
+  --player-pink-glow: 0 12px 28px rgba(255, 79, 163, 0.35);
+  --player-cover-shadow: 0 22px 50px rgba(0, 0, 0, 0.45);
+  --player-thumb-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
+  --player-cover-sm-shadow: 0 3px 10px rgba(17, 17, 28, 0.22);
+  --player-pane-shadow: 0 14px 40px rgba(0, 0, 0, 0.5);
+  --player-knob-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+  --player-dock-shadow: 0 14px 36px rgba(0, 0, 0, 0.5);
+  --player-video-bg: #08080f;
+  --player-video-ink: #b6b6cc;
+  --player-video-scrim: rgba(0, 0, 0, 0.62);
+  /* zona player: fin */
+
+  /* zona listen: inicio */
+  /* Colores fijos en los dos temas: portadas, discos, velos y la Mezcla. */
+  --listen-white: #ffffff;
+  --listen-black: #000000;
+  --listen-ink-fixed: #11111c;
+  --listen-record-groove: #262638;
+  --listen-mezcla-blue: #3045ff;
+  --listen-hero-shade: #0a0e46;
+  /* Sombra de la portada: el rgb del tema (negro en oscuro). */
+  --listen-hero-shadow: #000000;
+  /* zona listen: fin */
+
+  /* zona download: inicio */
+  /* Fondo y texto de la baldosa de genero en escritorio: los mismos en ambos temas. */
+  --download-gt-base: #11111c;
+  --download-gt-fg: #fff;
+  /* zona download: fin */
+
+  /* zona discover: inicio */
+  /* Colores de la portada de genero: los mismos en los dos temas. */
+  --discover-avatar-dark: #000000;
+  --discover-avatar-ink: #ffffff;
+  --discover-avatar-ink-dark: #11111c;
+  /* zona discover: fin */
+
+  /* zona app: inicio */
+  /* Sombras oscuras fijas: se ven igual en los dos temas. */
+  --app-skip-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
+  --app-lib-sync-shadow: 0 4px 14px rgba(0, 0, 0, 0.14);
+  /* zona app: fin */
 }

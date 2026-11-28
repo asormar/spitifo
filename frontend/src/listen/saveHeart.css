@@ -23,7 +23,7 @@
 }
 
 .shrt.is-pop {
-  animation: sh-pop 220ms var(--ease-spring);
+  animation: sh-pop var(--t-swipe-back) var(--ease-spring);
 }
 
 @keyframes sh-pop {

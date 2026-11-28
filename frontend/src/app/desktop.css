@@ -207,7 +207,7 @@ body.custom-titlebar .rail-divider {
 .np-divider {
   top: calc(var(--top-h) + var(--sp-3));
   bottom: var(--mini-h);
-  right: calc(var(--np-w, 340px) + var(--sp-3) - var(--sp-1));
+  right: calc(var(--np-w) + var(--sp-3) - var(--sp-1));
   z-index: 47;
 }
 

@@ -8,11 +8,11 @@
   max-width: 1200px;
   margin: 0 auto;
   /* Alto de las filas de la biblioteca (.srow): DEBE coincidir con .listen. */
-  --row-h: 56px;
+  --row-h: var(--row-h-pc);
 }
 
 .sscr__field {
-  margin-bottom: 14px;
+  margin-bottom: var(--sp-3);
 }
 
 /* Los controles de busqueda: en telefono, un grupo por fila. */
@@ -20,19 +20,19 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 12px;
+  gap: var(--sp-3);
 }
 
 .cgroup {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 10px;
+  gap: var(--sp-2) var(--sp-2);
 }
 
 .cgroup__lbl {
   color: var(--mut);
-  font-size: 13px;
+  font-size: var(--fs-caption);
   font-weight: 600;
 }
 
@@ -66,17 +66,17 @@
 }
 
 .gsec {
-  animation-delay: 60ms;
+  animation-delay: calc(var(--stagger) * 2);
 }
 
 .recent {
-  animation-delay: 120ms;
+  animation-delay: calc(var(--stagger) * 4);
 }
 
 .try__list {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--sp-2);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -84,13 +84,13 @@
 
 .try__list li {
   animation: var(--sec-enter);
-  animation-delay: calc(60ms + min(var(--i, 0), 8) * var(--stagger));
+  animation-delay: calc(var(--stagger) * 2 + min(var(--i, 0), 8) * var(--stagger));
 }
 
 .fine {
-  margin: 14px 0 0;
+  margin: var(--sp-3) 0 0;
   color: var(--mut);
-  font-size: 12.5px;
+  font-size: var(--fs-label);
   line-height: 1.5;
 }
 
@@ -99,7 +99,7 @@
 .gtiles {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+  gap: var(--sp-3);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -117,14 +117,14 @@
   --gt-mix: 26%;
   --gt-base: var(--s1);
   --gt-fg: var(--ink);
-  --gt-font: 800 16px / 1.15 var(--font-body);
+  --gt-font: 800 var(--fs-body) / 1.15 var(--font-body);
   position: relative;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   width: 100%;
   height: 96px;
-  padding: 14px 16px;
+  padding: var(--sp-3) var(--sp-4);
   overflow: hidden;
   border: 0;
   border-radius: var(--r-field);
@@ -157,7 +157,7 @@
 }
 
 .gt__p {
-  font-size: 12.5px;
+  font-size: var(--fs-label);
   font-weight: 600;
   opacity: 0.82;
 }
@@ -166,8 +166,8 @@
 .gt .cv {
   --s: 60px;
   position: absolute;
-  right: -12px;
-  bottom: -14px;
+  right: calc(var(--sp-3) * -1);
+  bottom: calc(var(--sp-3) * -1);
   border-radius: var(--r-sm);
   transform: rotate(14deg);
 }
@@ -175,15 +175,15 @@
 .gt--skel {
   background: var(--s2);
   pointer-events: none;
-  animation: breathe 1.6s ease-in-out infinite;
+  animation: breathe var(--download-skeleton) var(--ease-in-out) infinite;
 }
 
 .gnote {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 14px 16px;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
   border-radius: var(--r-field);
   background: var(--s1);
   box-shadow: var(--shadow);
@@ -192,7 +192,7 @@
 .gnote p {
   margin: 0;
   color: var(--mut);
-  font-size: 13.5px;
+  font-size: var(--fs-caption);
   line-height: 1.4;
 }
 
@@ -208,12 +208,12 @@
   justify-content: center;
   width: 100%;
   min-height: 44px;
-  margin-top: 8px;
+  margin-top: var(--sp-2);
   border: 0;
   border-radius: var(--r-inner);
   background: var(--s1);
   color: var(--acc);
-  font: 700 14px / 1 var(--font-body);
+  font: 700 var(--fs-ui) / 1 var(--font-body);
   cursor: pointer;
   transition: var(--tr-press);
 }
@@ -226,8 +226,8 @@
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 4px 16px;
-  margin: 30px 0 12px;
+  gap: var(--sp-1) var(--sp-4);
+  margin: var(--sp-8) 0 var(--sp-3);
 }
 
 .recent__head .sh2 {
@@ -237,17 +237,17 @@
 .recent__all {
   flex: none;
   min-height: 36px;
-  padding: 0 4px;
+  padding: 0 var(--sp-1);
   border: 0;
   background: none;
   color: var(--acc);
-  font: 700 13.5px / 1 var(--font-body);
+  font: 700 var(--fs-caption) / 1 var(--font-body);
   cursor: pointer;
 }
 
 /* Sin boton de opciones a la derecha, la duracion necesita su propio margen. */
 .recent .srow__main {
-  padding-right: 12px;
+  padding-right: var(--sp-3);
 }
 
 .only-pc {
@@ -256,33 +256,33 @@
 
 /* --- Escritorio: la barra de controles en una fila, tres columnas de generos ---- */
 
-@media (min-width: 960px) {
+@media (--pc) {
   .tbar {
     flex-direction: row;
     flex-wrap: wrap;
     align-items: center;
-    gap: 12px 28px;
+    gap: var(--sp-3) var(--sp-6);
   }
 
   .sh2 {
-    margin-top: 38px;
-    font-size: 20px;
+    margin-top: var(--sp-10);
+    font-size: var(--fs-title);
   }
 
   .recent__head {
-    margin-top: 38px;
+    margin-top: var(--sp-10);
   }
 
   .gtiles {
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 14px;
+    gap: var(--sp-3);
   }
 
   .gt {
     --gt-mix: 62%;
-    --gt-base: #11111c;
-    --gt-fg: #fff;
-    --gt-font: 700 15px / 1.15 var(--font-display);
+    --gt-base: var(--download-gt-base);
+    --gt-fg: var(--download-gt-fg);
+    --gt-font: 700 var(--fs-body) / 1.15 var(--font-display);
     height: 92px;
   }
 
@@ -304,8 +304,8 @@
 .fb__acts {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  margin-top: 22px;
+  gap: var(--sp-2);
+  margin-top: var(--sp-5);
   animation: hint-in var(--t-quick) var(--ease) backwards;
 }
 
@@ -313,19 +313,19 @@
   flex-direction: row;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 8px;
-  margin-top: 10px;
+  gap: var(--sp-2);
+  margin-top: var(--sp-2);
 }
 
 .fb__acts .btn {
   width: 100%;
   flex-direction: column;
-  gap: 3px;
+  gap: var(--sp-1);
   min-height: 56px;
 }
 
 .fb__acts .btn small {
-  font: 600 12px / 1.3 var(--font-body);
+  font: 600 var(--fs-label) / 1.3 var(--font-body);
   opacity: 0.82;
 }
 
@@ -334,26 +334,26 @@
   flex: none;
   flex-direction: row;
   min-height: 36px;
-  padding: 0 14px;
-  font-size: 13px;
+  padding: 0 var(--sp-3);
+  font-size: var(--fs-caption);
 }
 
 .fbweak {
   max-width: none;
-  margin: 12px 0 0;
+  margin: var(--sp-3) 0 0;
   padding: 0;
   text-align: left;
   animation: hint-in var(--t-quick) var(--ease) backwards;
 }
 
 .fbweak h3 {
-  font-size: 15px;
+  font-size: var(--fs-body);
 }
 
 .fbweak p {
   margin: 0;
   color: var(--mut);
-  font-size: 13.5px;
+  font-size: var(--fs-caption);
 }
 
 /* --- Explicacion de los chips de modo y leyenda de fuentes ------------------- */
@@ -411,7 +411,7 @@
 .legend__row b {
   flex: none;
   min-width: var(--sp-8);
-  padding: 2px 0;
+  padding: 0;
   border-radius: var(--r-sm);
   background: var(--s2);
   color: var(--mut);

@@ -17,22 +17,22 @@
   position: absolute;
   inset: 0;
   background: var(--scrim);
-  animation: sh-fade 200ms ease both;
+  animation: sh-fade var(--t-ind) var(--ease) both;
 }
 
 .sh__box {
   position: absolute;
-  left: 8px;
-  right: 8px;
-  bottom: calc(8px + env(safe-area-inset-bottom));
+  left: var(--sp-2);
+  right: var(--sp-2);
+  bottom: calc(var(--sp-2) + env(safe-area-inset-bottom));
   display: flex;
   flex-direction: column;
-  max-height: calc(100% - 24px);
-  padding: 10px 0 16px;
+  max-height: calc(100% - var(--sp-6));
+  padding: var(--sp-2) 0 var(--sp-4);
   border-radius: var(--r-panel);
   background: var(--s1);
   box-shadow: var(--shadow);
-  animation: sh-up 320ms var(--drawer) both;
+  animation: sh-up var(--t-scene) var(--drawer) both;
 }
 
 /* El asa arrastra: el glifo sigue de 5px, el area real de toque llega a 48. */
@@ -41,8 +41,8 @@
   flex: none;
   width: 40px;
   height: 5px;
-  margin: 0 auto 10px;
-  border-radius: 3px;
+  margin: 0 auto var(--sp-2);
+  border-radius: var(--r-sm);
   background: var(--s3);
   touch-action: none;
 }
@@ -78,13 +78,13 @@
   flex: none;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 0 12px 6px 18px;
+  gap: var(--sp-3);
+  padding: 0 var(--sp-3) var(--sp-1) var(--sp-4);
 }
 
 .sh__bt {
   margin: 0;
-  font: 700 16px / 1.25 var(--font-display);
+  font: 700 var(--fs-body) / 1.25 var(--font-display);
   letter-spacing: -0.03em;
 }
 
@@ -107,7 +107,7 @@
   }
 }
 
-@media (min-width: 960px) {
+@media (--pc) {
   .sh {
     display: grid;
     place-items: center;
@@ -116,15 +116,15 @@
   .sh__box {
     position: relative;
     inset: auto;
-    width: min(560px, calc(100% - 32px));
+    width: min(560px, calc(100% - var(--sp-8)));
     max-height: 88%;
     padding: 0;
     overflow: hidden;
-    animation: sh-pop 220ms var(--ease) both;
+    animation: sh-pop var(--t-swipe-back) var(--ease) both;
   }
 
   .sh__box--sm {
-    width: min(400px, calc(100% - 32px));
+    width: min(400px, calc(100% - var(--sp-8)));
   }
 
   .sh__grab {
@@ -141,7 +141,7 @@
   z-index: 70;
   display: flex;
   flex-direction: column;
-  padding: 6px 0;
+  padding: var(--sp-1) 0;
   border-radius: var(--r-field);
   background: var(--s1);
   box-shadow: var(--shadow), 0 0 0 1px var(--line);
@@ -161,9 +161,9 @@
   animation: pop var(--t-quick) var(--ease) both;
 }
 
-@media (min-width: 960px) {
+@media (--pc) {
   .sh__box--sm .sh__bar {
-    padding: 20px 14px 10px 24px;
+    padding: var(--sp-5) var(--sp-3) var(--sp-2) var(--sp-6);
   }
 }
 
@@ -174,12 +174,12 @@
   flex: 1;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  gap: var(--sp-2);
   min-height: 44px;
-  padding: 0 20px;
+  padding: 0 var(--sp-5);
   border: 0;
   border-radius: var(--r-pill);
-  font: 800 14px var(--font-body);
+  font: 800 var(--fs-ui) var(--font-body);
   cursor: pointer;
   transition: var(--tr-btn);
 }
@@ -228,7 +228,7 @@
   flex: none;
   width: 100%;
   min-height: 48px;
-  padding: 0 18px;
+  padding: 0 var(--sp-4);
 }
 
 .btn--wide:hover {
@@ -249,12 +249,12 @@
   flex: none;
   align-items: center;
   justify-content: space-between;
-  padding: 0 12px 4px 18px;
+  padding: 0 var(--sp-3) var(--sp-1) var(--sp-4);
 }
 
 :is(.als__top, .qsh__top, .dsh__top) h2 {
   margin: 0;
-  font: 700 16px var(--font-display);
+  font: 700 var(--fs-body) var(--font-display);
 }
 
 /* El cierre es de 34 px como en el resto de hojas; el area tactil llega a 44. */
@@ -275,7 +275,7 @@
 :is(.als__body, .qsh__body, .dsh__body) {
   flex: 1 1 auto;
   min-height: 0;
-  padding: 0 18px 18px;
+  padding: 0 var(--sp-4) var(--sp-4);
   overflow-y: auto;
   overscroll-behavior: contain;
 }

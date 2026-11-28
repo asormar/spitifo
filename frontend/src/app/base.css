@@ -36,7 +36,8 @@ body {
   min-height: 100dvh;
   color: var(--ink);
   font-family: var(--font-body);
-  font-size: 16px;
+  /* 100 %: el tamano base del navegador (16 px salvo que el usuario lo cambie). */
+  font-size: 100%;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
@@ -70,7 +71,7 @@ button {
   margin: 0 auto;
   /* El toast de progreso flota (position:fixed) y ya no reserva ~128px: solo
      el aire del final y la barra de navegacion del telefono (--nav-h). */
-  padding: calc(var(--top-h) + 12px) var(--gutter) calc(var(--nav-h) + var(--sp-4));
+  padding: calc(var(--top-h) + var(--sp-3)) var(--gutter) calc(var(--nav-h) + var(--sp-4));
 }
 
 /* Con el mini-reproductor visible, el final de la lista no puede quedar debajo. */
@@ -96,9 +97,9 @@ body.has-mini .app {
    shell.css) las paginas dejan sitio a su ancho + 24 de aire, en lugar del
    margen de 56. Desde 960 px, no solo desde 1200: la columna comparte la pagina
    en vez de flotar sobre ella. En anchuras grandes crece, no se topa. */
-@media (min-width: 960px) {
+@media (--pc) {
   html[data-rp="docked"] .app {
-    padding-right: calc(var(--np-w, 340px) + 24px);
+    padding-right: calc(var(--np-w) + var(--sp-6));
   }
 }
 

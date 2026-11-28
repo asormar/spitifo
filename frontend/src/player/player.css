@@ -54,7 +54,7 @@
 
 /* El triangulo de play pesa a la izquierda: se centra opticamente. */
 .pbtn__ico--play {
-  padding-left: 2px;
+  padding-left: var(--sp-1);
 }
 
 .pbtn[data-icon="play"] .pbtn__ico--play,
@@ -82,11 +82,11 @@
 .mini[data-state="open"].is-playing .pbtn::after {
   content: "";
   position: absolute;
-  inset: -1px;
+  inset: 0;
   border: 2px solid var(--pink);
   border-radius: inherit;
   pointer-events: none;
-  animation: ring 1.9s var(--ease) infinite;
+  animation: ring var(--player-ring-t) var(--ease) infinite;
 }
 
 /* Barra de progreso. El trazo visible es fino (5 px, 8 en Ahora suena) pero la
@@ -143,7 +143,7 @@
   border-radius: inherit;
   background: var(--sound);
   transform-origin: left center;
-  transition: transform var(--t-enter) linear, background-color var(--t-enter) var(--ease);
+  transition: transform var(--t-enter) var(--ease-linear), background-color var(--t-enter) var(--ease);
 }
 
 /* Scrub.jsx solo escribe --knob-x (el `pointermove` manda, sin pasar por
@@ -154,13 +154,13 @@
   position: absolute;
   top: 50%;
   left: 0;
-  width: 14px;
-  height: 14px;
-  margin: -7px 0 0 -7px;
+  width: var(--player-knob);
+  height: var(--player-knob);
+  margin: calc(var(--player-knob) / -2) 0 0 calc(var(--player-knob) / -2);
   border: 2px solid var(--s1);
   border-radius: 50%;
   background: var(--sound);
-  box-shadow: 0 1px 4px rgba(var(--shadow-rgb), 0.3);
+  box-shadow: var(--player-knob-shadow);
   opacity: 0;
   transform: translateX(var(--knob-x, 0)) scale(var(--knob-scale, 0.6));
   pointer-events: none;
@@ -230,9 +230,9 @@
 
 .vol::-webkit-slider-thumb {
   box-sizing: border-box;
-  width: 14px;
-  height: 14px;
-  margin-top: -5px;
+  width: var(--player-knob);
+  height: var(--player-knob);
+  margin-top: calc((var(--sp-1) - var(--player-knob)) / 2);
   border: 2px solid var(--mut);
   border-radius: 50%;
   background: var(--s1);
@@ -259,8 +259,8 @@
 
 .vol::-moz-range-thumb {
   box-sizing: border-box;
-  width: 14px;
-  height: 14px;
+  width: var(--player-knob);
+  height: var(--player-knob);
   border: 2px solid var(--mut);
   border-radius: 50%;
   background: var(--s1);
@@ -293,8 +293,8 @@
   visibility: hidden;
   pointer-events: none;
   transform: translateY(16px);
-  transition: opacity 240ms var(--drawer), transform 240ms var(--drawer),
-    visibility 0s linear 240ms;
+  transition: opacity var(--t-enter) var(--drawer), transform var(--t-enter) var(--drawer),
+    visibility 0s var(--ease-linear) var(--t-enter);
 }
 
 .mini[data-state="open"],
@@ -303,19 +303,19 @@
   visibility: visible;
   pointer-events: auto;
   transform: none;
-  transition: opacity 240ms var(--drawer), transform 240ms var(--drawer);
+  transition: opacity var(--t-enter) var(--drawer), transform var(--t-enter) var(--drawer);
 }
 
 /* Pastilla del telefono: izquierda y derecha a 10 px sobre la barra inferior. */
 .mini {
-  left: 10px;
-  right: 10px;
-  bottom: calc(var(--nav-h) + 10px);
+  left: var(--sp-2);
+  right: var(--sp-2);
+  bottom: calc(var(--nav-h) + var(--sp-2));
   max-width: 560px;
   height: 62px;
   margin: 0 auto;
-  padding: 0 6px 0 8px;
-  border-radius: 22px;
+  padding: 0 var(--sp-1) 0 var(--sp-2);
+  border-radius: var(--r-field);
   box-shadow: var(--shadow), inset 0 0 0 1px var(--line);
 }
 
@@ -323,16 +323,16 @@
    (.lcd) y volumen en tres columnas. */
 .dock {
   left: var(--dock-l);
-  right: 12px;
-  bottom: 12px;
+  right: var(--sp-3);
+  bottom: var(--sp-3);
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 16px;
+  gap: var(--sp-4);
   height: 88px;
-  padding: 0 12px;
-  border-radius: 24px;
-  box-shadow: 0 14px 36px rgba(var(--shadow-rgb), var(--dock-a)), 0 0 0 1px var(--hair);
+  padding: 0 var(--sp-3);
+  border-radius: var(--r-card);
+  box-shadow: var(--player-dock-shadow), 0 0 0 1px var(--hair);
 }
 
 /* calc(100% - 10px): deja la banda de progreso (ver .mini__bar) su propio
@@ -341,7 +341,7 @@
 .mini__row {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--sp-1);
   height: calc(100% - 10px);
 }
 
@@ -350,7 +350,7 @@
   display: flex;
   flex: 1;
   align-items: center;
-  gap: 12px;
+  gap: var(--sp-3);
   min-width: 0;
   height: 100%;
   padding: 0;
@@ -366,7 +366,7 @@
   flex: none;
   width: 44px;
   height: 44px;
-  border-radius: 12px;
+  border-radius: var(--r-sm);
   object-fit: cover;
 }
 
@@ -377,7 +377,7 @@
 }
 
 .mini__title {
-  font: 800 14.5px / 1.3 var(--font-body);
+  font: 800 var(--fs-ui) / 1.3 var(--font-body);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -385,7 +385,7 @@
 
 .mini__meta {
   color: var(--mut);
-  font-size: 12.5px;
+  font-size: var(--fs-label);
   line-height: 1.3;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -420,7 +420,7 @@
    de .mini__row (ver mas arriba), asi no pisa el corazon ni reproducir. */
 .mini__bar {
   position: absolute;
-  inset: auto 20px 0;
+  inset: auto var(--sp-5) 0;
   display: flex;
   height: 10px;
 }
@@ -454,7 +454,7 @@
 .dock__vol {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: var(--sp-1);
 }
 
 .dock__end {
@@ -464,7 +464,7 @@
 .dock .pbtn {
   width: 46px;
   height: 46px;
-  margin: 0 2px;
+  margin: 0 var(--sp-1);
 }
 
 .dock .pl__mute {
@@ -474,7 +474,7 @@
 
 .dock .vol {
   width: 88px;
-  margin-right: 6px;
+  margin-right: var(--sp-1);
 }
 
 /* Cola y Ficha: con su pestana a la vista, una pastilla de acento. */
@@ -489,12 +489,12 @@
   position: relative;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--sp-2);
   min-width: 0;
   height: 72px;
-  padding: 0 12px 0 6px;
+  padding: 0 var(--sp-3) 0 var(--sp-1);
   overflow: hidden;
-  border-radius: 18px;
+  border-radius: var(--r-cover);
   background: color-mix(in srgb, var(--ink) 6%, transparent);
 }
 
@@ -516,9 +516,9 @@
   height: 40px;
   padding: 0;
   border: 0;
-  border-radius: 11px;
+  border-radius: var(--r-sm);
   background: none;
-  box-shadow: 0 3px 10px rgba(17, 17, 28, 0.22);
+  box-shadow: var(--player-cover-sm-shadow);
   cursor: pointer;
   transition: var(--tr-press);
 }
@@ -531,7 +531,7 @@
   display: block;
   width: 40px;
   height: 40px;
-  border-radius: 11px;
+  border-radius: var(--r-sm);
   object-fit: cover;
 }
 
@@ -539,7 +539,7 @@
   flex: none;
   width: 38px;
   color: var(--mut);
-  font: 700 12px var(--font-body);
+  font: 700 var(--fs-label) var(--font-body);
   font-variant-numeric: tabular-nums;
 }
 
@@ -561,7 +561,7 @@
   flex-direction: column;
   align-items: center;
   min-width: 0;
-  gap: 1px;
+  gap: 0;
   text-align: center;
 }
 
@@ -578,14 +578,14 @@
 .lcd__line {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--sp-1);
   min-width: 0;
   max-width: 100%;
 }
 
 .lcd__t {
   min-width: 0;
-  font: 800 14px / 1.3 var(--font-body);
+  font: 800 var(--fs-ui) / 1.3 var(--font-body);
 }
 
 .lcd .shrt {
@@ -597,7 +597,7 @@
 
 .lcd__s {
   color: var(--mut);
-  font-size: 12.5px;
+  font-size: var(--fs-label);
   line-height: 1.3;
 }
 
@@ -606,8 +606,8 @@
 /* "En streaming" / "Guardada" delante de la meta de una pista de streaming. */
 .spill {
   display: inline-block;
-  border-radius: 999px;
-  padding: 0 6px;
+  border-radius: var(--r-pill);
+  padding: 0 var(--sp-1);
   font-size: 0.78em;
   font-weight: 600;
   line-height: 1.5;

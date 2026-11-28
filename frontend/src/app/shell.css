@@ -10,7 +10,7 @@
 
 :root {
   /* Ancho del menu lateral (escritorio). */
-  --nav-w: 232px;
+  --nav-w: var(--app-nav-w);
   /* Alto de la barra inferior. En escritorio no existe; el body lo redefine
      solo por debajo de 960 px y segun la preferencia de navegacion. */
   --nav-h: 0px;
@@ -23,40 +23,40 @@
      va a 24px con escala 0.98. En escritorio el recorrido es vertical. Las
      variables llegan a los pseudo-elementos de la View Transition por herencia
      desde <html>. */
-  --vt-dx: 36px;
+  --vt-dx: var(--app-vt-dx);
   --vt-dy: 0px;
-  --vt-out-x: 24px;
+  --vt-out-x: var(--sp-6);
   --vt-out-y: 0px;
 }
 
-@media (max-width: 959.98px) {
+@media (--pc-down) {
   body {
-    --nav-h: calc(64px + env(safe-area-inset-bottom, 0px));
+    --nav-h: calc(var(--app-nav-h) + env(safe-area-inset-bottom, 0px));
   }
 
   body.nav-swipe {
-    --nav-h: calc(56px + env(safe-area-inset-bottom, 0px));
+    --nav-h: calc(var(--app-nav-h-swipe) + env(safe-area-inset-bottom, 0px));
   }
 }
 
 /* Escritorio: la ventana scrollea (no una columna interior), asi que el menu,
    la barra y el reproductor son fijos y el contenido pasa por debajo del
    cristal. El bloque se centra en el area que queda a la derecha del menu. */
-@media (min-width: 960px) {
+@media (--pc) {
   :root {
     --vt-dx: 0px;
-    --vt-dy: 12px;
+    --vt-dy: var(--sp-3);
     --vt-out-x: 0px;
-    --vt-out-y: -12px;
-    --top-h: 64px;
-    --dock-l: calc(var(--nav-w) + 12px);
+    --vt-out-y: calc(var(--sp-3) * -1);
+    --top-h: var(--app-top-h);
+    --dock-l: calc(var(--nav-w) + var(--sp-3));
     /* Alto de .dock (88px, DESIGN.md > decision 3) mas su aire: 12px abajo
        (bottom) + 12px arriba. */
-    --mini-h: 112px;
+    --mini-h: var(--app-mini-h);
   }
 
   html {
-    scroll-padding-top: calc(var(--top-h) + 8px);
+    scroll-padding-top: calc(var(--top-h) + var(--sp-2));
     scroll-padding-bottom: var(--mini-h);
   }
 
@@ -75,7 +75,7 @@
 
   .lnotice {
     left: var(--dock-l);
-    right: 12px;
+    right: var(--sp-3);
   }
 
   body.has-mini .lnotice {
@@ -86,15 +86,15 @@
 /* Los avisos fijos y la ventana mini del video suben con la barra inferior. */
 .progstack,
 .prog {
-  bottom: calc(max(24px, env(safe-area-inset-bottom)) + var(--nav-h));
+  bottom: calc(max(var(--sp-6), env(safe-area-inset-bottom)) + var(--nav-h));
 }
 
 .vhost[data-mode="mini"] .vhost__card {
-  bottom: calc(max(24px, env(safe-area-inset-bottom)) + var(--nav-h));
+  bottom: calc(max(var(--sp-6), env(safe-area-inset-bottom)) + var(--nav-h));
 }
 
 body.has-mini .vhost[data-mode="mini"] .vhost__card {
-  bottom: calc(max(24px, env(safe-area-inset-bottom)) + var(--nav-h) + var(--mini-h) + 12px);
+  bottom: calc(max(var(--sp-6), env(safe-area-inset-bottom)) + var(--nav-h) + var(--mini-h) + var(--sp-3));
 }
 
 /* --- Pantallas ------------------------------------------------------------ */
@@ -227,11 +227,11 @@ html[data-vt="mode"]::view-transition-new(screen) {
 .tabbar {
   grid-template-columns: repeat(4, 1fr);
   align-items: start;
-  height: calc(64px + env(safe-area-inset-bottom, 0px));
-  padding: 8px 6px env(safe-area-inset-bottom, 0px);
+  height: calc(var(--app-nav-h) + env(safe-area-inset-bottom, 0px));
+  padding: var(--sp-2) var(--sp-1) env(safe-area-inset-bottom, 0px);
 }
 
-@media (max-width: 959.98px) {
+@media (--pc-down) {
   .tabbar {
     display: grid;
   }
@@ -247,11 +247,11 @@ html[data-vt="mode"]::view-transition-new(screen) {
 .tabbar__ind {
   position: absolute;
   z-index: 0;
-  top: 8px;
-  left: 6px;
+  top: var(--sp-2);
+  left: var(--sp-1);
   display: grid;
   justify-items: center;
-  width: calc((100% - 12px) / 4);
+  width: calc((100% - var(--sp-2)) / 4);
   transform: translateX(calc(var(--i, 0) * 100%));
   transition: transform var(--t-ind) var(--ease);
 }
@@ -270,24 +270,24 @@ html[data-vt="mode"]::view-transition-new(screen) {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
+  gap: var(--sp-1);
   min-width: 0;
-  padding: 3px 0 0;
+  padding: var(--sp-1) 0 0;
   border: 0;
   background: transparent;
   color: var(--mut);
   font: inherit;
-  font-size: 11px;
+  font-size: var(--fs-micro);
   font-weight: 700;
   line-height: 1.2;
   cursor: pointer;
   transition: var(--tr-press), color var(--t-quick) var(--ease);
 }
 
-/* El icono mide 24 y la pastilla 30: queda centrado en ella (3 px de relleno
-   arriba) y la etiqueta empieza bajo la pastilla. */
+/* El icono mide 24 y la pastilla 30: queda centrado en ella (un paso de
+   espaciado arriba) y la etiqueta empieza bajo la pastilla. */
 .tabbar__btn svg {
-  margin-bottom: 3px;
+  margin-bottom: 0;
 }
 
 .tabbar__btn:active {
@@ -310,7 +310,7 @@ html[data-vt="mode"]::view-transition-new(screen) {
   align-items: center;
   justify-content: center;
   gap: var(--sp-1);
-  height: calc(56px + env(safe-area-inset-bottom, 0px));
+  height: calc(var(--app-nav-h-swipe) + env(safe-area-inset-bottom, 0px));
 }
 
 .dots__item {
@@ -319,7 +319,7 @@ html[data-vt="mode"]::view-transition-new(screen) {
   min-width: 0;
 }
 
-@media (max-width: 959.98px) {
+@media (--pc-down) {
   body.nav-swipe .dots {
     display: flex;
   }
@@ -468,7 +468,7 @@ html[data-vt="mode"]::view-transition-new(screen) {
   display: flex;
   flex-direction: column;
   width: var(--nav-w);
-  padding: 0 12px 12px;
+  padding: 0 var(--sp-3) var(--sp-3);
   box-shadow: 1px 0 0 var(--line);
 }
 
@@ -477,7 +477,7 @@ html[data-vt="mode"]::view-transition-new(screen) {
   flex: none;
   align-items: center;
   height: 72px;
-  padding: 0 10px;
+  padding: 0 var(--sp-2);
   border: 0;
   background: none;
   color: inherit;
@@ -485,22 +485,22 @@ html[data-vt="mode"]::view-transition-new(screen) {
 }
 
 .leftnav .logo {
-  font-size: 26px;
+  font-size: var(--fs-display);
 }
 
 .leftnav__item {
   display: flex;
   flex: none;
   align-items: center;
-  gap: 14px;
+  gap: var(--sp-3);
   width: 100%;
   height: 46px;
-  padding: 0 14px;
+  padding: 0 var(--sp-3);
   border: 0;
-  border-radius: 14px;
+  border-radius: var(--r-md);
   background: transparent;
   color: var(--mut);
-  font: 700 15px var(--font-body);
+  font: 700 var(--fs-body) var(--font-body);
   text-align: left;
   cursor: pointer;
   transition: var(--tr-btnc);
@@ -525,23 +525,23 @@ html[data-vt="mode"]::view-transition-new(screen) {
   align-items: center;
   justify-content: space-between;
   height: 40px;
-  margin-top: 18px;
-  padding: 0 2px 0 14px;
+  margin-top: var(--sp-4);
+  padding: 0 0 0 var(--sp-3);
 }
 
 .leftnav__head::before {
   content: "";
   position: absolute;
-  top: -7px;
-  right: 8px;
-  left: 8px;
+  top: calc(var(--sp-2) * -1);
+  right: var(--sp-2);
+  left: var(--sp-2);
   height: 1px;
   background: var(--line);
 }
 
 .leftnav__head h2 {
   margin: 0;
-  font: 700 13px / 1.2 var(--font-display);
+  font: 700 var(--fs-caption) / 1.2 var(--font-display);
   letter-spacing: -0.02em;
 }
 
@@ -549,7 +549,7 @@ html[data-vt="mode"]::view-transition-new(screen) {
 .leftnav__lists {
   flex: 1;
   min-height: 0;
-  padding-bottom: 6px;
+  padding-bottom: var(--sp-1);
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -560,9 +560,9 @@ html[data-vt="mode"]::view-transition-new(screen) {
   justify-content: center;
   width: 100%;
   min-height: 50px;
-  padding: 0 14px;
+  padding: 0 var(--sp-3);
   border: 0;
-  border-radius: 14px;
+  border-radius: var(--r-md);
   background: transparent;
   color: var(--ink);
   text-align: left;
@@ -579,12 +579,12 @@ html[data-vt="mode"]::view-transition-new(screen) {
 }
 
 .nlist b {
-  font: 700 14px / 1.3 var(--font-body);
+  font: 700 var(--fs-ui) / 1.3 var(--font-body);
 }
 
 .nlist span {
   color: var(--mut);
-  font-size: 12.5px;
+  font-size: var(--fs-label);
   line-height: 1.3;
 }
 
@@ -593,13 +593,13 @@ html[data-vt="mode"]::view-transition-new(screen) {
 }
 
 .nlist__empty {
-  padding: 4px 14px;
+  padding: var(--sp-1) var(--sp-3);
   color: var(--mut);
-  font-size: 13px;
+  font-size: var(--fs-caption);
 }
 
 .nlist__empty p {
-  margin: 0 0 6px;
+  margin: 0 0 var(--sp-1);
 }
 
 .nlist__empty button {
@@ -607,7 +607,7 @@ html[data-vt="mode"]::view-transition-new(screen) {
   border: 0;
   background: none;
   color: var(--acc);
-  font: 800 13px var(--font-body);
+  font: 800 var(--fs-caption) var(--font-body);
   cursor: pointer;
 }
 
@@ -617,8 +617,8 @@ html[data-vt="mode"]::view-transition-new(screen) {
   display: flex;
   flex: none;
   flex-direction: column;
-  gap: 6px;
-  margin: 8px 0;
+  gap: var(--sp-1);
+  margin: var(--sp-2) 0;
 }
 
 .jobs:empty {
@@ -661,9 +661,9 @@ html[data-vt="mode"]::view-transition-new(screen) {
   right: 0;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--sp-2);
   height: var(--top-h);
-  padding: 0 24px 0 20px;
+  padding: 0 var(--sp-6) 0 var(--sp-5);
   background: var(--bg);
 }
 
@@ -691,14 +691,14 @@ html[data-vt="mode"]::view-transition-new(screen) {
   align-items: center;
   justify-content: space-between;
   min-height: 52px;
-  margin: 0 0 4px;
+  margin: 0 0 var(--sp-1);
 }
 
 .apphead__gear {
   display: inline-flex;
   align-items: center;
   gap: var(--sp-1);
-  margin-right: -8px;
+  margin-right: calc(var(--sp-2) * -1);
   color: var(--ink);
 }
 
@@ -719,7 +719,7 @@ html[data-vt="mode"]::view-transition-new(screen) {
 /* Escritorio: el "Volver" de cada pagina, la cabecera de Inicio y el buscador
    de Buscar sobran, los pone el menu o la barra de arriba. El prefijo .app
    gana a las reglas base de las hojas de cada pantalla, que cargan despues. */
-@media (min-width: 960px) {
+@media (--pc) {
   .app :is(.hback, .settings__back, .apphead) {
     display: none;
   }
@@ -731,14 +731,14 @@ html[data-vt="mode"]::view-transition-new(screen) {
    columna comparte la pagina: lo fijo (barra y avisos) se aparta lo mismo que
    el contenido en base.css, así que nada queda tapado. En Descubrir sigue
    flotando ("over") porque allí no hay sitio para las dos. */
-@media (min-width: 960px) {
+@media (--pc) {
   html[data-rp="docked"] .topbar,
   html[data-rp="over"] .topbar {
-    right: calc(var(--np-w, 340px) + 24px);
+    right: calc(var(--np-w) + var(--sp-6));
   }
 
   html[data-rp="docked"] .lnotice {
-    right: calc(var(--np-w, 340px) + 24px);
+    right: calc(var(--np-w) + var(--sp-6));
   }
 }
 
@@ -757,14 +757,14 @@ html[data-rp="wide"] .screens .eq i {
    todo (hojas incluidas) y usa las mismas superficies que el resto del shell. */
 .skip-link {
   position: fixed;
-  top: 8px;
-  left: 8px;
+  top: var(--sp-2);
+  left: var(--sp-2);
   z-index: 999;
-  padding: 10px 14px;
-  border-radius: 12px;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-sm);
   background: var(--s1);
   color: var(--ink);
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
+  box-shadow: var(--app-skip-shadow);
   transform: translateY(-200%);
 }
 
@@ -776,15 +776,15 @@ html[data-rp="wide"] .screens .eq i {
 .lib-sync {
   position: fixed;
   z-index: 60;
-  top: 8px;
+  top: var(--sp-2);
   left: 50%;
   transform: translateX(-50%);
-  padding: 5px 12px;
+  padding: var(--sp-1) var(--sp-3);
   border: 1px solid var(--line);
   border-radius: var(--r-pill);
   background: var(--s1);
   color: var(--mut);
-  font-size: 12px;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.14);
+  font-size: var(--fs-label);
+  box-shadow: var(--app-lib-sync-shadow);
   pointer-events: none;
 }

@@ -82,7 +82,7 @@ body.is-hidden :is(.eq i, .fy-btn.is-busy svg, .gmap__pulse, .breathe),
 }
 
 .pull-ind.is-ready::after {
-  animation: spin 700ms linear infinite;
+  animation: spin var(--app-spin) var(--ease-linear) infinite;
 }
 
 /* Dedo: los botones secundarios llegan a 48px en el telefono. */
@@ -104,7 +104,7 @@ body.is-hidden :is(.eq i, .fy-btn.is-busy svg, .gmap__pulse, .breathe),
   .progstack {
     left: 0;
     right: 0;
-    width: min(560px, calc(100% - 32px));
+    width: min(560px, calc(100% - var(--sp-8)));
     margin: 0 auto;
   }
 
@@ -218,7 +218,7 @@ body.is-hidden :is(.eq i, .fy-btn.is-busy svg, .gmap__pulse, .breathe),
 }
 
 .spin {
-  animation: spin 1.15s linear infinite;
+  animation: spin var(--app-spin-slow) var(--ease-linear) infinite;
 }
 
 /* Pestaña tapada o pantalla apagada (shared/screenState.js pone data-bg en
@@ -236,10 +236,10 @@ html[data-bg] *::after {
   *,
   *::before,
   *::after {
-    animation-duration: 1ms !important;
+    animation-duration: var(--app-instant) !important;
     animation-iteration-count: 1 !important;
     animation-delay: 0ms !important;
-    transition-duration: 1ms !important;
+    transition-duration: var(--app-instant) !important;
     scroll-behavior: auto !important;
   }
 
@@ -277,7 +277,7 @@ html[data-bg] *::after {
   position: absolute;
   width: 1px;
   height: 1px;
-  margin: -1px;
+  margin: calc(var(--sp-1) * -1);
   padding: 0;
   overflow: hidden;
   clip: rect(0 0 0 0);
