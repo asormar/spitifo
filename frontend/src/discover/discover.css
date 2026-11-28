@@ -119,7 +119,7 @@ body.has-mini .gmap {
   color: var(--ink);
   font: inherit;
   /* El campo no baja de 16 px: iOS haria zoom al enfocar. */
-  font-size: var(--fs-title);
+  font-size: var(--app-field-font);
   font-weight: 600;
 }
 

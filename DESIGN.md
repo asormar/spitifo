@@ -186,9 +186,9 @@ A cool, near-neutral ground with two saturated voices that never share a job.
 **Character:** Unbounded is wide, round and loud, like a record label; it is used sparingly for titles and numbers. Onest is a calm, slightly humanist grotesque that keeps lists and menus easy to scan.
 
 ### Hierarchy
-- **Display XL** (Unbounded 800, 44px, 1.02): the Now Playing title on PC and the album/artist hero on PC.
+- **Display XL** (Unbounded 800, 44px, 1.02): the album/artist hero and the song count on Tu biblioteca, both on PC.
 - **Page title** (Unbounded 700, fluid from 26 to 34px with the window, `--fs-page`): the title at the top of Tu biblioteca, Ajustes and the album, artist and playlist pages. It grows with the window instead of jumping at 960px, as these titles did before the token migration.
-- **Display** (Unbounded 700, 28px, 1.08): big names and numbers inside a screen: the song count on Tu biblioteca, the Now Playing title on a wide window, the genre name in the open map sheet. Page titles use the Page title size below.
+- **Display** (Unbounded 700, 28px, 1.08): big names and numbers inside a screen: the song count on Tu biblioteca, the Now Playing title on a wide window, the genre name in the open map sheet. Page titles use the Page title size above.
 - **Headline** (Unbounded 700, 22px, 1.15): one step below Display: the counts on the library tiles, the genre name on the map card.
 - **Title** (Unbounded 700, 18px, 1.2): section headings (shelves, groups) and card titles.
 - **Body** (Onest 500, 15px, 1.4): song titles in rows (at 700), paragraphs, sheet text. Paragraphs stop at 65ch.

@@ -17,8 +17,8 @@ import { describe, expect, it } from "vitest";
  *     tamano que no sea px/rem no compite con una escala en px. Los tamanos en
  *     em tampoco: son relativos al texto de alrededor.
  *   Las llamadas var() enteras (nombre y reserva), salvo la reserva: los numeros
- *     distintos de cero con px/rem/ms/s tras la coma se cuentan aparte; 0px no
- *     cuenta nunca. Lo que hay alrededor en un calc() si se mide:
+ *     distintos de cero con px/rem/ms/s tras la coma se cuentan aparte, igual
+ *     que un color o una curva sueltos en la reserva; 0px no cuenta nunca. Lo que hay alrededor en un calc() si se mide:
  *     calc(var(--sp-2) + 2px) cuenta el 2px.
  *   El atajo font: cuenta como font-size, salvo la tipografia fluida con clamp()
  *   y el interlineado que va tras la barra.
@@ -102,6 +102,15 @@ function maskExceptions(code) {
   return out;
 }
 
+/* Colores y curvas sueltos: los mide count() y tambien la reserva de un var(). */
+const HEX = /#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})\b/gi;
+const RGB_HSL = /\b(?:rgba?|hsla?)\s*\(/g;
+const CURVE_CALL = /(?<![\w-])(?:cubic-bezier|steps)\s*\(/g;
+const CURVE_KEYWORD = /(?<![\w-])(?:ease-in-out|ease-in|ease-out|ease|linear|step-start|step-end)(?![\w-])/g;
+const hits = (text, re) => [...text.matchAll(re)].length;
+const colourAndCurveHits = (text) =>
+  hits(text, HEX) + hits(text, RGB_HSL) + hits(text, CURVE_CALL) + hits(text, CURVE_KEYWORD);
+
 /* La reserva de un var() tambien es codigo de componente: un literal con
    unidad px/rem/ms/s compite con una escala. Solo se cuentan los distintos de
    cero; un 0 con unidad nunca cuenta. Los porcentajes, em y los valores sin
@@ -126,6 +135,7 @@ function varFallbackLiterals(code) {
     for (const m of fallback.matchAll(/\b(\d+(?:\.\d+)?)(?:px|rem|ms|s)\b/g)) {
       if (Number(m[1]) !== 0) total++;
     }
+    total += colourAndCurveHits(fallback);
   }
   return total;
 }
@@ -143,8 +153,8 @@ const numbers = (text, unit) =>
 function count(code, original = code) {
   const out = Object.fromEntries(CHECKS.map((key) => [key, 0]));
 
-  out["raw hex colour"] = [...code.matchAll(/#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})\b/gi)].length;
-  out["raw rgb/rgba/hsl"] = [...code.matchAll(/\b(?:rgba?|hsla?)\s*\(/g)].length;
+  out["raw hex colour"] = hits(code, HEX);
+  out["raw rgb/rgba/hsl"] = hits(code, RGB_HSL);
 
   /* El tamano dentro del atajo font: (700 18px/1.2 ...) cuenta igual que font-size. */
   for (const raw of [...declarations(code, "font-size"), ...declarations(code, "font")]) {
@@ -170,9 +180,7 @@ function count(code, original = code) {
   }
 
   out["raw duration"] = [...code.matchAll(/\b\d+(?:\.\d+)?(?:ms|s)\b/g)].filter((m) => Number.parseFloat(m[0]) !== 0).length;
-  out["raw cubic-bezier / easing keyword"] =
-    [...code.matchAll(/(?<![\w-])(?:cubic-bezier|steps)\s*\(/g)].length +
-    [...code.matchAll(/(?<![\w-])(?:ease-in-out|ease-in|ease-out|ease|linear|step-start|step-end)(?![\w-])/g)].length;
+  out["raw cubic-bezier / easing keyword"] = hits(code, CURVE_CALL) + hits(code, CURVE_KEYWORD);
 
   /* Solo el par de cortes de 960 px: min-width 960 y su complemento 959.98.
      Un max-width: 959px es otro corte, distinto, y no se toca. */
