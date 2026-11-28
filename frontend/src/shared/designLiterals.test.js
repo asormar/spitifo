@@ -1,35 +1,32 @@
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 /*
- * MEDIDAS DE VALORES FIJOS DEL CSS DE COMPONENTES
+ * NINGUN VALOR FIJO EN EL CSS DE COMPONENTES (DESIGN.md, "Scale-Only Rule")
  *
  * Recorre todos los .css de src salvo shared/tokens.css (ahi viven los tokens,
- * no es codigo de componente). Cuenta, archivo por archivo, las mismas
- * comprobaciones de la linea base .ux-sim/spotify-gap/ds-baseline.md. La lista
- * provisional designLiterals.baseline.json solo puede bajar: si un recuento
- * sube, o aparece un archivo nuevo con valores fijos, el test falla.
+ * no es codigo de componente) y exige 0 en cada comprobacion que bloquea:
+ * colores sueltos, tamanos de letra, radios, espaciado, duraciones, curvas y
+ * el corte de 960 px. Un valor que no tenga token va a tokens.css (si es de
+ * una zona, entre las marcas de su zona) y se usa con var().
  *
  * Reglas y excepciones (lo que NO se cuenta):
  *   0 y los porcentajes, fr, vh/dvh, env(safe-area-*) y cualquier tamano que no
  *     sea px/rem no compite con una escala en px.
- *   Los valores de reserva de var(--x, 4px) son alternativas legales, no un
- *   valor fijo del componente.
- *   El cuerpo de calc() que contiene var() se mide desde el token; un calc()
- *   sin tokens si se mide.
- *   Los radios de 1px en bordes no son espaciado: un borde no es un hueco.
- *   Los @keyframes se cuentan solo como dato, no bloquean.
+ *   Las llamadas var() enteras (nombre y reserva). Lo que hay alrededor en un
+ *   calc() si se mide: calc(var(--sp-2) + 2px) cuenta el 2px.
+ *   El atajo font: cuenta como font-size, salvo la tipografia fluida con clamp()
+ *   y el interlineado que va tras la barra.
+ *   Un borde de 1px no es espaciado.
+ *   Los @keyframes y backdrop-filter se cuentan solo como dato.
  *
- * Para regenerar la lista provisional:
- *   UPDATE_DS_BASELINE=1 npx vitest run src/shared/designLiterals.test.js
- * En PowerShell:
- *   $env:UPDATE_DS_BASELINE=1; npx vitest run src/shared/designLiterals.test.js
+ * Para ver el detalle por archivo de unas carpetas:
+ *   DS_FILES=player/,listen/ npx vitest run src/shared/designLiterals.test.js
  */
 
 const SRC = fileURLToPath(new URL("../", import.meta.url));
-const BASELINE_FILE = fileURLToPath(new URL("./designLiterals.baseline.json", import.meta.url));
 const EXCLUDED = new Set(["shared/tokens.css"]);
 
 const CHECKS = [
@@ -95,23 +92,9 @@ function maskExceptions(code) {
   for (const c of calls(out, "env")) {
     if (/^safe-area-/.test(out.slice(c.args, c.end - 1).trim())) out = blank(out, c.start, c.end);
   }
-  for (const c of calls(out, "calc")) {
-    if (out.slice(c.args, c.end - 1).includes("var(")) out = blank(out, c.args, c.end - 1);
-  }
-  for (const c of calls(out, "var")) {
-    const args = out.slice(c.args, c.end - 1);
-    let depth = 0;
-    let comma = -1;
-    for (let i = 0; i < args.length; i++) {
-      if (args[i] === "(") depth++;
-      else if (args[i] === ")") depth--;
-      else if (args[i] === "," && depth === 0) {
-        comma = i;
-        break;
-      }
-    }
-    if (comma >= 0) out = blank(out, c.args + comma + 1, c.end - 1);
-  }
+  /* var() entero (nombre y reserva) no es un valor fijo. Lo que queda de un
+     calc() alrededor si se mide: calc(var(--sp-2) + 2px) cuenta el 2px. */
+  for (const c of calls(out, "var")) out = blank(out, c.start, c.end);
   return out;
 }
 
@@ -129,7 +112,13 @@ function count(code) {
   out["raw hex colour"] = [...code.matchAll(/#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})\b/gi)].length;
   out["raw rgb/rgba/hsl"] = [...code.matchAll(/\b(?:rgba?|hsla?)\s*\(/g)].length;
 
-  for (const value of declarations(code, "font-size")) {
+  /* El tamano dentro del atajo font: (700 18px/1.2 ...) cuenta igual que font-size. */
+  for (const raw of [...declarations(code, "font-size"), ...declarations(code, "font")]) {
+    /* La tipografia fluida (clamp) y el interlineado tras la barra (/ 16px) no
+       compiten con los nueve pasos. */
+    let value = raw;
+    for (const c of calls(value, "clamp")) value = blank(value, c.start, c.end);
+    value = value.replace(/\/\s*\d+(?:\.\d+)?px/g, (m) => " ".repeat(m.length));
     const px = numbers(value, "px");
     out["font-size px literal"] += px.length;
     for (const n of px) if (!NINE.includes(n)) out["font-size off the nine steps"]++;
@@ -166,34 +155,21 @@ const current = Object.fromEntries(
   cssFiles().map(([key, path]) => [key, count(maskExceptions(stripComments(readFileSync(path, "utf8"))))])
 );
 
-const updating = process.env.UPDATE_DS_BASELINE === "1";
-let baseline;
-if (updating) baseline = { checks: CHECKS, files: current };
-else {
-  try {
-    baseline = JSON.parse(readFileSync(BASELINE_FILE, "utf8"));
-  } catch {
-    baseline = { checks: CHECKS, files: {} };
-  }
-}
-if (updating) writeFileSync(BASELINE_FILE, `${JSON.stringify(baseline, null, 2)}\n`);
-
 function totals(rows) {
   const out = Object.fromEntries(CHECKS.map((key) => [key, 0]));
   for (const counts of Object.values(rows)) for (const key of CHECKS) out[key] += counts[key] || 0;
   return out;
 }
 
-const before = totals(baseline.files);
-const after = totals(current);
+const now = totals(current);
 
 function summary() {
-  const rows = CHECKS.map((key) => `| ${key} | ${before[key]} | ${after[key]} |`);
-  console.log(["", "| Check | Antes | Despues |", "| --- | --- | --- |", ...rows, ""].join("\n"));
+  const rows = CHECKS.map((key) => `| ${key} | ${now[key]} |`);
+  console.log(["", "| Check | Hoy |", "| --- | --- |", ...rows, ""].join("\n"));
 }
 
 /* DS_FILES=player/,listen/ imprime ademas el detalle por archivo de esas
-   carpetas, "lista provisional -> hoy" en cada comprobacion. */
+   carpetas. */
 const filesFilter = (process.env.DS_FILES || "").split(",").map((s) => s.trim()).filter(Boolean);
 
 function detail() {
@@ -201,7 +177,7 @@ function detail() {
   const keys = CHECKS.filter((key) => !DATA_ONLY.includes(key));
   const rows = Object.entries(current)
     .filter(([file]) => filesFilter.some((prefix) => file.startsWith(prefix)))
-    .map(([file, counts]) => `| ${file} | ${keys.map((key) => `${baseline.files[file]?.[key] ?? "-"} -> ${counts[key]}`).join(" | ")} |`);
+    .map(([file, counts]) => `| ${file} | ${keys.map((key) => counts[key]).join(" | ")} |`);
   console.log(["", `| Archivo | ${keys.join(" | ")} |`, `| --- |${keys.map(() => " --- |").join("")}`, ...rows, ""].join("\n"));
 }
 
@@ -212,19 +188,11 @@ describe("valores fijos del CSS de componentes", () => {
     expect(Object.keys(current).length).toBeGreaterThan(0);
   });
 
-  it("ningun recuento sube y ningun archivo nuevo trae valores fijos", () => {
+  it("ningun CSS de componente trae valores fijos", () => {
     const problems = [];
     for (const [file, counts] of Object.entries(current)) {
-      const previous = baseline.files[file];
-      if (!previous) {
-        const total = Object.values(counts).reduce((a, b) => a + b, 0);
-        if (total > 0) problems.push(`${file}: archivo nuevo con ${total} valores fijos`);
-        continue;
-      }
       for (const key of CHECKS) {
-        if (DATA_ONLY.includes(key)) continue;
-        if (previous[key] === undefined) problems.push(`${file}: falta la comprobacion ${key} en la lista provisional`);
-        else if (counts[key] > previous[key]) problems.push(`${file}: ${key} ${previous[key]} -> ${counts[key]}`);
+        if (!DATA_ONLY.includes(key) && counts[key] > 0) problems.push(`${file}: ${key} ${counts[key]}`);
       }
     }
     expect(problems).toEqual([]);
