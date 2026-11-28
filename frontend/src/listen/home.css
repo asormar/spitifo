@@ -125,7 +125,7 @@ button.allsongs__main:active {
   --hero: var(--listen-mezcla-blue);
   position: relative;
   height: 180px;
-  margin: var(--sp-2) calc(var(--r-md) - var(--gutter)) 0;
+  margin: var(--sp-2) calc(var(--listen-hero-inset) - var(--gutter)) 0;
   padding: var(--sp-4);
   overflow: hidden;
   border-radius: var(--r-lg);
@@ -135,7 +135,7 @@ button.allsongs__main:active {
 }
 
 :root[data-theme="dark"] .mezcla {
-  --hero: #3045ff;
+  --hero: var(--listen-mezcla-blue);
 }
 
 /* La pildora de mezcla: 48 px de alto, el minimo de toque. */
@@ -240,7 +240,7 @@ button.allsongs__main:active {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: var(--sp-2);
-  margin: var(--sp-3) calc(var(--r-md) - var(--gutter)) 0;
+  margin: var(--sp-3) calc(var(--listen-hero-inset) - var(--gutter)) 0;
 }
 
 .shortcut {

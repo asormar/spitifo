@@ -256,6 +256,8 @@
   --listen-eq-period: 900ms;
   --listen-eq-lag: 300ms;
   --listen-toast-dismiss: 5000ms;
+  /* La Mezcla y la tarjeta de Explorar asoman del margen hasta 14 px del borde. */
+  --listen-hero-inset: 14px;
   /* zona listen: fin */
 
   /* zona download: inicio */
