@@ -206,6 +206,24 @@
   --rise-both: rise var(--t-enter) var(--ease) both;
   --sec-move: var(--rise-move);
   --sec-enter: var(--rise-enter);
+
+  /* Tokens de zona (fase 21b). Cada zona escribe solo entre sus marcas, para
+     que las ramas en paralelo no se pisen. Un color nuevo va aqui y, con el
+     mismo nombre, entre las marcas de su zona en el bloque oscuro. */
+  /* zona player: inicio */
+  /* zona player: fin */
+
+  /* zona listen: inicio */
+  /* zona listen: fin */
+
+  /* zona download: inicio */
+  /* zona download: fin */
+
+  /* zona discover: inicio */
+  /* zona discover: fin */
+
+  /* zona app: inicio */
+  /* zona app: fin */
 }
 
 :root[data-theme="dark"] {
@@ -263,4 +281,21 @@
   --genre-13: #f8962e;
   --genre-14: #56cd7a;
   --genre-15: #a8a0ff;
+
+  /* Colores de zona del tema oscuro (fase 21b): los mismos nombres que en
+     :root, cada zona entre sus marcas. */
+  /* zona player: inicio */
+  /* zona player: fin */
+
+  /* zona listen: inicio */
+  /* zona listen: fin */
+
+  /* zona download: inicio */
+  /* zona download: fin */
+
+  /* zona discover: inicio */
+  /* zona discover: fin */
+
+  /* zona app: inicio */
+  /* zona app: fin */
 }

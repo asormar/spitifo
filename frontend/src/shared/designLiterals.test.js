@@ -190,9 +190,23 @@ function summary() {
   console.log(["", "| Check | Antes | Despues |", "| --- | --- | --- |", ...rows, ""].join("\n"));
 }
 
+/* DS_FILES=player/,listen/ imprime ademas el detalle por archivo de esas
+   carpetas, "lista provisional -> hoy" en cada comprobacion. */
+const filesFilter = (process.env.DS_FILES || "").split(",").map((s) => s.trim()).filter(Boolean);
+
+function detail() {
+  if (!filesFilter.length) return;
+  const keys = CHECKS.filter((key) => !DATA_ONLY.includes(key));
+  const rows = Object.entries(current)
+    .filter(([file]) => filesFilter.some((prefix) => file.startsWith(prefix)))
+    .map(([file, counts]) => `| ${file} | ${keys.map((key) => `${baseline.files[file]?.[key] ?? "-"} -> ${counts[key]}`).join(" | ")} |`);
+  console.log(["", `| Archivo | ${keys.join(" | ")} |`, `| --- |${keys.map(() => " --- |").join("")}`, ...rows, ""].join("\n"));
+}
+
 describe("valores fijos del CSS de componentes", () => {
   it("imprime el resumen de totales", () => {
     summary();
+    detail();
     expect(Object.keys(current).length).toBeGreaterThan(0);
   });
 

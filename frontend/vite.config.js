@@ -49,7 +49,7 @@ export default defineConfig({
   },
   css: {
     /* Los custom media se definen una sola vez en tokens.css. Cada archivo CSS
-       se processa por separado, asi que global-data determina las definiciones
+       se procesa por separado, asi que global-data inyecta esas definiciones
        antes de que custom-media las sustituya (en dev y en build). */
     postcss: {
       plugins: [
