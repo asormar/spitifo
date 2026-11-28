@@ -215,6 +215,28 @@
      que las ramas en paralelo no se pisen. Un color nuevo va aqui y, con el
      mismo nombre, entre las marcas de su zona en el bloque oscuro. */
   /* zona player: inicio */
+  /* El reproductor siempre va sobre fondo oscuro, tambien en el tema claro. */
+  --player-dark: #0e0e18;
+  --player-on-dark: #ffffff;
+  --player-surface: #1c1c2c;
+  --player-acc: #c9cfff;
+  --player-near-dot: #ffd27a;
+  --player-bad-dot: #ff9d96;
+  --player-black: #000000;
+  --player-pink-glow: rgba(255, 79, 163, 0.35);
+  --player-cover-shadow: 0 22px 50px rgba(0, 0, 0, 0.45);
+  --player-thumb-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
+  --player-cover-sm-shadow: 0 3px 10px rgba(17, 17, 28, 0.22);
+  --player-pane-shadow: 0 14px 40px rgba(17, 17, 28, 0.22);
+  --player-knob-shadow: 0 1px 4px rgba(30, 30, 80, 0.3);
+  --player-dock-shadow: 0 14px 36px rgba(30, 30, 80, 0.2);
+  --player-knob: 14px;
+  --player-chev: 36px;
+  --player-wide-top: 64px;
+  --player-ring-t: 1900ms;
+  --player-video-bg: #1c1c2c;
+  --player-video-ink: #e3e3f0;
+  --player-video-scrim: rgba(17, 17, 28, 0.55);
   /* zona player: fin */
 
   /* zona listen: inicio */
@@ -289,6 +311,27 @@
   /* Colores de zona del tema oscuro (fase 21b): los mismos nombres que en
      :root, cada zona entre sus marcas. */
   /* zona player: inicio */
+  --player-dark: #0e0e18;
+  --player-on-dark: #ffffff;
+  --player-surface: #1c1c2c;
+  --player-acc: #c9cfff;
+  --player-near-dot: #ffd27a;
+  --player-bad-dot: #ff9d96;
+  --player-black: #000000;
+  --player-pink-glow: rgba(255, 79, 163, 0.35);
+  --player-cover-shadow: 0 22px 50px rgba(0, 0, 0, 0.45);
+  --player-thumb-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
+  --player-cover-sm-shadow: 0 3px 10px rgba(17, 17, 28, 0.22);
+  --player-pane-shadow: 0 14px 40px rgba(0, 0, 0, 0.5);
+  --player-knob-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+  --player-dock-shadow: 0 14px 36px rgba(0, 0, 0, 0.5);
+  --player-knob: 14px;
+  --player-chev: 36px;
+  --player-wide-top: 64px;
+  --player-ring-t: 1900ms;
+  --player-video-bg: #08080f;
+  --player-video-ink: #b6b6cc;
+  --player-video-scrim: rgba(0, 0, 0, 0.62);
   /* zona player: fin */
 
   /* zona listen: inicio */

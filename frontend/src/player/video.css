@@ -11,18 +11,6 @@
    siempre, asi que el tema oscuro no necesita una regla propia.
    ------------------------------------------------------------------------- */
 
-:root {
-  --video-bg: #1c1c2c;
-  --video-ink: #e3e3f0;
-  --video-scrim: rgba(17, 17, 28, 0.55);
-}
-
-:root[data-theme="dark"] {
-  --video-bg: #08080f;
-  --video-ink: #b6b6cc;
-  --video-scrim: rgba(0, 0, 0, 0.62);
-}
-
 /* --- VideoHost ------------------------------------------------------------ */
 
 .vhost {
@@ -43,7 +31,7 @@
 .vhost__scrim {
   position: absolute;
   inset: 0;
-  background: var(--video-scrim);
+  background: var(--player-video-scrim);
   opacity: 0;
   transition: opacity var(--t-quick) var(--ease);
 }
@@ -61,8 +49,8 @@
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 12px;
+  gap: var(--sp-3);
+  padding: var(--sp-3);
   border-radius: var(--r-card);
   background: var(--s1);
   box-shadow: var(--shadow);
@@ -77,7 +65,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: clamp(12px, 4vw, 40px);
+  padding: clamp(var(--sp-3), 4vw, var(--sp-10));
   overflow-y: auto;
 }
 
@@ -109,17 +97,17 @@
 
 .vhost[data-mode="mini"] .vhost__card {
   position: absolute;
-  right: max(16px, env(safe-area-inset-right));
-  bottom: max(24px, env(safe-area-inset-bottom));
+  right: max(var(--sp-4), env(safe-area-inset-right));
+  bottom: max(var(--sp-6), env(safe-area-inset-bottom));
   width: 280px;
-  gap: 8px;
-  padding: 8px;
+  gap: var(--sp-2);
+  padding: var(--sp-2);
   pointer-events: auto;
 }
 
 /* Con el mini-reproductor de audio a la vista, el video se pone encima. */
 body.has-mini .vhost[data-mode="mini"] .vhost__card {
-  bottom: calc(max(24px, env(safe-area-inset-bottom)) + var(--mini-h) + 12px);
+  bottom: calc(max(var(--sp-6), env(safe-area-inset-bottom)) + var(--mini-h) + var(--sp-3));
 }
 
 /* --- El marco que se pone a pantalla completa: el video, no la pagina ----- */
@@ -130,13 +118,13 @@ body.has-mini .vhost[data-mode="mini"] .vhost__card {
   max-height: 72vh;
   overflow: hidden;
   border-radius: var(--r-inner);
-  background: var(--video-bg);
+  background: var(--player-video-bg);
 }
 
 .vhost__frame:fullscreen {
   max-height: none;
   border-radius: 0;
-  background: #000;
+  background: var(--player-black);
 }
 
 .vhost__video {
@@ -144,7 +132,7 @@ body.has-mini .vhost[data-mode="mini"] .vhost__card {
   width: 100%;
   height: 100%;
   object-fit: contain;
-  background: var(--video-bg);
+  background: var(--player-video-bg);
 }
 
 /* El video no se pudo cargar (404, codec): el aviso va DENTRO del marco, no
@@ -155,10 +143,10 @@ body.has-mini .vhost[data-mode="mini"] .vhost__card {
   display: grid;
   place-items: center;
   margin: 0;
-  padding: 16px;
-  background: var(--video-bg);
-  color: var(--video-ink);
-  font-size: 13px;
+  padding: var(--sp-4);
+  background: var(--player-video-bg);
+  color: var(--player-video-ink);
+  font-size: var(--fs-caption);
   text-align: center;
 }
 
@@ -171,15 +159,15 @@ body.has-mini .vhost[data-mode="mini"] .vhost__card {
   bottom: 0;
   display: flex;
   justify-content: flex-end;
-  gap: 6px;
-  padding: 8px;
-  background: linear-gradient(to top, rgba(14, 14, 24, 0.66), transparent);
+  gap: var(--sp-1);
+  padding: var(--sp-2);
+  background: linear-gradient(to top, color-mix(in srgb, var(--player-dark) 66%, transparent), transparent);
 }
 
 .vhost__mini-title {
   margin: 0;
-  padding: 0 2px;
-  font-size: 12.5px;
+  padding: 0 var(--sp-1);
+  font-size: var(--fs-label);
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -192,15 +180,15 @@ body.has-mini .vhost[data-mode="mini"] .vhost__card {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 7px;
+  gap: var(--sp-2);
   min-height: var(--hit);
-  padding: 0 12px;
+  padding: 0 var(--sp-3);
   border: 1px solid transparent;
   border-radius: var(--r-pill);
   background: var(--s2);
   color: var(--ink);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-caption);
   font-weight: 600;
   cursor: pointer;
   transition: var(--tr-press), background-color var(--t-press) var(--ease);
@@ -213,10 +201,10 @@ body.has-mini .vhost[data-mode="mini"] .vhost__card {
 .vhb--over {
   min-width: var(--hit);
   min-height: var(--hit);
-  padding: 0 8px;
-  border-color: rgba(255, 255, 255, 0.22);
-  background: rgba(14, 14, 24, 0.6);
-  color: #fff;
+  padding: 0 var(--sp-2);
+  border-color: color-mix(in srgb, var(--player-on-dark) 22%, transparent);
+  background: color-mix(in srgb, var(--player-dark) 60%, transparent);
+  color: var(--player-on-dark);
   backdrop-filter: blur(6px);
 }
 
@@ -226,7 +214,7 @@ body.has-mini .vhost[data-mode="mini"] .vhost__card {
   }
 
   .vhb--over:hover {
-    background: rgba(14, 14, 24, 0.82);
+    background: color-mix(in srgb, var(--player-dark) 82%, transparent);
   }
 }
 
@@ -235,7 +223,7 @@ body.has-mini .vhost[data-mode="mini"] .vhost__card {
   flex-wrap: wrap;
   align-items: flex-end;
   justify-content: space-between;
-  gap: 10px 14px;
+  gap: var(--sp-2) var(--sp-3);
 }
 
 .vhost__titles {
@@ -244,7 +232,7 @@ body.has-mini .vhost[data-mode="mini"] .vhost__card {
 
 .vhost__title {
   margin: 0;
-  font: 600 17px/1.25 var(--font-display);
+  font: 600 var(--fs-title)/1.25 var(--font-display);
   letter-spacing: -0.01em;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -252,15 +240,15 @@ body.has-mini .vhost[data-mode="mini"] .vhost__card {
 }
 
 .vhost__sub {
-  margin: 2px 0 0;
+  margin: var(--sp-1) 0 0;
   color: var(--mut);
-  font-size: 13px;
+  font-size: var(--fs-caption);
 }
 
 .vhost__tools {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--sp-2);
   margin-left: auto;
 }
 
@@ -268,11 +256,11 @@ body.has-mini .vhost[data-mode="mini"] .vhost__card {
    el mismo tono que los avisos de fallo del resto de la app. */
 .vhost__notice {
   margin: 0;
-  padding: 10px 12px;
+  padding: var(--sp-2) var(--sp-3);
   border-radius: var(--r-sm);
   background: var(--bad-bg);
   color: var(--bad-t);
-  font-size: 13px;
+  font-size: var(--fs-caption);
 }
 
 /* Bloqueo del scroll mientras esta la ventana centrada del video o una hoja
@@ -286,12 +274,12 @@ html.sheet-lock {
    iconos (el texto se esconde, el nombre accesible lo sigue dando aria-label). */
 @media (max-width: 640px) {
   .vhost[data-mode="modal"] {
-    padding: 10px;
+    padding: var(--sp-2);
   }
 
   .vhost[data-mode="modal"] .vhost__card {
     width: 100%;
-    padding: 10px;
+    padding: var(--sp-2);
   }
 
   .vhost__titles {
@@ -306,7 +294,7 @@ html.sheet-lock {
     position: absolute;
     width: 1px;
     height: 1px;
-    margin: -1px;
+    margin: 0;
     overflow: hidden;
     clip: rect(0 0 0 0);
     clip-path: inset(50%);
@@ -314,8 +302,8 @@ html.sheet-lock {
   }
 
   .vhost[data-mode="mini"] .vhost__card {
-    left: max(16px, env(safe-area-inset-left));
-    right: max(16px, env(safe-area-inset-right));
+    left: max(var(--sp-4), env(safe-area-inset-left));
+    right: max(var(--sp-4), env(safe-area-inset-right));
     width: auto;
   }
 }
