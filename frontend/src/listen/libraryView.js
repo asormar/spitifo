@@ -90,7 +90,7 @@ export function sortRows(rows, sort) {
       const cmp = typeof x === "number"
         ? x - y
         : collator.compare(String(x), String(y));
-      return (cmp || a.i - b.i) * sort.dir;
+      return cmp * sort.dir || a.i - b.i;
     })
     .map(({ row }) => row);
   return owned.concat(rows.filter(missing));

@@ -121,3 +121,27 @@ describe("album queue", () => {
     expect(sorted.map((r) => r.entry?.title ?? r.title)).toEqual([...owned, "Intro", "Interludio"]);
   });
 });
+
+describe("sortRows y filterByDownload con filas envueltas", () => {
+  it("en orden descendente los empates conservan su orden", async () => {
+    const { sortRows } = await import("./libraryView.js");
+    const rows = [
+      { type: "entry", key: "a", entry: { key: "a", title: "Mismo" } },
+      { type: "entry", key: "b", entry: { key: "b", title: "Mismo" } },
+      { type: "entry", key: "c", entry: { key: "c", title: "Otro" } },
+    ];
+    const out = sortRows(rows, { key: "title", dir: -1 }).map((r) => r.key);
+    expect(out).toEqual(["c", "a", "b"]);
+  });
+
+  it("el filtro de descargas mira la cancion de una fila envuelta", async () => {
+    const { filterByDownload } = await import("./library.js");
+    const rows = [
+      { entry: { key: "a", downloaded: true }, plays: 3 },
+      { entry: { key: "b", downloaded: false }, plays: 1 },
+    ];
+    expect(filterByDownload(rows, "downloaded").map((r) => r.entry.key)).toEqual(["a"]);
+    expect(filterByDownload(rows, "stream").map((r) => r.entry.key)).toEqual(["b"]);
+    expect(filterByDownload([{ key: "x", downloaded: true }], "downloaded")).toHaveLength(1);
+  });
+});
