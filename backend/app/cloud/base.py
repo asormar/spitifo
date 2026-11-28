@@ -704,7 +704,7 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
     def _own_name(self) -> str:
         return f"index-{self.device_id}.json"
 
-    def _load_index(self, force: bool = False) -> LibraryIndex:
+    def _load_index(self, force: bool = False, flush: bool = True) -> LibraryIndex:
         """Merge de todos los `index-*.json` de la biblioteca, con TTL en memoria.
 
         Un indice que no parsea se saltea y se loguea: no puede tumbar la
@@ -718,7 +718,7 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         Toda relectura pone encima de la copia propia lo que el journal tiene
         sin compactar (descargas y borrados): eso todavia no esta en la nube.
         """
-        if force:
+        if force and flush:
             self.flush_index()
         with self._index_lock:
             if (not force and self._index is not None
@@ -796,7 +796,10 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
             self._load_index()
             if self._own_unreadable:
                 # Un corte de red pasajero: se reintenta una vez antes de rendirse.
-                self._load_index(force=True)
+                # Sin subir antes: con el indice propio ilegible no hay nada
+                # propio pendiente, y `flush_index` pediria `_index_flush_lock`
+                # con `_index_lock` tomado (bloqueo mutuo con otra subida).
+                self._load_index(force=True, flush=False)
             if self._own_unreadable:
                 raise RuntimeError(
                     f"no se pudo leer {self._own_name()}: no se sobrescribe")

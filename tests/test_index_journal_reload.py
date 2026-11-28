@@ -261,3 +261,42 @@ def test_una_descarga_durante_la_compactacion_sigue_visible(
     assert _keys(storage) == ["A/new1.mp3", "A/new2.mp3"]
     storage.compact_index_journal()
     assert _vivas(_subido(fake)) == ["A/new1.mp3", "A/new2.mp3"]
+
+
+def test_reintento_de_lectura_no_se_bloquea_con_una_subida(fake, reloj, tmp_path):
+    """`_write_own` relee con `_index_lock` tomado; si eso subia antes, se
+    bloqueaba con otra subida que ya tenia `_index_flush_lock`."""
+    import threading
+    import time
+
+    s = _storage(fake, tmp_path, reloj)
+    _put(s, tmp_path, "A/old.mp3", journal=False)
+    reloj.now += INDEX_TTL + 1
+
+    original_list = s._list_small
+    original_parse = s._parse_small
+    otra_lista = threading.Event()
+    fallos = [1]
+
+    def list_lento(*a, **kw):
+        if threading.current_thread().name == "D" and not otra_lista.is_set():
+            x = threading.Thread(target=s.flush_index, name="X", daemon=True)
+            x.start()
+            time.sleep(0.3)
+            otra_lista.set()
+        return original_list(*a, **kw)
+
+    def parse_falla(rf, blob, parse):
+        if rf.name == "index-A.json" and fallos[0]:
+            fallos[0] -= 1
+            raise httpx.ConnectError("lectura cortada")
+        return original_parse(rf, blob, parse)
+
+    s._list_small = list_lento
+    s._parse_small = parse_falla
+    d = threading.Thread(
+        target=lambda: s._write_own(lambda own: own.remove("A/old.mp3", reloj.now)),
+        name="D", daemon=True)
+    d.start()
+    d.join(5)
+    assert not d.is_alive(), "bloqueo mutuo entre _write_own y flush_index"
