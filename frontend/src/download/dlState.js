@@ -62,7 +62,8 @@ export function dlText({ id, pct, reason }) {
     waitnet: "Esperando red",
     prep: "Preparando…",
     down: `Descargando, ${pct} %`,
-    upload: `Subiendo, ${pct} %`,
+    /* El avance llega al acabar cada archivo: hasta entonces no hay cifra. */
+    upload: pct ? `Subiendo, ${pct} %` : "Subiendo…",
     proc: "Procesando el archivo…",
     save: "Guardando…",
     direct: "Descargando…",
