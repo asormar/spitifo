@@ -46,7 +46,9 @@ const CHECKS = [
   "backdrop-filter",
   "@keyframes",
 ];
-const DATA_ONLY = ["@keyframes"];
+/* Solo dato: los @keyframes y el cristal (backdrop-filter) son legitimos; se
+   cuentan para vigilar el coste, no para llevarlos a 0. */
+const DATA_ONLY = ["@keyframes", "backdrop-filter"];
 
 const NINE = [11, 12, 13, 14, 15, 18, 22, 28, 44];
 /* La escala nueva de DESIGN.md (Shapes): 12, 16, 24, 30 y pildora. Los radios
