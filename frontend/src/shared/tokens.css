@@ -220,6 +220,8 @@
   /* zona player: inicio */
   /* El reproductor siempre va sobre fondo oscuro, tambien en el tema claro. */
   --player-dark: #0e0e18;
+  /* Tinta oscura sobre las piezas claras del reproductor (pestana activa, chips). */
+  --player-ink: #11111c;
   --player-on-dark: #ffffff;
   --player-surface: #1c1c2c;
   --player-acc: #c9cfff;
@@ -375,6 +377,8 @@
      :root, cada zona entre sus marcas. */
   /* zona player: inicio */
   --player-dark: #0e0e18;
+  /* Tinta oscura sobre las piezas claras del reproductor (pestana activa, chips). */
+  --player-ink: #11111c;
   --player-on-dark: #ffffff;
   --player-surface: #1c1c2c;
   --player-acc: #c9cfff;
@@ -388,10 +392,6 @@
   --player-pane-shadow: 0 14px 40px rgba(0, 0, 0, 0.5);
   --player-knob-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
   --player-dock-shadow: 0 14px 36px rgba(0, 0, 0, 0.5);
-  --player-knob: 14px;
-  --player-chev: 36px;
-  --player-wide-top: 64px;
-  --player-ring-t: 1900ms;
   --player-video-bg: #08080f;
   --player-video-ink: #b6b6cc;
   --player-video-scrim: rgba(0, 0, 0, 0.62);

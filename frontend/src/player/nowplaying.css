@@ -12,7 +12,7 @@
      las pantallas de la biblioteca lo definen en .listen). */
   --row-h: var(--row-h-pc);
   --ink: var(--player-on-dark);
-  --on: var(--on-pink);
+  --on: var(--player-ink);
   --mut: color-mix(in srgb, var(--player-on-dark) 90%, transparent);
   /* 92 %: con el contraste 7.5:1 del tinte (tint.js > MIN_CONTRAST) el texto
      secundario mas debil sigue por encima de 4.5:1 en toda portada. */
@@ -22,7 +22,7 @@
   --s2: color-mix(in srgb, var(--player-on-dark) 22%, transparent);
   --s3: color-mix(in srgb, var(--player-on-dark) 30%, transparent);
   --acc: var(--player-acc);
-  --acc-ink: var(--on-pink);
+  --acc-ink: var(--player-ink);
   --hover: color-mix(in srgb, var(--player-on-dark) 8%, transparent);
   position: fixed;
   /* Por encima de la barra, el mini-reproductor y los avisos (44-50), por
@@ -162,7 +162,7 @@
 
 .np__tab.is-on {
   background: var(--player-on-dark);
-  color: var(--on-pink);
+  color: var(--player-ink);
 }
 
 /* --- Cuerpo: una sola pestana a la vez ---------------------------------------- */
@@ -661,7 +661,7 @@
 
 .np .try__av {
   background-color: var(--c);
-  color: var(--on-pink);
+  color: var(--player-ink);
 }
 
 .try__tx {
@@ -736,7 +736,7 @@
   border: 0;
   border-radius: var(--r-pill);
   background: var(--player-on-dark);
-  color: var(--on-pink);
+  color: var(--player-ink);
   font: 800 var(--fs-ui) var(--font-body);
   cursor: pointer;
   transition: var(--tr-press);
