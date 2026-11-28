@@ -7,7 +7,7 @@
 .bestsec {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--sp-2);
 }
 
 /* La tarjeta y el play son dos botones hermanos: el envoltorio los alinea y el
@@ -15,17 +15,17 @@
 .bestc {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--sp-3);
 }
 
 .bestc__main {
   display: flex;
   flex: 1;
   align-items: center;
-  gap: 14px;
+  gap: var(--sp-3);
   min-width: 0;
   min-height: 44px;
-  padding: 10px 12px;
+  padding: var(--sp-2) var(--sp-3);
   border: 0;
   border-radius: var(--r-card);
   background: var(--s1);
@@ -37,7 +37,7 @@
 }
 
 .bestc__main:active {
-  transform: scale(0.98);
+  transform: scale(var(--press-row));
 }
 
 /* Doble clase: la .cv compartida trae su propio alto. Redonda solo para el
@@ -46,7 +46,7 @@
   width: 72px;
   height: 72px;
   border-radius: var(--r-cover);
-  font: 700 24px var(--font-display);
+  font: 700 var(--fs-display) var(--font-display);
 }
 
 .cv.bestc__cv.cv--round {
@@ -67,14 +67,14 @@
 
 .bestc__t {
   display: block;
-  font: 700 17px / 1.25 var(--font-display);
+  font: 700 var(--fs-title) / 1.25 var(--font-display);
   letter-spacing: -0.01em;
   overflow-wrap: anywhere;
 }
 
 .bestc__m {
   display: block;
-  margin-top: 3px;
+  margin-top: var(--sp-1);
   color: var(--mut);
-  font-size: 13px;
+  font-size: var(--fs-caption);
 }
