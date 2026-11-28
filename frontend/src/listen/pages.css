@@ -50,7 +50,7 @@
 .phead__h {
   min-width: 0;
   margin: 0;
-  font: 700 var(--fs-display) / 1.15 var(--font-display);
+  font: 700 var(--fs-page) / 1.15 var(--font-display);
   letter-spacing: -0.035em;
   flex: 1;
   overflow: hidden;
@@ -357,7 +357,6 @@
 @media (--pc) {
   /* Paginas. */
   .phead__h {
-    font-size: var(--fs-display);
     line-height: 1.1;
   }
 

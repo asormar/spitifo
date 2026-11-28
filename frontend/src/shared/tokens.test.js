@@ -202,4 +202,7 @@ describe("typographic scale follows the system font size", () => {
   it("dark inherits the same scale", () => {
     for (const [name] of PASOS) expect(dark[`--fs-${name}`]).toBe(light[`--fs-${name}`]);
   });
+  it("page titles are fluid between 26 and 34 px, in rem", () => {
+    expect(light["--fs-page"]).toBe("clamp(1.625rem, 4.6vw, 2.125rem)");
+  });
 });

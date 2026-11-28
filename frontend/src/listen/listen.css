@@ -28,7 +28,7 @@
   align-items: center;
   gap: var(--sp-2);
   margin: 0;
-  font: 700 clamp(26px, 4.6vw, 34px) / 1.1 var(--font-display);
+  font: 700 var(--fs-page) / 1.1 var(--font-display);
   letter-spacing: -0.04em;
 }
 

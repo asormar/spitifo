@@ -36,7 +36,8 @@ body {
   min-height: 100dvh;
   color: var(--ink);
   font-family: var(--font-body);
-  font-size: var(--fs-body);
+  /* 100 %: el tamano base del navegador (16 px salvo que el usuario lo cambie). */
+  font-size: 100%;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;

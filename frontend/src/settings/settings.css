@@ -37,7 +37,7 @@
 
 .settings__title {
   margin: 0;
-  font: 700 var(--fs-display) / 1.1 var(--font-display);
+  font: 700 var(--fs-page) / 1.1 var(--font-display);
   letter-spacing: -0.04em;
 }
 
