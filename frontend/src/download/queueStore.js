@@ -199,6 +199,8 @@ export function createQueueStore(fetchImpl = defaultFetch) {
   const waiters = new Map();
   const published = new Map();
   const resumed = new Map();
+  /* Grupos con pistas bajadas que la biblioteca todavia no muestra. */
+  const unrefreshed = new Set();
   let hooks = {};
   let timer = null;
   let sheetOpen = false;
@@ -283,15 +285,6 @@ export function createQueueStore(fetchImpl = defaultFetch) {
     for (const key of published.keys()) if (!alive.has(key)) published.delete(key);
     for (const key of resumed.keys()) if (!alive.has(key)) resumed.delete(key);
 
-    /* ids de grupo (el mismo que arma groupItems: el del grupo, o
-       "single:<id>" sin uno) con al menos una pista recien terminada SIN fila
-       esperandola. Se refresca la biblioteca una vez por GRUPO cuando
-       termina, no una vez por pista: un album de 15 hacia 15 rescans
-       completos (P-downloads-pipeline-2, P-render-main-thread-1). Para una
-       descarga suelta su "grupo" es ella misma, asi que sigue refrescando en
-       el acto, como siempre. */
-    const needsLibraryRefresh = new Set();
-
     for (const it of incoming) {
       const prev = prevById.get(it.id);
       if (!firstPayload || BUSY_STATES.has(it.status)) publishJob(it);
@@ -301,7 +294,7 @@ export function createQueueStore(fetchImpl = defaultFetch) {
         /* La fila que espera este item ya refresca la biblioteca al resolverse.
            Al abrir no hay nada que refrescar: App ya pidio /api/library. */
         if (!firstPayload && !waiters.has(it.id)) {
-          needsLibraryRefresh.add(it.group?.id || `single:${it.id}`);
+          unrefreshed.add(it.group?.id || `single:${it.id}`);
         }
         settleWaiter(it);
       } else if ((it.status === "error" || it.status === "cancelled") && prev?.status !== it.status) {
@@ -325,7 +318,10 @@ export function createQueueStore(fetchImpl = defaultFetch) {
     const wasEnded = new Map(prevGroups.map((g) => [g.id, groupSummary(g).ended]));
     for (const g of groups) {
       const s = groupSummary(g);
-      if (needsLibraryRefresh.has(g.id) && s.ended) hooks.onLibrary?.();
+      /* Una vez por GRUPO al cerrarse, acabe como acabe su ultima pista, no
+         una por pista (P-downloads-pipeline-2, P-render-main-thread-1). Una
+         descarga suelta es su propio grupo: refresca en el acto. */
+      if (s.ended && unrefreshed.delete(g.id)) hooks.onLibrary?.();
       if (g.single) continue;
       if (s.ended && wasEnded.get(g.id) === false) hooks.onToast?.(groupToast(g.title, s));
     }
