@@ -241,7 +241,7 @@
   border: 0;
   background: none;
   color: var(--acc);
-  font: 700 13.5px / 1 var(--font-body);
+  font: 700 var(--fs-caption) / 1 var(--font-body);
   cursor: pointer;
 }
 
