@@ -87,7 +87,7 @@ function HomeEmpty({ folder }) {
         <br />
         Prueba «Mesmerizer Satsuki» o «Despechá ROSALÍA» — se verifica antes de guardarla.
         <br />
-        <button type="button" className="btn btn--acc" onClick={() => nav.goTab("search")}>
+        <button type="button" className="btn btn--acc" onClick={() => nav.goTab("search", { root: true })}>
           Ir a Buscar
         </button>
       </div>
