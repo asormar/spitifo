@@ -34,7 +34,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Callable, Iterator
 
-from .library_index import IndexEntry, _entry_from_dict
+from .library_index import IndexEntry, LibraryIndex, _entry_from_dict
 
 log = logging.getLogger("spitifo.index_journal")
 
@@ -105,6 +105,28 @@ def _lines(path: Path) -> Iterator[tuple[int, tuple[str, IndexEntry | float]]]:
         except (ValueError, TypeError):
             seq = 0
         yield seq, (key, value)
+
+
+def apply_changes(index: LibraryIndex,
+                  changes: dict[str, IndexEntry | float]) -> LibraryIndex:
+    """`index` con los cambios de `IndexJournal.snapshot` encima.
+
+    Gana el journal salvo que `index` tenga algo mas nuevo para la clave: una
+    linea ya compactada (o anterior a un borrado) no revive datos viejos. No
+    muta `index`; si no cambia nada devuelve el mismo objeto, para que
+    `flush_index` siga reconociendo la version que esta subiendo.
+    """
+    out = LibraryIndex(entries=dict(index.entries))
+    for key, value in changes.items():
+        updated_at = value.updated_at if isinstance(value, IndexEntry) else value
+        current = out.entries.get(key)
+        if current is not None and current.updated_at > updated_at:
+            continue
+        if isinstance(value, IndexEntry):
+            out.upsert(value)
+        else:
+            out.remove(key, value)
+    return index if out.entries == index.entries else out
 
 
 class IndexJournal:
@@ -192,9 +214,12 @@ class IndexJournal:
         changes: dict[str, IndexEntry | float] = {}
         max_seq = 0
         try:
-            for seq, (key, value) in _lines(self.path):
-                changes[key] = value
-                max_seq = max(max_seq, seq)
+            # Con el lock: en Windows, leer mientras `drop_applied` reemplaza
+            # el archivo hace fallar a uno de los dos.
+            with self._lock:
+                for seq, (key, value) in _lines(self.path):
+                    changes[key] = value
+                    max_seq = max(max_seq, seq)
         except OSError as exc:
             log.warning("no se pudo leer el journal %s: %s", self.path, exc)
         return changes, max_seq
