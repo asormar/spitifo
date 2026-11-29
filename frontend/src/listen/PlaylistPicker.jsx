@@ -28,6 +28,10 @@ import "./playlists.css";
 export function NameField({ value = "", label, submit, onSubmit, onCancel }) {
   const [text, setText] = useState(value);
   const name = text.trim();
+  /* `autoFocus` solo vale una vez por documento: al reabrir el campo sobre la
+     misma pagina el foco quedaba en el boton que lo abrio o en `body`. */
+  const input = useRef(null);
+  useEffect(() => input.current?.focus?.({ preventScroll: true }), []);
 
   return (
     <form
@@ -43,6 +47,7 @@ export function NameField({ value = "", label, submit, onSubmit, onCancel }) {
       }}
     >
       <input
+        ref={input}
         autoFocus
         value={text}
         maxLength={100}

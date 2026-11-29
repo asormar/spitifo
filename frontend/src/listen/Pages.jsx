@@ -75,10 +75,11 @@ export const AllPage = memo(function AllPage({ view, index, byKey, lists, listsR
   useFocusBack(backRef);
 
   /* El «+» de esta pagina llama a la misma funcion que el riel y la casilla:
-     sustituye la entrada por la pagina de listas con el nombre abierto. */
+     sustituye la entrada por la pagina de listas con el nombre abierto. Cada
+     pedido trae una vista nueva, asi reabre el campo tambien tras cancelar. */
   useEffect(() => {
     if (view.naming) setNaming(true);
-  }, [view.naming]);
+  }, [view]);
 
   /* Lo que se lista, sin depender de `ctx`: ordenar miles de canciones no puede
      repetirse por eso. El historial solo cuenta en "top": las demas no se
@@ -118,6 +119,9 @@ export const AllPage = memo(function AllPage({ view, index, byKey, lists, listsR
     () => sortRows(isSongs ? filterByDownload(items, download) : items, isSongs ? colSort : null),
     [isSongs, items, download, colSort]
   );
+  /* La cola de "top" son las canciones sin su cuenta: una sola lista, no una
+     por fila, para que SongRow siga siendo memo. */
+  const topList = useMemo(() => (isTop ? shown.map((t) => t.entry) : null), [isTop, shown]);
   /* Origen de la cola: la etiqueta de la lista o lo que se busco. */
   const from = isTop
     ? "library:Lo que más escuchas"
@@ -128,12 +132,15 @@ export const AllPage = memo(function AllPage({ view, index, byKey, lists, listsR
         : `search:${view.q ?? ""}`;
   const row = (i, enter) =>
     isTop
-      ? ctx.song(shown[i].entry, shown.map((t) => t.entry), {
+      ? ctx.song(shown[i].entry, topList, {
           enter,
           rank: i + 1,
           from,
           table: pc,
           sub: `${shown[i].entry.artist} · ${plural(shown[i].plays, "reproducción", "reproducciones")}`,
+          /* Con `sub` no hay enlaces, y el de ctx.song es nuevo en cada
+             llamada: repintaria la fila. */
+          onEntity: undefined,
         })
       : ctx.song(shown[i], shown, { enter, from, table: pc && "lib" });
 
