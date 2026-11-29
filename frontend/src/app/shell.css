@@ -794,8 +794,8 @@ html[data-rp="wide"] .screens .eq i {
 .skip-link:focus {
   transform: none;
 }
-/* Aviso de refresco de la biblioteca: aparece sobre la pantalla mientras el
-   escaneo de fondo termina, sin tapar ni bloquear la lista del espejo. */
+/* Estado de la biblioteca (actualizando, o sin poder cargar): flota sobre la
+   pantalla sin bloquear la lista del espejo; solo su boton recibe toques. */
 .lib-sync {
   position: fixed;
   z-index: 60;
@@ -810,4 +810,22 @@ html[data-rp="wide"] .screens .eq i {
   font-size: var(--fs-label);
   box-shadow: var(--app-lib-sync-shadow);
   pointer-events: none;
+}
+
+/* Con error se queda hasta que una carga salga bien: va en el flujo, para
+   empujar la cabecera en vez de taparla, y se pega al hacer scroll. */
+.lib-sync--error {
+  position: sticky;
+  top: calc(var(--top-h) + var(--sp-2));
+  left: auto;
+  z-index: 4;
+  width: max-content;
+  max-width: 100%;
+  margin: 0 auto var(--sp-3);
+  transform: none;
+}
+
+.lib-sync .vf {
+  margin: 0 0 0 var(--sp-2);
+  pointer-events: auto;
 }

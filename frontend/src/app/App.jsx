@@ -312,16 +312,6 @@ function QueueHooks({ onLibrary, onReady }) {
   return null;
 }
 
-/* El reintento se rindio con la biblioteca a la vista: LibraryGate solo habla
-   cuando no hay lista que mostrar. */
-function StalledNotice({ stalled, onRetry }) {
-  const show = useShow();
-  useEffect(() => {
-    if (stalled) show("No se pudo cargar la biblioteca.", { label: "Reintentar", run: onRetry });
-  }, [stalled, show, onRetry]);
-  return null;
-}
-
 export default function App() {
   /* Preferencias del escritorio (riel, panel, barra propia): se leen una vez y
      escriben las variables que consumen las hojas del shell. */
@@ -335,7 +325,7 @@ export default function App() {
      Inicio pinta esqueletos mientras llega y "Todavia no has descargado
      nada" solo cuando de verdad esta vacia. */
   const [lib, setLib] = useState(readLibCache);
-  /* true = /api/library fallo y todavia no hay lista que mostrar. */
+  /* true = la ultima carga de /api/library fallo o el reintento se rindio. */
   const [libErr, setLibErr] = useState(false);
   /* Codigo del ultimo fallo: `reconnect_required` tiene su propia salida. */
   const [libErrCode, setLibErrCode] = useState(null);
@@ -1034,7 +1024,6 @@ export default function App() {
         restoreFiles={restoreFiles}
       >
         <QueueHooks onLibrary={loadLib} onReady={onQueueReadyPill} />
-        <StalledNotice stalled={libStalled && libReady} onRetry={loadLib} />
         <StreamErrors />
         <TitleBar />
         <PanelDivider active={pc && mode === "docked"} />
@@ -1059,6 +1048,24 @@ export default function App() {
             onRail={toggleRail}
             onPanel={togglePanel}
           />
+          {/* Mientras el servidor escanea se ve la biblioteca del espejo y este
+              aviso: la primera pantalla nunca espera al escaneo. Si la carga
+              falla con la lista a la vista, se queda con «Reintentar» (sin
+              lista ya habla LibraryGate). */}
+          {(libPending || (libErr && libReady)) && (
+            <div className={libPending ? "lib-sync" : "lib-sync lib-sync--error"} role="status" aria-live="polite">
+              {libPending ? (
+                "Actualizando biblioteca…"
+              ) : (
+                <>
+                  No se pudo cargar la biblioteca.
+                  <button type="button" className="vf" onClick={loadLib}>
+                    Reintentar
+                  </button>
+                </>
+              )}
+            </div>
+          )}
           <div className="screens" ref={screensRef} inert={wide}>
             {visited.has("home") && (
               <Screen id="home" active={activeId === "home"}>
@@ -1165,13 +1172,6 @@ export default function App() {
               </>
             ))}
         </main>
-        {/* Mientras el servidor escanea se ve la biblioteca del espejo y este
-            aviso: la primera pantalla nunca espera al escaneo. */}
-        {libPending && (
-          <div className="lib-sync" role="status" aria-live="polite">
-            Actualizando biblioteca…
-          </div>
-        )}
         {/* Fuera de <main>: este se vuelve inerte mientras la vista esta a pantalla
             completa. */}
         {np && NowPlaying && (
