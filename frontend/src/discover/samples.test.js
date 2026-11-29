@@ -49,6 +49,64 @@ describe("pickSamples", () => {
     expect(pickSamples(null, "g")).toEqual([]);
     expect(pickSamples([null, 4, "x"], "g")).toEqual([]);
   });
+
+  it("puts iTunes rock genres before songs that only say rock in the title", () => {
+    const fake = (title, artist, genre) => ({
+      ...hit(title, artist), extra: { genre },
+    });
+    const results = [
+      fake("Rock", "Stepz", "Hip-Hop/Rap"),
+      fake("Jingle Bell Rock", "Bobby Helms", "Holiday"),
+      fake("Everlong", "Foo Fighters", "Alternative"),
+      fake("Enter Sandman", "Metallica", "Hard Rock"),
+      fake("Smells Like Teen Spirit", "Nirvana", "Rock"),
+      fake("In the End", "Linkin Park", "Nu Metal"),
+    ];
+    expect(pickSamples(results, "Rock", 6).map((t) => t.title)).toEqual([
+      "Everlong", "Enter Sandman", "Smells Like Teen Spirit", "In the End",
+      "Rock", "Jingle Bell Rock",
+    ]);
+  });
+
+  it("keeps one song per artist first inside the matching group", () => {
+    const fake = (title, artist, genre) => ({
+      ...hit(title, artist), extra: { genre },
+    });
+    const out = pickSamples([
+      fake("Solo", "Nirvana", "Rock"),
+      fake("Rock", "Stepz", "Hip-Hop/Rap"),
+      fake("Lithium", "nirvana", "Alternative Rock"),
+      fake("Jingle Bell Rock", "Bobby Helms", "Holiday"),
+    ], "Rock");
+    expect(out.map((t) => t.title)).toEqual([
+      "Solo", "Lithium", "Rock", "Jingle Bell Rock",
+    ]);
+  });
+
+  it("completes with the rest when fewer match than asked", () => {
+    const fake = (title, genre) => ({ ...hit(title, title), extra: { genre } });
+    const out = pickSamples([
+      fake("A", "Rock"), fake("B", "Jazz"), fake("C", "Pop"),
+    ], "Rock", 3);
+    expect(out.map((t) => t.title)).toEqual(["A", "B", "C"]);
+  });
+});
+
+describe("fetchSamples con el género del backend", () => {
+  it("recibe extra.genre en el JSON de /api/search y lo usa para ordenar", async () => {
+    const fetchFn = async () => ({
+      ok: true,
+      json: async () => ({
+        results: [
+          { ...hit("Rock", "Stepz"), extra: { genre: "Hip-Hop/Rap" } },
+          { ...hit("Jingle Bell Rock", "Bobby Helms"), extra: { genre: "Holiday" } },
+          { ...hit("Everlong", "Foo Fighters"), extra: { genre: "Alternative" } },
+        ],
+      }),
+    });
+    const out = await fetchSamples("Rock", { fetchFn });
+    expect(out.map((t) => t.title)).toEqual(["Everlong", "Rock", "Jingle Bell Rock"]);
+  });
 });
 
 describe("fetchSamples", () => {

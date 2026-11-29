@@ -76,13 +76,8 @@ button.allsongs__main:active {
 
 /* --- Inicio: biblioteca vacia ------------------------------------------------ */
 
-/* La Mezcla se queda a la vista (deshabilitada) y dos estantes de invitacion
-   ocupan el alto del esqueleto: de la carga al contenido no hay salto. */
-.hempty .mezcla--off .mz__play {
-  background: var(--s3);
-  color: var(--dim);
-}
-
+/* La tarjeta de muestras la pinta StarterStep (sampleCard.css); aqui solo
+   queda el primer paso de la nota. */
 .hempty__note {
   margin: var(--sp-6) 0 0;
   padding: var(--sp-4);
@@ -98,13 +93,6 @@ button.allsongs__main:active {
 
 .hempty__note .btn {
   margin-top: var(--sp-3);
-}
-
-.hempty__folder {
-  margin: var(--sp-4) 0 0;
-  color: var(--dim);
-  font: 500 var(--fs-caption) / 1.4 var(--font-body);
-  text-align: center;
 }
 
 /* --- Inicio: la Mezcla --------------------------------------------------------------- */

@@ -7,6 +7,7 @@ import { homeGreeting } from "./home.js";
 import { useListen } from "./ListenProvider.jsx";
 import LibraryGate from "./LibraryGate.jsx";
 import HomeFeed from "./HomeFeed.jsx";
+import StarterStep from "./StarterStep.jsx";
 import PageHost from "./pageLoader.jsx";
 import {
   folderLabel,
@@ -64,24 +65,14 @@ function HomeSkeleton() {
   );
 }
 
-/* Biblioteca vacia: la Mezcla se ve deshabilitada y dos estantes de invitacion
-   ocupan el sitio del esqueleto, para que el paso a contenido real no salte. */
-function HomeEmpty({ folder }) {
+/* Biblioteca vacia: la tarjeta de muestra va arriba (la pintan desde
+   HomeScreen) y aqui solo queda el primer paso, sin repetir el de la guia
+   cuando esta sigue visible. */
+function HomeEmpty({ guideVisible }) {
   const nav = useNav();
+  if (guideVisible) return null;
   return (
     <div className="hfeed hempty">
-      <div className="mezcla mezcla--off" aria-disabled="true">
-        <div className="mz__pill">
-          <div className="mz__txt">
-            <b>Mezcla lista</b>
-            <small>Añade música para empezar</small>
-          </div>
-          <button type="button" className="mz__play" disabled aria-label="Mezcla lista: añade música para empezar">
-            <Icon name="Play" weight="fill" size="md" className="mz__play-i" />
-          </button>
-        </div>
-        <div className="mz__rec" aria-hidden="true" />
-      </div>
       <div className="hempty__note">
         <b>Busca tu primera canción.</b>
         <br />
@@ -91,16 +82,6 @@ function HomeEmpty({ folder }) {
           Ir a Buscar
         </button>
       </div>
-      <div className="hempty__note">
-        <b>Canciones libres ya esperan en Descubrir.</b>
-        <br />
-        Explora el mapa de géneros mientras llenas tu biblioteca.
-        <br />
-        <button type="button" className="btn btn--soft" onClick={() => nav.goTab("discover")}>
-          Ir a Descubrir
-        </button>
-      </div>
-      <p className="hempty__folder">{folder}</p>
     </div>
   );
 }
@@ -125,6 +106,7 @@ export default function HomeScreen({ ready, error, errorCode, active, onRetry, s
   /* Con la biblioteca aun cargando no se muestra: evitaria un parpadeo si
      resulta que no esta vacia. */
   const showFirstRun = ready && shouldShowFirstRun(model.entries.length, flag);
+  const empty = ready && !model.entries.length && !model.savedById?.size && !model.lists.length;
   const folder = folderLabel(storagePath);
 
   if (page && ready) return <PageHost view={page} tab="home" active={active} />;
@@ -152,6 +134,7 @@ export default function HomeScreen({ ready, error, errorCode, active, onRetry, s
       </header>
       <h1 className="sr-only">Inicio</h1>
       {ready && <p className="hm__greet">{homeGreeting(model.entries.length)}</p>}
+      {empty && <StarterStep />}
       {showFirstRun && (
         <Suspense fallback={null}>
           <FirstRunCard folder={folder} />
@@ -164,7 +147,7 @@ export default function HomeScreen({ ready, error, errorCode, active, onRetry, s
         onRetry={onRetry}
         folder={folder}
         loading={<HomeSkeleton />}
-        emptyView={<HomeEmpty folder={folder} />}
+        emptyView={<HomeEmpty guideVisible={showFirstRun} />}
       >
         <HomeFeed
           index={model.index}

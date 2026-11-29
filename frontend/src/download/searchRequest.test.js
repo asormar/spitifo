@@ -42,7 +42,6 @@ describe("pedido de busqueda", () => {
       "listen/LibraryScreen.jsx": [true],
       "listen/ListenProvider.jsx": [false],
       "listen/SearchResults.jsx": [true],
-      "listen/StarterStep.jsx": [false],
       "player/NowCards.jsx": [false],
     });
   });
