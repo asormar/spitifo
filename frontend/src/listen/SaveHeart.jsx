@@ -14,10 +14,12 @@ import "./saveHeart.css";
    ListenProvider, no aqui.
    ------------------------------------------------------------------------- */
 
-export default function SaveHeart({ t, track, query = "", size = "md", className }) {
+export default function SaveHeart({ t, track, query = "", size = "md", className, force = false }) {
   const [pop, setPop] = useState(false);
   const { show, filled, title, toggle } = useSaveTarget({ t, track, query });
-  if (!show) return null;
+  /* `force` la usan las vistas que ofrecen guardar una muestra: el registro
+     sigue decidiendo si esta llena y que hace el toque. */
+  if (!show && !force) return null;
   const label = filled
     ? `Quitar «${title}» de tu biblioteca`
     : `Guardar «${title}» en tu biblioteca`;

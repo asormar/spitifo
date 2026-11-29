@@ -71,7 +71,7 @@ export default function StarterStep() {
           <div className="smp-sl"><span className="smp-d" aria-hidden="true" /></div>
           <div className="smp-c">{cover && <img key={cover} src={cover} alt="" loading="lazy" />}</div>
         </div>
-        <div className="mz__txt">
+        <div className="smp-x">
           <b className="swap" key={title}>{title}</b>
           <small className="swap" key={sub}>{sub}</small>
         </div>
@@ -88,7 +88,7 @@ export default function StarterStep() {
               <Icon name="SkipForward" weight="fill" size="md" />
             </button>
             <Suspense fallback={<span className="smp-r" aria-hidden="true" />}>
-              <SaveHeart t={current.result} className="smp-r" />
+              <SaveHeart track={current} className="smp-r" force />
             </Suspense>
             <span className="smp-time">{clock(time)} / {clock(duration)}</span>
           </>
