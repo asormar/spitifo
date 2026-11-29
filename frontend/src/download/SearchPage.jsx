@@ -3,6 +3,7 @@ import PageHost from "../listen/PageHost.jsx";
 import useLibraryHits from "./useLibraryHits.js";
 import { useNav } from "../app/useNav.js";
 import { backLabel } from "../app/crossMode.js";
+import { pagesOf } from "../app/navigation.js";
 import { loadArtistChunk } from "./artistChunk.js";
 import { Icon } from "../shared/icons.jsx";
 
@@ -14,17 +15,17 @@ const ArtistPage = lazy(() => loadArtistChunk().then((m) => ({ default: m.Artist
 export default function SearchPage({ view, active }) {
   const nav = useNav();
   const results = useLibraryHits(true);
-  /* La pagina del artista se busca en la pila: encima puede haber una hoja
-     (la de discografia o la ficha de un disco) que no cambia la pagina. */
-  const stack = nav.stackOf("search");
-  const artist = stack.find((e) => e.type === "itunesartist");
+  /* La pagina visible se busca en la pila: encima puede haber una hoja o un
+     menu (discografia, ficha de un disco...) que no la cambia. */
+  const page = pagesOf(nav.stackOf("search")).at(-1);
+  const artist = page?.type === "itunesartist" ? page : null;
   /* Un origen de la propia Buscar no es un salto: no hay a donde volver. */
   const origin = view?.origin?.tab === "search" ? null : view?.origin;
   let content;
   if (artist) {
     content = (
       <Suspense fallback={<div className="apage apage--msg" aria-busy="true"><p className="sr-only">Cargando el artista…</p></div>}>
-        <ArtistPage view={artist} active={active} />
+        <ArtistPage key={artist.id} view={artist} active={active} />
       </Suspense>
     );
   } else {

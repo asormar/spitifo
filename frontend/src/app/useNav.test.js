@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import useNavController from "./useNav.js";
-import { depthOf } from "./navigation.js";
+import { depthOf, isNpEntry } from "./navigation.js";
+import { createNpHistory } from "./npHistory.js";
 
 /*
   El controlador real de useNav sobre un historial falso que se porta como el
@@ -125,6 +126,11 @@ function start(search = "", entries, opts) {
       web.window.history.go(-1);
       web.flush();
     },
+    /* El boton adelante del navegador. */
+    forward(n = 1) {
+      web.window.history.go(n);
+      web.flush();
+    },
   };
 }
 
@@ -210,10 +216,9 @@ describe("volver a una pestana con paginas abiertas", () => {
     expect(s.nav.tab).toBe("library");
   });
 
-  it("tocar la pestana en la que ya estas no suelta sus entradas", () => {
+  it("saltar sin pagina a la pestana en la que ya estas no suelta sus entradas", () => {
     const s = start("?view=search");
     s.run((nav) => nav.open(album));
-    s.run((nav) => nav.goTab("search"));
     s.run((nav) => nav.goTo("search"));
     expectAligned(s, [album]);
     s.run((nav) => nav.back());
@@ -319,5 +324,242 @@ describe("goTab con Ahora suena abierto", () => {
     expect(s.nav.tab).not.toBe("discover");
     s.run(() => pending());
     expect(s.nav.tab).toBe("discover");
+  });
+});
+
+describe("dos artistas apilados", () => {
+  it("volver deja el primero debajo, con una entrada por cada uno", () => {
+    const other = { type: "itunesartist", id: "78" };
+    const s = start("?view=search");
+    s.run((nav) => nav.open(catalog));
+    s.run((nav) => nav.open(other));
+    expectAligned(s, [catalog, other]);
+    expect(s.web.window.location.search).toBe("?view=search&page=itunesartist%3A78");
+    s.run((nav) => nav.back());
+    expectAligned(s, [catalog]);
+  });
+});
+
+/* La maquina real de "Ahora suena" sobre el mismo historial; su oyente va
+   despues del de useNav, como en App. */
+function openNowPlaying(s, closePanel = () => {}) {
+  const { history } = s.web.window;
+  const np = createNpHistory({
+    history: {
+      get state() {
+        return history.state;
+      },
+      push: (state) => history.pushState(state, ""),
+      go: (n) => history.go(n),
+    },
+    closePanel,
+  });
+  s.web.window.addEventListener("popstate", np.onPop);
+  np.open(s.nav.getStack().length);
+  np.pushNp();
+  return np;
+}
+
+describe("tocar la pestana en la que ya estas", () => {
+  it("vuelve a su raiz y el atras de Android sale de la app", () => {
+    const s = start("?view=library");
+    s.run((nav) => nav.open(album));
+    s.run((nav) => nav.open(artist));
+    s.run((nav) => nav.open({ type: "menu", key: "k" }));
+    s.run((nav) => nav.goTab("library"));
+    expectAligned(s, []);
+    expect(s.web.window.location.search).toBe("?view=library");
+    expectResponsive(s);
+    s.run((nav) => nav.goTab("home"));
+    s.run((nav) => nav.goTab("library"));
+    expectAligned(s, []);
+  });
+
+  it("desde Ajustes de Inicio (el boton «Ver como funciona spitifo») los cierra", () => {
+    const s = start("");
+    s.run((nav) => nav.openSettings("guide"));
+    s.run((nav) => nav.goTab("home"));
+    expect(s.nav.settings).toBeNull();
+    expect(s.nav.activeId).toBe("home");
+    expectAligned(s, []);
+  });
+
+  it("en la raiz no anade ni quita entradas", () => {
+    const s = start("?view=library");
+    s.run((nav) => nav.goTab("library"));
+    expectAligned(s, []);
+    expect(s.web.entries).toHaveLength(1);
+  });
+
+  it("lo pedido despues espera a que el retroceso aterrice", () => {
+    const s = start("?view=library");
+    s.run((nav) => nav.open(album));
+    const nav = s.nav;
+    nav.goTab("library");
+    nav.open(artist);
+    s.web.flush();
+    expectAligned(s, [artist]);
+  });
+
+  it("con Ahora suena abierto cierra la vista y despues las paginas", () => {
+    let np = null;
+    const s = start("?view=library", undefined, { leaveNp: (then) => np?.leave(then) ?? false });
+    const closePanel = vi.fn(({ then }) => then?.());
+    s.run((nav) => nav.open(album));
+    np = openNowPlaying(s, closePanel);
+    s.run((nav) => nav.goTab("library"));
+    expect(closePanel).toHaveBeenCalledTimes(1);
+    expect(np.entry).toBe(0);
+    expectAligned(s, []);
+    expectResponsive(s);
+  });
+});
+
+describe("el boton adelante sobre entradas que ya no existen", () => {
+  it("no hace nada tras ir a una pestana sin paginas", () => {
+    const s = start("?view=library");
+    s.run((nav) => nav.open(album));
+    s.run((nav) => nav.open(artist));
+    s.run((nav) => nav.goTab("home"));
+    s.forward();
+    expect(s.nav.tab).toBe("home");
+    expectAligned(s, []);
+    expect(s.web.window.location.search).toBe("");
+    s.forward(2);
+    expectAligned(s, []);
+    expectResponsive(s);
+  });
+
+  it("tampoco tras volver: no gasta un atras", () => {
+    const s = start("?view=library");
+    s.run((nav) => nav.open(album));
+    s.run((nav) => nav.open(artist));
+    s.systemBack();
+    s.forward();
+    expectAligned(s, [album]);
+    expect(s.web.window.location.search).toBe("?view=library&page=album%3A168");
+  });
+
+  it("la entrada de Ahora suena ya cerrada no devuelve a la pestana vieja", () => {
+    const s = start("?view=library");
+    const np = openNowPlaying(s);
+    np.close();
+    s.web.flush();
+    s.run((nav) => nav.goTab("home"));
+    s.forward();
+    expect(s.nav.tab).toBe("home");
+    expectAligned(s, []);
+  });
+
+  it("con Ahora suena abierto, atras sobre un menu sigue cayendo en su entrada", () => {
+    const s = start("?view=library");
+    s.run((nav) => nav.open(album));
+    const np = openNowPlaying(s);
+    s.run((nav) => nav.open({ type: "npmenu" }));
+    const inView = () => {
+      expect(s.nav.stack).toEqual([album]);
+      expect(np.entry).toBe(1);
+      expect(isNpEntry(s.web.window.history.state)).toBe(true);
+      expect(s.web.at).toBe(2);
+    };
+    s.systemBack();
+    inView();
+    /* Adelante hacia el menu ya cerrado: la maquina cierra la vista y el
+       historial queda alineado con la pagina. */
+    s.forward();
+    expect(np.entry).toBe(0);
+    expectAligned(s, [album]);
+  });
+});
+
+describe("recargar con Ahora suena abierto", () => {
+  /* La pagina nueva arranca sobre las entradas que dejo la anterior. */
+  const reload = (previous) => {
+    const s = start(previous.web.entries.at(-1).url, previous.web.entries);
+    s.web.flush();
+    return s;
+  };
+
+  it("retira su entrada: el primer atras ya cierra la pagina", () => {
+    const first = start("?view=library");
+    first.run((nav) => nav.open(album));
+    openNowPlaying(first);
+    const s = reload(first);
+    expectAligned(s, [album]);
+    expect(s.web.window.location.search).toBe("?view=library&page=album%3A168");
+    s.systemBack();
+    expectAligned(s, []);
+  });
+
+  it("en la raiz el atras sale de la app", () => {
+    const first = start("?view=library");
+    openNowPlaying(first);
+    const s = reload(first);
+    expectAligned(s, []);
+    expectResponsive(s);
+  });
+
+  it("con mas paginas en el historial que en la URL, la que queda se alinea", () => {
+    const first = start("?view=library");
+    first.run((nav) => nav.open(album));
+    first.run((nav) => nav.open(artist));
+    openNowPlaying(first);
+    const s = reload(first);
+    expect(s.nav.stack).toEqual([artist]);
+    expect(depthOf(s.web.window.history.state)).toBe(1);
+    s.run((nav) => nav.back());
+    expect(s.nav.stack).toEqual([]);
+    expectResponsive(s);
+  });
+});
+
+describe("el salto al catalogo apila sobre la pila de Buscar", () => {
+  const first = { type: "itunesartist", id: "1" };
+  const sheet = { type: "albumsheet", id: "5" };
+
+  const withSearchStack = (...entries) => {
+    const s = start("?view=search");
+    for (const entry of entries) s.run((nav) => nav.open(entry));
+    s.run((nav) => nav.goTab("library"));
+    s.run((nav) => nav.goTo("search", catalog));
+    return s;
+  };
+
+  it("conserva las paginas que Buscar tenia debajo", () => {
+    const s = withSearchStack(first);
+    expectAligned(s, [first, catalog]);
+    s.run((nav) => nav.back());
+    expectAligned(s, [first]);
+    expect(s.web.window.location.search).toBe("?view=search&page=itunesartist%3A1");
+  });
+
+  it("las hojas, los menus y Ajustes no se quedan debajo", () => {
+    const s = withSearchStack(first, sheet, { type: "downmenu" });
+    expectAligned(s, [first, catalog]);
+  });
+
+  it("repetir el salto al mismo artista no lo duplica", () => {
+    const s = withSearchStack(first);
+    s.run((nav) => nav.goTo("library"));
+    const again = { ...catalog, origin: { tab: "library", label: "y" } };
+    s.run((nav) => nav.goTo("search", again));
+    expectAligned(s, [first, again]);
+  });
+
+  it("desde una hoja de la propia Buscar apila sobre la pagina de debajo", () => {
+    const s = start("?view=search");
+    s.run((nav) => nav.open(first));
+    s.run((nav) => nav.open(sheet));
+    s.run((nav) => nav.goTo("search", catalog));
+    expectAligned(s, [first, catalog]);
+    s.run((nav) => nav.back());
+    expectAligned(s, [first]);
+  });
+
+  it("un salto a Tu biblioteca sigue sustituyendo su pila", () => {
+    const s = start("?view=library");
+    s.run((nav) => nav.open(album));
+    s.run((nav) => nav.goTo("library", { type: "list", id: "3" }));
+    expectAligned(s, [{ type: "list", id: "3" }]);
   });
 });

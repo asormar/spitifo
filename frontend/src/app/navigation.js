@@ -82,6 +82,9 @@ export const ADDRESSABLE = Object.freeze(["album", "artist", "itunesartist", "li
 
 const ADDRESSABLE_SET = new Set(ADDRESSABLE);
 
+/* Las paginas con destino de una pila, en orden. */
+export const pagesOf = (stack) => stack.filter((e) => ADDRESSABLE_SET.has(e.type));
+
 export function pageToken(view) {
   if (!view || !ADDRESSABLE_SET.has(view.type)) return null;
   const key = view.id ?? view.what;

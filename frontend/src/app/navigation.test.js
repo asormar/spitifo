@@ -17,6 +17,7 @@ import {
   npCloseDelta,
   npState,
   pageOf,
+  pagesOf,
   readPhoneNav,
   readSwipeHint,
   readView,
@@ -218,6 +219,16 @@ const album = { type: "album", id: "a1" };
 const artist = { type: "artist", id: "r1" };
 const settings = { type: "settings", focus: null };
 const search = { type: "search" };
+
+describe("pagesOf", () => {
+  it("deja las paginas con destino, en orden, sin hojas, menus, Ajustes ni busqueda", () => {
+    const album = { type: "album", id: "1" };
+    const artist = { type: "itunesartist", id: "2" };
+    const noise = ["search", "ficha", "albumsheet", "descargas", "discsheet", "menu", "rlmenu", "settings"];
+    expect(pagesOf([...noise.map((type) => ({ type })), album, { type: "downmenu" }, artist])).toEqual([album, artist]);
+    expect(pagesOf([])).toEqual([]);
+  });
+});
 
 describe("pageOf", () => {
   it("is null on a root", () => {
