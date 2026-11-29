@@ -4200,15 +4200,16 @@ def _prefetch_bg(fn, key: str) -> None:
         log.warning("prefetch de %s fallo: %s: %s", key, type(exc).__name__, exc)
 
 
-#: Un adelanto corriendo y como mucho dos claves pendientes, las mas recientes:
+#: Un adelanto corriendo y como mucho tres claves pendientes, las mas recientes:
 #: `Storage.prefetch` no tiene cancelacion (la descarga que ya arranco en Drive
-#: sigue), asi que mientras corre, un pedido nuevo con las dos plazas tomadas
-#: descarta la mas vieja y una racha de saltos no baja todas las pistas. Son dos
-#: porque la UI adelanta las dos siguientes de la cola. Nadie espera el resultado
+#: sigue), asi que mientras corre, un pedido nuevo con las plazas tomadas
+#: descarta la mas vieja y una racha de saltos no baja todas las pistas. Son tres
+#: porque al empezar un grupo o una mezcla la UI adelanta la actual y las dos
+#: siguientes; con dos, la actual era la descartada. Nadie espera el resultado
 #: de un adelanto: la pista descartada se baja por `/api/audio` como si no se
 #: hubiera pedido. Corre en `PREFETCH_EXECUTOR` (ver executors.py), que nunca
 #: compite por hilos con `/api/audio`, la biblioteca o el guardado de la cola.
-_PREFETCH_PENDIENTES_MAX = 2
+_PREFETCH_PENDIENTES_MAX = 3
 _prefetch_lock = threading.Lock()
 #: {clave: funcion que la baja}; la primera es la pedida hace mas tiempo.
 _prefetch_pendientes: dict = {}
