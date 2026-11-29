@@ -18,8 +18,8 @@ from backend.app import downloads
 from backend.app.cloud import android, drive
 from backend.app.cloud.drive import DriveStorage
 from backend.app.cloud.snapshot import SmallFileSnapshot
-from backend.app.cloud.tokens import (PlainProtector, StaticTokenSource,
-                                      TokenStore)
+from backend.app.cloud.tokens import (AccountChanged, PlainProtector,
+                                      StaticTokenSource, TokenStore)
 from backend.app.storage import get_storage, set_storage
 from test_journal_accounts import (Cuentas, Token, _bajar, _post, _storage,
                                    api, cuentas)  # noqa: F401
@@ -193,6 +193,29 @@ def test_lo_ya_subido_por_el_retirado_se_anota_en_su_diario_sin_releer(
     assert cuentas.drives["b"].files == {}
 
 
+def test_el_token_pinchado_sigue_los_refrescos_hasta_que_cambia_la_cuenta():
+    fuente = StaticTokenSource()
+    fuente.set("tok-a", time.time() + 100)
+    pinchado = fuente.pinned()
+    fuente.set("tok2-a", time.time() + 100)
+    assert pinchado.access_token() == "tok2-a"
+
+    fuente.new_epoch()  # un cambio de cuenta, aun sin el token nuevo
+    with pytest.raises(AccountChanged):
+        pinchado.access_token()
+    fuente.set("tok-b", time.time() + 100)
+    with pytest.raises(AccountChanged):
+        pinchado.access_token()
+
+
+def test_el_token_pinchado_sin_token_no_toma_el_que_llegue_despues():
+    fuente = StaticTokenSource()
+    pinchado = fuente.pinned()
+    fuente.set("tok-b", time.time() + 100)
+    with pytest.raises(AccountChanged):
+        pinchado.access_token()
+
+
 def test_el_token_pinchado_no_invalida_el_de_la_cuenta_nueva():
     fuente = StaticTokenSource()
     fuente.set("tok-a", time.time() + 100)
@@ -254,6 +277,65 @@ def test_dos_pistas_que_abren_la_tanda_a_la_vez_cuentan_las_dos(
     assert cuentas.indice("a") == {"A/pista.mp3"}
     assert downloads._BATCHES == {}
     set_storage(None)
+
+
+@pytest.mark.parametrize("como", ["usar", "directo"])
+def test_en_android_un_refresco_de_la_misma_cuenta_no_tumba_al_retirado(
+        movil, cuentas, tmp_path, como):
+    """Retirado sin sign-in (cambio de almacenamiento): sigue siendo su cuenta."""
+    c, empujar = movil
+    _pedir(c)
+    empujar("a")
+    viejo = get_storage()
+    viejo.list()
+    if como == "usar":
+        _post(c, "use", "local")
+    else:
+        viejo.retire(wait=0)
+
+    android.set_token("tok2-a", time.time() + 3000)  # refresco silencioso
+    _bajar(viejo, tmp_path, "A/en-curso.mp3")
+
+    assert _pendientes(tmp_path) == ["A/en-curso.mp3"]
+
+
+def test_en_android_un_sign_in_posterior_tumba_a_los_ya_retirados(
+        movil, cuentas, tmp_path):
+    c, empujar = movil
+    _pedir(c)
+    empujar("a")
+    viejo = get_storage()
+    viejo.list()
+    _post(c, "use", "local")
+    _pedir(c)
+    empujar("b")
+
+    with pytest.raises(RuntimeError) as error:
+        _bajar(viejo, tmp_path, "A/tarde.mp3")
+
+    assert type(error.value).__name__ == "AccountChanged"
+    assert cuentas.drives["b"].files == {}
+
+
+def test_en_android_un_consentimiento_sin_connect_pendiente_cambia_la_cuenta(
+        movil, cuentas, tmp_path):
+    """El connect se dio por fallido y despues se acepto la otra cuenta."""
+    c, empujar = movil
+    _pedir(c)
+    empujar("a")
+    viejo = get_storage()
+    viejo.list()
+    _post(c, "use", "local")
+    _pedir(c)
+    android.connect_failed("fallo el refresco silencioso")
+
+    android.set_token("tok-b", time.time() + 3000, interactive=True)
+
+    with pytest.raises(RuntimeError) as error:
+        _bajar(viejo, tmp_path, "A/tarde.mp3")
+    assert type(error.value).__name__ == "AccountChanged"
+    assert cuentas.drives["b"].files == {}
+    assert c.get("/api/storage").json()["connect"]["state"] == "error"
 
 
 # --------------------------------------------------- un diario por archivo

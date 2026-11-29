@@ -3964,7 +3964,11 @@ def _leaving_storage():
 def _switching_account():
     """`_leaving_storage` para un sign-in, que termina fuera del event loop: al
     salir, avisa ahi para subir lo que la cuenta nueva tuviera pendiente."""
+    from .cloud.android import android_tokens, is_android
     with _leaving_storage():
+        if is_android():
+            # El token que entra ya no sirve a ningun adapter retirado.
+            android_tokens().new_epoch()
         yield
     loop = _connect_loop
     if loop is not None:
