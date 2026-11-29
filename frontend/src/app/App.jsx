@@ -4,6 +4,7 @@ import { API, keyUrl } from "../shared/api.js";
 import { afterIdle } from "../shared/raf.js";
 import { cachedLibrary } from "./libraryCompact.js";
 import { createLibraryLoader } from "./loadLib.js";
+import LibraryStrip from "./LibraryStrip.jsx";
 import MiniPlayer from "../player/MiniPlayer.jsx";
 import { onQueueReady, probeQueue } from "../download/queueBoot.js";
 import { useShow } from "../listen/Notice.jsx";
@@ -1050,22 +1051,15 @@ export default function App() {
           />
           {/* Mientras el servidor escanea se ve la biblioteca del espejo y este
               aviso: la primera pantalla nunca espera al escaneo. Si la carga
-              falla con la lista a la vista, se queda con «Reintentar» (sin
-              lista ya habla LibraryGate). */}
-          {(libPending || (libErr && libReady)) && (
-            <div className={libPending ? "lib-sync" : "lib-sync lib-sync--error"} role="status" aria-live="polite">
-              {libPending ? (
-                "Actualizando biblioteca…"
-              ) : (
-                <>
-                  No se pudo cargar la biblioteca.
-                  <button type="button" className="vf" onClick={loadLib}>
-                    Reintentar
-                  </button>
-                </>
-              )}
-            </div>
-          )}
+              falla con la lista a la vista, se queda con su salida (sin lista
+              ya habla LibraryGate). */}
+          <LibraryStrip
+            pending={libPending}
+            error={libErr && libReady}
+            code={libErrCode}
+            onRetry={loadLib}
+            openSettings={nav.openSettings}
+          />
           <div className="screens" ref={screensRef} inert={wide}>
             {visited.has("home") && (
               <Screen id="home" active={activeId === "home"}>

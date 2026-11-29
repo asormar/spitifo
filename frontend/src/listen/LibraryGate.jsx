@@ -1,3 +1,4 @@
+import { libraryError } from "../app/libraryError.js";
 import { useNav } from "../app/useNav.js";
 import { useListen } from "./ListenProvider.jsx";
 import StarterStep from "./StarterStep.jsx";
@@ -37,25 +38,14 @@ export default function LibraryGate({ ready, error, errorCode, onRetry, folder, 
       );
     }
     /* Reconectar si caduco la sesion de Drive, reintentar si no. */
+    const fail = libraryError(errorCode, onRetry, nav.openSettings);
     return (
       <p className="lnote" role="alert">
-        {errorCode === "reconnect_required" ? (
-          <>
-            Tu sesión de Google Drive ha caducado.
-            <br />
-            <button type="button" className="vf" onClick={() => nav.openSettings("storage")}>
-              Volver a conectar
-            </button>
-          </>
-        ) : (
-          <>
-            No se pudo cargar la biblioteca.
-            <br />
-            <button type="button" className="vf" onClick={onRetry}>
-              Reintentar
-            </button>
-          </>
-        )}
+        {fail.text}
+        <br />
+        <button type="button" className="vf" onClick={fail.run}>
+          {fail.label}
+        </button>
       </p>
     );
   }
