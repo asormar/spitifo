@@ -53,7 +53,7 @@ export default function QueueRow({ item, offline, onRetry, onCancel, onImportCoo
   const failed = item.status === "error" && !running;
   const ok = item.status === "done";
   const bot = failed && item.error_code === "youtube_bot_check";
-  const gone = failed && item.error_code === "permanent";
+  const gone = failed && item.error_code === "unavailable";
   const busy = BUSY_STATES.has(item.status) && !running;
   const pct = running ? 0.1 : Math.min(1, Math.max(0, (item.progress || 0) / 100));
 

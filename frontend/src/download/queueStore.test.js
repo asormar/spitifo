@@ -521,11 +521,11 @@ describe("R05: el fallo de la cola se cuenta en español", () => {
     const s = createQueueStore();
     const p = s.waitForItem("90");
     s.applyPayload({ items: [item(90, "error", {
-      error: "ERROR: [youtube] Video unavailable", error_code: "permanent",
+      error: "ERROR: [youtube] Video unavailable", error_code: "unavailable",
     })] });
     const err = await p.catch((e) => e);
-    expect(err.error_code).toBe("permanent");
-    expect(err.finished).toMatchObject({ status: "error", error_code: "permanent" });
+    expect(err.error_code).toBe("unavailable");
+    expect(err.finished).toMatchObject({ status: "error", error_code: "unavailable" });
     expect(noticeFromJob(err.finished)).toEqual({
       tone: "err", text: "Este vídeo ya no está disponible.", cookies: false,
     });

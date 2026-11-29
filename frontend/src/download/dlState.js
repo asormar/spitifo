@@ -58,7 +58,7 @@ const STILL_RUNNING =
   "Esta descarga sigue corriendo en el servidor y va a aparecer en tu biblioteca cuando termine.";
 const FAIL_TEXT = {
   transient: "Problema de red. Puede resolverse solo.",
-  permanent: "Este vídeo ya no está disponible.",
+  unavailable: "Este vídeo ya no está disponible.",
   youtube_bot_check: "YouTube pide comprobar que no eres un robot. Importa tus cookies.",
 };
 const GENERIC_FAIL_TEXT = "No se pudo descargar esta canción. Vuelve a intentarlo.";

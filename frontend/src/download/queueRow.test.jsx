@@ -122,9 +122,15 @@ describe("R05: el error vive en la fila de la cola", () => {
   });
 
   it("el vídeo retirado no ofrece ningún botón", async () => {
-    const row = await mount(item({ error_code: "permanent" }));
+    const row = await mount(item({ error_code: "unavailable" }));
     expect(text(row)).toContain("Este vídeo ya no está disponible.");
     expect(all(row, "button")).toHaveLength(0);
+  });
+
+  it("un fallo permanente que no es un vídeo retirado (sin red) sí ofrece reintentar", async () => {
+    const row = await mount(item({ error_code: "permanent", error: "getaddrinfo failed" }));
+    expect(text(row)).toContain("No se pudo descargar esta canción. Vuelve a intentarlo.");
+    expect(all(row, "button")).toHaveLength(1);
   });
 
   it("reintentar vuelve a «Bajando…» y, si sale bien, la fila queda en verde con «Descargada»", async () => {

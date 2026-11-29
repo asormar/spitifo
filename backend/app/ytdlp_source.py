@@ -435,6 +435,24 @@ _TRANSIENT_RE = re.compile(
     r"|winerror 10054")
 
 
+# El video ya no esta (retirado, privado, solo socios): reintentar no sirve y
+# la fila lo dice asi. El resto de permanentes (DNS, formato) no lo es.
+_UNAVAILABLE_MARKERS = (
+    "video unavailable", "this video is unavailable", "private video",
+    "video is private", "members-only", "has been removed",
+)
+
+
+def failure_code(error: BaseException | str) -> str:
+    """`transient`, `unavailable` o `permanent`: lo unico que ve el frontend."""
+    if is_transient_error(error):
+        return "transient"
+    msg = str(error).lower()
+    if any(m in msg for m in _UNAVAILABLE_MARKERS):
+        return "unavailable"
+    return "permanent"
+
+
 def is_transient_error(error: BaseException | str) -> bool:
     """True si vale la pena reintentar: HTTP 403/429/5xx, corte o timeout.
 
@@ -1614,8 +1632,7 @@ class YtDlpSource(Source):
                         # El frontend nunca muestra este texto: solo el codigo
                         # (transitorio se puede resolver solo; permanente, no).
                         _finish(job_id, status="error", error=str(e),
-                                error_code="transient" if is_transient_error(e)
-                                else "permanent")
+                                error_code=failure_code(e))
                         log.warning("ytdlp download fallo: %s", e)
                         raise RuntimeError(f"yt-dlp: {e}")
 

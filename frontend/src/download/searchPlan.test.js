@@ -251,9 +251,16 @@ describe("avisos de la descarga", () => {
       text: "Problema de red. Puede resolverse solo.",
       cookies: false,
     });
-    expect(noticeFromJob({ status: "error", error: "ERROR: [youtube] abc: Video unavailable", error_code: "permanent" })).toEqual({
+    expect(noticeFromJob({ status: "error", error: "ERROR: [youtube] abc: Video unavailable", error_code: "unavailable" })).toEqual({
       tone: "err",
       text: "Este vídeo ya no está disponible.",
+      cookies: false,
+    });
+    /* «permanent» tambien es sin red (DNS) o un formato que no hay: no es
+       «el video ya no esta». */
+    expect(noticeFromJob({ status: "error", error: "getaddrinfo failed", error_code: "permanent" })).toEqual({
+      tone: "err",
+      text: "No se pudo descargar esta canción. Vuelve a intentarlo.",
       cookies: false,
     });
   });
