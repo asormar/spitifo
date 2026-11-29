@@ -31,8 +31,11 @@ export function mixEntries(key, entries, hist, byKey) {
   if (key === "recent") return recentEntries(entries, RECENT_MIX);
   if (key === "top") return topItems(hist, byKey, TOP_MIX).map((t) => t.entry);
   const songs = entries.filter((e) => e.kind !== "video");
-  /* Una guardada con archivo puede tener escuchas bajo las dos claves. */
-  const listened = (e) => heard(hist?.tracks?.[e.key]) || (e.sid && heard(hist?.tracks?.[e.sid]));
+  /* Una guardada con archivo puede tener escuchas bajo las dos claves, y
+     `hist.heard` recuerda tambien las oidas que el tope del historial ya saco
+     de `tracks`. */
+  const played = (k) => heard(hist?.tracks?.[k]) || Boolean(hist?.heard?.has(k));
+  const listened = (e) => played(e.key) || (e.sid && played(e.sid));
   return key === "new" ? songs.filter((e) => !listened(e)) : songs;
 }
 

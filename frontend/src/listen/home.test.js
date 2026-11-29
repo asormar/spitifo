@@ -413,6 +413,33 @@ describe("saved songs with plays under two keys", () => {
     expect(items[0]).toMatchObject({ entry, plays: 5, last: 9 });
   });
 
+  /* El tope del historial saca claves de `tracks`; `plays` las conserva. */
+  it("topItems also sums the plays of a key the cap dropped", () => {
+    const state = {
+      tracks: { [entry.sid]: { plays: 40, last: 9 } },
+      plays: new Map([[entry.sid, 40], ["A/a.mp3", 1]]),
+    };
+    const items = topItems(state, merged, 5);
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ entry, plays: 41, last: 9 });
+  });
+
+  it("topItems breaks a tie by the latest event, also for a dropped key", () => {
+    const other = { key: "B/b.mp3", title: "Otra", artist: "Artista", kind: "audio" };
+    const state = {
+      tracks: { [other.key]: { plays: 3, last: 5 } },
+      plays: new Map([[other.key, 3], ["A/a.mp3", 3]]),
+      lasts: new Map([[other.key, 5], ["A/a.mp3", 9]]),
+    };
+    const items = topItems(state, new Map([...merged, [other.key, other]]), 5);
+    expect(items.map((t) => [t.entry, t.last])).toEqual([[entry, 9], [other, 5]]);
+  });
+
+  it("topItems counts a song with both keys dropped", () => {
+    const state = { tracks: {}, plays: new Map([[entry.sid, 4], ["A/a.mp3", 3]]) };
+    expect(topItems(state, merged, 5)).toMatchObject([{ entry, plays: 7 }]);
+  });
+
   it("continueItems keeps one card, the most recent listen", () => {
     const state = {
       recent: [

@@ -62,7 +62,7 @@ export default function ListenProvider({ files, nav, leaveNp, locationToken, sto
   const lists = usePlaylists((s) => s.list);
   const listsReady = usePlaylists((s) => s.ready);
   const savedById = useSaved((s) => s.byId);
-  /* Selector sobre el Map estable (ver playsOf en history.js): un play/skip
+  /* Selector sobre el Map estable (ver indexOf y note en history.js): un play/skip
      deja de re-renderizar siquiera ESTE componente, no solo de invalidar el
      memo de mas abajo (useSyncExternalStore compara por referencia y el Map
      no cambia de identidad entre eventos). */

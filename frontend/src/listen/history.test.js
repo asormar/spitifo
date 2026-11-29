@@ -1,9 +1,11 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { mixEntries } from "./mixes.js";
 import {
   continueListening,
   createHistory,
   mostPlayed,
 } from "./history.js";
+import { topItems } from "./home.js";
 
 const json = (status, data) => ({
   ok: status < 400,
@@ -210,6 +212,456 @@ describe("history cache", () => {
     vi.advanceTimersByTime(2000);
     expect(writes).toBe(1);
     vi.useRealTimers();
+  });
+});
+
+describe("tracks cap", () => {
+  const CAP = 2000;
+  const stat = (plays, last) => ({
+    plays, skips: 0, listened_ms: 0, last, score: plays, pos: 0, dur: 200_000,
+  });
+  /* `n` pistas en el formato guardado hasta ahora: una sola escucha y mas
+     recientes cuanto mayor el indice. */
+  const many = (n, extra = {}) => {
+    const tracks = {};
+    for (let i = 0; i < n; i++) tracks[`k${i}`] = stat(1, 1000 + i);
+    return { ...tracks, ...extra };
+  };
+  const fromServer = async (tracks, cache = null) => {
+    const store = createHistory({
+      fetchFn: async () => json(200, { tracks, recent: [] }),
+      now: () => 1_000_000,
+      cache,
+      windowRef: null,
+    });
+    await store.load();
+    return store;
+  };
+  const size = (store) => Object.keys(store.getState().tracks).length;
+  const writtenBy = (snapshot) => {
+    let saved = null;
+    return {
+      read: () => snapshot,
+      write: (v) => { saved = v; },
+      saved: () => saved,
+    };
+  };
+
+  it("keeps at most the cap from the server summary", async () => {
+    const store = await fromServer(many(5000));
+    expect(size(store)).toBeLessThanOrEqual(CAP);
+    expect(size(store)).toBeGreaterThan(CAP - 200);
+  });
+
+  it("keeps the most played and the most recently used", async () => {
+    /* Las favoritas son viejisimas; las ultimas usadas solo tienen un omitir. */
+    const store = await fromServer(
+      many(5000, { favorita: stat(90, 1), otra: stat(40, 2), recien: stat(0, 999_999) })
+    );
+    const { tracks } = store.getState();
+    expect(tracks).toHaveProperty("favorita");
+    expect(tracks).toHaveProperty("otra");
+    expect(tracks).toHaveProperty("recien");
+    expect(tracks).toHaveProperty("k4999");
+    expect(tracks).toHaveProperty("k4600");
+    expect(tracks).not.toHaveProperty("k0");
+    expect(mostPlayed(store.getState(), 2)).toEqual(["favorita", "otra"]);
+  });
+
+  it("stays at the cap while recording new tracks", async () => {
+    const store = await fromServer(many(CAP, { favorita: stat(90, 1) }));
+    for (let i = 0; i < 500; i++) {
+      store.record(event({ t: 500_000 + i, k: `nueva${i}` }));
+      expect(size(store)).toBeLessThanOrEqual(CAP);
+      expect(store.getState().tracks).toHaveProperty(`nueva${i}`);
+    }
+    expect(store.getState().tracks).toHaveProperty("favorita");
+    expect(store.getState().tracks).toHaveProperty("nueva0");
+  });
+
+  it("does not trim below the cap", async () => {
+    const store = await fromServer(many(CAP));
+    expect(size(store)).toBe(CAP);
+  });
+
+  it("keeps the play count of a dropped track that sounds again", async () => {
+    const store = await fromServer(many(5000));
+    expect(store.getState().tracks).not.toHaveProperty("k0");
+    /* plays sigue completo: desempata las busquedas sin guardarse. */
+    expect(store.getState().plays.get("k0")).toBe(1);
+    store.record(event({ t: 2_000_000, k: "k0" }));
+    expect(store.getState().tracks.k0.plays).toBe(2);
+    expect(store.getState().plays.get("k0")).toBe(2);
+  });
+
+  it("writes a snapshot that does not grow with the history", async () => {
+    const written = [];
+    for (const n of [5000, 20000]) {
+      const cache = writtenBy(null);
+      const store = await fromServer(many(n), cache);
+      store.record(event({ t: 2_000_000, k: "otra" }));
+      store.flush();
+      written.push(Object.keys(cache.saved().tracks).length);
+    }
+    expect(written[0]).toBeLessThanOrEqual(CAP);
+    expect(written[1]).toBe(written[0]);
+  });
+
+  it("serializes only the changed track on each write, whatever the size", async () => {
+    vi.useFakeTimers();
+    const cost = [];
+    for (const n of [100, 1800]) {
+      let saved = null;
+      vi.stubGlobal("localStorage", {
+        getItem: () => null,
+        setItem: (_, text) => { saved = text; },
+      });
+      const store = createHistory({
+        fetchFn: async () => json(200, { tracks: many(n), recent: [] }),
+        now: () => 1_000_000,
+        windowRef: null,
+      });
+      await store.load();
+      store.flush();
+      store.record(event({ t: 2_000_000, k: 'con "comillas"/ñ.mp3' }));
+      const spy = vi.spyOn(JSON, "stringify");
+      store.flush();
+      cost.push(spy.mock.results.reduce((sum, r) => sum + r.value.length, 0));
+      spy.mockRestore();
+      const { tracks, recent } = store.getState();
+      expect(JSON.parse(saved)).toEqual({ tracks, recent });
+    }
+    expect(cost[1]).toBe(cost[0]);
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it("reads an oversized snapshot saved by the previous version and trims it", () => {
+    const snapshot = {
+      tracks: many(5000, { favorita: stat(90, 1) }),
+      recent: [{ key: "k4999", last: 5999, pos: 1, dur: 2, o: "play" }],
+    };
+    const cache = writtenBy(snapshot);
+    const store = createHistory({ fetchFn: async () => json(200, {}), cache, windowRef: null });
+    expect(size(store)).toBeLessThanOrEqual(CAP);
+    expect(store.getState().tracks.favorita).toEqual(stat(90, 1));
+    expect(store.getState().recent).toEqual(snapshot.recent);
+    store.flush();
+    expect(Object.keys(cache.saved().tracks)).toHaveLength(size(store));
+  });
+
+  it("reads a small snapshot saved by the previous version untouched", () => {
+    const snapshot = { tracks: many(3), recent: [] };
+    const store = createHistory({
+      fetchFn: async () => json(200, {}),
+      cache: writtenBy(snapshot),
+      windowRef: null,
+    });
+    expect(store.getState().tracks).toEqual(snapshot.tracks);
+  });
+});
+
+describe("tracks dropped by the cap", () => {
+  const DROPPED_KEY = "spitifo:history:dropped";
+  const stat = (plays, skips, ms, last) => ({
+    plays, skips, listened_ms: ms, last, score: plays, pos: 0, dur: 200_000,
+  });
+  /* 3.000 pistas recientes: `soloOmitida` y `vieja` son las que caen. */
+  const summaryOf = (n = 3000) => {
+    const tracks = {
+      soloOmitida: stat(0, 3, 4_000, 5),
+      vieja: stat(1, 2, 90_000, 6),
+    };
+    for (let i = 0; i < n; i++) tracks[`k${i}`] = stat(1, 0, 1, 1000 + i);
+    return tracks;
+  };
+  const lib = [
+    { key: "soloOmitida", kind: "audio" },
+    { key: "vieja", kind: "audio" },
+    { key: "nunca", kind: "audio" },
+  ];
+  const unheard = (store) => mixEntries("new", lib, store.getState(), new Map()).map((e) => e.key);
+
+  /* El almacenamiento real del store, en memoria y contando escrituras. */
+  const storage = () => {
+    const items = new Map();
+    const writes = [];
+    vi.stubGlobal("localStorage", {
+      getItem: (k) => items.get(k) ?? null,
+      setItem: (k, text) => { writes.push(k); items.set(k, text); },
+    });
+    return {
+      items,
+      dropped: () => JSON.parse(items.get(DROPPED_KEY) ?? "[]"),
+      droppedWrites: () => writes.filter((k) => k === DROPPED_KEY).length,
+    };
+  };
+  const open = (tracks) =>
+    createHistory({
+      fetchFn: async () => (tracks ? json(200, { tracks, recent: [] }) : json(500, {})),
+      now: () => 1_000_000,
+      windowRef: null,
+    });
+  /* Una sesion con servidor que guarda, y otra que arranca sin el. */
+  const restarted = async (tracks = summaryOf()) => {
+    const first = open(tracks);
+    await first.load();
+    first.flush();
+    const second = open(null);
+    await second.load();
+    return second;
+  };
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("does not put a skipped-only dropped track back in the unheard mix", async () => {
+    storage();
+    const store = open(summaryOf());
+    await store.load();
+    expect(store.getState().tracks).not.toHaveProperty("soloOmitida");
+    expect(unheard(store)).toEqual(["nunca"]);
+  });
+
+  it("remembers dropped tracks after a restart without the server", async () => {
+    storage();
+    const store = await restarted();
+    expect(store.getState().tracks).not.toHaveProperty("vieja");
+    expect(unheard(store)).toEqual(["nunca"]);
+    expect(store.getState().plays.get("vieja")).toBe(1);
+    expect(store.getState().plays.get("soloOmitida")).toBe(0);
+  });
+
+  it("gives a dropped track back its skips and time when it sounds again", async () => {
+    storage();
+    const store = await restarted();
+    store.record(event({ t: 2_000_000, k: "vieja", l: 1_000 }));
+    expect(store.getState().tracks.vieja).toMatchObject({ plays: 2, skips: 2, listened_ms: 91_000 });
+    store.record(event({ t: 2_000_001, k: "soloOmitida", o: "skip", l: 500 }));
+    expect(store.getState().tracks.soloOmitida).toMatchObject({ plays: 0, skips: 4, listened_ms: 4_500 });
+  });
+
+  it("recovers them too within the session that dropped them", async () => {
+    storage();
+    const store = open(summaryOf());
+    await store.load();
+    store.record(event({ t: 2_000_000, k: "vieja", l: 1_000 }));
+    expect(store.getState().tracks.vieja).toMatchObject({ plays: 2, skips: 2, listened_ms: 91_000 });
+  });
+
+  it("migrates an oversized snapshot of the previous version", async () => {
+    const { items } = storage();
+    items.set("spitifo:history", JSON.stringify({ tracks: summaryOf(), recent: [] }));
+    open(null).flush();
+    expect(unheard(open(null))).toEqual(["nunca"]);
+  });
+
+  it("keeps the earlier dropped tracks when recording trims again", async () => {
+    const disk = storage();
+    const store = await restarted();
+    for (let i = 0; i < 250; i++) store.record(event({ t: 2_000_000 + i, k: `nueva${i}` }));
+    store.flush();
+    const next = open(null);
+    expect(unheard(next)).toEqual(["nunca"]);
+    expect(next.getState().plays.get("vieja")).toBe(1);
+    const keys = disk.dropped().map(([key]) => key);
+    expect(new Set(keys).size).toBe(keys.length);
+    const kept = next.getState().tracks;
+    expect(keys.filter((key) => key in kept)).toEqual([]);
+  });
+
+  it("caps the side record", async () => {
+    const disk = storage();
+    const store = open(summaryOf(15_000));
+    await store.load();
+    store.flush();
+    expect(disk.dropped()).toHaveLength(8_000);
+    for (let i = 0; i < 250; i++) store.record(event({ t: 2_000_000 + i, k: `nueva${i}` }));
+    store.flush();
+    expect(disk.dropped()).toHaveLength(8_000);
+  });
+
+  it("writes the side record only when it trims", async () => {
+    const disk = storage();
+    const store = open(summaryOf(1998));
+    await store.load();
+    store.flush();
+    store.record(event({ t: 2_000_000, k: "k1" }));
+    store.flush();
+    expect(disk.droppedWrites()).toBe(0);
+    store.record(event({ t: 2_000_001, k: "una mas" }));
+    store.flush();
+    expect(disk.droppedWrites()).toBe(1);
+    store.record(event({ t: 2_000_002, k: "otra mas" }));
+    store.flush();
+    expect(disk.droppedWrites()).toBe(1);
+  });
+
+  it("empties the side record when the server no longer overflows", async () => {
+    const disk = storage();
+    await restarted();
+    const store = open({});
+    await store.load();
+    store.flush();
+    expect(disk.dropped()).toEqual([]);
+    expect(unheard(store)).toEqual(["soloOmitida", "vieja", "nunca"]);
+  });
+
+  /* Una cuota como la de localStorage: cuenta claves y valores de todo. */
+  const quota = (limit = Infinity) => {
+    const disk = storage();
+    const state = { limit };
+    const { setItem } = localStorage;
+    localStorage.setItem = (k, text) => {
+      let used = k.length + text.length;
+      for (const [key, value] of disk.items) {
+        if (key !== k) used += key.length + value.length;
+      }
+      if (used > state.limit) throw new Error("QuotaExceededError");
+      setItem(k, text);
+    };
+    const photo = () => JSON.parse(disk.items.get("spitifo:history"));
+    return { ...disk, state, photo };
+  };
+  /* Lo que ocupan en disco la foto recortada y el registro entero. */
+  const sizes = async () => {
+    const disk = storage();
+    const store = open(summaryOf());
+    await store.load();
+    store.flush();
+    return {
+      photo: disk.items.get("spitifo:history").length,
+      record: disk.items.get(DROPPED_KEY).length,
+    };
+  };
+
+  it("migrates an oversized snapshot with the storage nearly full, losing nothing", () => {
+    const disk = quota();
+    const old = JSON.stringify({ tracks: summaryOf(), recent: [] });
+    disk.items.set("spitifo:history", old);
+    disk.state.limit = old.length + 1_000;
+    open(null).flush();
+    expect(Object.keys(disk.photo().tracks).length).toBeLessThanOrEqual(2000);
+    expect(unheard(open(null))).toEqual(["nunca"]);
+    expect(open(null).getState().plays.get("vieja")).toBe(1);
+  });
+
+  it("keeps saving the snapshot when the side record only fits in part", async () => {
+    const { photo, record } = await sizes();
+    const disk = quota(photo + Math.round(record * 0.7));
+    const store = open(summaryOf());
+    await store.load();
+    store.flush();
+    /* La foto crece escucha a escucha: el registro le va cediendo sitio. */
+    for (let i = 0; i < 90; i++) {
+      store.record(event({ t: 2_000_000 + i, k: `nueva${i}` }));
+      store.flush();
+      expect(disk.photo().recent[0].key).toBe(`nueva${i}`);
+    }
+    const rows = disk.dropped();
+    expect(rows.length).toBeGreaterThan(0);
+    const [key] = rows[0];
+    const next = open(null);
+    expect(next.getState().tracks).not.toHaveProperty(key);
+    expect(next.getState().heard.has(key)).toBe(true);
+    expect(mixEntries("new", [{ key, kind: "audio" }], next.getState(), new Map())).toEqual([]);
+  });
+
+  it("saves the snapshot even when not one dropped row fits", async () => {
+    const { photo } = await sizes();
+    const disk = quota(photo + 45);
+    const store = open(summaryOf());
+    await store.load();
+    store.flush();
+    expect(Object.keys(disk.photo().tracks)).toHaveLength(1900);
+    expect(disk.dropped()).toEqual([]);
+  });
+
+  it("writes the whole side record again once there is room", async () => {
+    const { photo, record } = await sizes();
+    const disk = quota(photo + Math.round(record * 0.7));
+    const store = open(summaryOf());
+    await store.load();
+    store.flush();
+    expect(disk.dropped().map(([key]) => key)).not.toContain("vieja");
+    disk.state.limit = Infinity;
+    store.record(event({ t: 2_000_000, k: "k2999" }));
+    store.flush();
+    expect(unheard(open(null))).toEqual(["nunca"]);
+    expect(open(null).getState().tracks.k2999.plays).toBe(2);
+  });
+
+  it("keeps a returned track in the side record until a snapshot with it is saved", async () => {
+    const disk = storage();
+    const store = open(summaryOf());
+    await store.load();
+    store.flush();
+    const { setItem } = localStorage;
+    localStorage.setItem = (k, text) => {
+      if (k === "spitifo:history") throw new Error("SecurityError");
+      setItem(k, text);
+    };
+    /* `vieja` vuelve a `tracks` y el recorte siguiente reescribe el registro. */
+    store.record(event({ t: 2_000_000, k: "vieja" }));
+    for (let i = 0; i < 100; i++) store.record(event({ t: 2_000_001 + i, k: `nueva${i}` }));
+    store.flush();
+    expect(store.getState().tracks).toHaveProperty("vieja");
+    expect(disk.items.get("spitifo:history")).not.toContain('"vieja"');
+    expect(unheard(open(null))).toEqual(["nunca"]);
+    /* Con la foto ya guardada, la fila sobrante sale en el recorte siguiente. */
+    localStorage.setItem = setItem;
+    store.flush();
+    for (let i = 100; i < 250; i++) store.record(event({ t: 2_000_001 + i, k: `nueva${i}` }));
+    store.flush();
+    expect(disk.dropped().map(([key]) => key)).not.toContain("vieja");
+    expect(unheard(open(null))).toEqual(["nunca"]);
+  });
+
+  it("breaks a tie in the most played by the latest event, dropped or not", async () => {
+    storage();
+    const tracks = { ...summaryOf(1998), vieja: stat(1, 2, 90_000, 900) };
+    tracks.soloOmitida = stat(0, 3, 4_000, 5);
+    tracks.k0 = stat(1, 0, 1, 7);
+    const dropped = (state) => {
+      const byKey = new Map(["vieja", "k0"].map((key) => [key, { key, kind: "audio" }]));
+      return topItems(state, byKey, 2).map((t) => [t.entry.key, t.last]);
+    };
+    for (let i = 1998; i < 2100; i++) tracks[`k${i}`] = stat(1, 0, 1, 1000 + i);
+    const first = open(tracks);
+    await first.load();
+    first.flush();
+    expect(first.getState().tracks).not.toHaveProperty("vieja");
+    expect(dropped(first.getState())).toEqual([["vieja", 900], ["k0", 7]]);
+    const second = open(null);
+    expect(dropped(second.getState())).toEqual([["vieja", 900], ["k0", 7]]);
+    /* Un evento atrasado no le quita la hora que ya tenia. */
+    second.record(event({ t: 800, k: "vieja", o: "skip" }));
+    expect(second.getState().tracks.vieja.last).toBe(900);
+  });
+
+  it("keeps skips and time within the session for a row beyond the saved cap", async () => {
+    storage();
+    const tracks = summaryOf(15_000);
+    const store = open(tracks);
+    await store.load();
+    store.record(event({ t: 2_000_000, k: "vieja", l: 1_000 }));
+    expect(store.getState().tracks.vieja).toMatchObject({ plays: 2, skips: 2, listened_ms: 91_000 });
+  });
+
+  it("does not drop the track that has just been recorded, however old its time", async () => {
+    storage();
+    const store = open(summaryOf(1998));
+    await store.load();
+    store.record(event({ t: 1, k: "atrasada" }));
+    expect(store.getState().tracks).toHaveProperty("atrasada");
+    expect(Object.keys(store.getState().tracks).length).toBeLessThanOrEqual(2000);
+  });
+
+  it("ignores a broken side record", () => {
+    const { items } = storage();
+    for (const text of ["{", '{"a":1}', '[null,3,["a"],[1,2,3,4]]']) {
+      items.set(DROPPED_KEY, text);
+      expect(() => open(null)).not.toThrow();
+    }
   });
 });
 

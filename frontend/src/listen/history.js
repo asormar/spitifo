@@ -24,6 +24,74 @@ const FINISHED_MS = 10_000;
    escuchando" apareceria tarde arriba de todo y empujaria la pantalla. Igual
    que la biblioteca, se pinta la de la vez anterior y la real la reemplaza. */
 const CACHE_KEY = "spitifo:history";
+
+/* Tope de `tracks`: sin el, cada evento copia y guarda todo lo escuchado
+   alguna vez. Al pasarlo se recorta a TRIM_TO de una vez (asi no se ordena en
+   cada pista nueva): quedan las NEWEST_KEPT usadas mas recientemente (lo que
+   suena ahora no se cae aunque tenga una sola escucha) y, del resto, las de
+   mas reproducciones, que son las que pinta "Lo que mas escuchas". Es solo la
+   foto local: el backend conserva todas las escuchas. */
+const TRACKS_CAP = 2_000;
+const TRIM_TO = 1_900;
+const NEWEST_KEPT = 500;
+
+/* De las pistas recortadas se guarda aparte lo justo para saber que se oyeron,
+   su cuenta, recuperarlas si vuelven a sonar y desempatar por la hora:
+   `[clave, plays, skips, ms, last]`. El tope es solo del disco: en la sesion
+   el registro va entero. Con 65 a 80 caracteres por pista, el tope ronda los
+   630.000 (un 13 % de una cuota de localStorage de 5 millones) y, con
+   `tracks`, casi 10.000 pistas recordadas sin servidor. */
+const DROPPED_KEY = "spitifo:history:dropped";
+const DROPPED_CAP = 8_000;
+
+const num = (v) => Number(v) || 0;
+/* Sobre pares [clave, pista]. */
+const byLast = ([, a], [, b]) => num(b?.last) - num(a?.last);
+const byPlays = (a, b) => num(b[1]?.plays) - num(a[1]?.plays) || byLast(a, b);
+
+/* Las pistas que quedan y los pares [clave, pista] que se recortan. `keep`
+   (la que se acaba de registrar) no se recorta aunque su hora sea antigua. */
+function capTracks(tracks, keep) {
+  if (Object.keys(tracks).length <= TRACKS_CAP) return { tracks, cut: [] };
+  const newest = Object.entries(tracks).sort(
+    (a, b) => (b[0] === keep) - (a[0] === keep) || byLast(a, b)
+  );
+  const rest = newest.splice(NEWEST_KEPT).sort(byPlays);
+  const cut = rest.splice(TRIM_TO - NEWEST_KEPT);
+  return { tracks: Object.fromEntries(newest.concat(rest)), cut };
+}
+
+/* El registro tras un recorte: delante lo recien recortado y detras lo que ya
+   habia (sin lo que volvio a `tracks`), asi el tope suelta lo mas antiguo. */
+function addDropped(dropped, { tracks, cut }) {
+  if (!cut.length) return dropped;
+  const next = new Map();
+  for (const [key, t] of cut) {
+    const stats = [num(t?.plays), num(t?.skips), num(t?.listened_ms)];
+    if (stats.some(Boolean)) next.set(key, [...stats, num(t?.last)]);
+  }
+  for (const [key, stats] of dropped) {
+    if (!next.has(key) && !Object.hasOwn(tracks, key)) next.set(key, stats);
+  }
+  return next;
+}
+
+/* El JSON de cada pista, guardado por objeto: un cambio crea un objeto nuevo,
+   asi que cada escritura solo serializa lo que cambio y pega el resto. */
+const fragments = new WeakMap();
+const fragment = (key, track) => {
+  let text = fragments.get(track);
+  if (!text) {
+    text = `${JSON.stringify(key)}:${JSON.stringify(track)}`;
+    if (track && typeof track === "object") fragments.set(track, text);
+  }
+  return text;
+};
+const serialize = ({ tracks, recent }) =>
+  `{"tracks":{${Object.keys(tracks)
+    .map((key) => fragment(key, tracks[key]))
+    .join(",")}},"recent":${JSON.stringify(recent)}}`;
+
 const localCache = {
   read: () => {
     try {
@@ -32,31 +100,65 @@ const localCache = {
       return null;
     }
   },
+  /* Las dos escrituras devuelven `false` si no caben. */
   write: (snapshot) => {
     try {
-      localStorage.setItem(CACHE_KEY, JSON.stringify(snapshot));
+      localStorage.setItem(CACHE_KEY, serialize(snapshot));
+      return true;
     } catch {
-      /* Sin almacenamiento se sigue sin foto. */
+      return false;
+    }
+  },
+  readDropped: () => {
+    try {
+      return JSON.parse(localStorage.getItem(DROPPED_KEY));
+    } catch {
+      return null;
+    }
+  },
+  writeDropped: (rows) => {
+    try {
+      localStorage.setItem(DROPPED_KEY, JSON.stringify(rows));
+      return true;
+    } catch {
+      return false;
     }
   },
 };
 
+const droppedFrom = (rows) =>
+  new Map(
+    (Array.isArray(rows) ? rows : [])
+      .filter((row) => Array.isArray(row) && typeof row[0] === "string")
+      .map(([key, ...stats]) => [key, [0, 1, 2, 3].map((i) => num(stats[i]))])
+  );
+
 /* `plays` por clave, para desempatar busquedas (model.plays en
-   ListenProvider). Un Map MUTABLE que nunca cambia de identidad: actualizarlo
-   en record() es O(1) en vez de reconstruirlo entero (Object.fromEntries
-   sobre TODO tracks) en cada evento, y al no cambiar de referencia no
-   invalida el memo de ListenProvider que lo usa (P-large-library-scale-5). */
-const playsOf = (tracks) => {
-  const m = new Map();
-  for (const [key, t] of Object.entries(tracks || {})) m.set(key, t?.plays || 0);
-  return m;
+   ListenProvider) y para la ficha; `lasts`, la hora del ultimo evento, y
+   `heard`, las claves con algun reproducir u omitir, para "Sin escuchar
+   todavia". Llevan TODAS las claves, tambien las que capTracks deja fuera; no
+   se copian y `tracks` manda sobre el registro. Son Map y Set MUTABLES que no cambian de identidad entre eventos: actualizarlos
+   en record() es O(1) en vez de reconstruirlos sobre TODO tracks, y al no
+   cambiar de referencia no invalidan el memo de ListenProvider que usa `plays`
+   (P-large-library-scale-5). */
+const note = ({ plays, lasts, heard }, key, count, skips, last) => {
+  plays.set(key, count);
+  lasts.set(key, last);
+  if (count > 0 || skips > 0) heard.add(key);
+};
+const indexOf = (dropped, tracks) => {
+  const index = { plays: new Map(), lasts: new Map(), heard: new Set() };
+  for (const [key, [plays, skips, , last]] of dropped) note(index, key, plays, skips, last);
+  for (const [key, t] of Object.entries(tracks || {})) {
+    note(index, key, num(t?.plays), num(t?.skips), num(t?.last));
+  }
+  return index;
 };
 
-/* Escribir en localStorage es sincrono y, con cientos de pistas distintas en
-   una sesion larga, el JSON a guardar crece a cientos de KB: hacerlo en CADA
-   evento bloquea el hilo principal cada vez mas. Se agrupan los escritos de
-   un segundo en uno: el estado en memoria (lo que lee la UI) sigue
-   actualizandose al instante, solo el disco se retrasa un poco. */
+/* Escribir en localStorage es sincrono y el JSON a guardar llega a cientos de
+   KB: hacerlo en CADA evento bloquea el hilo principal. Se agrupan los
+   escritos de un segundo en uno: el estado en memoria (lo que lee la UI)
+   sigue actualizandose al instante, solo el disco se retrasa un poco. */
 const WRITE_DEBOUNCE_MS = 1_000;
 
 export function createHistory({
@@ -67,15 +169,59 @@ export function createHistory({
 } = {}) {
   const cached = cache?.read();
   const initialTracks = cached?.tracks && typeof cached.tracks === "object" ? cached.tracks : {};
+  const saved = droppedFrom(cache?.readDropped?.());
+  const initial = capTracks(initialTracks);
+  let dropped = addDropped(saved, initial);
+  /* El registro solo se reescribe cuando un recorte lo cambia. */
+  let droppedDirty = initial.cut.length > 0;
+  /* El registro que acompana a la foto que hay en disco. */
+  let backed = saved;
   let state = {
     ...EMPTY,
-    tracks: initialTracks,
+    tracks: initial.tracks,
     recent: Array.isArray(cached?.recent) ? cached.recent : [],
-    plays: playsOf(initialTracks),
+    ...indexOf(saved, initialTracks),
   };
   const listeners = new Set();
   let loading = null;
   let writeTimer = null;
+
+  /* Las que volvieron a `tracks` siguen en el registro hasta que se guarde una
+     foto que las tenga. Si no cabe, se reintenta soltando su mitad mas
+     antigua, hasta dejarlo vacio. `true` si entro entero. */
+  const saveDropped = () => {
+    const returned = [...backed].filter(
+      ([key]) => !dropped.has(key) && Object.hasOwn(state.tracks, key)
+    );
+    const rows = returned
+      .concat([...dropped])
+      .slice(0, DROPPED_CAP)
+      .map(([key, stats]) => [key, ...stats]);
+    for (let n = rows.length; ; n >>= 1) {
+      if (cache?.writeDropped?.(rows.slice(0, n)) !== false) return n === rows.length;
+      if (!n) return false;
+    }
+  };
+  const savePhoto = () => {
+    if (cache?.write({ tracks: state.tracks, recent: state.recent }) === false) return false;
+    backed = dropped;
+    return true;
+  };
+
+  /* El registro va primero, para que la foto recortada no deje sin rastro a
+     esas pistas, pero la foto se guarda en todo caso: la anterior, mas grande,
+     puede ser lo que no le deja sitio al registro. */
+  const write = () => {
+    let pending = droppedDirty && !saveDropped();
+    if (!savePhoto()) {
+      /* El registro le cede su sitio. */
+      cache.writeDropped?.([]);
+      savePhoto();
+      pending = true;
+    }
+    /* Con la foto ya encogida puede que entre entero; si no, sigue pendiente. */
+    droppedDirty = pending && !saveDropped();
+  };
 
   /* Escribe ya mismo y cancela el aviso pendiente, si lo habia. Se usa al
      cerrar la pagina: un timer de setTimeout no llega a disparar despues de
@@ -85,14 +231,14 @@ export function createHistory({
       clearTimeout(writeTimer);
       writeTimer = null;
     }
-    cache?.write({ tracks: state.tracks, recent: state.recent });
+    write();
   };
 
   const scheduleWrite = () => {
     if (!cache || writeTimer) return;
     writeTimer = setTimeout(() => {
       writeTimer = null;
-      cache.write({ tracks: state.tracks, recent: state.recent });
+      write();
     }, WRITE_DEBOUNCE_MS);
   };
 
@@ -120,15 +266,19 @@ export function createHistory({
         const d = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error("http");
         const tracks = d.tracks && typeof d.tracks === "object" ? d.tracks : {};
+        const capped = capTracks(tracks);
+        /* El resumen del servidor esta completo: el registro sale solo de el. */
+        droppedDirty ||= dropped.size > 0 || capped.cut.length > 0;
+        dropped = addDropped(new Map(), capped);
         emit({
           ready: true,
           error: false,
-          tracks,
+          tracks: capped.tracks,
           recent: Array.isArray(d.recent) ? d.recent.slice(0, RECENT_LIMIT) : [],
           /* Una recarga entera (arranque o cambio de dispositivo) es la UNICA
-             vez que plays se reconstruye entero: no es un evento por tecla
-             ni por reproduccion. */
-          plays: playsOf(tracks),
+             vez que plays y heard se reconstruyen enteros: no es un evento por
+             tecla ni por reproduccion. */
+          ...indexOf(new Map(), tracks),
         });
       })
       .catch(() => emit({ ready: false, error: true }))
@@ -143,11 +293,13 @@ export function createHistory({
   const record = (event) => {
     if (!event || typeof event.k !== "string" || !event.k) return false;
     const t = Number(event.t) || Math.floor(now());
+    /* Una recortada que vuelve a sonar no empieza de cero. */
+    const [plays = 0, skips = 0, listened = 0, heardAt = 0] = dropped.get(event.k) || [];
     const previous = state.tracks[event.k] || {
-      plays: 0,
-      skips: 0,
-      listened_ms: 0,
-      last: 0,
+      plays,
+      skips,
+      listened_ms: listened,
+      last: heardAt,
       score: 0,
       pos: 0,
       dur: 0,
@@ -184,9 +336,14 @@ export function createHistory({
       .sort((a, b) => b.last - a.last)
       .slice(0, RECENT_LIMIT);
 
-    /* La MISMA instancia de Map, mutada: ver playsOf() arriba. */
-    state.plays.set(event.k, track.plays);
-    emit({ tracks: { ...state.tracks, [event.k]: track }, recent });
+    /* Las MISMAS instancias, mutadas: ver indexOf() arriba. */
+    note(state, event.k, track.plays, track.skips, track.last);
+    const capped = capTracks({ ...state.tracks, [event.k]: track }, event.k);
+    if (capped.cut.length) {
+      dropped = addDropped(dropped, capped);
+      droppedDirty = true;
+    }
+    emit({ tracks: capped.tracks, recent });
     return true;
   };
 
@@ -214,11 +371,7 @@ export function continueListening(state, n = 5) {
 export function mostPlayed(state, n = 5) {
   const tracks = state?.tracks || {};
   return Object.entries(tracks)
-    .sort(
-      ([, a], [, b]) =>
-        (Number(b.plays) || 0) - (Number(a.plays) || 0) ||
-        (Number(b.last) || 0) - (Number(a.last) || 0)
-    )
+    .sort(byPlays)
     .slice(0, Math.max(0, n))
     .map(([key]) => key);
 }

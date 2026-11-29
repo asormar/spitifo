@@ -31,7 +31,7 @@ import { fileFacts, readReco, relatedTo } from "./nowInfo.js";
 export function FichaCard({ track, full = false, onReveal }) {
   const { model } = useListen();
   const entry = model.byKey.get(track.key);
-  const plays = useHistory((s) => s.tracks[track.key]?.plays ?? 0);
+  const plays = useHistory((s) => s.tracks[track.key]?.plays ?? s.plays?.get(track.key) ?? 0);
   const rows = useMemo(
     () => fileFacts(entry, { plays, storage: model.storage, full }),
     [entry, plays, model.storage, full]
