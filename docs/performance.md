@@ -146,6 +146,8 @@ open to DevTools); everything else comes from the published files.
   reparto estimated about 6.9 KB of JS still to come). Measured on `main`
   (799fe12): JS 546,298 B and CSS 188,929 B, so 0.7 KiB and 0.1 KiB were
   left. Each later task still records its own measured growth here.
+  - T54, export a playlist as M3U8 (`listen/playlistExport.js` and the list
+    menu item): JS 546,318 → 546,805 B (+487 B). CSS does not move.
 - The speed numbers are medians of several runs (see each section). The PC
   figures were taken with nothing else running: a compile in the background
   made every start-up number about 20% worse.
