@@ -14,9 +14,9 @@ import { bindSwipe } from "./swipe.js";
    a salir de Descubrir.
 
    Cada aviso tiene SU PROPIO temporizador y su propia ranura: uno nuevo nunca
-   acorta el deshacer de otro. Se apilan hasta MAX_VISIBLE a la vez (el mas
-   nuevo abajo, cerca del pulgar); uno de mas sigue vivo (su `commit` corre
-   igual) pero no ocupa pantalla.
+   acorta el deshacer de otro. Se apilan (el mas nuevo abajo, cerca del
+   pulgar): los que llevan boton, todos; los de solo texto, hasta completar
+   MAX_VISIBLE.
    ------------------------------------------------------------------------- */
 
 /* Solo la funcion `show`, estable: quien la usa (Descubrir) no se repinta cada
@@ -99,9 +99,13 @@ export function useNotice() {
   };
 
   /* Siempre montada: un aria-live solo anuncia lo que cambia dentro de una
-     region que ya existia. Solo se pintan los MAX_VISIBLE mas nuevos; los
-     demas (si los hay) siguen vivos, con su `commit` corriendo igual. */
-  const visible = notices.slice(-MAX_VISIBLE);
+     region que ya existia. Un aviso con boton no sale de pantalla mientras
+     vive: su "Deshacer" tiene que estar a mano (y desmontarlo reiniciaria la
+     barra). Los de solo texto llenan los huecos hasta MAX_VISIBLE, y el mas
+     nuevo se ve siempre. */
+  const plain = notices.filter((n) => !n.action);
+  const hidden = plain.slice(0, -Math.max(1, MAX_VISIBLE - notices.length + plain.length));
+  const visible = notices.filter((n) => !hidden.includes(n));
   const node = (
     <div className="lnotice" aria-live="polite">
       {visible.map((n) => (
