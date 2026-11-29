@@ -26,14 +26,14 @@ const setup = (cached = null) => {
   });
   host.cache = vi.fn();
   host.after = vi.fn();
+  vi.stubGlobal("fetch", async (url, init) => {
+    host.requests.push(init);
+    const n = typeof host.next === "function" ? host.next(init) : host.next;
+    if (n instanceof Error) throw n;
+    return n;
+  });
   host.loader = createLibraryLoader({
     url: "/api/library?shape=compact",
-    fetchFn: async (url, init) => {
-      host.requests.push(init);
-      const n = typeof host.next === "function" ? host.next(init) : host.next;
-      if (n instanceof Error) throw n;
-      return n;
-    },
     deletes: host.deletes,
     current: () => host.shown,
     apply: host.apply,
@@ -49,7 +49,10 @@ const setup = (cached = null) => {
 const keys = (list) => list.map((f) => f.key);
 
 beforeEach(() => vi.useFakeTimers());
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 describe("recargar sin cambios", () => {
   it("dos cargas con el mismo ETag conservan la identidad de files y no expanden", async () => {
@@ -100,7 +103,7 @@ describe("recargar sin cambios", () => {
      hay a la vista ya no es lo que dejo la carga. */
   it.each([
     ["se oculto una fila", (h) => (h.shown = h.shown.slice(1))],
-    ["se vacio la lista", (h) => (h.shown = null)],
+    ["se oculto todo", (h) => (h.shown = [])],
   ])("si %s, el mismo ETag se vuelve a aplicar", async (_, change) => {
     const h = setup();
     await h.loader.load();
@@ -139,13 +142,16 @@ describe("recargar sin cambios", () => {
     expect(keys(h.shown)).toEqual(["A/a.mp3", "A/b.mp3"]);
   });
 
-  it("tras forget (cambio de storage) se aplica aunque el ETag coincida", async () => {
+  /* Desconectar Drive puede devolver el mismo ETag: sin aplicar, el esqueleto
+     se quedaria para siempre. Aqui sin `reset`: basta con la lista en null. */
+  it("con la lista en null se aplica siempre, aunque el ETag coincida", async () => {
     const h = setup();
     await h.loader.load();
-    h.loader.forget();
+    h.shown = null;
+    h.next = reply();
     await h.loader.load();
-    expect(h.apply).toHaveBeenCalledTimes(2);
-    expect(h.cache).toHaveBeenCalledTimes(2);
+    expect(keys(h.shown)).toEqual(["A/a.mp3", "A/b.mp3"]);
+    expect(h.next.json).toHaveBeenCalled();
   });
 });
 
@@ -248,11 +254,155 @@ describe("reintento de una respuesta pendiente", () => {
     expect(h.shown).toBe(null);
   });
 
-  it("stop() cancela el reintento", async () => {
+  it("reset() cancela el reintento", async () => {
     const h = setup();
     h.next = forever;
     await h.loader.load();
-    h.loader.stop();
+    h.loader.reset();
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe("respuestas viejas", () => {
+  /* Una respuesta que llega cuando el test quiere. */
+  const held = () => {
+    let send;
+    let drop;
+    const promise = new Promise((ok, ko) => {
+      send = ok;
+      drop = ko;
+    });
+    return { promise, send, drop };
+  };
+  /* Lo que hace App al cambiar de storage. */
+  const switchStorage = (h) => {
+    h.loader.reset();
+    h.shown = null;
+  };
+  const untouched = (h) => {
+    h.apply.mockClear();
+    h.cache.mockClear();
+    h.after.mockClear();
+    h.status = "intacto";
+  };
+  const expectUntouched = (h) => {
+    expect(h.apply).not.toHaveBeenCalled();
+    expect(h.cache).not.toHaveBeenCalled();
+    expect(h.after).not.toHaveBeenCalled();
+    expect(h.status).toBe("intacto");
+    expect(vi.getTimerCount()).toBe(0);
+  };
+
+  it.each([
+    ["una lista", () => reply({ pending: true })],
+    ["un 500", () => reply({ status: 500, body: {} })],
+    ["un corte de red", null],
+  ])("pedida antes del cambio de storage, %s no toca nada", async (_, answer) => {
+    const h = setup();
+    const old = held();
+    h.next = old.promise;
+    const load = h.loader.load();
+    switchStorage(h);
+    untouched(h);
+    if (answer) old.send(answer());
+    else old.drop(new TypeError("Failed to fetch"));
+    await load;
+    expect(h.shown).toBe(null);
+    expectUntouched(h);
+  });
+
+  it.each([
+    ["una lista", () => reply()],
+    ["un 500", () => reply({ status: 500, body: {} })],
+    ["un corte de red", null],
+  ])("si llega despues de una carga mas nueva, %s no la pisa", async (_, answer) => {
+    const h = setup();
+    const old = held();
+    h.next = old.promise;
+    const first = h.loader.load();
+    h.next = reply({ rows: B, etag: 'W/"b"' });
+    await h.loader.load();
+    untouched(h);
+    if (answer) old.send(answer());
+    else old.drop(new TypeError("Failed to fetch"));
+    await first;
+    expect(keys(h.shown)).toEqual(["A/c.mp3"]);
+    expectUntouched(h);
+  });
+
+  it("no se aplica aunque llegue antes que la mas nueva", async () => {
+    const h = setup();
+    const old = held();
+    const fresh = held();
+    h.next = old.promise;
+    const first = h.loader.load();
+    h.next = fresh.promise;
+    const second = h.loader.load();
+    untouched(h);
+    old.send(reply());
+    await first;
+    expectUntouched(h);
+    fresh.send(reply({ rows: B, etag: 'W/"b"' }));
+    await second;
+    expect(keys(h.shown)).toEqual(["A/c.mp3"]);
+  });
+
+  it.each([
+    ["una lista nueva", 'W/"b"', "json"],
+    ["el mismo ETag", 'W/"a"', "arrayBuffer"],
+  ])("el cambio mientras se lee el cuerpo de %s tambien la descarta", async (_, etag, read) => {
+    const h = setup();
+    await h.loader.load();
+    const body = held();
+    const answer = reply({ etag, pending: true });
+    answer[read] = () => body.promise;
+    h.next = answer;
+    const load = h.loader.load();
+    await vi.advanceTimersByTimeAsync(0);
+    switchStorage(h);
+    untouched(h);
+    body.send({ fields: FIELDS, rows: B });
+    await load;
+    expect(h.shown).toBe(null);
+    expectUntouched(h);
+  });
+
+  it("el reintento en vuelo al cambiar de storage no repinta la lista anterior", async () => {
+    const h = setup();
+    h.next = reply({ pending: true });
+    await h.loader.load();
+    const retry = held();
+    h.next = retry.promise;
+    await vi.advanceTimersToNextTimerAsync();
+    switchStorage(h);
+    untouched(h);
+    retry.send(reply({ pending: true }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.shown).toBe(null);
+    expectUntouched(h);
+  });
+
+  /* deleteSong.js decide con esta lista que se borro de verdad. */
+  it("quien la pidio sigue recibiendo sus filas", async () => {
+    const h = setup();
+    const old = held();
+    h.next = old.promise;
+    const first = h.loader.load();
+    h.next = reply({ rows: B, etag: 'W/"b"' });
+    await h.loader.load();
+    old.send(reply());
+    expect(keys(await first)).toEqual(["A/a.mp3", "A/b.mp3"]);
+  });
+
+  it("tras el cambio de storage, un fallo no hereda el reintento rendido", async () => {
+    const h = setup();
+    h.next = reply({ pending: true });
+    await h.loader.load();
+    h.next = new TypeError("Failed to fetch");
+    await vi.advanceTimersToNextTimerAsync();
+    expect(h.status).toEqual([true, null, false, true]);
+    switchStorage(h);
+    await h.loader.load();
+    expect(h.status).toEqual([true, null, false, false]);
   });
 });

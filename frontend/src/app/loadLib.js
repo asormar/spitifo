@@ -1,13 +1,15 @@
 /* ---------------------------------------------------------------------------
    CARGA DE LA BIBLIOTECA
 
-   Pide /api/library y se la entrega a App. Dos reglas:
+   Pide /api/library y se la entrega a App. Tres reglas:
 
    1. Si el ETag es el de la lista que ya esta a la vista, no se parsea, no se
       expande y no se aplica: `files` conserva su identidad y con ella los
       indices de Escuchar (P-large-library-scale-6).
    2. Una respuesta pendiente (el servidor sigue escaneando) se reintenta con
       espera creciente y, tras RETRY_LIMIT intentos, acaba en error visible.
+   3. Solo la respuesta de la ultima carga toca algo. Otra mas nueva o un
+      cambio de storage (`reset`) dejan viejas a las anteriores.
 
    Sin React ni window: se prueba en Node.
    ------------------------------------------------------------------------- */
@@ -19,7 +21,6 @@ export const RETRY_LIMIT = 20;
 
 export function createLibraryLoader({
   url,
-  fetchFn = (...a) => fetch(...a),
   deletes,
   current, // la lista a la vista
   apply, // la reemplaza; tiene que verse en `current()` en el acto
@@ -28,6 +29,8 @@ export function createLibraryLoader({
   status, // (error, codigo, pendiente, atascado)
 }) {
   let timer = null;
+  /* Sube con cada carga y con `reset`. */
+  let turn = 0;
   /* La ultima respuesta aplicada: su ETag y sus filas sin filtrar. */
   let last = null;
   /* Se agoto o se corto el reintento: sigue en error hasta que algo responda. */
@@ -37,7 +40,9 @@ export function createLibraryLoader({
     /* El borrado confirmado suelta sus claves antes de recargar: lo que no se
        pudo borrar tiene que volver a verse. `opts` puede ser un evento. */
     if (Array.isArray(opts?.release)) deletes.release(opts.release);
+    const mine = ++turn;
     const fail = (code) => {
+      if (mine !== turn) return;
       stalled ||= attempt > 0;
       status(true, code, false, stalled);
     };
@@ -45,7 +50,7 @@ export function createLibraryLoader({
       /* `shape=compact` en la url pide columnas (libraryCompact.js). El
          reintento no revalida: un 304 sin la cabecera de pendiente deja la
          antigua en la cache del navegador. */
-      const r = await fetchFn(url, attempt ? { cache: "reload" } : undefined);
+      const r = await fetch(url, attempt ? { cache: "reload" } : undefined);
       if (!r.ok) {
         /* El 503 del token de la nube se distingue del resto: ahi hay que
            reconectar, no reintentar (ADR 0002, seccion 8). */
@@ -55,8 +60,9 @@ export function createLibraryLoader({
       }
       const etag = r.headers.get("etag");
       let files;
-      /* Solo vale si a la vista siguen esas mismas filas: un borrado, un
-         deshacer o un cambio de storage obligan a aplicar de nuevo. */
+      /* Solo vale si a la vista siguen esas mismas filas: un borrado o un
+         deshacer obligan a aplicar de nuevo, y una lista en null (cambio de
+         storage) tambien. */
       if (etag && etag === last?.etag && current() === last.files && !deletes.size) {
         files = last.files;
         /* Se consume sin parsear, para no dejar la cache HTTP a medias. */
@@ -64,12 +70,18 @@ export function createLibraryLoader({
       } else {
         const d = await r.json();
         const fields = Array.isArray(d.fields) && d.fields.length ? d.fields : COMPACT_FIELDS;
-        files = Array.isArray(d.rows) ? expandCompactLibrary(fields, d.rows) : d.files || [];
-        apply(deletes.filter(files));
-        last = { etag, files };
-        /* El espejo se guarda compacto aunque el backend mande `files`. */
-        cache(fields, Array.isArray(d.rows) ? d.rows : compactLibraryRows(files, fields));
+        const rows = Array.isArray(d.rows) && d.rows;
+        files = rows ? expandCompactLibrary(fields, rows) : d.files || [];
+        if (mine === turn) {
+          apply(deletes.filter(files));
+          last = { etag, files };
+          /* El espejo se guarda compacto aunque el backend mande `files`. */
+          cache(fields, rows || compactLibraryRows(files, fields));
+        }
       }
+      /* Una respuesta vieja no toca nada, pero el borrado que la pidio si
+         mira sus filas. */
+      if (mine !== turn) return files;
       after();
       clearTimeout(timer);
       const pending = r.headers.get("x-spitifo-library-pending") === "1";
@@ -89,9 +101,11 @@ export function createLibraryLoader({
 
   return {
     load: (opts) => run(opts, 0),
-    forget: () => {
-      last = null;
+    /* Otro storage, o App se desmonta: nada de lo pedido antes vale ya. */
+    reset: () => {
+      turn += 1;
+      clearTimeout(timer);
+      stalled = false;
     },
-    stop: () => clearTimeout(timer),
   };
 }

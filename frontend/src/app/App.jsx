@@ -546,7 +546,7 @@ export default function App() {
     window.addEventListener("pagehide", flushLibCache);
     return () => {
       window.removeEventListener("pagehide", flushLibCache);
-      loader.stop();
+      loader.reset();
       flushLibCache();
     };
   }, [flushLibCache, loader]);
@@ -620,8 +620,8 @@ export default function App() {
      `sameStorage` (portadas guardadas) la lista sigue a la vista. */
   const onStorageChanged = useCallback((opts) => {
     if (!opts?.sameStorage) {
-      /* Otro storage: su lista se aplica aunque el ETag coincida. */
-      loader.forget();
+      /* Lo que siga en vuelo, y el reintento, son de la anterior. */
+      loader.reset();
       libRef.current = null;
       setLib(null);
       setLibErr(false);
