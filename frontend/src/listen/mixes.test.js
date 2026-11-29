@@ -41,7 +41,7 @@ describe("mixEntries", () => {
   };
 
   it("new leaves out songs played before even when the history cap dropped them", () => {
-    const capped = { tracks: {}, plays: new Map([["a", 3]]) };
+    const capped = { tracks: {}, heard: new Set(["a"]) };
     expect(keys(mixEntries("new", LIB, capped))).not.toContain("a");
   });
 

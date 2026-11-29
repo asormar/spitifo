@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { mixEntries } from "./mixes.js";
 import {
   continueListening,
   createHistory,
@@ -356,6 +357,160 @@ describe("tracks cap", () => {
       windowRef: null,
     });
     expect(store.getState().tracks).toEqual(snapshot.tracks);
+  });
+});
+
+describe("tracks dropped by the cap", () => {
+  const DROPPED_KEY = "spitifo:history:dropped";
+  const stat = (plays, skips, ms, last) => ({
+    plays, skips, listened_ms: ms, last, score: plays, pos: 0, dur: 200_000,
+  });
+  /* 3.000 pistas recientes: `soloOmitida` y `vieja` son las que caen. */
+  const summaryOf = (n = 3000) => {
+    const tracks = {
+      soloOmitida: stat(0, 3, 4_000, 5),
+      vieja: stat(1, 2, 90_000, 6),
+    };
+    for (let i = 0; i < n; i++) tracks[`k${i}`] = stat(1, 0, 1, 1000 + i);
+    return tracks;
+  };
+  const lib = [
+    { key: "soloOmitida", kind: "audio" },
+    { key: "vieja", kind: "audio" },
+    { key: "nunca", kind: "audio" },
+  ];
+  const unheard = (store) => mixEntries("new", lib, store.getState(), new Map()).map((e) => e.key);
+
+  /* El almacenamiento real del store, en memoria y contando escrituras. */
+  const storage = () => {
+    const items = new Map();
+    const writes = [];
+    vi.stubGlobal("localStorage", {
+      getItem: (k) => items.get(k) ?? null,
+      setItem: (k, text) => { writes.push(k); items.set(k, text); },
+    });
+    return {
+      items,
+      dropped: () => JSON.parse(items.get(DROPPED_KEY) ?? "[]"),
+      droppedWrites: () => writes.filter((k) => k === DROPPED_KEY).length,
+    };
+  };
+  const open = (tracks) =>
+    createHistory({
+      fetchFn: async () => (tracks ? json(200, { tracks, recent: [] }) : json(500, {})),
+      now: () => 1_000_000,
+      windowRef: null,
+    });
+  /* Una sesion con servidor que guarda, y otra que arranca sin el. */
+  const restarted = async (tracks = summaryOf()) => {
+    const first = open(tracks);
+    await first.load();
+    first.flush();
+    const second = open(null);
+    await second.load();
+    return second;
+  };
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("does not put a skipped-only dropped track back in the unheard mix", async () => {
+    storage();
+    const store = open(summaryOf());
+    await store.load();
+    expect(store.getState().tracks).not.toHaveProperty("soloOmitida");
+    expect(unheard(store)).toEqual(["nunca"]);
+  });
+
+  it("remembers dropped tracks after a restart without the server", async () => {
+    storage();
+    const store = await restarted();
+    expect(store.getState().tracks).not.toHaveProperty("vieja");
+    expect(unheard(store)).toEqual(["nunca"]);
+    expect(store.getState().plays.get("vieja")).toBe(1);
+    expect(store.getState().plays.get("soloOmitida")).toBe(0);
+  });
+
+  it("gives a dropped track back its skips and time when it sounds again", async () => {
+    storage();
+    const store = await restarted();
+    store.record(event({ t: 2_000_000, k: "vieja", l: 1_000 }));
+    expect(store.getState().tracks.vieja).toMatchObject({ plays: 2, skips: 2, listened_ms: 91_000 });
+    store.record(event({ t: 2_000_001, k: "soloOmitida", o: "skip", l: 500 }));
+    expect(store.getState().tracks.soloOmitida).toMatchObject({ plays: 0, skips: 4, listened_ms: 4_500 });
+  });
+
+  it("recovers them too within the session that dropped them", async () => {
+    storage();
+    const store = open(summaryOf());
+    await store.load();
+    store.record(event({ t: 2_000_000, k: "vieja", l: 1_000 }));
+    expect(store.getState().tracks.vieja).toMatchObject({ plays: 2, skips: 2, listened_ms: 91_000 });
+  });
+
+  it("migrates an oversized snapshot of the previous version", async () => {
+    const { items } = storage();
+    items.set("spitifo:history", JSON.stringify({ tracks: summaryOf(), recent: [] }));
+    open(null).flush();
+    expect(unheard(open(null))).toEqual(["nunca"]);
+  });
+
+  it("keeps the earlier dropped tracks when recording trims again", async () => {
+    const disk = storage();
+    const store = await restarted();
+    for (let i = 0; i < 250; i++) store.record(event({ t: 2_000_000 + i, k: `nueva${i}` }));
+    store.flush();
+    const next = open(null);
+    expect(unheard(next)).toEqual(["nunca"]);
+    expect(next.getState().plays.get("vieja")).toBe(1);
+    const keys = disk.dropped().map(([key]) => key);
+    expect(new Set(keys).size).toBe(keys.length);
+    const kept = next.getState().tracks;
+    expect(keys.filter((key) => key in kept)).toEqual([]);
+  });
+
+  it("caps the side record", async () => {
+    const disk = storage();
+    const store = open(summaryOf(15_000));
+    await store.load();
+    store.flush();
+    expect(disk.dropped()).toHaveLength(8_000);
+    for (let i = 0; i < 250; i++) store.record(event({ t: 2_000_000 + i, k: `nueva${i}` }));
+    store.flush();
+    expect(disk.dropped()).toHaveLength(8_000);
+  });
+
+  it("writes the side record only when it trims", async () => {
+    const disk = storage();
+    const store = open(summaryOf(1998));
+    await store.load();
+    store.flush();
+    store.record(event({ t: 2_000_000, k: "k1" }));
+    store.flush();
+    expect(disk.droppedWrites()).toBe(0);
+    store.record(event({ t: 2_000_001, k: "una mas" }));
+    store.flush();
+    expect(disk.droppedWrites()).toBe(1);
+    store.record(event({ t: 2_000_002, k: "otra mas" }));
+    store.flush();
+    expect(disk.droppedWrites()).toBe(1);
+  });
+
+  it("empties the side record when the server no longer overflows", async () => {
+    const disk = storage();
+    await restarted();
+    const store = open({});
+    await store.load();
+    store.flush();
+    expect(disk.dropped()).toEqual([]);
+    expect(unheard(store)).toEqual(["soloOmitida", "vieja", "nunca"]);
+  });
+
+  it("ignores a broken side record", () => {
+    const { items } = storage();
+    for (const text of ["{", '{"a":1}', '[null,3,["a"],[1,2,3,4]]']) {
+      items.set(DROPPED_KEY, text);
+      expect(() => open(null)).not.toThrow();
+    }
   });
 });
 
