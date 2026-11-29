@@ -411,11 +411,29 @@ def _open_library_state(storage) -> _LibraryState:
     return state
 
 
+async def _library_state_for(app: Starlette, storage) -> _LibraryState | None:
+    """El estado de `/api/library` del adapter ya construido.
+
+    None si no ofrece firma barata (Drive) o si no corrio el lifespan. Se crea
+    una sola vez por adapter: si cambia (fallo de Drive y paso a local, o cambio
+    desde Ajustes) se rehace, asi nunca se sirve la instantanea de otro.
+    """
+    lock = getattr(app.state, "library_lock", None)
+    if lock is None or getattr(storage, "fast_signature", None) is None:
+        return None
+    async with lock:
+        state = app.state.library_state
+        if state is None or state.storage is not storage:
+            state = await asyncio.to_thread(_open_library_state, storage)
+            app.state.library_state = state
+        return state
+
+
 async def _start_library(app: Starlette, storage) -> None:
     """Deja la instantanea lista, lanza su refresco y precalienta el storage."""
-    state = await asyncio.to_thread(_open_library_state, storage)
-    app.state.library_state = state
-    state.refresh()
+    state = await _library_state_for(app, storage)
+    if state is not None:
+        state.refresh()
     # Un solo `files.list` para TODOS los registros chicos (indice, playlists,
     # guardadas, imagenes, escuchas, artistinfo, descartes, fileinfo) en vez
     # de uno por cada uno al primer pedido de cada pantalla (P-drive-io-4).
@@ -461,6 +479,7 @@ async def lifespan(app: Starlette):
     # primer analisis del antivirus puede tardar minutos en una biblioteca
     # grande). El disco local se arma en el acto; Drive, en segundo plano.
     app.state.library_state = None
+    app.state.library_lock = asyncio.Lock()
     app.state.storage_boot = None
     if cloud_storage_pending():
         tarea = app.state.storage_boot = asyncio.create_task(
@@ -2498,7 +2517,6 @@ class _Refresh:
     """Una vuelta del refresco: firmar la carpeta y escanear si cambio."""
 
     def __init__(self) -> None:
-        self.storage = None
         #: La firma ya se tomo; si coincidia, `done` llega a la vez.
         self.checked = asyncio.Event()
         self.done = asyncio.Event()
@@ -2539,15 +2557,13 @@ class _LibraryState:
             return self.body_compact, self.etag_compact
         return self.body_files, self.etag_files
 
-    def refresh(self, storage=None) -> _Refresh:
+    def refresh(self) -> _Refresh:
         """Pide una vuelta que firme la carpeta DESPUES de esta llamada.
 
         Las vueltas van de a una: quien pide mientras otra corre comparte la
         siguiente. Asi no hay recorridos en paralelo ni se da por bueno uno que
         empezo antes del pedido.
         """
-        if storage is not None:
-            self.storage = storage
         if self._next is None:
             self._next = _Refresh()
         if self._task is None or self._task.done():
@@ -2570,7 +2586,6 @@ class _LibraryState:
         while self._next is not None:
             vuelta = self._current = self._next
             self._next = None
-            vuelta.storage = self.storage
             try:
                 await self._refresh(vuelta)
             except Exception as exc:
@@ -2582,9 +2597,7 @@ class _LibraryState:
         self._current = None
 
     async def _refresh(self, vuelta: _Refresh) -> None:
-        storage = vuelta.storage
-        # Solo el adapter local ofrece una firma barata. Los demas (Drive) no
-        # tienen instantanea y siguen usando el camino sincronico de siempre.
+        storage = self.storage
         signature = await asyncio.to_thread(_fast_signature, storage)
         vuelta.signature = signature
         vuelta.fresh = signature is not None and signature == self.signature
@@ -2658,14 +2671,16 @@ async def _library_response(request: Request) -> Response:
         await asyncio.wait([boot])
     storage = await asyncio.to_thread(get_storage)
     compact = request.query_params.get("shape") == "compact"
-    state: _LibraryState | None = getattr(request.app.state, "library_state", None)
+    # Solo el adapter local ofrece una firma barata. Los demas (Drive) no
+    # tienen instantanea y siguen usando el camino sincronico de siempre.
+    state = await _library_state_for(request.app, storage)
 
     pending = False
     vuelta = None
-    if state is not None and getattr(storage, "fast_signature", None) is not None:
+    if state is not None:
         loop = asyncio.get_running_loop()
         deadline = loop.time() + LIBRARY_SNAPSHOT_WAIT_S
-        vuelta = state.refresh(storage)
+        vuelta = state.refresh()
         if state.answered:
             # Con la UI ya pintada se espera la firma: asi el reintento de una
             # respuesta pendiente siempre cierra, aunque recorrer la carpeta
