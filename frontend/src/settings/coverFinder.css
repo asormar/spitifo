@@ -21,6 +21,11 @@
   font-size: clamp(var(--fs-headline), 4vw, var(--fs-display));
 }
 
+/* Destino de foco al cambiar de paso: no es un control, sin marco. */
+.cf__title:focus {
+  outline: none;
+}
+
 .cf__count {
   color: var(--mut);
   font-size: var(--fs-caption);
