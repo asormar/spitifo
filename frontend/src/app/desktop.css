@@ -354,9 +354,18 @@ body.np-resizing .np-divider__grip {
   color: var(--ink);
 }
 
-/* --- Barra de seleccion multiple -------------------------------------------- */
+/* --- Seleccion multiple: filas elegidas y barra ----------------------------- */
 
-.bulkbar {
+/* Tinte de cobalto, mas fuerte que el 6 % de la fila que suena. Las cuatro
+   clases y atributos ganan a los :hover de listen.css y home.css sin depender
+   del orden en que carguen. El texto terciario sube a secundario: sobre el
+   tinte, --dim no llega a 4.5:1. */
+.srow.is-selected[data-song-key][aria-selected="true"] {
+  --dim: var(--mut);
+  background: color-mix(in srgb, var(--action) 14%, transparent);
+}
+
+.selbar {
   position: fixed;
   z-index: 55;
   left: 50%;
@@ -376,12 +385,12 @@ body.np-resizing .np-divider__grip {
   transition: opacity var(--t-quick) var(--ease), translate var(--t-quick) var(--ease);
 }
 
-.bulkbar b {
+.selbar b {
   font-size: var(--fs-caption);
   white-space: nowrap;
 }
 
-.bulkbar__btn {
+.selbar__btn {
   display: flex;
   align-items: center;
   gap: var(--sp-1);
@@ -397,15 +406,15 @@ body.np-resizing .np-divider__grip {
   white-space: nowrap;
 }
 
-.bulkbar__btn:hover {
+.selbar__btn:hover {
   background: color-mix(in srgb, var(--on) 22%, transparent);
 }
 
-.bulkbar__btn--danger {
+.selbar__btn--danger {
   color: var(--bad);
 }
 
-.bulkbar__btn--close {
+.selbar__btn--close {
   width: var(--sp-10);
   padding: 0;
   justify-content: center;
@@ -439,7 +448,7 @@ body.np-resizing .np-divider__grip {
 
 @media (prefers-reduced-motion: reduce) {
   .leftnav,
-  .bulkbar,
+  .selbar,
   .rail-divider__grip,
   .np-divider__grip {
     transition: none;

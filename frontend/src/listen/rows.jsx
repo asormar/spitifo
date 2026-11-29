@@ -15,7 +15,7 @@ import { rowState } from "./offline.js";
 import { useShow } from "./Notice.jsx";
 import { useArtRecord } from "./art.js";
 import { songTarget } from "./artLogic.js";
-import { selection } from "../app/selection.js";
+import { selection, useSelected } from "../app/selection.js";
 import { isPc } from "../shared/viewport.js";
 
 /* ---------------------------------------------------------------------------
@@ -82,7 +82,7 @@ export const SongRow = memo(function SongRow({
   select,
 }) {
   const { key, title, artist, album } = entry;
-  selection.remember(entry);
+  const selected = useSelected(key);
   const pc = isPc();
   const online = useOnline();
   const show = useShow();
@@ -174,8 +174,6 @@ export const SongRow = memo(function SongRow({
       openRowMenu(r.left + 24, r.bottom, el);
     }
   };
-  const siblingKeys = (el) =>
-    [...el.parentElement.querySelectorAll("[data-song-key]")].map((n) => n.dataset.songKey);
 
   return (
     <div
@@ -187,6 +185,7 @@ export const SongRow = memo(function SongRow({
         num != null && "srow--n",
         drag && "qrow",
         isCurrent && "is-current",
+        selected && "is-selected",
         drag?.dragging && "is-drag",
         state.blocked && "is-locked",
         enter != null && "is-in"
@@ -194,6 +193,7 @@ export const SongRow = memo(function SongRow({
       style={enter != null || drag?.transform ? { "--i": enter, transform: drag?.transform } : undefined}
       data-song-key={key}
       data-song-title={title}
+      aria-selected={selected ? "true" : undefined}
       draggable={pc && !drag}
       onDragStart={(e) => {
         e.dataTransfer?.setData(
@@ -246,7 +246,7 @@ export const SongRow = memo(function SongRow({
           }
           if (e.shiftKey) {
             e.preventDefault();
-            selection.rangeFromKeys(siblingKeys(e.currentTarget), entry.key);
+            selection.range(list, key);
             return;
           }
           /* El segundo clic de un doble clic no debe pausar lo que el primero

@@ -51,11 +51,11 @@ export default function BulkBar() {
 
   return (
     <>
-      <div className="bulkbar" role="toolbar" aria-label="Acciones sobre la selección">
+      <div className="selbar" role="toolbar" aria-label="Acciones sobre la selección">
         <b>{note}</b>
         <button
           type="button"
-          className="bulkbar__btn"
+          className="selbar__btn"
           onClick={() => {
             const tracks = tracksFor(picked, model.byKey, model.savedById, keyUrl);
             tracks.forEach((t) => engine.enqueue(t));
@@ -64,12 +64,12 @@ export default function BulkBar() {
         >
           <Icon name="Queue" size="sm" /> Añadir a cola
         </button>
-        <button type="button" className="bulkbar__btn" onClick={() => setPicking(true)}>
+        <button type="button" className="selbar__btn" onClick={() => setPicking(true)}>
           <Icon name="Plus" size="sm" /> Añadir a playlist
         </button>
         <button
           type="button"
-          className="bulkbar__btn bulkbar__btn--danger"
+          className="selbar__btn selbar__btn--danger"
           onClick={() => {
             ctx.hideKeys?.(keys);
             done(`Quitadas ${picked.length} de tu biblioteca`);
@@ -77,7 +77,7 @@ export default function BulkBar() {
         >
           <Icon name="X" size="sm" /> Quitar
         </button>
-        <button type="button" className="bulkbar__btn bulkbar__btn--close" aria-label="Limpiar selección" onClick={selection.clear}>
+        <button type="button" className="selbar__btn selbar__btn--close" aria-label="Limpiar selección" onClick={selection.clear}>
           <Icon name="X" size="sm" />
         </button>
       </div>

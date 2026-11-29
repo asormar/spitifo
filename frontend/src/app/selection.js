@@ -20,7 +20,6 @@ export const rangeKeys = (keys, from, to) => {
 let entries = new Map();
 let anchor = null;
 let snapshot = [];
-const known = new Map();
 const watchers = new Set();
 
 const emit = () => {
@@ -35,12 +34,6 @@ export const selection = {
   },
   get: () => snapshot,
   has: (key) => entries.has(key),
-  /* Las filas se recuerdan al pintarse para que Shift+clic pueda reconstruir
-     las entradas del rango solo con las claves que hay en el DOM. */
-  remember: (entry) => known.set(entry.key, entry),
-  rangeFromKeys(keys, key) {
-    this.range(keys.map((k) => known.get(k)).filter(Boolean), key);
-  },
   clear() {
     if (!entries.size) return;
     entries = new Map();
@@ -53,11 +46,13 @@ export const selection = {
     anchor = entry.key;
     emit();
   },
-  /* `list` son las entradas de la lista visible, en orden de pantalla; `key`
-     es la fila que se acaba de pulsar. */
+  /* `list` son las entradas de la lista visible, en orden de pantalla (todas,
+     tambien las que la lista virtual no tiene montadas); `key` es la fila que
+     se acaba de pulsar. Sin un inicio en esta lista, el inicio pasa a ser ella. */
   range(list, key) {
     const keys = list.map((e) => e.key);
     const from = anchor && keys.includes(anchor) ? anchor : key;
+    anchor = from;
     const picked = rangeKeys(keys, from, key);
     entries = new Map(picked.map((k) => [k, list.find((e) => e.key === k)]).filter(([, e]) => e));
     emit();
@@ -65,3 +60,5 @@ export const selection = {
 };
 
 export const useSelection = () => useSyncExternalStore(selection.subscribe, selection.get);
+/* Un booleano por fila: elegir una no repinta las demas. */
+export const useSelected = (key) => useSyncExternalStore(selection.subscribe, () => selection.has(key));
