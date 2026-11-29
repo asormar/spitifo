@@ -4,6 +4,7 @@ Todo OFFLINE: `FakeDrive`, storage local temporal y yt-dlp doble. Cubre:
 
 - fases de red / CPU separadas (P-downloads-pipeline-1);
 - fase «uploading» con progreso propio (P-downloads-pipeline-3);
+- «processing» solo tras el ultimo archivo y subida avisada por bloques (R37);
 - formato original/mp3 y coste de la conversion (P-downloads-pipeline-4);
 - portadas que no retrasan el `done` (P-downloads-pipeline-5);
 - veredicto en el mismo lote de subida (P-downloads-pipeline-6);
@@ -530,6 +531,256 @@ def test_cancelar_antes_de_subir_no_sube_nada(donde, ytdlp, monkeypatch,
     assert ys.get_job(job_id)["status"] == "cancelled"
     assert list(storage.list()) == []
     assert _medios(fake) == []
+
+
+# ------------------------------------------------- varios archivos por bajada
+class _YtDlpPorArchivos(_YtDlpDoble):
+    """Como yt-dlp: cada archivo avisa su avance y su `finished`, y los
+    postprocesadores (merger, mover) arrancan cuando estan todos."""
+
+    #: [(nombre, [bytes bajados], total)]; total None = tamano desconocido.
+    archivos: list = []
+    #: Archivo (indice) en el que se corta cada intento, uno por intento.
+    fallos: list = []
+    visto: list = []
+    job_id = ""
+
+    def _foto(self, paso: str) -> None:
+        from backend.app import ytdlp_source as ys
+        job = ys.get_job(self.job_id)
+        self.visto.append((paso, job["status"], job["phase"], job["progress"]))
+
+    def _avisar(self, tipo: str, datos: dict) -> None:
+        for hook in self.opts.get(tipo, []):
+            hook(dict(datos))
+
+    def extract_info(self, url, download=True):
+        fallo = self.fallos.pop(0) if self.fallos else None
+        for n, (nombre, pasos, total) in enumerate(self.archivos):
+            for got in pasos:
+                self._avisar("progress_hooks", {
+                    "status": "downloading", "filename": nombre,
+                    "downloaded_bytes": got, "total_bytes": total})
+                self._foto(f"{nombre}:{got}")
+                if fallo == n:
+                    raise RuntimeError("HTTP Error 503: Service Unavailable")
+            self._avisar("progress_hooks", {
+                "status": "finished", "filename": nombre, "total_bytes": total})
+            self._foto(f"{nombre}:finished")
+        self._avisar("postprocessor_hooks", {
+            "status": "started", "postprocessor": "Merger"})
+        self._foto("postproceso")
+        return super().extract_info(url, download)
+
+
+@pytest.fixture
+def por_archivos(ytdlp, monkeypatch):
+    from backend.app import ytdlp_source as ys
+    monkeypatch.setattr(ys, "RETRY_DELAYS_S", (0,))
+    _YtDlpPorArchivos.archivos = []
+    _YtDlpPorArchivos.fallos = []
+    _YtDlpPorArchivos.visto = []
+    _YtDlpPorArchivos.job_id = ys.new_job("Numb")
+    sys.modules["yt_dlp"].YoutubeDL = _YtDlpPorArchivos
+    return _YtDlpPorArchivos
+
+
+def _bajar_por_archivos(doble, media: str) -> list:
+    from backend.app import ytdlp_source as ys
+    asyncio.run(ys.YtDlpSource().download(
+        _numb(), "original", job_id=doble.job_id, media=media))
+    return doble.visto
+
+
+@pytest.mark.parametrize("media,archivos", [
+    ("both", [("v.mp4", [50, 100], 100), ("a.m4a", [10, 40], 40)]),
+    ("both", [("unico.mp4", [50, 100], 100)]),
+    ("video", [("v.mp4", [50, 100], 100)]),
+    ("audio", [("a.m4a", [50, 100], 100)]),
+], ids=["video-y-audio", "both-un-archivo", "video", "audio"])
+def test_processing_solo_despues_del_ultimo_archivo(por_archivos, media,
+                                                    archivos):
+    por_archivos.archivos = archivos
+
+    *bajando, postproceso = _bajar_por_archivos(por_archivos, media)
+
+    assert {(estado, fase) for _, estado, fase, _ in bajando} == {
+        ("downloading", "downloading")}, bajando
+    assert postproceso[1:3] == ("processing", "converting")
+
+
+def test_el_segundo_archivo_muestra_su_propio_porcentaje(por_archivos):
+    por_archivos.archivos = [("v.mp4", [100], 100), ("a.m4a", [10, 30], 40)]
+
+    visto = {paso: avance for paso, _, _, avance in
+             _bajar_por_archivos(por_archivos, "both")}
+
+    assert (visto["a.m4a:10"], visto["a.m4a:30"]) == (25.0, 75.0)
+
+
+def test_un_audio_sin_tamano_no_hereda_el_100_del_video(por_archivos):
+    por_archivos.archivos = [("v.mp4", [100], 100), ("a.m4a", [10], None)]
+
+    visto = {paso: avance for paso, _, _, avance in
+             _bajar_por_archivos(por_archivos, "both")}
+
+    assert visto["a.m4a:10"] == 0.0
+
+
+def test_si_falla_el_segundo_archivo_el_reintento_sigue_bajando(por_archivos):
+    por_archivos.archivos = [("v.mp4", [100], 100), ("a.m4a", [10], 40)]
+    por_archivos.fallos = [1]
+
+    *bajando, postproceso = _bajar_por_archivos(por_archivos, "both")
+
+    assert {estado for _, estado, _, _ in bajando} == {"downloading"}, bajando
+    assert postproceso[1] == "processing"
+
+
+# --------------------------------------------------------- avance de la subida
+_MIB = 1024 * 1024
+
+
+def _subir_con_avisos(storage, tmp_path, data: bytes,
+                      al_avisar=None) -> list[tuple[int, int, int]]:
+    """`put_files` anotando (enviado, total, subidas ya confirmadas)."""
+    key = "A/x.m4a"
+    avisos: list[tuple[int, int, int]] = []
+    confirmadas: list[str] = []
+    real = storage._upload
+
+    def subir(k, *args):
+        out = real(k, *args)
+        confirmadas.append(k)
+        return out
+
+    def aviso(done: int, total: int) -> None:
+        avisos.append((done, total, len(confirmadas)))
+        if al_avisar is not None:
+            al_avisar(done, total)
+
+    storage._upload = subir
+    try:
+        storage.put_files([(key, _origen(tmp_path, key, data))], journal=True,
+                          on_bytes=aviso)
+    finally:
+        storage._upload = real
+    return avisos
+
+
+@pytest.mark.parametrize("size,pisa", [
+    (2 * _MIB, False), (2 * _MIB, True),
+    (9 * _MIB + 7, False), (9 * _MIB + 7, True),
+], ids=["multipart", "media", "resumable", "resumable-pisando"])
+def test_put_files_avisa_por_bloques_mientras_sube(tmp_path, size, pisa):
+    fake = FakeDrive()
+    storage = _storage(fake, tmp_path)
+    if pisa:
+        storage.put_files([("A/x.m4a", _origen(tmp_path, "A/x.m4a", b"viejo"))],
+                          journal=True)
+    data = bytes(range(251)) * (size // 251) + b"z" * (size % 251)
+
+    avisos = _subir_con_avisos(storage, tmp_path, data)
+
+    enviados = [done for done, _, _ in avisos]
+    assert enviados == sorted(enviados), "el avance no retrocede"
+    assert len({d for d in enviados if 0 < d < size}) >= 3, enviados
+    assert enviados[-1] == size
+    assert all(done < size for done, _, subidas in avisos if not subidas), (
+        "no dice 100 % antes de que la nube conteste")
+    assert b"".join(storage.open_range("A/x.m4a")) == data
+
+
+@pytest.mark.parametrize("size", [2 * _MIB, 9 * _MIB],
+                         ids=["multipart", "resumable"])
+def test_un_reintento_de_la_subida_no_hace_retroceder_el_avance(tmp_path, size):
+    fake = FakeDrive()
+    fallado: list[int] = []
+
+    def con_503(request: httpx.Request) -> httpx.Response:
+        pesa = int(request.headers.get("Content-Length", 0)) >= _MIB
+        if pesa and not fallado:
+            fallado.append(1)
+            request.read()  # el cuerpo llego entero y la nube fallo despues
+            return httpx.Response(503)
+        return fake(request)
+
+    client = httpx.Client(transport=httpx.MockTransport(con_503))
+    storage = DriveStorage(_FakeTokens(), client, "A", sleep=lambda _s: None,
+                           journal_dir=tmp_path / "data")
+
+    avisos = _subir_con_avisos(storage, tmp_path, b"r" * size)
+
+    assert fallado
+    enviados = [done for done, _, _ in avisos]
+    assert enviados == sorted(enviados) and enviados[-1] == size
+    assert b"".join(storage.open_range("A/x.m4a")) == b"r" * size
+
+
+def test_cancelar_en_un_bloque_no_deja_nada(tmp_path):
+    from backend.app.cloud.base import UploadCancelled
+    fake = FakeDrive()
+    storage = _storage(fake, tmp_path)
+    vistos: list[int] = []
+
+    def cortar(done: int, total: int) -> None:
+        vistos.append(done)
+        if 0 < done < total:
+            raise UploadCancelled()
+
+    with pytest.raises(UploadCancelled):
+        _subir_con_avisos(storage, tmp_path, b"c" * (2 * _MIB), al_avisar=cortar)
+
+    assert len([d for d in vistos if d]) == 1, "no hay avisos tras el corte"
+    assert _medios(fake) == []
+    assert storage.list() == []
+    assert storage.journal_stats()["pending"] == 0
+
+
+class _YtDlpGrande(_YtDlpDoble):
+    def extract_info(self, url, download=True):
+        info = super().extract_info(url, download)
+        info["filepath"].write_bytes(
+            b"ID3\x03\x00\x00\x00" + b"\x00" * (4 * _MIB))
+        return info
+
+
+def test_la_cola_muestra_el_avance_de_la_subida_sin_inundar(nube, monkeypatch):
+    """Muchos bloques: el job avanza en `uploading` y la cola solo publica y
+    guarda lo de siempre."""
+    from backend.app import ytdlp_source as ys
+    sys.modules["yt_dlp"].YoutubeDL = _YtDlpGrande
+    publicados: list[tuple] = []
+    real_update = downloads._update
+
+    def update(item_id, *, save=True, **campos):
+        publicados.append((campos.get("phase"), save))
+        return real_update(item_id, save=save, **campos)
+
+    porcentajes: list[float] = []
+    real_cb = downloads._progress_cb
+
+    def progress_cb(item_id):
+        cb = real_cb(item_id)
+
+        def espia():
+            job = ys.get_job(item_id)
+            if job["phase"] == "uploading":
+                porcentajes.append(job["progress"])
+            cb()
+
+        return espia
+
+    monkeypatch.setattr(downloads, "_update", update)
+    monkeypatch.setattr(downloads, "_progress_cb", progress_cb)
+
+    item, _job = _correr(_encolar())
+
+    assert item["status"] == "done"
+    assert len({p for p in porcentajes if 0 < p < 100}) >= 10, porcentajes
+    subiendo = [save for fase, save in publicados if fase == "uploading"]
+    assert 1 <= len(subiendo) <= 3, publicados
+    assert subiendo.count(True) <= 2
 
 
 # --------------------------------------------------------------- red / Wi-Fi

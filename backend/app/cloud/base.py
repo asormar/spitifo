@@ -1507,7 +1507,9 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
           request serial justo despues.
         - `on_bytes(done, total)`: progreso de la fase de subida, para que la
           barra no se congele en 100 % durante el PUT mas largo. Se llama
-          antes y despues de cada archivo; si levanta `UploadCancelled`, no se
+          antes y despues de cada archivo y por cada bloque que manda el
+          proveedor (`done` no retrocede, ni con reintentos); si levanta
+          `UploadCancelled`, no se
           empieza ninguna subida mas, lo nuevo que ya subio va a la papelera
           sin indexarse y se levanta `UploadCancelled`. Lo que piso un archivo
           que ya estaba (o no se pudo borrar) si se indexa: la nube ya lo
@@ -1571,10 +1573,21 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
                     _notify(progreso[0])
                 if cortada.is_set():
                     return UploadCancelled()
+                enviado = [0]
+
+                def _bloque(sent: int) -> None:
+                    # Un reintento vuelve a mandar desde atras: no se descuenta.
+                    with progreso_lock:
+                        if sent > enviado[0]:
+                            progreso[0] += sent - enviado[0]
+                            enviado[0] = sent
+                            _notify(progreso[0])
+
                 remote_id, revision = self._upload(
-                    key, src, size, _mime_of(key), existing_id)
+                    key, src, size, _mime_of(key), existing_id,
+                    None if on_bytes is None else _bloque)
                 with progreso_lock:
-                    progreso[0] += size
+                    progreso[0] += size - enviado[0]
                     _notify(progreso[0])
             except Exception as exc:
                 return exc
@@ -1824,12 +1837,16 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         return ""
 
     def _upload(self, key: str, src: Path, size: int, media_type: str,
-                existing_remote_id: str | None) -> tuple[str, str]:
+                existing_remote_id: str | None,
+                on_sent: Callable[[int], None] | None = None
+                ) -> tuple[str, str]:
         """Sube `src` a `key` y devuelve `(remote_id, revision)`.
 
         `existing_remote_id` es el archivo que ya ocupa `key`, o None si es
         nuevo. `size` es el tamano de `src`: el proveedor decide con eso si
-        sube de una o por partes.
+        sube de una o por partes. `on_sent(n)` avisa, mientras sube, que ya
+        salieron `n` bytes de `src` (siempre menos que `size`: el total lo
+        confirma el retorno) y no levanta.
         """
         raise NotImplementedError
 
