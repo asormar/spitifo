@@ -20,11 +20,12 @@ import tempfile
 import threading
 import time
 from pathlib import Path
-from typing import Callable, Protocol
-
-import httpx
+from typing import TYPE_CHECKING, Callable, Protocol
 
 from .oauth import InvalidGrant, Provider, TokenSet, refresh
+
+if TYPE_CHECKING:
+    import httpx
 
 log = logging.getLogger(__name__)
 

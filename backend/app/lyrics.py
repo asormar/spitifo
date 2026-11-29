@@ -13,11 +13,13 @@ import logging
 import re
 import time
 import weakref
-
-import httpx
+from typing import TYPE_CHECKING
 
 from .config import USER_AGENT
 from .identify import fold, similarity
+
+if TYPE_CHECKING:
+    import httpx
 
 log = logging.getLogger("spitifo.lyrics")
 
@@ -26,7 +28,8 @@ _HEADERS = {"User-Agent": USER_AGENT}
 
 #: Timeout por pedido HTTP (exacto o busqueda) y presupuesto TOTAL de la ruta:
 #: varios pedidos (exacto + busqueda + alias) no pueden sumar mas de esto.
-REQUEST_TIMEOUT = httpx.Timeout(3.0, connect=2.0)
+REQUEST_TIMEOUT_S = 3.0
+CONNECT_TIMEOUT_S = 2.0
 TOTAL_TIMEOUT_S = 4.0
 
 #: Tolerancia de duracion al elegir el mejor candidato de una busqueda.
@@ -41,7 +44,9 @@ def _make_client() -> httpx.AsyncClient:
     """Fabrica del cliente HTTP: un punto unico que los tests pueden reemplazar
     (monkeypatch.setattr(lyrics, '_make_client', ...)) para inyectar un
     httpx.MockTransport sin tocar la red."""
-    return httpx.AsyncClient(timeout=REQUEST_TIMEOUT, follow_redirects=True,
+    import httpx  # perezoso: las letras no son parte del arranque
+    timeout = httpx.Timeout(REQUEST_TIMEOUT_S, connect=CONNECT_TIMEOUT_S)
+    return httpx.AsyncClient(timeout=timeout, follow_redirects=True,
                              headers=_HEADERS)
 
 
@@ -241,6 +246,7 @@ async def get_lyrics(*, title: str, artist: str, album: str | None = None,
         if cacheado is not None:
             return cacheado
 
+        import httpx
         try:
             resultado = await asyncio.wait_for(
                 _fetch(title, artist, album, duration, alt_titles, alt_artists),
