@@ -732,13 +732,33 @@ html[data-vt="mode"]::view-transition-new(screen) {
    el contenido en base.css, así que nada queda tapado. En Descubrir sigue
    flotando ("over") porque allí no hay sitio para las dos. */
 @media (--pc) {
-  html[data-rp="docked"] .topbar,
+  /* Acoplada, la columna no pide mas de lo que deja 260 px de contenido (el
+     minimo de la tabla de resultados, rows.css) mas 16 de barra de scroll. El
+     ancho elegido se guarda igual y vuelve al ensanchar la ventana. */
+  html[data-rp="docked"] {
+    --np-fit: min(var(--np-w), calc(100vw - var(--nav-w) - var(--gutter) - var(--sp-6) - 276px));
+  }
+
+  html[data-rp="docked"] .app {
+    padding-right: calc(var(--np-fit) + var(--sp-6));
+  }
+
+  html[data-rp="docked"] .np--pane:not(.np--wide) {
+    width: var(--np-fit);
+  }
+
+  /* Gana a desktop.css, que carga despues. */
+  html[data-rp="docked"] .np-divider {
+    right: calc(var(--np-fit) + var(--sp-3) - var(--sp-1));
+  }
+
   html[data-rp="over"] .topbar {
     right: calc(var(--np-w) + var(--sp-6));
   }
 
+  html[data-rp="docked"] .topbar,
   html[data-rp="docked"] .lnotice {
-    right: calc(var(--np-w) + var(--sp-6));
+    right: calc(var(--np-fit) + var(--sp-6));
   }
 }
 
