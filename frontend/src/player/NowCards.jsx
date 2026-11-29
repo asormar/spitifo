@@ -71,7 +71,7 @@ export function TryCard({ artist, trackKey }) {
     if (view) crossGo(nav, view, { tab: nav.tab, label: name });
     else {
       requestSearch(name);
-      nav.goTab("search");
+      nav.goTab("search", { root: true });
     }
   };
   if (!list.length) return null;

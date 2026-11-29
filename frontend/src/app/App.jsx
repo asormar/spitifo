@@ -1001,7 +1001,7 @@ export default function App() {
         if (view) crossGo(nav, view, origin);
         else {
           requestSearch(link.name);
-          nav.goTab("search");
+          nav.goTab("search", { root: true });
         }
       };
       if (!leaveNp(go)) go();
@@ -1116,7 +1116,7 @@ export default function App() {
               <Screen id="discover" active={activeId === "discover"}>
                 <DiscoverView
                   active={activeId === "discover"}
-                  onOpenDownload={() => nav.goTab("search")}
+                  onOpenDownload={() => nav.goTab("search", { root: true })}
                 />
               </Screen>
             )}

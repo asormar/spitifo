@@ -138,7 +138,8 @@ export default function HomeScreen({ ready, error, errorCode, active, onRetry, s
             type="button"
             className="cbtn cbtn--l apphead__search"
             onClick={() => {
-              nav.goTab("search");
+              /* A escribir: Buscar en su raiz, con el campo a la vista. */
+              nav.goTab("search", { root: true });
               requestAnimationFrame(() => focusSearchField());
             }}
             aria-label="Buscar"

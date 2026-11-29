@@ -245,10 +245,19 @@ describe("cuando cambia de vista", () => {
     expect(nav.goTab).not.toHaveBeenCalled();
   });
 
-  it("escribir lleva a Buscar", async () => {
+  it("escribir lleva a Buscar en su raiz", async () => {
     await mount();
     await type("r");
-    expect(nav.goTab).toHaveBeenCalledWith("search");
+    expect(nav.goTab).toHaveBeenCalledWith("search", { root: true });
+  });
+
+  it("elegir una sugerencia tambien", async () => {
+    await mount();
+    await type("ros");
+    await suggest();
+    nav.goTab.mockClear();
+    await fire(options()[1], "click");
+    expect(nav.goTab.mock.calls).toEqual([["search", { root: true }]]);
   });
 
   it("borrar el texto no navega", async () => {
@@ -262,7 +271,7 @@ describe("cuando cambia de vista", () => {
     searchDraft.set("ros");
     await mount();
     await enter();
-    expect(nav.goTab).toHaveBeenCalledWith("search");
+    expect(nav.goTab).toHaveBeenCalledWith("search", { root: true });
   });
 });
 

@@ -98,7 +98,7 @@ export default function SearchResults({ r, query, byKey, ctx }) {
           className="lbtn lbtn--go"
           onClick={() => {
             requestSearch(q, { remember: true });
-            nav.goTab("search");
+            nav.goTab("search", { root: true });
           }}
         >
           Buscar para descargar

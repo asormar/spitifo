@@ -3,8 +3,11 @@ import {
   HISTORY_MARK,
   TABS,
   depthOf,
+  isNpEntry,
   modeDirection,
   pageOf,
+  pageToken,
+  pagesOf,
   readRoute,
   readView,
   replaceTop,
@@ -34,7 +37,9 @@ import { swapScreens } from "./screenSwap.js";
    anade entradas: el atras de Android ahi sale de la app. Cada entrada de
    pagina lleva en su estado cuantas paginas habia al crearla (HISTORY_MARK):
    un popstate que la propia pantalla no pidio (atras del navegador o de
-   Android) se resuelve con esa cifra.
+   Android) se resuelve con esa cifra. El navegador no deja borrar las
+   entradas de adelante: si se aterriza en una que ya no tiene pagina (o en la
+   de un "Ahora suena" cerrado) se retrocede hasta la que corresponde.
 
    La URL es un espejo de solo lectura de la pagina visible (?view= y ?page=):
    cada open/replace/pop la reescribe, sin anadir entradas nuevas. Al arrancar
@@ -42,19 +47,31 @@ import { swapScreens } from "./screenSwap.js";
 
    La pantalla manda y el historial la sigue: primero se pinta, despues se
    deshacen las entradas con history.go(-n). Mientras ese retroceso esta en
-   vuelo (`skip`), las demas acciones esperan en `deferred`: dos go() seguidos
-   saldrian de la app.
+   vuelo (`flight`), las demas acciones esperan en `deferred`: dos go()
+   seguidos saldrian de la app. Si el popstate no llega en RESCUE_MS (con una
+   segunda espera si el temporizador salta tarde: el hilo estaba ocupado y
+   puede estar ya en cola), se da por perdido: se corre lo pendiente sin pedir
+   mas retrocesos y se vacia la cola. Uno que llegue despues se trata como
+   cualquier atras, salvo que no devuelve a la pestana que se dejo (`strayed`,
+   que dura hasta el primer popstate sin pedir).
 
    "Ahora suena" tiene su propia entrada ({ spitifo: "np" }) y la lleva App: el
    oyente de popstate de aqui va ANTES que el suyo. Esa entrada lleva la
    profundidad de la pila al abrirse; al volver a ella se recorta aqui, para
-   que el menu que hubiera encima no se quede colgado.
+   que el menu que hubiera encima no se quede colgado. Una recarga arranca
+   con la vista cerrada, asi que su entrada se retira.
    ------------------------------------------------------------------------- */
 
 export const NavContext = createContext(null);
 export const useNav = () => useContext(NavContext);
 
 const TAB_SET = new Set(TABS);
+
+/* El plazo se arma antes de pintar la pantalla nueva: tiene que sobrar para
+   un pintado lento. */
+const RESCUE_MS = 1000;
+/* Con mas retraso que este, el temporizador no salto a su hora. */
+const LATE_MS = 50;
 
 const settingsPage = (focus = null) => ({ type: "settings", focus });
 const top = (stack) => stack[stack.length - 1];
@@ -112,8 +129,10 @@ export default function useNavController({ leaveNp, warm, onNavigate } = {}) {
   const hooks = useRef({ leaveNp, warm, onNavigate });
   hooks.current = { leaveNp, warm, onNavigate };
   const scrolls = useRef(new Map());
-  const skip = useRef(0);
-  const after = useRef(null);
+  /* El retroceso propio en vuelo: { then, timer }, o null. */
+  const flight = useRef(null);
+  /* Se dio un popstate por perdido y aun puede llegar. */
+  const strayed = useRef(false);
   const deferred = useRef([]);
 
   const actions = useMemo(() => {
@@ -143,19 +162,49 @@ export default function useNavController({ leaveNp, warm, onNavigate } = {}) {
     };
 
     const act = (fn) => {
-      if (skip.current > 0) deferred.current.push(fn);
+      if (flight.current) deferred.current.push(fn);
       else fn();
     };
 
-    /* Baja `n` entradas del historial y corre `then` cuando ya estan abajo. */
+    /* Cierra el retroceso en vuelo (`lost`: sin popstate) y corre lo que
+       esperaba. */
+    const land = (lost) => {
+      const { then, timer } = flight.current;
+      clearTimeout(timer);
+      flight.current = null;
+      if (lost) strayed.current = true;
+      then?.(lost);
+      const queued = deferred.current;
+      deferred.current = [];
+      queued.forEach(act);
+    };
+
+    /* El temporizador de rescate del retroceso en vuelo. Si salta tarde y le
+       queda un reintento, espera otro plazo. */
+    const rescueTimer = (retry) => {
+      const due = performance.now() + RESCUE_MS;
+      return setTimeout(() => {
+        if (retry && performance.now() - due > LATE_MS) flight.current.timer = rescueTimer(false);
+        else land(true);
+      }, RESCUE_MS);
+    };
+
+    /* Baja `n` entradas del historial y corre `then` cuando ya estan abajo, o
+       con `lost` si el popstate no llega. */
     const unwind = (n, then) => {
       if (n < 1) {
         then?.();
         return;
       }
-      skip.current += 1;
-      after.current = then ?? null;
+      flight.current = { then, timer: rescueTimer(true) };
       window.history.go(-n);
+    };
+
+    /* La entrada actual pasa a decir las paginas que hay a la vista: si no se
+       pudo bajar de ella, su marca es la vieja. */
+    const restamp = (state) => {
+      const depth = state.stack.length;
+      mirror(state, depth ? { [HISTORY_MARK]: depth } : null);
     };
 
     const open = (view) =>
@@ -185,9 +234,7 @@ export default function useNavController({ leaveNp, warm, onNavigate } = {}) {
         remember();
         const next = withStack(cur, cur.stack.slice(0, cur.stack.length - k));
         commitScreen(next);
-        skip.current += 1;
-        after.current = () => mirror(next);
-        window.history.go(-k);
+        unwind(k, (lost) => (lost ? restamp(next) : mirror(next)));
       });
 
     /* Sin argumentos porque se cablea como onClick. */
@@ -212,7 +259,9 @@ export default function useNavController({ leaveNp, warm, onNavigate } = {}) {
       });
 
     /* Salto real a otra pestana (contenido ajeno, por ejemplo el catalogo).
-       Mantiene la pila de origen en el Map y empuja la pagina de destino. */
+       Mantiene la pila de origen en el Map. En Buscar la pagina de destino se
+       apila sobre las que ya tenia (sin sus hojas ni Ajustes, y sin repetirse);
+       en las demas sustituye la pila. */
     const goTo = (t, view = null) =>
       act(() => {
         if (!TAB_SET.has(t)) return;
@@ -222,7 +271,12 @@ export default function useNavController({ leaveNp, warm, onNavigate } = {}) {
         if (t === cur.tab && !view) return;
         remember();
         const stacks = new Map(cur.stacks).set(cur.tab, cur.stack);
-        const stack = view ? [view] : stacks.get(t) ?? [];
+        let stack = stacks.get(t) ?? [];
+        if (view) {
+          const below = t === "search" ? pagesOf(stack) : [];
+          if (pageToken(below.at(-1)) === pageToken(view)) below.pop();
+          stack = [...below, view];
+        }
         stacks.set(t, stack);
         const next = { tab: t, stack, stacks, visited: withVisit(cur.visited, t) };
         if (view) scrolls.current.delete(viewKey(t, stack));
@@ -231,17 +285,23 @@ export default function useNavController({ leaveNp, warm, onNavigate } = {}) {
       });
 
     /* Tocar la barra: solo cambia la pestana activa en el Map; la pila de la
-       que dejas NO se borra. En la pestana en la que ya estas no hace nada. */
-    const goTab = (t) =>
+       que dejas NO se borra. En la pestana en la que ya estas vuelve a su
+       raiz: cierra Ajustes y las paginas. Con `root` (el buscador de PC) la de
+       destino se pinta ya en su raiz, en un solo cambio. */
+    const goTab = (t, { root = false } = {}) =>
       act(() => {
         if (!TAB_SET.has(t)) return;
         if (t === "discover") hooks.current.warm?.(t);
         /* Como goTo: con Ahora suena abierto, primero se cierra su entrada. */
-        if (hooks.current.leaveNp?.(() => goTab(t))) return;
+        if (hooks.current.leaveNp?.(() => goTab(t, { root }))) return;
         const cur = ref.current;
-        if (t === cur.tab) return;
+        if (t === cur.tab) {
+          pop(cur.stack.length);
+          return;
+        }
         remember();
-        const next = switchTab(cur, t);
+        const switched = switchTab(cur, t);
+        const next = root ? withStack(switched, []) : switched;
         commitScreen(next);
         unwind(cur.stack.length, () => layEntries(next));
       });
@@ -269,21 +329,43 @@ export default function useNavController({ leaveNp, warm, onNavigate } = {}) {
       else openSettings(null);
     };
 
-    /* Atras del navegador o de Android. */
+    /* Tras saltar entradas muertas: si debajo queda la de "Ahora suena",
+       esa tambien lo esta (la vista se cerro al aterrizar fuera de ella). */
+    const settle = (lost) => {
+      if (lost) restamp(ref.current);
+      else if (isNpEntry(window.history.state)) unwind(1, settle);
+      else mirror(ref.current);
+    };
+
+    /* Arranque: cada pagina de la pila necesita su entrada. Si la profundidad
+       ya coincide (una recarga) estan puestas; una vieja se descarta. */
+    const align = (lost) => {
+      const state = ref.current;
+      /* Con `lost` la entrada actual sigue siendo la de "Ahora suena": se
+         pisa aunque la profundidad coincida. */
+      if (!lost && depthOf(window.history.state) === state.stack.length) return;
+      if (state.stack.length) layEntries(state);
+      else window.history.replaceState(null, "", window.location.href);
+    };
+
+    const boot = () => {
+      if (isNpEntry(window.history.state)) unwind(1, align);
+      else align();
+    };
+
+    /* Atras (o adelante) del navegador, y atras de Android. */
     const onPop = () => {
-      if (skip.current > 0) {
-        skip.current -= 1;
-        if (skip.current > 0) return;
-        const then = after.current;
-        after.current = null;
-        then?.();
-        const queued = deferred.current;
-        deferred.current = [];
-        queued.forEach(act);
+      if (flight.current) {
+        land(false);
         return;
       }
+      /* El tardio de un rescate, si llega, es el primero que nadie pidio. */
+      const late = strayed.current;
+      strayed.current = false;
       const cur = ref.current;
       const depth = depthOf(window.history.state);
+      /* Cuantas entradas sobran por encima de la que corresponde a la pila. */
+      const dead = depth - cur.stack.length + (isNpEntry(window.history.state) ? 1 : 0);
       /* La entrada de "Ahora suena" tampoco se salta: guarda la profundidad
          que tenia la pila al abrirse, asi que aterrizar en ella (tras cerrar
          un menu que estaba encima) recorta la pila y deja la vista abierta. */
@@ -292,17 +374,16 @@ export default function useNavController({ leaveNp, warm, onNavigate } = {}) {
         const next = withStack(cur, stackAfterPop(cur.stack, window.history.state));
         commitScreen(next);
         mirror(next);
-      } else if (depth > cur.stack.length) {
-        /* Un adelante a una pagina que ya no existe: la entrada se reescribe
-           con lo que de verdad se ve. */
-        window.history.replaceState(
-          cur.stack.length ? { [HISTORY_MARK]: cur.stack.length } : null,
-          "",
-          routeFor(cur)
-        );
+      } else if (dead > 0) {
+        /* Un adelante a una pagina que ya no existe, o a un "Ahora suena" ya
+           cerrado. */
+        unwind(dead, settle);
       } else if (!cur.stack.length) {
         const view = readView(window.location.search);
-        if (view.tab !== cur.tab) {
+        if (view.tab !== cur.tab && late) {
+          /* El tardio de un cambio de pestana cae en la raiz de la vieja. */
+          mirror(cur);
+        } else if (view.tab !== cur.tab) {
           if (view.tab === "discover") hooks.current.warm?.(view.tab);
           remember();
           const next = switchTab(cur, view.tab);
@@ -326,6 +407,7 @@ export default function useNavController({ leaveNp, warm, onNavigate } = {}) {
       /* La clave de la vista de ahora (viewKey): donde se abrio el panel. */
       getKey: () => viewKey(ref.current.tab, ref.current.stack),
       onPop,
+      boot,
       scrolls,
     };
   }, []);
@@ -338,16 +420,12 @@ export default function useNavController({ leaveNp, warm, onNavigate } = {}) {
 
   /* Arranque: la ruta se replaya sobre la pila en el estado inicial (antes
      del primer pintado) y cada pagina recibe su entrada, con la raiz debajo
-     para que Volver no salga de la app. Si la profundidad ya coincide (una
-     recarga) las entradas estan puestas; una profundidad vieja se descarta. */
+     para que Volver no salga de la app (`boot`). */
   useEffect(() => {
     /* El scroll lo recuerda cada vista (scrolls): sin esto el navegador lo
        devolvia al cerrar un menu que se cerro porque la pagina se movio. */
     window.history.scrollRestoration = "manual";
-    const state = ref.current;
-    if (depthOf(window.history.state) === state.stack.length) return;
-    if (state.stack.length) layEntries(state);
-    else window.history.replaceState(null, "", window.location.href);
+    actions.boot();
   }, []);
 
   /* Cada vista recuerda su scroll: volver la deja donde estaba. Va en layout
@@ -362,7 +440,7 @@ export default function useNavController({ leaveNp, warm, onNavigate } = {}) {
   }, [key, actions]);
 
   return useMemo(() => {
-    const { scrolls: _scrolls, onPop: _onPop, ...api } = actions;
+    const { scrolls: _scrolls, onPop: _onPop, boot: _boot, ...api } = actions;
     return {
       ...api,
       tab: nav.tab,

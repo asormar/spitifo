@@ -94,7 +94,7 @@ export default function LibraryScreen({ ready, error, errorCode, active, onRetry
               className="lstick__cat"
               onClick={() => {
                 requestSearch(q, { remember: true });
-                nav.goTab("search");
+                nav.goTab("search", { root: true });
               }}
             >
               Buscar en el catálogo →
