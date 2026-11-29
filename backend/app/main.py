@@ -1278,13 +1278,19 @@ async def _album_lookup(album_id: str) -> tuple[dict, list[dict]]:
 async def albums_search(request: Request):
     q = _query_str(request, "q", required=True, min_length=1, max_length=200)
     limit = _query_int(request, "limit", 8, 1, 50)
+    failed = False
     try:
         raws = await BY_NAME["itunes"].search_albums(q, limit=limit)
     except Exception as e:
-        # iTunes caido no puede tumbar la busqueda de albumes.
+        # iTunes caido no puede tumbar la busqueda de albumes, pero tampoco
+        # puede parecer un catalogo sin resultados.
         log.warning("albums search fallo: %s", e)
         raws = []
-    return JSONResponse({"query": q, "albums": [_album_dict(a) for a in raws]})
+        failed = True
+    body = {"query": q, "albums": [_album_dict(a) for a in raws]}
+    if failed:
+        body["failed"] = True
+    return JSONResponse(body)
 
 
 async def album_detail(request: Request):
@@ -1298,13 +1304,19 @@ async def album_detail(request: Request):
 async def artists_search(request: Request):
     q = _query_str(request, "q", required=True, min_length=1, max_length=200)
     limit = _query_int(request, "limit", 5, 1, 20)
+    failed = False
     try:
         raws = await BY_NAME["itunes"].search_artists(q, limit=limit)
     except Exception as e:
-        # Igual que albums_search: iTunes caido no tumba la busqueda.
+        # Igual que albums_search: iTunes caido no tumba la busqueda, pero se
+        # dice para que el frontend no lo pinte como "no hay artistas".
         log.warning("artists search fallo: %s", e)
         raws = []
-    return JSONResponse({"query": q, "results": [_artist_dict(a) for a in raws]})
+        failed = True
+    body = {"query": q, "results": [_artist_dict(a) for a in raws]}
+    if failed:
+        body["failed"] = True
+    return JSONResponse(body)
 
 
 def _artist_dict(raw: dict) -> dict:
@@ -1450,7 +1462,9 @@ async def artist_top_songs(request: Request):
         except Exception as e:
             log.warning("artist top songs fallo: %s", e)
             # Un fallo de red no se cachea: la pagina lo reintentara al volver.
-            return JSONResponse({"id": ident, "name": None, "songs": []})
+            # `failed` distingue esto de un artista sin canciones populares.
+            return JSONResponse({"id": ident, "name": None, "songs": [],
+                                 "failed": True})
 
         from .matcher import credits_artist
         wrapper = next((r for r in raws if r.get("wrapperType") == "artist"), None)
@@ -1697,21 +1711,28 @@ _SHELVES_MAX_S = 8.0
 
 async def _search_shelves(q: str) -> dict:
     """«Mejor resultado» y «Albumes» de la ola: las mismas busquedas que
-    /api/artists/search y /api/albums/search. Un fallo deja su lista vacia y
-    nunca tumba la busqueda de canciones."""
+    /api/artists/search y /api/albums/search. Un fallo deja su lista vacia,
+    nunca tumba la busqueda de canciones y se dice con `failed` para que no
+    parezca que iTunes no tenia resultados."""
     isrc = BY_NAME["itunes"]
+    failed = False
 
     async def _una(buscar, mapa, que):
+        nonlocal failed
         try:
             return [mapa(r) for r in await buscar()]
         except Exception as e:
             log.warning("%s search fallo: %s", que, e)
+            failed = True
             return []
 
     artists, albums = await asyncio.gather(
         _una(lambda: isrc.search_artists(q, limit=3), _artist_dict, "artists"),
         _una(lambda: isrc.search_albums(q, limit=8), _album_dict, "albums"))
-    return {"artists": artists, "albums": albums}
+    cuerpo = {"artists": artists, "albums": albums}
+    if failed:
+        cuerpo["failed"] = True
+    return cuerpo
 
 
 async def _search_matched_eventos(q: str, limit: int, *,

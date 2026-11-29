@@ -131,11 +131,14 @@ export default function useSearchRun({ onRequest } = {}) {
     albumAbort.current?.abort();
     artistAbort.current?.abort();
     /* Los estantes se reemplazan de una vez, con el texto que los produjo. */
-    const setShelves = ({ artists: ar = [], albums: al = [] }, pending = false) => {
+    const setShelves = ({ artists: ar = [], albums: al = [], failed } = {}, pending = false) => {
       setAlbums(al);
       setArtists(ar);
       setArtistQuery(t);
       setShelvesPending(pending);
+      /* El backend ya distingue "iTunes cayo" de "no hay resultados": el
+         aviso de estantes se enciende solo en el primer caso. */
+      setShelfFailed(Boolean(failed));
     };
     /* En Musica los estantes viejos se quedan (atenuados, como la lista)
        hasta el catalogo nuevo; sin ellos, la pantalla guarda su hueco. Los
@@ -150,7 +153,10 @@ export default function useSearchRun({ onRequest } = {}) {
       albumAbort.current = aa;
       searchAlbums(text, aa.signal)
         .then((list) => {
-          if (forSeq === searchSeq.current && !aa.signal.aborted) setAlbums(list);
+          if (forSeq === searchSeq.current && !aa.signal.aborted) {
+            setAlbums(list);
+            if (list.failed) setShelfFailed(true);
+          }
         })
         .catch(() => {
           if (forSeq === searchSeq.current && !aa.signal.aborted) setShelfFailed(true);
@@ -162,6 +168,7 @@ export default function useSearchRun({ onRequest } = {}) {
           if (forSeq === searchSeq.current && !ra.signal.aborted) {
             setArtists(list);
             setArtistQuery(text);
+            if (list.failed) setShelfFailed(true);
           }
         })
         .catch(() => {
@@ -195,13 +202,14 @@ export default function useSearchRun({ onRequest } = {}) {
           if (seq !== searchSeq.current) return;
           gotShelves = Boolean(shelves);
           if (matched) setShelves(shelves || {}, !shelves);
-          if (shelves) setShelfFailed(false);
+          /* El raw del catalogo conserva `failed`: el evento `shelves` que
+             llega tarde solo trae las listas. */
+          if (ev.failed) setShelfFailed(true);
           show(list, ev);
         },
         onShelves: (shelves) => {
           if (seq !== searchSeq.current) return;
           gotShelves = true;
-          setShelfFailed(false);
           setShelves(shelves);
         },
         onTracks: (tracks) => {

@@ -201,7 +201,7 @@ def test_top_fallo_devuelve_lista_vacia_con_200(cliente, monkeypatch, error):
     monkeypatch.setenv("YTDLP_ENABLED", "0")
     r = cliente.get("/api/artist/777/top")
     assert r.status_code == 200
-    assert r.json() == {"id": 777, "name": None, "songs": []}
+    assert r.json() == {"id": 777, "name": None, "songs": [], "failed": True}
 
 
 def test_top_id_desconocido_devuelve_vacio(cliente, monkeypatch):

@@ -47,3 +47,27 @@ describe("fetchArtist", () => {
     vi.unstubAllGlobals();
   });
 });
+
+describe("searchArtists", () => {
+  it("conserva failed cuando iTunes cae y devuelve 200", async () => {
+    vi.resetModules();
+    vi.stubGlobal("fetch", vi.fn(async () =>
+      json(200, { results: [], failed: true })));
+    const { searchArtists } = await import("./artistApi.js");
+
+    const list = await searchArtists("queen");
+    expect(list).toHaveLength(0);
+    expect(list.failed).toBe(true);
+    vi.unstubAllGlobals();
+  });
+
+  it("un resultado vacio de verdad no lleva failed", async () => {
+    vi.resetModules();
+    vi.stubGlobal("fetch", vi.fn(async () => json(200, { results: [] })));
+    const { searchArtists } = await import("./artistApi.js");
+
+    const list = await searchArtists("zzz");
+    expect(list.failed).toBeUndefined();
+    vi.unstubAllGlobals();
+  });
+});

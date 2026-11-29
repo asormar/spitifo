@@ -1,5 +1,7 @@
-import { describe, expect, it } from "vitest";
-import { artistPopulares } from "./artistTop.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { artistPopulares, fetchArtistTop } from "./artistTop.js";
+
+afterEach(() => vi.unstubAllGlobals());
 
 const song = (title, extra = {}) => ({ title, artist: "Radiohead", preview_url: "p", extra });
 const searched = [song("De busqueda")];
@@ -34,5 +36,30 @@ describe("artistPopulares", () => {
     const soloPreview = [{ title: "Solo preview", artist: "Radiohead", preview_url: "p", extra: {} }];
     expect(artistPopulares(soloPreview, [], "Radiohead").map((t) => t.title))
       .toEqual(["Solo preview"]);
+  });
+});
+
+describe("fetchArtistTop", () => {
+  const respuesta = (body) => () =>
+    Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
+
+  it("dice failed cuando iTunes cayo, aunque la lista vaya vacia", async () => {
+    vi.stubGlobal("fetch", vi.fn(respuesta({ id: 7, songs: [], failed: true })));
+    const list = await fetchArtistTop(7);
+    expect(list).toHaveLength(0);
+    expect(list.failed).toBe(true);
+  });
+
+  it("un top vacio de verdad no lleva failed", async () => {
+    vi.stubGlobal("fetch", vi.fn(respuesta({ id: 7, songs: [] })));
+    const list = await fetchArtistTop(7);
+    expect(list).toHaveLength(0);
+    expect(list.failed).toBeUndefined();
+  });
+
+  it("devuelve las canciones sin marca de fallo", async () => {
+    const songs = [song("Creep")];
+    vi.stubGlobal("fetch", vi.fn(respuesta({ id: 7, songs })));
+    expect(await fetchArtistTop(7)).toEqual(songs);
   });
 });

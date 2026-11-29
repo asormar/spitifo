@@ -4,7 +4,7 @@ import { API, errMsg } from "../shared/api.js";
    LOS DOS PEDIDOS DE LOS ARTISTAS
 
    La busqueda va en paralelo con las canciones y no las espera: si iTunes
-   falla, devuelve una lista vacia y Buscar sigue igual. El detalle lo pide la
+   falla, devuelve la lista vacia con `failed` y Buscar lo dice. El detalle lo pide la
    pagina del artista, que vive en su propio chunk.
    ------------------------------------------------------------------------- */
 
@@ -13,7 +13,10 @@ export async function searchArtists(q, limit = 3, signal) {
   const r = await fetch(`${API}/artists/search?q=${encodeURIComponent(q)}&limit=${limit}`, { signal });
   const d = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(errMsg(d, "no se pudieron buscar los artistas"));
-  return Array.isArray(d.results) ? d.results : [];
+  const list = Array.isArray(d.results) ? d.results : [];
+  /* 200 con lista vacia puede ser un fallo de iTunes: se lo pasamos a Buscar. */
+  if (d.failed) list.failed = true;
+  return list;
 }
 
 const artistCache = new Map();

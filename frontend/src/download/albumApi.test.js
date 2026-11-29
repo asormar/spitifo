@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mergeMatchedTracks, streamAlbumMatch } from "./albumApi.js";
+import { mergeMatchedTracks, searchAlbums, streamAlbumMatch } from "./albumApi.js";
 
 const fila = (id, has_full = null) => ({
   source: "itunes",
@@ -147,5 +147,22 @@ describe("mergeMatchedTracks", () => {
   it("sin actualizaciones devuelve la misma lista", () => {
     const base = [fila("1")];
     expect(mergeMatchedTracks(base, [])).toBe(base);
+  });
+});
+
+describe("searchAlbums", () => {
+  it("conserva failed cuando iTunes cae y devuelve 200", async () => {
+    fetchMock.mockResolvedValue({
+      ok: true, json: async () => ({ albums: [], failed: true }),
+    });
+    const list = await searchAlbums("queen");
+    expect(list).toHaveLength(0);
+    expect(list.failed).toBe(true);
+  });
+
+  it("un resultado vacio de verdad no lleva failed", async () => {
+    fetchMock.mockResolvedValue({ ok: true, json: async () => ({ albums: [] }) });
+    const list = await searchAlbums("zzz");
+    expect(list.failed).toBeUndefined();
   });
 });
