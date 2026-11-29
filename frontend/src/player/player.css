@@ -90,9 +90,9 @@
 }
 
 /* Barra de progreso. El trazo visible es fino (5 px, 8 en Ahora suena) pero la
-   zona de toque real mide 48px: un `::before` sin pintar, centrado sobre el
-   trazo y mas alto que la caja, en vez de agrandar la caja misma (eso
-   dejaria la pastilla y la pantallita, que son bajas, descuadradas). El
+   zona de toque es mayor: un `::before` sin pintar, de 48px centrado sobre el
+   trazo (recortado en la pastilla y la pantallita, ver mas abajo), en vez de
+   agrandar la caja misma (eso dejaria esas dos, que son bajas, descuadradas). El
    relleno se mueve con scaleX (nunca con width) y el tirador con `translate`.
    Mientras se arrastra no hay transicion: el dedo manda. */
 .scrub {
@@ -345,14 +345,15 @@
   height: calc(100% - 10px);
 }
 
-/* Portada + titulo: un solo boton que abre "Ahora suena". */
+/* Portada + titulo: un solo boton que abre "Ahora suena". Mide 48 px, como sus
+   vecinos, para dejar debajo el hueco de la barra de progreso. */
 .mini__txt {
   display: flex;
   flex: 1;
   align-items: center;
   gap: var(--sp-3);
   min-width: 0;
-  height: 100%;
+  height: var(--hit);
   padding: 0;
   border: 0;
   background: none;
@@ -433,6 +434,24 @@
 .lcd .scrub {
   height: 12px;
   align-items: flex-end;
+}
+
+/* Aqui los controles quedan justo encima: la zona de toque no se centra en el
+   trazo, crece desde el borde de abajo y se para antes de llegar a ellos (quedan
+   12 px bajo los botones de la pastilla y 16 bajo la portada de la pantallita).
+   El pixel de margen es por el redondeo del toque en el borde compartido. */
+.mini .scrub::before,
+.lcd .scrub::before {
+  inset: auto 0 0;
+  transform: none;
+}
+
+.mini .scrub::before {
+  height: calc(var(--sp-3) - 1px);
+}
+
+.lcd .scrub::before {
+  height: calc(var(--sp-4) - 1px);
 }
 
 .mini .scrub__rail,
