@@ -91,8 +91,8 @@
 
 /* Barra de progreso. El trazo visible es fino (5 px, 8 en Ahora suena) pero la
    zona de toque es mayor: un `::before` sin pintar, de 48px centrado sobre el
-   trazo (recortado en la pastilla y la pantallita, ver mas abajo), en vez de
-   agrandar la caja misma (eso dejaria esas dos, que son bajas, descuadradas). El
+   trazo (recortado en la pantallita, ver mas abajo), en vez de agrandar la caja
+   misma (eso dejaria la pantallita, que es baja, descuadrada). El
    relleno se mueve con scaleX (nunca con width) y el tirador con `translate`.
    Mientras se arrastra no hay transicion: el dedo manda. */
 .scrub {
@@ -345,15 +345,14 @@
   height: calc(100% - 10px);
 }
 
-/* Portada + titulo: un solo boton que abre "Ahora suena". Mide 48 px, como sus
-   vecinos, para dejar debajo el hueco de la barra de progreso. */
+/* Portada + titulo: un solo boton que abre "Ahora suena". */
 .mini__txt {
   display: flex;
   flex: 1;
   align-items: center;
   gap: var(--sp-3);
   min-width: 0;
-  height: var(--hit);
+  height: 100%;
   padding: 0;
   border: 0;
   background: none;
@@ -418,17 +417,20 @@
 }
 
 /* Hilo de progreso pegado al borde de abajo: su propia banda de 10px, fuera
-   de .mini__row (ver mas arriba), asi no pisa el corazon ni reproducir. */
+   de .mini__row (ver mas arriba), asi no pisa el corazon ni reproducir. Solo
+   muestra: no recibe toques. */
 .mini__bar {
   position: absolute;
   inset: auto var(--sp-5) 0;
   display: flex;
+  align-items: flex-end;
   height: 10px;
+  pointer-events: none;
 }
 
-.mini .scrub {
-  height: 10px;
-  align-items: flex-end;
+/* Sin duracion, apagado (como la barra deshabilitada). */
+.mini__bar[data-empty] {
+  opacity: 0.5;
 }
 
 .lcd .scrub {
@@ -436,32 +438,23 @@
   align-items: flex-end;
 }
 
-/* Aqui los controles quedan justo encima: la zona de toque no se centra en el
-   trazo, crece desde el borde de abajo y se para antes de llegar a ellos (quedan
-   12 px bajo los botones de la pastilla y 16 bajo la portada de la pantallita).
-   El pixel de margen es por el redondeo del toque en el borde compartido. */
-.mini .scrub::before,
+/* En la pantallita los controles quedan justo encima: la zona de toque no se
+   centra en el trazo, crece desde el borde de abajo y se para antes de llegar a
+   ellos (quedan 16 px bajo la portada). El pixel de margen es por el redondeo
+   del toque en el borde compartido. */
 .lcd .scrub::before {
   inset: auto 0 0;
   transform: none;
-}
-
-.mini .scrub::before {
-  height: calc(var(--sp-3) - 1px);
-}
-
-.lcd .scrub::before {
   height: calc(var(--sp-4) - 1px);
 }
 
-.mini .scrub__rail,
+.mini__bar .scrub__rail,
 .lcd .scrub__rail {
   height: 3px;
   border-radius: 0;
   background: var(--s3);
 }
 
-.mini .scrub__knob,
 .lcd .scrub__knob {
   display: none;
 }

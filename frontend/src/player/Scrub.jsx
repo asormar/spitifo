@@ -9,8 +9,9 @@ import { HAPTIC, haptic } from "../shared/haptics.js";
 /* ---------------------------------------------------------------------------
    BARRA DE PROGRESO
 
-   La usan el mini-reproductor, la barra de escritorio y "Ahora suena": una
-   sola implementacion del arrastre, el teclado y el slider accesible.
+   La usan la barra de escritorio y "Ahora suena": una sola implementacion del
+   arrastre, el teclado y el slider accesible. La pastilla del telefono solo
+   muestra el progreso (ver MiniPlayer).
 
    El dedo escribe directamente el `transform` del relleno y del tirador (y el
    texto del tiempo, por una ref que da el que llama): nada de eso pasa por el
