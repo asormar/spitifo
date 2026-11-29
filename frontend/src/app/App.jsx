@@ -2,7 +2,7 @@ import React, { Suspense, memo, useCallback, useEffect, useLayoutEffect, useMemo
 import { flushSync } from "react-dom";
 import { API, keyUrl } from "../shared/api.js";
 import { afterIdle } from "../shared/raf.js";
-import { COMPACT_FIELDS, compactLibraryRows, expandCompactLibrary } from "./libraryCompact.js";
+import { COMPACT_FIELDS, cachedLibrary, compactLibraryRows, expandCompactLibrary } from "./libraryCompact.js";
 import MiniPlayer from "../player/MiniPlayer.jsx";
 import { onQueueReady, probeQueue } from "../download/queueBoot.js";
 import { useShow } from "../listen/Notice.jsx";
@@ -75,10 +75,8 @@ const LIB_CACHE = "spitifo:library:v2";
 const LIB_CACHE_OLD = "spitifo:library";
 const readLibCache = () => {
   try {
-    const raw = JSON.parse(localStorage.getItem(LIB_CACHE));
-    if (raw && Array.isArray(raw.rows)) {
-      return expandCompactLibrary(raw.fields, raw.rows);
-    }
+    const files = cachedLibrary(JSON.parse(localStorage.getItem(LIB_CACHE)));
+    if (files) return files;
   } catch {
     /* cache corrupta: se sigue sin ella, como si no existiera */
   }
@@ -634,8 +632,16 @@ export default function App() {
   }, []);
 
   /* Cambiar donde vive la biblioteca cambia lo que lista /api/library y la
-     etiqueta de /api/health: las dos se recargan. */
-  const onStorageChanged = useCallback(() => {
+     etiqueta de /api/health: las dos se recargan. La lista anterior y su error
+     se sueltan, para que se vea el esqueleto y no la otra biblioteca. Con
+     `sameStorage` (portadas guardadas) la lista sigue a la vista. */
+  const onStorageChanged = useCallback((opts) => {
+    if (!opts?.sameStorage) {
+      libRef.current = null;
+      setLib(null);
+      setLibErr(false);
+      setLibErrCode(null);
+    }
     loadHealth();
     loadLib();
   }, [loadHealth, loadLib]);

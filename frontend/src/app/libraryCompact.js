@@ -40,6 +40,12 @@ export function expandCompactLibrary(fields, rows) {
   });
 }
 
+/* El espejo guardado, o null si no sirve para pintar mientras llega la red. Uno
+   vacio no sirve: se veria la biblioteca vacia antes de saber si lo esta. */
+export function cachedLibrary(raw) {
+  return Array.isArray(raw?.rows) && raw.rows.length ? expandCompactLibrary(raw.fields, raw.rows) : null;
+}
+
 export function compactLibraryRows(files, fields = COMPACT_FIELDS) {
   return (files || []).map((f) => fields.map((name) => (f[name] === undefined ? null : f[name])));
 }
