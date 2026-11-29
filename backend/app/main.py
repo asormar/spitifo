@@ -78,7 +78,8 @@ from .saved import (MAX_SONGS, SavedBook, SavedSong, song_id_for_track,
                     validate_saved_payload, validate_song_id)
 from .security import TokenAuthMiddleware
 from .sources import ALL_SOURCES, BY_NAME, search_all, _register_ytdlp
-from .storage import InvalidKey, get_storage, reset_storage, validate_key
+from .storage import (InvalidKey, cloud_storage_pending, get_storage,
+                      reset_storage, validate_key)
 from .suggest import suggestions_from_raw
 
 logging.basicConfig(level=logging.INFO,
@@ -350,7 +351,8 @@ async def _prewarm_search() -> None:
 
 
 async def _warm_after_first_library() -> None:
-    """Calienta yt-dlp y el visitor SOLO despues de la primera biblioteca.
+    """Prueba el zip de yt-dlp y calienta yt-dlp y el visitor SOLO despues de
+    la primera biblioteca.
 
     Antes el import y la peticion a youtube.com arrancaban con el lifespan: en
     un telefono competian con el parseo del entry y con el escaneo justo cuando
@@ -358,6 +360,11 @@ async def _warm_after_first_library() -> None:
     `/api/library` los deja fuera del camino critico (P-cold-start-4).
     """
     await FIRST_LIBRARY_SERVED.wait()
+    # El zip actualizado se prueba aunque yt-dlp este desactivado, y antes de
+    # calentar: si no importa, se descarta antes de que el precalentado lo use.
+    comprobacion = start_ytdlp_zip_check()
+    if comprobacion is not None:
+        await asyncio.to_thread(comprobacion.join)
     if not any(s.name == "ytdlp" and s.available() for s in ALL_SOURCES):
         return
     from .ytdlp_source import ensure_yt_dlp_imported
@@ -391,13 +398,50 @@ async def _recover_queue_and_cleanup() -> None:
         log.warning("no se pudieron limpiar las carpetas parciales viejas: %s", e)
 
 
-async def _warm_storage_after_ready(storage) -> None:
-    """Precalienta los archivos chicos del storage, tras READY.
+def _open_library_state(storage) -> _LibraryState:
+    """El estado de `/api/library` de `storage`, con la instantanea leida."""
+    root = getattr(storage, "root", None)
+    if root is not None:
+        data_dir = Path(root) / ".spitifo"
+    else:
+        from .cloud.tokens import default_data_dir
+        data_dir = default_data_dir()
+    state = _LibraryState(data_dir, storage)
+    state.load()
+    return state
 
-    El adapter ya esta resuelto al arrancar (los tests lo cambian en caliente,
-    asi que las tareas de fondo no deben volver a `get_storage()`). Lo que se
-    mueve fuera del camino de READY es el trabajo de disco/red, no la eleccion
-    del adapter (P-cold-start-5).
+
+async def _start_library(app: Starlette, storage) -> None:
+    """Deja la instantanea lista, lanza su refresco y precalienta el storage."""
+    state = await asyncio.to_thread(_open_library_state, storage)
+    app.state.library_state = state
+    state.refresh()
+    # Un solo `files.list` para TODOS los registros chicos (indice, playlists,
+    # guardadas, imagenes, escuchas, artistinfo, descartes, fileinfo) en vez
+    # de uno por cada uno al primer pedido de cada pantalla (P-drive-io-4).
+    # Sin red (disco local, o la nube caida) no es grave: cada registro cae
+    # a listar el suyo, como siempre. En segundo plano: ni el arranque ni la
+    # biblioteca esperan a la red (P-cold-start-5).
+    tarea = asyncio.create_task(_warm_storage_after_ready(storage))
+    BG_TASKS.add(tarea)
+    tarea.add_done_callback(BG_TASKS.discard)
+
+
+async def _boot_cloud_storage(app: Starlette) -> None:
+    """Arma el adapter de Drive (httpx, cliente TLS, caches) fuera del camino
+    a READY: el shell navega mientras tanto (P-cold-start-5). Si falla, el
+    primer pedido lo reintenta y contesta el error."""
+    try:
+        await _start_library(app, await asyncio.to_thread(get_storage))
+    except Exception as exc:
+        log.warning("no se pudo preparar el almacenamiento: %s", exc)
+
+
+async def _warm_storage_after_ready(storage) -> None:
+    """Precalienta los archivos chicos del storage, en segundo plano.
+
+    Recibe el adapter ya resuelto: los tests lo cambian en caliente, asi que
+    las tareas de fondo no deben volver a `get_storage()` (P-cold-start-5).
     """
     log.info("biblioteca: %s", storage.describe())
     log.info("fuentes activas: %s",
@@ -412,43 +456,30 @@ async def _warm_storage_after_ready(storage) -> None:
 
 @asynccontextmanager
 async def lifespan(app: Starlette):
-    # La instantanea de /api/library se lee y se refresca FUERA del camino de
-    # READY: el primer GET no debe esperar a que el escaneo termine (el primer
-    # analisis del antivirus puede tardar minutos en una biblioteca grande).
-    storage = get_storage()
-    root = getattr(storage, "root", None)
-    if root is not None:
-        data_dir = Path(root) / ".spitifo"
+    # La instantanea de /api/library se lee aqui y se refresca FUERA del camino
+    # de READY: el primer GET no debe esperar a que el escaneo termine (el
+    # primer analisis del antivirus puede tardar minutos en una biblioteca
+    # grande). El disco local se arma en el acto; Drive, en segundo plano.
+    app.state.library_state = None
+    app.state.storage_boot = None
+    if cloud_storage_pending():
+        tarea = app.state.storage_boot = asyncio.create_task(
+            _boot_cloud_storage(app))
+        BG_TASKS.add(tarea)
+        tarea.add_done_callback(BG_TASKS.discard)
     else:
-        from .cloud.tokens import default_data_dir
-        data_dir = default_data_dir()
-    state = _LibraryState(data_dir, storage)
-    app.state.library_state = state
-    await asyncio.to_thread(state.load)
-    state.trigger()
+        await _start_library(app, get_storage())
     _register_ytdlp()  # registrar al arrancar para que /api/download la encuentre
     tarea = asyncio.create_task(_recover_queue_and_cleanup())
     BG_TASKS.add(tarea)
     tarea.add_done_callback(BG_TASKS.discard)
-    # El zip de yt-dlp actualizado se prueba ya servido, no antes: importarlo
-    # tarda alrededor de un segundo.
-    start_ytdlp_zip_check()
     # Chequeo de yt-dlp en segundo plano: si hay una version mas nueva en GitHub
     # la deja lista para el proximo arranque (no reemplaza la ya importada).
     ytdlp_update.start_background_check()
-    # El visitor_data del streaming y el import de yt-dlp se calientan en
-    # segundo plano, pero solo DESPUES de la primera biblioteca: durante el
-    # primer pintado no deben robar CPU ni radio (P-cold-start-4).
+    # El zip actualizado de yt-dlp, su import y el visitor_data del streaming
+    # van en segundo plano, pero solo DESPUES de la primera biblioteca: durante
+    # el primer pintado no deben robar CPU ni radio (P-cold-start-4).
     tarea = asyncio.create_task(_warm_after_first_library())
-    BG_TASKS.add(tarea)
-    tarea.add_done_callback(BG_TASKS.discard)
-    # Un solo `files.list` para TODOS los registros chicos (indice, playlists,
-    # guardadas, imagenes, escuchas, artistinfo, descartes, fileinfo) en vez
-    # de uno por cada uno al primer pedido de cada pantalla (P-drive-io-4).
-    # Sin red (disco local, o la nube caida) no es grave: cada registro cae
-    # a listar el suyo, como siempre. Tras READY y en segundo plano: el arranque
-    # nunca espera a la red (P-cold-start-5).
-    tarea = asyncio.create_task(_warm_storage_after_ready(storage))
     BG_TASKS.add(tarea)
     tarea.add_done_callback(BG_TASKS.discard)
     yield
@@ -2463,6 +2494,19 @@ def _fast_signature(storage) -> str | None:
         return None
 
 
+class _Refresh:
+    """Una vuelta del refresco: firmar la carpeta y escanear si cambio."""
+
+    def __init__(self) -> None:
+        self.storage = None
+        #: La firma ya se tomo; si coincidia, `done` llega a la vez.
+        self.checked = asyncio.Event()
+        self.done = asyncio.Event()
+        self.signature: str | None = None
+        #: La instantanea quedo al dia con la firma de esta vuelta.
+        self.fresh = False
+
+
 class _LibraryState:
     """Instantanea servida por `/api/library` y su refresco en segundo plano."""
 
@@ -2473,7 +2517,10 @@ class _LibraryState:
         self.describe = ""
         self.body_files, self.etag_files = _library_body("", [], False)
         self.body_compact, self.etag_compact = _library_body("", [], True)
-        self.refreshed = asyncio.Event()
+        #: Ya se contesto algun `/api/library` en este proceso.
+        self.answered = False
+        self._current: _Refresh | None = None
+        self._next: _Refresh | None = None
         self._task: asyncio.Task | None = None
 
     def load(self) -> None:
@@ -2492,55 +2539,95 @@ class _LibraryState:
             return self.body_compact, self.etag_compact
         return self.body_files, self.etag_files
 
-    def trigger(self) -> None:
-        if self._task is not None and not self._task.done():
-            return
-        self.refreshed.clear()
-        self._task = asyncio.create_task(self._refresh())
-        BG_TASKS.add(self._task)
-        self._task.add_done_callback(BG_TASKS.discard)
+    def refresh(self, storage=None) -> _Refresh:
+        """Pide una vuelta que firme la carpeta DESPUES de esta llamada.
 
-    async def _refresh(self) -> None:
-        storage = self.storage
+        Las vueltas van de a una: quien pide mientras otra corre comparte la
+        siguiente. Asi no hay recorridos en paralelo ni se da por bueno uno que
+        empezo antes del pedido.
+        """
+        if storage is not None:
+            self.storage = storage
+        if self._next is None:
+            self._next = _Refresh()
+        if self._task is None or self._task.done():
+            self._task = asyncio.create_task(self._run())
+            BG_TASKS.add(self._task)
+            self._task.add_done_callback(BG_TASKS.discard)
+        return self._next
+
+    async def wait_signature(self, vuelta: _Refresh) -> None:
+        """Espera la firma de `vuelta`, salvo que antes haya un escaneo en
+        marcha: ese puede tardar minutos y quien pide no se queda colgado."""
+        previa = self._current
+        if previa is not None and previa is not vuelta:
+            await previa.checked.wait()
+            if not previa.done.is_set():
+                return
+        await vuelta.checked.wait()
+
+    async def _run(self) -> None:
+        while self._next is not None:
+            vuelta = self._current = self._next
+            self._next = None
+            vuelta.storage = self.storage
+            try:
+                await self._refresh(vuelta)
+            except Exception as exc:
+                log.info("no se pudo refrescar la instantanea de la "
+                         "biblioteca: %s", exc)
+            finally:
+                vuelta.checked.set()
+                vuelta.done.set()
+        self._current = None
+
+    async def _refresh(self, vuelta: _Refresh) -> None:
+        storage = vuelta.storage
         # Solo el adapter local ofrece una firma barata. Los demas (Drive) no
         # tienen instantanea y siguen usando el camino sincronico de siempre.
-        if _fast_signature(storage) is None:
-            self.refreshed.set()
+        signature = await asyncio.to_thread(_fast_signature, storage)
+        vuelta.signature = signature
+        vuelta.fresh = signature is not None and signature == self.signature
+        vuelta.checked.set()
+        if signature is None or vuelta.fresh:
             return
-        try:
-            # Si la biblioteca cambia MIENTRAS se escanea (un test que planta
-            # archivos, una descarga que termina), se repite: la instantanea
-            # tiene que corresponder al estado que ve el que la pide.
-            for _intentos in range(3):
-                antes = await asyncio.to_thread(storage.fast_signature)
-                files, records = await asyncio.gather(
-                    run_storage(library_scan, storage),
-                    _fileinfo_records(storage))
-                files = with_checks(files, records)
-                describe = await asyncio.to_thread(storage.describe)
-                signature = await asyncio.to_thread(storage.fast_signature)
-                if signature == antes:
-                    break
-            body_files, etag_files = await asyncio.to_thread(
-                _library_body, describe, files, False)
-            body_compact, etag_compact = await asyncio.to_thread(
-                _library_body, describe, files, True)
-            self.signature = signature
-            self.describe = describe
-            self.body_files = body_files
-            self.etag_files = etag_files
-            self.body_compact = body_compact
-            self.etag_compact = etag_compact
-            await asyncio.to_thread(self.store.save, {
-                "signature": signature, "describe": describe,
-                "body_files": body_files, "etag_files": etag_files,
-                "body_compact": body_compact, "etag_compact": etag_compact,
-            })
-        except Exception as exc:
-            log.info("no se pudo refrescar la instantanea de la biblioteca: %s",
-                     exc)
-        finally:
-            self.refreshed.set()
+        # La firma es la de ANTES de escanear: si algo cambia mientras tanto,
+        # el proximo pedido ve otra firma y vuelve a escanear, sin recorrer la
+        # carpeta otra vez aqui para comprobarlo.
+        files, records = await asyncio.gather(
+            run_storage(library_scan, storage), _fileinfo_records(storage))
+        files = with_checks(files, records)
+        describe = await asyncio.to_thread(storage.describe)
+        body_files, etag_files = await asyncio.to_thread(
+            _library_body, describe, files, False)
+        body_compact, etag_compact = await asyncio.to_thread(
+            _library_body, describe, files, True)
+        self.signature = signature
+        self.describe = describe
+        self.body_files = body_files
+        self.etag_files = etag_files
+        self.body_compact = body_compact
+        self.etag_compact = etag_compact
+        vuelta.fresh = True
+        vuelta.done.set()  # quien espera no paga la escritura en SQLite
+        await asyncio.to_thread(self.store.save, {
+            "signature": signature, "describe": describe,
+            "body_files": body_files, "etag_files": etag_files,
+            "body_compact": body_compact, "etag_compact": etag_compact,
+        })
+
+
+async def _wait_until(event: asyncio.Event, deadline: float) -> bool:
+    """Espera `event` hasta `deadline` (reloj del loop). True si llego."""
+    if event.is_set():
+        return True
+    try:
+        await asyncio.wait_for(
+            event.wait(),
+            timeout=max(0.0, deadline - asyncio.get_running_loop().time()))
+    except asyncio.TimeoutError:
+        return False
+    return True
 
 
 async def library(request: Request):
@@ -2555,15 +2642,48 @@ async def library(request: Request):
     la columna. Las dos formas quedan bajo URLs distintas, asi que el cache
     HTTP (ETag) de cada una es independiente.
     """
-    # Si el storage es Drive, construirlo aqui (en un hilo) en vez de en el
-    # lifespan: el shell ya navego y el primer GET manda (P-cold-start-5).
+    try:
+        return await _library_response(request)
+    finally:
+        # La primera biblioteca ya esta contestada (bien o mal): a partir de
+        # aqui pueden arrancar el import de yt-dlp y la peticion a youtube.com
+        # (P-cold-start-4).
+        FIRST_LIBRARY_SERVED.set()
+
+
+async def _library_response(request: Request) -> Response:
+    # Con Drive, el adapter se arma en segundo plano desde el lifespan.
+    boot = getattr(request.app.state, "storage_boot", None)
+    if boot is not None and not boot.done():
+        await asyncio.wait([boot])
     storage = await asyncio.to_thread(get_storage)
     compact = request.query_params.get("shape") == "compact"
     state: _LibraryState | None = getattr(request.app.state, "library_state", None)
-    signature = await asyncio.to_thread(_fast_signature, storage) if state else None
 
     pending = False
-    if signature is None:
+    vuelta = None
+    if state is not None and getattr(storage, "fast_signature", None) is not None:
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + LIBRARY_SNAPSHOT_WAIT_S
+        vuelta = state.refresh(storage)
+        if state.answered:
+            # Con la UI ya pintada se espera la firma: asi el reintento de una
+            # respuesta pendiente siempre cierra, aunque recorrer la carpeta
+            # tarde mas que el plazo.
+            await state.wait_signature(vuelta)
+            deadline = loop.time() + LIBRARY_SNAPSHOT_WAIT_S
+        # La PRIMERA respuesta no espera ni la firma mas alla del plazo.
+        if (await _wait_until(vuelta.checked, deadline)
+                and vuelta.signature is None):
+            vuelta = None  # no se pudo firmar: camino sincronico
+        else:
+            await _wait_until(vuelta.done, deadline)
+            # El refresco no alcanzo: se sirve la instantanea y se avisa al
+            # frontend para que pida de nuevo.
+            pending = not vuelta.fresh
+            state.answered = True
+
+    if vuelta is None:
         # Drive (u otro storage sin firma barata): se mantiene el camino de
         # siempre, que ya corre en el pool de storage.
         files, records = await asyncio.gather(
@@ -2572,21 +2692,8 @@ async def library(request: Request):
         body, etag = await run_storage(_library_body, storage.describe(),
                                        files, compact)
     else:
-        if signature != state.signature:
-            state.trigger()
-            try:
-                await asyncio.wait_for(state.refreshed.wait(),
-                                       timeout=LIBRARY_SNAPSHOT_WAIT_S)
-            except asyncio.TimeoutError:
-                pass
         body, etag = state.body(compact)
-        # El escaneo de fondo no alcanzo: se sirve la instantanea y se avisa
-        # al frontend para que pida de nuevo cuando la biblioteca este lista.
-        pending = signature != state.signature
 
-    # La primera biblioteca ya esta servida: a partir de aqui pueden arrancar
-    # el import de yt-dlp y la peticion a youtube.com (P-cold-start-4).
-    FIRST_LIBRARY_SERVED.set()
     headers = {**_LIBRARY_CACHE, "ETag": etag}
     if pending:
         headers[LIBRARY_PENDING_HEADER] = "1"
@@ -4075,20 +4182,58 @@ async def _storage_unreachable(request: Request, exc: Exception) -> JSONResponse
 
 
 def _exception_handlers() -> dict:
-    """Errores del conector de nube, traducidos a respuestas que la UI entiende.
+    """Los errores que se pueden registrar sin importar el conector de nube.
 
-    Importa las clases recien aca: el conector solo existe si se usa.
+    Importa la clase recien aca: el conector solo existe si se usa.
     """
-    import httpx
-
-    from .cloud.drive import QuotaExceeded
     from .cloud.tokens import ReconnectRequired
     return {
         HTTPException: _http_exception,
         ReconnectRequired: _reconnect_required,
-        QuotaExceeded: _quota_exceeded,
-        httpx.HTTPError: _storage_unreachable,
     }
+
+
+def _cloud_error_handler(exc: Exception):
+    """El manejador de un error de httpx o de cuota, o None. Si el modulo que
+    define la clase no esta importado, nadie pudo haberla lanzado."""
+    for modulo, clase, handler in (
+            (f"{__package__}.cloud.base", "QuotaExceeded", _quota_exceeded),
+            ("httpx", "HTTPError", _storage_unreachable)):
+        tipo = getattr(sys.modules.get(modulo), clase, None)
+        if tipo is not None and isinstance(exc, tipo):
+            return handler
+    return None
+
+
+class _CloudErrorMiddleware:
+    """Traduce los errores de la nube sin importar `httpx` al arrancar.
+
+    `exception_handlers` pide la clase al armar la app (P-cold-start-5). Va
+    ultimo en la lista de middlewares: la respuesta pasa por CORS como las demas.
+    """
+
+    def __init__(self, app) -> None:
+        self.app = app
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        started = False
+
+        async def seguir(message) -> None:
+            nonlocal started
+            started = started or message["type"] == "http.response.start"
+            await send(message)
+
+        try:
+            await self.app(scope, receive, seguir)
+        except Exception as exc:
+            handler = _cloud_error_handler(exc)
+            if handler is None or started:
+                raise
+            response = await handler(Request(scope), exc)
+            await response(scope, receive, send)
 
 
 # ---------------------------------------------------------------- aplicacion
@@ -4197,6 +4342,7 @@ def create_app(token: str | None = None) -> Starlette:
                              allow_methods=["*"], allow_headers=["*"])]
     if token:
         middleware.append(Middleware(TokenAuthMiddleware, token=token))
+    middleware.append(Middleware(_CloudErrorMiddleware))
     return Starlette(
         routes=routes, lifespan=lifespan, middleware=middleware,
         exception_handlers=_exception_handlers(),

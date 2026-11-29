@@ -13,8 +13,10 @@ from __future__ import annotations
 import logging
 import re
 import time
+from typing import TYPE_CHECKING
 
-import httpx
+if TYPE_CHECKING:
+    import httpx
 
 log = logging.getLogger("spitifo.release_check")
 
@@ -28,7 +30,7 @@ _TAG_VALIDA = re.compile(r"^v\d+\.\d+\.\d+$")
 CHECK_INTERVAL = 24 * 60 * 60
 #: Un fallo (sin red) se recuerda poco: al volver la red se vuelve a mirar.
 FAIL_INTERVAL = 60 * 60
-TIMEOUT = httpx.Timeout(5.0)
+TIMEOUT_S = 5.0
 
 #: {"checked_at": float, "version": str | None, "url": str | None}
 _cache: dict | None = None
@@ -58,7 +60,8 @@ def latest_release(client: httpx.Client | None = None, *, force: bool = False) -
     if propio:
         # Sin seguir redirects: el tag de la ultima release sale justamente
         # del 302 de /releases/latest.
-        client = httpx.Client(timeout=TIMEOUT, follow_redirects=False)
+        import httpx  # perezoso: el aviso de version no es del arranque
+        client = httpx.Client(timeout=TIMEOUT_S, follow_redirects=False)
     try:
         tag = _latest_tag(client)
     except Exception as exc:
