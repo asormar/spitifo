@@ -16,6 +16,17 @@ describe("una sola accion para nueva lista", () => {
     expect(nav.goTo).not.toHaveBeenCalled();
   });
 
+  it("cada pedido lleva una vista nueva, tambien tras cancelar", () => {
+    const ctx = { goTo: vi.fn() };
+    const nav = { goTo: vi.fn() };
+    openNewList(null, ctx);
+    openNewList(null, ctx);
+    openNewList(nav, null);
+    const views = [...ctx.goTo.mock.calls.map(([v]) => v), nav.goTo.mock.calls[0][1]];
+    expect(new Set(views).size).toBe(3);
+    for (const view of views) expect(view).toEqual(NEW_LIST_VIEW);
+  });
+
   it("el destino es siempre el mismo", () => {
     expect(NEW_LIST_VIEW).toEqual({ type: "all", what: "lists", naming: true });
   });

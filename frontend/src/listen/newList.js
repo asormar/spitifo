@@ -10,11 +10,14 @@
 export const NEW_LIST_VIEW = Object.freeze({ type: "all", what: "lists", naming: true });
 
 export function openNewList(nav, ctx) {
+  /* Una vista nueva por pedido: la pagina abierta se entera aunque la anterior
+     fuera igual (cancelar y volver a pulsar). */
+  const view = { ...NEW_LIST_VIEW };
   /* `ctx.goTo` sustituye la entrada de arriba (la pagina de listas sigue
      siendo la misma, solo cambia el foco), por eso no deja historial nuevo. */
   if (ctx?.goTo) {
-    ctx.goTo(NEW_LIST_VIEW);
+    ctx.goTo(view);
     return;
   }
-  nav.goTo("library", NEW_LIST_VIEW);
+  nav.goTo("library", view);
 }
