@@ -833,6 +833,8 @@ describe("cambio sin silencio y crossfade (P-time-to-audio-8 / R1)", () => {
       super();
       this.loads = 0;
       this.playError = null;
+      /* Con `slow`, play() no llega a `playing`: la pista aun esta arrancando. */
+      this.slow = false;
     }
 
     get src() {
@@ -845,7 +847,16 @@ describe("cambio sin silencio y crossfade (P-time-to-audio-8 / R1)", () => {
       this.duration = NaN;
     }
 
+    removeAttribute(name) {
+      if (name === "src") this._src = "";
+    }
+
     play() {
+      if (this.slow) {
+        this.paused = false;
+        this.dispatchEvent(new Event("play"));
+        return Promise.resolve();
+      }
       if (!this.playError) return super.play();
       return Promise.reject(Object.assign(new Error(), { name: this.playError }));
     }
@@ -869,11 +880,12 @@ describe("cambio sin silencio y crossfade (P-time-to-audio-8 / R1)", () => {
     }
   }
 
-  const setupReady = () => {
+  const setupReady = ({ slow = false } = {}) => {
     const audios = [];
     const engine = createEngine({
       createAudio: () => {
         const a = new ReadyAudio();
+        a.slow = slow;
         audios.push(a);
         return a;
       },
@@ -1211,6 +1223,178 @@ describe("cambio sin silencio y crossfade (P-time-to-audio-8 / R1)", () => {
     vi.advanceTimersToNextTimer();
     expect(first.paused).toBe(true);
     expect(second.volume).toBeCloseTo(0.8);
+  }));
+
+  it("moving the volume during a crossfade keeps both tracks and rescales the ramp", withCrossfade(4, () => {
+    const { engine, first, second } = nearEnd();
+    first.tick(176);
+    vi.advanceTimersByTime(1000);
+    engine.setVolume(0.4);
+    expect([first.paused, second.paused]).toEqual([false, false]);
+    expect(first.volume).toBeCloseTo(0.3);
+    expect(second.volume).toBeCloseTo(0.1);
+    vi.advanceTimersByTime(1000);
+    expect(first.volume).toBeCloseTo(0.2);
+    expect(second.volume).toBeCloseTo(0.2);
+    vi.advanceTimersByTime(2000);
+    expect(first.paused).toBe(true);
+    expect(second.volume).toBeCloseTo(0.4);
+  }));
+
+  it("muting during a crossfade silences both without cutting the ramp", withCrossfade(4, () => {
+    const { engine, first, second } = nearEnd();
+    first.tick(176);
+    engine.toggleMute();
+    expect([first.muted, second.muted]).toEqual([true, true]);
+    expect([first.paused, second.paused]).toEqual([false, false]);
+    engine.toggleMute();
+    expect([first.muted, second.muted]).toEqual([false, false]);
+  }));
+
+  it("a two-track queue preloads after the crossfade without asking for it again", withCrossfade(4, () => {
+    const { engine, audios, first, second } = nearEnd([A, B]);
+    first.ready();
+    engine.setRepeat("all");
+    first.tick(176);
+    vi.advanceTimersByTime(4000);
+    expect(first.paused).toBe(true);
+    expect([first.src, first.srcSets]).toEqual([absolute(A.src), 1]);
+    expect(first.currentTime).toBe(0);
+    second.duration = 180;
+    second.tick(176);
+    expect(engine.getState().track).toBe(A);
+    expect([first.paused, second.paused]).toEqual([false, false]);
+    vi.advanceTimersByTime(4000);
+    expect(audios.map((a) => a.srcSets)).toEqual([1, 1]);
+  }));
+
+  it("a two-track queue on repeat all keeps swapping without new requests", () => {
+    const { engine, audios } = setupReady();
+    engine.play(A, { queue: [A, B] });
+    engine.setRepeat("all");
+    const [first, second] = audios;
+    first.ready();
+    second.ready();
+    first.finish();
+    second.finish();
+    expect(engine.getState().track).toBe(A);
+    first.finish();
+    expect(engine.getState().track).toBe(B);
+    expect(second.paused).toBe(false);
+    expect(audios.map((a) => a.srcSets)).toEqual([1, 1]);
+  });
+
+  it("asks again for the previous track if it never got ready", () => {
+    const { engine, audios } = setupReady();
+    engine.play(A, { queue: [A, B] });
+    engine.setRepeat("all");
+    const [first, second] = audios;
+    second.ready();
+    first.finish();
+    expect([first.src, first.srcSets]).toEqual([absolute(A.src), 2]);
+  });
+
+  it.each([
+    ["removeAt", (engine) => engine.removeAt(1)],
+    ["purge", (engine) => engine.purge([B.key])],
+    ["a new queue without it", (engine) => engine.play(C)],
+  ])("cancels the preload of a track taken out of the queue (%s)", (_, remove) => {
+    const { engine, audios } = setupReady();
+    engine.play(A, { queue: [A, B] });
+    const second = audios[1];
+    const loads = second.loads;
+    remove(engine);
+    expect(second.paused).toBe(true);
+    expect(second.src).toBe("");
+    expect(second.loads).toBe(loads + 1);
+  });
+
+  it("after removing the preloaded track, preloads the one that is next now", () => {
+    const { engine, audios } = setupReady();
+    engine.play(A, { queue: [A, B, C] });
+    engine.pause();
+    engine.removeAt(1);
+    expect(audios[1].src).toBe("");
+    engine.resume();
+    expect(audios[1].src).toBe(absolute(C.src));
+  });
+
+  it("lets go of the playing track's element when that track is purged", () => {
+    const { engine, audios } = setupReady();
+    engine.play(A, { queue: [A, B] });
+    const [first, second] = audios;
+    first.ready();
+    second.ready();
+    engine.purge([A.key]);
+    expect(engine.getState().track).toBe(B);
+    expect(second.paused).toBe(false);
+    expect(first.src).toBe("");
+  });
+
+  it("removing the outgoing track does not cut it until the crossfade ends", withCrossfade(4, () => {
+    const { engine, first } = nearEnd([A, B]);
+    first.ready();
+    first.tick(176);
+    engine.removeAt(0);
+    expect(first.paused).toBe(false);
+    expect(first.src).toBe(absolute(A.src));
+    vi.advanceTimersByTime(4000);
+    expect(first.src).toBe("");
+  }));
+
+  it("does not preload until the tapped track is actually playing", () => {
+    const { engine, audios } = setupReady({ slow: true });
+    engine.play(A, { queue: [A, B] });
+    audios[0].tick(0);
+    expect(audios).toHaveLength(1);
+    audios[0].dispatchEvent(new Event("playing"));
+    expect(audios[1].src).toBe(absolute(B.src));
+  });
+
+  it("does not start a preload while the current track is rebuffering", () => {
+    const { engine, audios } = setupReady();
+    engine.play(A, { queue: [A, B] });
+    audios[0].dispatchEvent(new Event("waiting"));
+    engine.playNext(C);
+    audios[0].tick(1);
+    expect(audios[1].src).toBe(absolute(B.src));
+    audios[0].dispatchEvent(new Event("playing"));
+    expect(audios[1].src).toBe(absolute(C.src));
+  });
+
+  it.each([
+    ["another track", (engine) => engine.playAt(2)],
+    ["the one still preloading", (engine) => engine.next()],
+  ])("a tap on %s aborts the preload in flight", (_, tap) => {
+    const { engine, audios } = setupReady();
+    engine.play(A, { queue: [A, B, C, D] });
+    const [first, second] = audios;
+    first.slow = true;
+    tap(engine);
+    expect(second.src).toBe("");
+  });
+
+  it("a retry keeps the next track if it is already preloaded", () => {
+    const { engine, audios } = setupReady();
+    engine.play(A, { queue: [A, B] });
+    const [first, second] = audios;
+    second.ready();
+    first.slow = true;
+    engine.reloadAt(5);
+    expect([second.src, second.srcSets]).toEqual([absolute(B.src), 1]);
+  });
+
+  it("asks matchMedia once and still follows the setting live", withCrossfade(4, () => {
+    const query = { matches: true };
+    const matchMedia = vi.fn(() => query);
+    vi.stubGlobal("window", { matchMedia, addEventListener: () => {} });
+    const { engine, first } = nearEnd();
+    for (const time of [176, 176.5, 177]) first.tick(time);
+    expect(engine.getState().track).toBe(A);
+    query.matches = false;
+    first.tick(177.5);
+    expect(engine.getState().track).toBe(B);
+    expect(matchMedia).toHaveBeenCalledTimes(1);
   }));
 
   it("reduced motion turns crossfade off, keeping the gapless swap", () => {

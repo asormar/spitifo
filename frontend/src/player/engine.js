@@ -97,12 +97,12 @@ export function createEngine({
   /* Segundo elemento: precarga la siguiente pista para cambiar sin silencio.
      En cada cambio los dos intercambian papeles. Se crea solo cuando hay
      siguiente. `preloadSrc` guarda la URL tal como se pidio: `element.src` la
-     devuelve absoluta y no sirve para comparar. `preloadReady` la ponen
-     `canplay` y `error` de ese elemento. */
+     devuelve absoluta y no sirve para comparar. En `ready` esta el elemento cuyo
+     `src` actual ya dio `canplay` sin `error` despues. */
   let preload = null;
   let preloadKey = null;
   let preloadSrc = null;
-  let preloadReady = false;
+  const ready = new WeakSet();
   /* Crossfade en curso: `from` es el elemento que sale, ya como `preload`. */
   let fade = null;
   /* Claves ya adelantadas. Evita repetir el POST al reanudar una pausa, pero
@@ -249,25 +249,51 @@ export function createEngine({
       : null);
 
   const preloaded = (track) =>
-    preloadReady && preloadKey === track?.key && preloadSrc === track.src;
+    ready.has(preload) && preloadKey === track?.key && preloadSrc === track.src;
+
+  const setSrc = (element, src) => {
+    ready.delete(element);
+    element.src = src;
+  };
+
+  /* Suelta la precarga: sin `src` y con load() el navegador aborta la descarga.
+     Durante un crossfade ese elemento aun suena: no se toca. */
+  const dropPreload = () => {
+    if (fade || preloadKey === null) return;
+    preloadKey = null;
+    ready.delete(preload);
+    preload.removeAttribute?.("src");
+    preload.load?.();
+  };
+
+  const dropRemovedPreload = () => {
+    if (!state.queue.some((t) => t.key === preloadKey)) dropPreload();
+  };
 
   /* Deja la siguiente pista pedida y decodificada en el segundo <audio>. Es
      idempotente (se llama tambien desde el reloj, asi sigue los cambios de la
      cola) y una precarga fallida no se repite: ese cambio sera una carga normal.
-     Durante un crossfade el segundo elemento aun suena: no se toca. */
+     Solo pide cuando la actual ya suena, para no quitarle red al arranque ni a
+     un rebuffering. Durante un crossfade el segundo elemento aun suena. */
   const preloadNext = () => {
+    if (fade) return;
+    dropRemovedPreload();
     const next = upcoming();
-    if (fade || !next?.src || next.kind === "preview") return;
-    if (preloadKey === next.key && preloadSrc === next.src) return;
+    if (!state.playing || state.buffering) return;
+    if (!next?.src || next.kind === "preview") return;
+    if (preloadKey === next.key && preloadSrc === next.src) {
+      /* El que acaba de sonar (cola de dos) se rebobina ya, no en el cambio. */
+      if (preload.currentTime) preload.currentTime = 0;
+      return;
+    }
     if (!preload) {
       preload = createAudio();
       wire(preload);
     }
     preloadKey = next.key;
     preloadSrc = next.src;
-    preloadReady = false;
     preload.preload = "auto";
-    preload.src = next.src;
+    setSrc(preload, next.src);
     try {
       preload.load?.();
     } catch {
@@ -277,7 +303,7 @@ export function createEngine({
 
   /* Corta la rampa: calla al que sale y deja al activo en el volumen elegido.
      La llaman la propia rampa al terminar y todo lo que la interrumpe (otra
-     pista, pausa, error, volumen). */
+     pista, pausa, error). El volumen no la interrumpe: la reescala. */
   const endFade = () => {
     if (!fade) return;
     clearInterval(fade.timer);
@@ -293,7 +319,7 @@ export function createEngine({
   const startFade = (from, seconds) => {
     const began = Date.now();
     audio.volume = 0;
-    const timer = setInterval(() => {
+    const ramp = () => {
       const k = Math.min(1, Math.max(0, (Date.now() - began) / (seconds * 1000)));
       if (k < 1) {
         from.volume = state.volume * (1 - k);
@@ -302,8 +328,18 @@ export function createEngine({
       }
       endFade();
       preloadNext();
-    }, 50);
-    fade = { from, timer };
+    };
+    fade = { from, ramp, timer: setInterval(ramp, 50) };
+  };
+
+  /* La consulta se crea una vez (el reloj pregunta 4 veces por segundo);
+     `matches` sigue vivo si el usuario cambia el ajuste. */
+  let motionQuery = null;
+  const crossfadeSeconds = () => {
+    motionQuery ||= globalThis.window?.matchMedia?.(
+      "(prefers-reduced-motion: reduce)"
+    );
+    return effectiveCrossfade(undefined, Boolean(motionQuery?.matches));
   };
 
   /* El crossfade empieza ANTES del final (al llegar `ended` ya no queda nada que
@@ -314,7 +350,7 @@ export function createEngine({
       return false;
     }
     const left = a.duration - a.currentTime;
-    return left > 0 && left <= Math.min(effectiveCrossfade(), a.duration / 2);
+    return left > 0 && left <= Math.min(crossfadeSeconds(), a.duration / 2);
   };
 
   /* Un stream colgado: 8 s en "waiting" sin pasar a "playing" avisa "red
@@ -352,12 +388,8 @@ export function createEngine({
       a.addEventListener(event, () => {
         if (a === audio) fn();
       });
-    a.addEventListener("canplay", () => {
-      if (a === preload) preloadReady = true;
-    });
-    a.addEventListener("error", () => {
-      if (a === preload) preloadReady = false;
-    });
+    a.addEventListener("canplay", () => ready.add(a));
+    a.addEventListener("error", () => ready.delete(a));
     on("play", () => emit({ playing: true }));
     on("playing", () => {
       clearStall();
@@ -420,7 +452,7 @@ export function createEngine({
   const assign = (src, at) => {
     const a = ensureAudio();
     a.preload = "auto";
-    a.src = src;
+    setSrc(a, src);
     /* Retomar: con el src recien puesto el navegador guarda la posicion y la
        aplica al cargar los metadatos. */
     if (at > 0) a.currentTime = at;
@@ -448,6 +480,7 @@ export function createEngine({
        intercambiamos los papeles en vez de asignar `src` y volver a descargar.
        Un reintento pide siempre de nuevo. */
     const swap = reason !== "retry" && preloaded(track);
+    const previous = state.track;
     const common = {
       track,
       queue: q,
@@ -465,7 +498,10 @@ export function createEngine({
     if (swap) {
       audio = preload;
       preload = old;
-      preloadKey = null;
+      /* El que sale conserva su pista: si vuelve a ser la siguiente (cola de
+         dos) no se pide otra vez. */
+      preloadKey = previous && ready.has(old) ? previous.key : null;
+      preloadSrc = previous?.src;
       autoRetried = false;
       /* Sus eventos de metadatos ya pasaron mientras precargaba. Sin spinner: el
          elemento entrante ya tiene datos, anunciar "buffering" seria un parpadeo
@@ -478,7 +514,7 @@ export function createEngine({
       });
       audio.currentTime = at;
       audio.muted = state.muted;
-      let seconds = effectiveCrossfade();
+      let seconds = crossfadeSeconds();
       const left = old.duration - old.currentTime;
       if (left < seconds) seconds = left;
       if (seconds > 0 && !old.paused) {
@@ -498,6 +534,9 @@ export function createEngine({
       });
     } else {
       emit({ ...common, buffering: true, playing: false });
+      /* Una precarga a medias, o que ya no es la siguiente, competiria con la
+         pista pedida. */
+      if (!preloaded(upcoming())) dropPreload();
       assign(track.src, at);
     }
 
@@ -567,7 +606,7 @@ export function createEngine({
     const q = queue && queue.length ? queue : [track];
     const i = index >= 0 && index < q.length ? index : 0;
     endFade();
-    preloadKey = null;
+    dropPreload();
     const a = ensureAudio();
     baseArt.set(track.key, track.artwork || null);
     original = q.slice();
@@ -587,7 +626,7 @@ export function createEngine({
     /* Sin precarga: retomar es una oferta, no un play. Un stream no se pide
        (ni se resuelve en YouTube) hasta que el usuario toca reproducir. */
     a.preload = "none";
-    a.src = track.src;
+    setSrc(a, track.src);
     if (at > 0) a.currentTime = at;
     a.volume = state.volume;
     a.muted = state.muted;
@@ -726,6 +765,7 @@ export function createEngine({
     );
     if (at >= 0) original = original.slice(0, at).concat(original.slice(at + 1));
     emit({ queue, index });
+    dropRemovedPreload();
     return true;
   };
 
@@ -750,6 +790,7 @@ export function createEngine({
         if (!gone.has(before[i].key)) index += 1;
       }
       emit({ queue, index });
+      dropRemovedPreload();
       return had;
     }
 
@@ -780,6 +821,7 @@ export function createEngine({
         time: 0,
         duration: 0,
       });
+      dropRemovedPreload();
     }
     return had;
   };
@@ -820,11 +862,15 @@ export function createEngine({
     );
 
   const applyVolume = (volume, muted) => {
-    endFade();
     const a = ensureAudio();
-    a.volume = volume;
     a.muted = muted;
     emit({ volume, muted });
+    if (!fade) {
+      a.volume = volume;
+      return;
+    }
+    fade.from.muted = muted;
+    fade.ramp();
   };
 
   const setVolume = (v) => {
