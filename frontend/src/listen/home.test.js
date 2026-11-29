@@ -413,6 +413,22 @@ describe("saved songs with plays under two keys", () => {
     expect(items[0]).toMatchObject({ entry, plays: 5, last: 9 });
   });
 
+  /* El tope del historial saca claves de `tracks`; `plays` las conserva. */
+  it("topItems also sums the plays of a key the cap dropped", () => {
+    const state = {
+      tracks: { [entry.sid]: { plays: 40, last: 9 } },
+      plays: new Map([[entry.sid, 40], ["A/a.mp3", 1]]),
+    };
+    const items = topItems(state, merged, 5);
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ entry, plays: 41, last: 9 });
+  });
+
+  it("topItems counts a song with both keys dropped", () => {
+    const state = { tracks: {}, plays: new Map([[entry.sid, 4], ["A/a.mp3", 3]]) };
+    expect(topItems(state, merged, 5)).toMatchObject([{ entry, plays: 7 }]);
+  });
+
   it("continueItems keeps one card, the most recent listen", () => {
     const state = {
       recent: [

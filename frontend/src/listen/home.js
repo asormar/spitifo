@@ -311,8 +311,13 @@ export function topItems(state, byKey, n) {
   const tracks = state?.tracks || {};
   const summed = new Map();
   if (!(n > 0)) return [];
-  for (const key of mostPlayed(state, Number.MAX_SAFE_INTEGER)) {
-    const plays = Number(tracks[key]?.plays) || 0;
+  const keys = mostPlayed(state, Number.MAX_SAFE_INTEGER);
+  /* Las claves que el tope saco de `tracks` siguen en `plays` y tambien suman. */
+  for (const key of state?.plays?.keys() ?? []) {
+    if (!Object.hasOwn(tracks, key)) keys.push(key);
+  }
+  for (const key of keys) {
+    const plays = Number(tracks[key]?.plays ?? state.plays?.get(key)) || 0;
     const entry = byKey.get(key);
     if (!plays || !playable(entry)) continue;
     /* Dos claves, una cancion: se juntan sus reproducciones antes de ordenar. */
