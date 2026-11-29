@@ -87,6 +87,10 @@ _COMPACTOR: asyncio.Task | None = None
 _COMPACT_WAKE: asyncio.Event | None = None
 #: La proxima revision tambien mira lo que haya en disco sin contar.
 _COMPACT_LEFTOVER = False
+#: La ultima revision fallo: el fin de una descarga no acorta la espera.
+_COMPACT_FAILING = False
+#: Cambio la red o la cuenta: la proxima revision empieza sin racha de fallos.
+_COMPACT_RESET = False
 
 #: Veces que un item se reencola solo si un cambio de cuenta lo corta.
 ACCOUNT_REQUEUES = 2
@@ -162,6 +166,20 @@ def set_network(*, type: str | None = None, online: bool | None = None,
         if roaming_allowed is not None:
             _NETWORK["roaming_allowed"] = bool(roaming_allowed)
         return dict(_NETWORK)
+
+
+def report_network(**cambios) -> dict:
+    """`set_network` desde la ruta (en el event loop). Si con el informe vuelve
+    la red, o pasa a ser otra, el diario se revisa ya y sin la espera crecida.
+    El primer tipo informado no cuenta: llega en cada arranque."""
+    with _LOCK:
+        antes, informado = dict(_NETWORK), _reported
+    ahora = set_network(**cambios)
+    if ahora["online"] and (
+            not antes["online"]
+            or (informado and ahora["type"] != antes["type"])):
+        compact_when_due(reset=True)
+    return ahora
 
 
 def network_payload() -> dict:
@@ -573,7 +591,7 @@ def _group_batch_exit(clave: tuple[str, int] | None) -> None:
 
 # ------------------------------------------------------- diario del indice
 class CompactionStalled(RuntimeError):
-    """Se compacto y lo pendiente no bajo: cuenta como un fallo."""
+    """Se compacto y lo que habia no subio: cuenta como un fallo."""
 
 
 def _compact_if_due(leftover: bool = False) -> bool:
@@ -581,7 +599,8 @@ def _compact_if_due(leftover: bool = False) -> bool:
 
     Toca segun `should_compact` (cantidad o tiempo). Con `leftover`, lo que dejo
     el proceso anterior toca ya: aun no esta contado, hay que mirar el archivo.
-    Levanta `CompactionStalled` si compacto y lo pendiente sigue igual o mayor.
+    Levanta `CompactionStalled` si compacto y sigue sin subir algo de lo que
+    habia antes (lo anotado durante la subida no cuenta).
     """
     from .storage import get_storage
     storage = get_storage()
@@ -593,10 +612,11 @@ def _compact_if_due(leftover: bool = False) -> bool:
         stats = storage.journal_stats()
         tope = stats["compact_after_entries"] * BATCH_BACKLOG_FACTOR
         if not en_tanda or stats["pending"] >= tope:
+            marca = storage.journal_mark()
             storage.compact_index_journal()
-            pendientes = storage.journal_stats()["pending"]
-            if pendientes and pendientes >= stats["pending"]:
-                raise CompactionStalled(f"siguen {pendientes} cambios sin subir")
+            quedan = storage.journal_pending_upto(marca)
+            if quedan:
+                raise CompactionStalled(f"siguen {quedan} cambios sin subir")
     return storage.journal_stats()["pending"] > 0
 
 
@@ -609,7 +629,8 @@ def _compact_delay(fallos: int) -> float:
 
 
 async def _compact_wait(wake: asyncio.Event, plazo: float) -> None:
-    """Hasta la proxima revision: un aviso nuevo o `plazo` segundos."""
+    """Hasta la proxima revision: un aviso que la adelante o `plazo`
+    segundos."""
     try:
         await asyncio.wait_for(wake.wait(), plazo)
     except asyncio.TimeoutError:
@@ -618,12 +639,14 @@ async def _compact_wait(wake: asyncio.Event, plazo: float) -> None:
 
 async def _compactor(wake: asyncio.Event, wait_first: bool) -> None:
     """Revisa el diario hasta que no quede nada sin subir."""
-    global _COMPACT_LEFTOVER
+    global _COMPACT_LEFTOVER, _COMPACT_FAILING, _COMPACT_RESET
     if wait_first:
         await _compact_wait(wake, COMPACT_CHECK_S)  # no compite con el arranque
     fallos = 0  # revisiones seguidas sin avanzar
     while True:
         wake.clear()
+        if _COMPACT_RESET:
+            _COMPACT_RESET, fallos = False, 0
         leftover, _COMPACT_LEFTOVER = _COMPACT_LEFTOVER, False
         try:
             queda = await run_storage(_compact_if_due, leftover)
@@ -635,32 +658,44 @@ async def _compactor(wake: asyncio.Event, wait_first: bool) -> None:
                             exc)
             _COMPACT_LEFTOVER = _COMPACT_LEFTOVER or leftover
             queda = True
+        _COMPACT_FAILING = fallos > 0
         # Un aviso llegado durante la revision pide otra: pudo no verlo.
         if not queda and not wake.is_set():
             return
+        if fallos and not _COMPACT_RESET:
+            wake.clear()  # solo la red o la cuenta acortan la espera de un fallo
         await _compact_wait(wake, _compact_delay(fallos))
 
 
-def compact_when_due(*, leftover: bool = False) -> None:
+def compact_when_due(*, leftover: bool = False, reset: bool = False) -> None:
     """Avisa de que el diario pudo cambiar. Se llama desde el event loop.
 
     No sube nada en el acto de la llamada: un unico vigilante compacta cuando
     toca, para que cada descarga suelta no re-suba el indice entero. El cierre
     de un grupo, el de la app y el cambio de cuenta compactan por su cuenta
     (`cloud/base.py`, `main.py`).
+
+    Con una racha de fallos, el aviso solo adelanta la revision si trae
+    `reset` (volvio la red) o `leftover` (cambio la cuenta o el
+    almacenamiento): ademas la racha vuelve a empezar.
     """
     global _COMPACTOR, _COMPACT_WAKE, _COMPACT_LEFTOVER
+    global _COMPACT_FAILING, _COMPACT_RESET
+    reset = reset or leftover
     loop = asyncio.get_running_loop()
     if (_COMPACTOR is None or _COMPACTOR.done()
             or _COMPACTOR.get_loop() is not loop):
         _COMPACT_LEFTOVER = leftover
+        _COMPACT_FAILING = _COMPACT_RESET = False
         _COMPACT_WAKE = asyncio.Event()
         _COMPACTOR = loop.create_task(_compactor(_COMPACT_WAKE, leftover))
         _BG_TASKS.add(_COMPACTOR)
         _COMPACTOR.add_done_callback(_BG_TASKS.discard)
     else:
         _COMPACT_LEFTOVER = _COMPACT_LEFTOVER or leftover
-        _COMPACT_WAKE.set()
+        _COMPACT_RESET = _COMPACT_RESET or reset
+        if reset or not _COMPACT_FAILING:
+            _COMPACT_WAKE.set()
 
 
 async def _worker(item_id: str) -> None:

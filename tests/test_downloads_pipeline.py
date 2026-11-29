@@ -1282,7 +1282,166 @@ def test_al_volver_a_avanzar_la_espera_vuelve_a_la_normal(drive, monkeypatch):
     assert drive.pausa.plazos == [60, 120, 30, 60]
 
 
-def test_un_aviso_nuevo_corta_la_espera_larga(monkeypatch):
+def test_lo_anotado_durante_la_subida_no_cuenta_como_atasco(
+        drive, monkeypatch, tmp_path):
+    drive.storage.list()
+    monkeypatch.setattr(drive.storage._journal, "_compact_entries", 1)
+
+    def anotar(key: str) -> None:
+        drive.storage.put_files(
+            [(key, _origen(tmp_path, key, b"x"))], journal=True)
+
+    anotar("A/x.mp3")
+    real = drive.storage._store_small
+
+    def store(name, data, ref=None):
+        if name.startswith("index-"):
+            anotar("A/durante.mp3")  # otra descarga termina mientras sube
+        return real(name, data, ref)
+
+    monkeypatch.setattr(drive.storage, "_store_small", store)
+
+    assert downloads._compact_if_due() is True
+    assert drive.subidas == [["A/x.mp3"]]
+    assert drive.storage.journal_stats()["pending"] == 1
+
+
+def _siempre_falla(monkeypatch) -> list[bool]:
+    """`_compact_if_due` sin red: anota cada revision."""
+    revisiones: list[bool] = []
+
+    def revisar(leftover=False):
+        revisiones.append(leftover)
+        raise httpx.ConnectError("sin red")
+
+    monkeypatch.setattr(downloads, "_compact_if_due", revisar)
+    return revisiones
+
+
+async def _informar(*informes: dict) -> None:
+    """POST /api/downloads/network en este mismo event loop."""
+    from backend.app import main as main_mod
+    transporte = httpx.ASGITransport(app=main_mod.create_app())
+    async with httpx.AsyncClient(transport=transporte,
+                                 base_url="http://testserver") as c:
+        for informe in informes:
+            r = await c.post("/api/downloads/network", json=informe)
+            assert r.status_code == 200
+
+
+_WIFI = {"type": "wifi", "online": True}
+
+
+@pytest.mark.parametrize("antes,despues", [
+    ({"type": "none", "online": False}, _WIFI),
+    ({"online": False}, {"online": True}),
+    (_WIFI, {"type": "cellular", "online": True}),
+], ids=["vuelve-la-red", "vuelve-sin-tipo", "cambia-de-red"])
+def test_al_volver_la_red_se_revisa_ya_y_la_espera_vuelve_a_empezar(
+        antes, despues, drive, monkeypatch):
+    revisiones = _siempre_falla(monkeypatch)
+
+    async def correr():
+        await _informar(antes)
+        downloads.compact_when_due()
+        await drive.pausa.quieto()
+        await drive.pausa.seguir_una_vez()
+        await drive.pausa.seguir_una_vez()
+        await _informar(despues)
+        await drive.pausa.quieto()
+
+    asyncio.run(correr())
+
+    assert len(revisiones) == 4
+    assert drive.pausa.plazos == [60, 120, 240, 60]
+
+
+@pytest.mark.parametrize("informes", [
+    [_WIFI], [_WIFI, _WIFI], [_WIFI, {"type": "none", "online": False}],
+], ids=["primero", "repetido", "se-va-la-red"])
+def test_un_informe_sin_red_nueva_no_corta_la_espera(
+        informes, drive, monkeypatch):
+    """Android informa a cada cambio de senal, y el primero llega al arrancar."""
+    revisiones = _siempre_falla(monkeypatch)
+
+    async def correr():
+        await _informar(*informes[:-1])
+        downloads.compact_when_due()
+        await drive.pausa.quieto()
+        await _informar(informes[-1])
+        await drive.pausa.quieto()
+
+    asyncio.run(correr())
+
+    assert len(revisiones) == 1
+
+
+def test_el_fin_de_una_descarga_no_corta_una_racha_de_fallos(
+        drive, monkeypatch):
+    revisiones = _siempre_falla(monkeypatch)
+
+    async def correr():
+        downloads.compact_when_due()
+        await drive.pausa.quieto()
+        downloads.compact_when_due()
+        downloads.compact_when_due()
+        await drive.pausa.quieto()
+        assert len(revisiones) == 1
+        await drive.pausa.seguir_una_vez()
+
+    asyncio.run(correr())
+
+    assert len(revisiones) == 2
+    assert drive.pausa.plazos == [60, 120]
+
+
+def test_una_descarga_que_termina_durante_un_fallo_no_reintenta_en_el_acto(
+        drive, monkeypatch):
+    revisiones: list[bool] = []
+
+    async def correr():
+        loop = asyncio.get_running_loop()
+
+        def revisar(leftover=False):
+            revisiones.append(leftover)
+            loop.call_soon_threadsafe(downloads.compact_when_due)
+            time.sleep(0.05)  # el aviso llega antes de que falle
+            raise httpx.ConnectError("sin red")
+
+        monkeypatch.setattr(downloads, "_compact_if_due", revisar)
+        downloads.compact_when_due()
+        while not revisiones:
+            await asyncio.sleep(0.001)
+        await asyncio.sleep(0.2)
+        await drive.pausa.quieto()
+
+    asyncio.run(correr())
+
+    assert len(revisiones) == 1
+
+
+def test_sin_fallos_el_fin_de_una_descarga_adelanta_la_revision(
+        drive, monkeypatch):
+    revisiones: list[bool] = []
+
+    def revisar(leftover=False):
+        revisiones.append(leftover)
+        return True
+
+    monkeypatch.setattr(downloads, "_compact_if_due", revisar)
+
+    async def correr():
+        downloads.compact_when_due()
+        await drive.pausa.quieto()
+        downloads.compact_when_due()
+        await drive.pausa.quieto()
+
+    asyncio.run(correr())
+
+    assert len(revisiones) == 2
+
+
+def test_un_cambio_de_cuenta_corta_la_espera_larga(monkeypatch):
     downloads.reset_for_tests()
     monkeypatch.setattr(downloads, "COMPACT_CHECK_S", 1000.0)
     revisiones: list[bool] = []
@@ -1300,7 +1459,7 @@ def test_un_aviso_nuevo_corta_la_espera_larga(monkeypatch):
         while not revisiones:
             await asyncio.sleep(0.001)
         await asyncio.sleep(0.05)  # ya durmiendo
-        downloads.compact_when_due()
+        downloads.compact_when_due(leftover=True)
         await asyncio.wait_for(downloads._COMPACTOR, 5)
 
     asyncio.run(correr())

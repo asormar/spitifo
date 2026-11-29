@@ -2142,7 +2142,7 @@ async def downloads_network(request: Request):
     tipo = body.get("type")
     if tipo is not None and not isinstance(tipo, str):
         raise _invalid(["body", "type"], "Input should be a valid string")
-    return JSONResponse(downloads.set_network(
+    return JSONResponse(downloads.report_network(
         type=tipo,
         online=body.get("online"),
         wifi_only=body.get("wifi_only"),

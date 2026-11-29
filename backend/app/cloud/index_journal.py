@@ -329,6 +329,19 @@ class IndexJournal:
             return None, 0
         return changes, max_seq
 
+    def last_seq(self) -> int:
+        """La secuencia mas alta en disco. Levanta OSError."""
+        with self._lock:
+            _changes, max_seq, _count = _latest(self.path)
+            self._seq = max(self._seq, max_seq)
+            return max_seq
+
+    def pending_upto(self, seq: int) -> int:
+        """Cuantas lineas con secuencia <= `seq` siguen en el diario. Levanta
+        OSError."""
+        with self._lock:
+            return sum(1 for n, _change in _lines(self.path) if n <= seq)
+
     def drop_applied(self, upto_seq: int) -> None:
         """Saca del journal las lineas con seq <= `upto_seq` (ya subidas).
 

@@ -1276,6 +1276,14 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         """Cuantos cambios del indice esperan compactacion (para Ajustes)."""
         return self._journal.stats()
 
+    def journal_mark(self) -> int:
+        """Hasta donde llega hoy el diario: para `journal_pending_upto`."""
+        return self._journal.last_seq()
+
+    def journal_pending_upto(self, mark: int) -> int:
+        """Cuantos cambios de antes de `mark` siguen sin subir."""
+        return self._journal.pending_upto(mark)
+
     def journal_due(self, *, leftover: bool = False) -> bool:
         """True si ya toca compactar, por cantidad o por tiempo.
 
