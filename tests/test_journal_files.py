@@ -75,6 +75,22 @@ def test_dos_diarios_con_lineas_se_funden_sin_perder_ni_duplicar(tmp_path):
     assert nuevo.path.read_bytes() == b""
 
 
+@pytest.mark.parametrize("elevada", [False, True],
+                         ids=["sin-otra-linea", "tras-una-linea-posterior"])
+def test_al_fundir_gana_el_cambio_nuevo_de_cada_clave(tmp_path, elevada):
+    """La hora de una clave no arrastra a las demas del mismo archivo."""
+    nuevo = IndexJournal(journal_path(tmp_path, "dev", "lib"))
+    viejo = IndexJournal(journal_path(tmp_path, "dev"))
+    if elevada:
+        viejo.append([_entrada("A/otra.mp3", 300.0)])
+    viejo.append([_entrada("K", 50.0, "vieja")])
+    nuevo.append([_entrada("K", 100.0, "nueva")])
+
+    adopt(viejo.path, nuevo.path)
+
+    assert IndexJournal(nuevo.path).snapshot()[0]["K"].title == "nueva"
+
+
 # ------------------------------------------------------- carpeta recreada
 def test_tras_recrear_la_carpeta_se_puede_seguir_escribiendo(
         cuentas, tmp_path):

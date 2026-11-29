@@ -32,7 +32,6 @@ ese numero de cambios / ese tiempo.
 """
 from __future__ import annotations
 
-import heapq
 import json
 import logging
 import math
@@ -173,18 +172,20 @@ def _latest(path: Path) -> tuple[dict[str, IndexEntry | float], int, int]:
 
 
 def _records(path: Path) -> list[tuple[float, dict]]:
-    """Las lineas validas de `path` con la hora hasta la que llega cada una (la
-    mayor vista: asi el orden del archivo se conserva al intercalar)."""
+    """Las lineas validas de `path` con la hora hasta la que llega la clave de
+    cada una (la mayor vista de esa clave: asi, al ordenar por ella, las lineas
+    de una clave conservan el orden del archivo)."""
     out: list[tuple[float, dict]] = []
     if not path.is_file():
         return out
-    reached = -math.inf
+    reached: dict[str, float] = {}
     for line in path.read_bytes().splitlines():
         parsed = decode(line)
         if parsed is None:
             continue
-        reached = max(reached, _time(parsed[1]))
-        out.append((reached, json.loads(line.decode("utf-8"))))
+        key, value = parsed
+        reached[key] = max(reached.get(key, -math.inf), _time(value))
+        out.append((reached[key], json.loads(line.decode("utf-8"))))
     return out
 
 
@@ -365,8 +366,9 @@ class IndexJournal:
     def absorb(self, legacy: "IndexJournal", after_seq: int = 0) -> None:
         """Suma las lineas de `legacy` a este journal y borra aquel.
 
-        Se intercalan por hora sin alterar el orden de cada archivo: para una
-        clave que esta en los dos gana el cambio mas nuevo. Las que entran
+        Se intercalan por hora sin alterar el orden de las lineas de cada clave
+        en cada archivo: para una clave que esta en los dos gana el cambio mas
+        nuevo. Las que entran
         llevan una secuencia posterior a las de aqui, asi que una subida en
         curso no las descarta. Una linea que ya esta (un corte antes de borrar
         `legacy`) no se repite. Levanta OSError sin perder nada.
@@ -390,8 +392,8 @@ class IndexJournal:
                         added.append((at, {**raw, "n": seq}))
                 lines = [json.dumps(raw, sort_keys=True,
                                     ensure_ascii=False).encode("utf-8") + b"\n"
-                         for _at, raw in heapq.merge(mine, added,
-                                                     key=lambda item: item[0])]
+                         for _at, raw in sorted(mine + added,
+                                                key=lambda item: item[0])]
                 self._replace(b"".join(lines))
                 self._seq = seq
                 if not self._pending:
