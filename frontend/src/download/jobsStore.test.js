@@ -52,6 +52,58 @@ describe("jobsStore", () => {
     expect(s.getJobs().a.status).toBe("error");
   });
 
+  it("a los 5 s la tarjeta de un error se da por retirada sin borrar el job", () => {
+    const s = createJobsStore(5000);
+    const fn = vi.fn();
+    s.setJobFor("a", { status: "error", error_code: "transient" });
+    s.subscribe(fn);
+    vi.advanceTimersByTime(4999);
+    expect(s.getJobs().a.cardGone).toBeUndefined();
+    vi.advanceTimersByTime(1);
+    expect(s.getJobs().a).toMatchObject({ status: "error", error_code: "transient", cardGone: true });
+    expect(fn).toHaveBeenCalledTimes(1);
+  });
+
+  it("volver a publicar el mismo error no saca otra vez la tarjeta", () => {
+    const s = createJobsStore(5000);
+    s.setJobFor("a", { status: "error" });
+    vi.advanceTimersByTime(5000);
+    const fn = vi.fn();
+    s.subscribe(fn);
+    s.setJobFor("a", { status: "error", error: "x" });
+    vi.advanceTimersByTime(5000);
+    expect(s.getJobs().a.cardGone).toBe(true);
+    expect(fn).toHaveBeenCalledTimes(1);
+  });
+
+  it("un reintento vuelve a tener tarjeta y su nuevo fallo cuenta sus propios 5 s", () => {
+    const s = createJobsStore(5000);
+    s.setJobFor("a", { status: "error" });
+    vi.advanceTimersByTime(5000);
+    s.setJobFor("a", { status: "downloading" });
+    expect(s.getJobs().a.cardGone).toBeUndefined();
+    s.setJobFor("a", { status: "error" });
+    vi.advanceTimersByTime(4999);
+    expect(s.getJobs().a.cardGone).toBeUndefined();
+    vi.advanceTimersByTime(1);
+    expect(s.getJobs().a.cardGone).toBe(true);
+  });
+
+  it("un terminado que pasa a error (o al reves) estrena temporizador", () => {
+    const s = createJobsStore(5000);
+    s.setJobFor("a", { status: "done" });
+    s.setJobFor("b", { status: "error" });
+    vi.advanceTimersByTime(3000);
+    s.setJobFor("a", { status: "error" });
+    s.setJobFor("b", { status: "done" });
+    vi.advanceTimersByTime(4999);
+    expect(s.getJobs().a.cardGone).toBeUndefined();
+    expect(s.getJobs().b).toBeDefined();
+    vi.advanceTimersByTime(1);
+    expect(s.getJobs().a.cardGone).toBe(true);
+    expect(s.getJobs().b).toBeUndefined();
+  });
+
   it("un reintento con exito reemplaza el job fallido (misma clave)", () => {
     const s = createJobsStore(5000);
     s.setJobFor("a", { status: "error" });
