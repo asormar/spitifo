@@ -20,7 +20,8 @@ import logging
 import os
 import threading
 import time
-from typing import Callable
+from contextlib import nullcontext
+from typing import Callable, ContextManager
 
 from .settings import google_connected, set_google_connected
 from .tokens import StaticTokenSource
@@ -88,9 +89,13 @@ class AndroidConnectFlow:
     """
 
     def __init__(
-            self, on_connected: Callable[[str], None] | None = None) -> None:
+            self, on_connected: Callable[[str], None] | None = None,
+            switching: Callable[[], ContextManager] = nullcontext) -> None:
         global _flow
         self._on_connected = on_connected
+        #: Envuelve el cambio de cuenta: al entrar, el token en memoria todavia
+        #: es el anterior.
+        self._switching = switching
         self._lock = threading.Lock()
         self._state = "idle"
         self._provider: str | None = None
@@ -133,20 +138,28 @@ class AndroidConnectFlow:
         set_google_connected(False)
 
     # ------------------------------------------------- lo que reporta Kotlin
-    def _token_received(self, interactive: bool) -> None:
-        """Token nuevo: si habia un connect pendiente, queda conectado."""
+    def _token_received(self, store: Callable[[], None]) -> None:
+        """Token nuevo, que `store` guarda: si habia un connect pendiente, queda
+        conectado."""
+        if self.status()["state"] != "pending":
+            store()
+            return
+        with self._switching():
+            store()
+            with self._lock:
+                if self._state != "pending":
+                    return
+                provider = self._provider or "google"
+            if self._on_connected is not None:
+                try:
+                    self._on_connected(provider)
+                except Exception:
+                    # El flujo ya esta conectado: un fallo de la UI no lo tumba.
+                    log.exception("on_connected fallo")
         with self._lock:
-            if self._state != "pending":
-                return
-            self._state = "connected"
-            self._error = None
-            provider = self._provider or "google"
-        if self._on_connected is not None:
-            try:
-                self._on_connected(provider)
-            except Exception:
-                # El flujo ya esta conectado: un fallo de la UI no lo tumba.
-                log.exception("on_connected fallo")
+            if self._state == "pending":
+                self._state = "connected"
+                self._error = None
 
     def _failed(self, message: str, cancelled: bool) -> None:
         with self._lock:
@@ -163,14 +176,18 @@ def set_token(token: str, expires_at: float, interactive: bool = False) -> None:
     del consentimiento del que llega por un refresco silencioso: solo se usa
     para el log.
     """
-    android_tokens().set(token, float(expires_at))
-    set_google_connected(True)
+    def store() -> None:
+        android_tokens().set(token, float(expires_at))
+        set_google_connected(True)
+
     log.info("token de Google (%s), vence en %.0f s",
              "interactivo" if interactive else "silencioso",
              float(expires_at) - time.time())
     flow = _current_flow()
-    if flow is not None:
-        flow._token_received(interactive)
+    if flow is None:
+        store()
+    else:
+        flow._token_received(store)
 
 
 def connect_failed(message: str, cancelled: bool = False) -> None:

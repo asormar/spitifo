@@ -226,8 +226,17 @@ class ReconnectRequired(RuntimeError):
     """
 
 
+class AccountChanged(RuntimeError):
+    """Un adapter retirado ya no tiene el token de su cuenta: no usa otro. Lo
+    que quedo a medias se reintenta con el adapter nuevo."""
+
+
 class TokenSource(Protocol):
-    """De donde sale el access token para cada request a la nube."""
+    """De donde sale el access token para cada request a la nube.
+
+    Un origen puede ademas ofrecer `pinned()`: el origen que un adapter retirado
+    sigue usando, que nunca entrega el token de otra cuenta.
+    """
 
     def access_token(self) -> str: ...
 
@@ -257,14 +266,42 @@ class StoredTokenSource:
         self._force = False
         # Evita dos refresh de fondo a la vez (uno alcanza).
         self._refreshing_bg = False
+        # Suelto del `TokenStore` (`pinned`): lo guardado puede ser ya de otra
+        # cuenta. `_store_lock` cubre solo el disco, nunca la red.
+        self._detached = False
+        self._store_lock = threading.Lock()
+
+    def pinned(self) -> "StoredTokenSource":
+        """Desde aqui sigue con los tokens que ya tiene en memoria: no vuelve a
+        leer, escribir ni borrar los guardados. No espera a la red."""
+        with self._store_lock:
+            if not self._detached:
+                if self._tokens is None:
+                    self._tokens = self.store.load(self.name)
+                self._detached = True
+        return self
 
     def _load(self) -> TokenSet:
+        with self._store_lock:
+            if self._tokens is None and not self._detached:
+                self._tokens = self.store.load(self.name)
         if self._tokens is None:
-            self._tokens = self.store.load(self.name)
-        if self._tokens is None:
+            if self._detached:
+                raise AccountChanged(
+                    f"{self.provider.name}: la cuenta cambio")
             raise ReconnectRequired(
                 f"{self.provider.name}: no hay tokens guardados")
         return self._tokens
+
+    def _persist(self, tokens: TokenSet | None) -> None:
+        """Guarda `tokens` (None = borra los guardados), salvo suelto."""
+        with self._store_lock:
+            if self._detached:
+                return
+            if tokens is None:
+                self.store.delete(self.name)
+            else:
+                self.store.save(self.name, tokens)
 
     def access_token(self) -> str:
         with self._lock:
@@ -298,7 +335,7 @@ class StoredTokenSource:
                           now=self._clock())
         except InvalidGrant:
             with self._lock:
-                self.store.delete(self.name)
+                self._persist(None)
                 self._tokens = None
                 self._refreshing_bg = False
             return
@@ -311,7 +348,7 @@ class StoredTokenSource:
                 self._refreshing_bg = False
             return
         with self._lock:
-            self.store.save(self.name, new)
+            self._persist(new)
             self._tokens = new
             self._refreshing_bg = False
 
@@ -320,12 +357,12 @@ class StoredTokenSource:
             new = refresh(self.client, self.provider, tokens, now=self._clock())
         except InvalidGrant:
             # Revocado: los tokens guardados ya no sirven para nada.
-            self.store.delete(self.name)
+            self._persist(None)
             self._tokens = None
             self._force = False
             raise ReconnectRequired(
                 f"{self.provider.name}: el token quedo revocado") from None
-        self.store.save(self.name, new)
+        self._persist(new)
         self._tokens = new
         self._force = False
         return new
@@ -383,6 +420,12 @@ class StaticTokenSource:
             self._first_settled = True
             self._cond.notify_all()
 
+    def pinned(self) -> "_PinnedToken":
+        """Solo el token de ahora: si el shell empuja otro (puede ser de otra
+        cuenta) o este vence, levanta `AccountChanged`."""
+        with self._cond:
+            return _PinnedToken(self, self._token)
+
     def access_token(self) -> str:
         with self._cond:
             if (not self._valid() and not self._first_settled
@@ -403,3 +446,24 @@ class StaticTokenSource:
             self._expires_at = 0.0
             self._first_settled = True
             self._cond.notify_all()
+
+
+class _PinnedToken:
+    """El token que tenia un `StaticTokenSource` al retirar un adapter."""
+
+    def __init__(self, source: StaticTokenSource, token: str | None) -> None:
+        self._source = source
+        self._token = token
+
+    def access_token(self) -> str:
+        with self._source._lock:
+            if (self._token is None or self._source._token != self._token
+                    or not self._source._valid()):
+                raise AccountChanged("el token de este adapter ya no esta")
+            return self._token
+
+    def invalidate(self) -> None:
+        """Nada: el origen compartido puede tener ya la cuenta nueva."""
+
+    def pinned(self) -> "_PinnedToken":
+        return self

@@ -903,7 +903,8 @@ async def fetch_thumb(video_id: str | None, key: str, work: Path) -> str | None:
             data = r.content
         tmp = work / f".thumb-{uuid.uuid4().hex[:8]}.jpg"
         tmp.write_bytes(data)
-        await run_storage(get_storage().put_file, thumb_key, tmp)
+        await run_storage(
+            get_storage().put_files, [(thumb_key, tmp)], journal=True)
         return thumb_key
     except Exception as e:
         log.warning("ytdlp: no se pudo bajar la miniatura de %s: %s", video_id, e)
@@ -1730,6 +1731,11 @@ class YtDlpSource(Source):
                     # como "cancelled" y el progress hook ya aborto la bajada.
                     cancelado = True
                     _finish(job_id, status="cancelled")
+                elif (isinstance(e, Exception)
+                        and (get_job(job_id) or {}).get("status") != "error"):
+                    # P. ej. fallo la subida: sin esto el item de la cola queda
+                    # en "processing" y no se puede reintentar.
+                    _finish(job_id, status="error", error=str(e))
                 raise
             finally:
                 if cover_task is not None and not cover_task.done():

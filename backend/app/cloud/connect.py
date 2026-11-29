@@ -17,7 +17,8 @@ import logging
 import sys
 import threading
 import webbrowser
-from typing import Callable, Sequence
+from contextlib import nullcontext
+from typing import Callable, ContextManager, Sequence
 
 import httpx
 
@@ -124,12 +125,16 @@ class ConnectFlow:
             client_factory: Callable[[], httpx.Client] =
             lambda: httpx.Client(timeout=30.0),
             on_connected: Callable[[str], None] | None = None,
+            switching: Callable[[], ContextManager] = nullcontext,
             timeout: float = SIGN_IN_TIMEOUT) -> None:
         self.store = store
         self._provider_factory = provider_factory
         self._browser = browser
         self._client_factory = client_factory
         self._on_connected = on_connected
+        #: Envuelve el cambio de cuenta: al entrar, los tokens guardados todavia
+        #: son los anteriores.
+        self._switching = switching
         self._timeout = timeout
         self._lock = threading.Lock()
         self._state = "idle"
@@ -227,19 +232,22 @@ class ConnectFlow:
             return
         if cancel.is_set():
             return
-        try:
-            self.store.save(provider.name, tokens)
-        except Exception as exc:
-            log.warning("no se pudieron guardar los tokens: %s", exc)
-            if not cancel.is_set():
-                self._finish(generation, "error", _sign_in_message(exc))
-            return
-        if self._on_connected is not None:
+        with self._switching():
+            if cancel.is_set():
+                return
             try:
-                self._on_connected(provider_id)
-            except Exception:
-                # El flujo ya esta conectado: un fallo de la UI no lo tumba.
-                log.exception("on_connected fallo")
+                self.store.save(provider.name, tokens)
+            except Exception as exc:
+                log.warning("no se pudieron guardar los tokens: %s", exc)
+                if not cancel.is_set():
+                    self._finish(generation, "error", _sign_in_message(exc))
+                return
+            if self._on_connected is not None:
+                try:
+                    self._on_connected(provider_id)
+                except Exception:
+                    # El flujo ya esta conectado: un fallo de la UI no lo tumba.
+                    log.exception("on_connected fallo")
         self._finish(generation, "connected", None)
 
     def _finish(self, generation: int, state: str, error: str | None) -> None:

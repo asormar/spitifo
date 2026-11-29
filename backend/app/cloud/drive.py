@@ -276,8 +276,17 @@ class DriveStorage(CloudStorage):
 
     def _create_file(self, name: str, data: bytes) -> dict:
         """Crea el archivo chico en la carpeta visible con `multipart`."""
-        return self._with_fresh_folders(lambda: self._multipart_create(
-            name, [self._folder_id("")], data, "application/json"))
+        def create() -> dict:
+            root_id = self._folder_id("")
+            self._check_index_target(name, root_id)
+            return self._multipart_create(name, [root_id], data,
+                                          "application/json")
+
+        return self._with_fresh_folders(create)
+
+    def _library_id(self) -> str | None:
+        # El listado ya confirmo la carpeta para la cuenta actual.
+        return self._folders.get("")
 
     def _stamp_of(self, meta: dict) -> str:
         return _stamp(meta)

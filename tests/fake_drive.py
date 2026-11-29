@@ -113,7 +113,10 @@ def _iso(ts: float) -> str:
 class FakeDrive:
     """Drive v3 en memoria. Se usa directo como handler de `MockTransport`."""
 
-    def __init__(self) -> None:
+    def __init__(self, id_prefix: str = "f") -> None:
+        #: En Drive los ids son unicos entre cuentas: dos cuentas de un mismo
+        #: test usan prefijos distintos.
+        self.id_prefix = id_prefix
         self.files: dict[str, dict] = {}
         self.sessions: dict[str, dict] = {}
         self._next_id = 1
@@ -166,7 +169,7 @@ class FakeDrive:
              version: int = 1) -> str:
         with self._bookkeeping:
             # Dos altas a la vez no pueden compartir id, como en Drive.
-            file_id = f"f{self._next_id}"
+            file_id = f"{self.id_prefix}{self._next_id}"
             self._next_id += 1
         self.files[file_id] = {
             "name": name,

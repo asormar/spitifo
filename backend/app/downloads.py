@@ -62,6 +62,12 @@ ACTIVE = ("pending", "downloading", "processing", "saving")
 FINISHED = ("done", "error", "cancelled")
 BUSY_STATES = (QUEUED,) + ACTIVE
 
+#: Con cambios en el diario del indice sin subir, cada cuanto se mira si ya toca.
+COMPACT_CHECK_S = 30.0
+#: Con una tanda abierta (album o lista) el diario espera a su cierre, salvo que
+#: acumule tantas veces su umbral de cambios.
+BATCH_BACKLOG_FACTOR = 10
+
 # Campos del job que se copian al item (y al JSON) para la vista de cola y para
 # responder progreso aunque el proceso se haya reiniciado.
 _RESULT_FIELDS = (
@@ -74,6 +80,15 @@ _QUEUE: dict[str, dict] = {}
 _CANCELS: dict[str, threading.Event] = {}
 _DONE: dict[str, asyncio.Event] = {}
 _BG_TASKS: set = set()
+#: El unico vigilante del diario (`compact_when_due`) y su aviso.
+_COMPACTOR: asyncio.Task | None = None
+_COMPACT_WAKE: asyncio.Event | None = None
+#: La proxima revision tambien mira lo que haya en disco sin contar.
+_COMPACT_LEFTOVER = False
+
+#: Veces que un item se reencola solo si un cambio de cuenta lo corta.
+ACCOUNT_REQUEUES = 2
+_REQUEUED: dict[str, int] = {}
 
 # El semaforo se ata al loop en su primer uso: los tests corren varios
 # asyncio.run distintos en el mismo proceso y un semaforo con waiters de otro
@@ -215,6 +230,7 @@ def _purge_finished_locked(now: float) -> None:
               and now - it.get("updated_at", now) > FINISHED_TTL_S]
     for i in viejos:
         _QUEUE.pop(i, None)
+        _REQUEUED.pop(i, None)
 
 
 #: Serializa el guardado EN SI (el temp+replace de `_save_sync`), no el dict:
@@ -340,6 +356,7 @@ async def load_async() -> None:
     corriendo en el hilo que lo llama.
     """
     reanudar = await run_storage(_load_sync)
+    compact_when_due(leftover=True)
     for jid in reanudar:
         _ensure_job(jid)
         _schedule(jid)
@@ -352,11 +369,16 @@ def get_item(item_id: str) -> dict | None:
         return dict(it) if it is not None else None
 
 
-def _update(item_id: str, *, save: bool = True, **campos) -> dict | None:
+def _update(item_id: str, *, save: bool = True, keep_cancelled: bool = False,
+            **campos) -> dict | None:
+    """`keep_cancelled`: si el usuario ya lo cancelo, no se toca (bajo el lock,
+    para que una cancelacion que llega a la vez no quede pisada)."""
     with _LOCK:
         it = _QUEUE.get(item_id)
         if it is None:
             return None
+        if keep_cancelled and it.get("status") == "cancelled":
+            return dict(it)
         it.update(campos)
         it["updated_at"] = time.time()
         copia = dict(it)
@@ -374,9 +396,10 @@ def _sync_from_job(item_id: str, job: dict, *, save: bool = False) -> None:
                                    "error", "error_code")
                if k in job}
     # Un aviso de progreso que llega justo despues de cancelar no puede
-    # devolver el item a "downloading": solo un estado final del job lo pisa.
+    # devolver el item a "downloading", ni un fallo de la subida a "error":
+    # solo un job terminado ("done") lo pisa.
     actual = (get_item(item_id) or {}).get("status")
-    if actual == "cancelled" and cambios.get("status") not in FINISHED:
+    if actual == "cancelled" and cambios.get("status") != "done":
         cambios.pop("status", None)
         cambios.pop("phase", None)
     if cambios:
@@ -536,12 +559,75 @@ def _group_batch_exit(group_id: str) -> None:
     cm.__exit__(None, None, None)
 
 
-def _compact_idle() -> None:
-    """Con la cola vacia, terminar de subir el journal sin esperar al apagado."""
+# ------------------------------------------------------- diario del indice
+def _compact_if_due(leftover: bool = False) -> bool:
+    """Sube el diario del indice si ya toca. True si quedan cambios sin subir.
+
+    Toca segun `should_compact` (cantidad o tiempo). Con `leftover`, lo que dejo
+    el proceso anterior toca ya: aun no esta contado, hay que mirar el archivo.
+    """
     from .storage import get_storage
-    compactar = getattr(get_storage(), "compact_index_journal", None)
-    if compactar is not None:
-        compactar()
+    storage = get_storage()
+    if getattr(storage, "journal_due", None) is None:
+        return False  # storage local: no hay indice remoto
+    if storage.journal_due(leftover=leftover):
+        with _BATCH_LOCK:
+            en_tanda = bool(_BATCHES)
+        stats = storage.journal_stats()
+        tope = stats["compact_after_entries"] * BATCH_BACKLOG_FACTOR
+        if not en_tanda or stats["pending"] >= tope:
+            storage.compact_index_journal()
+    return storage.journal_stats()["pending"] > 0
+
+
+async def _compact_wait(wake: asyncio.Event) -> None:
+    """Hasta la proxima revision: un aviso nuevo o COMPACT_CHECK_S."""
+    try:
+        await asyncio.wait_for(wake.wait(), COMPACT_CHECK_S)
+    except asyncio.TimeoutError:
+        pass
+
+
+async def _compactor(wake: asyncio.Event, wait_first: bool) -> None:
+    """Revisa el diario hasta que no quede nada sin subir."""
+    global _COMPACT_LEFTOVER
+    if wait_first:
+        await _compact_wait(wake)  # no compite con el arranque
+    while True:
+        wake.clear()
+        leftover, _COMPACT_LEFTOVER = _COMPACT_LEFTOVER, False
+        try:
+            queda = await run_storage(_compact_if_due, leftover)
+        except Exception as exc:
+            log.warning("no se pudo compactar el diario del indice: %s", exc)
+            _COMPACT_LEFTOVER = _COMPACT_LEFTOVER or leftover
+            queda = True
+        # Un aviso llegado durante la revision pide otra: pudo no verlo.
+        if not queda and not wake.is_set():
+            return
+        await _compact_wait(wake)
+
+
+def compact_when_due(*, leftover: bool = False) -> None:
+    """Avisa de que el diario pudo cambiar. Se llama desde el event loop.
+
+    No sube nada en el acto de la llamada: un unico vigilante compacta cuando
+    toca, para que cada descarga suelta no re-suba el indice entero. El cierre
+    de un grupo, el de la app y el cambio de cuenta compactan por su cuenta
+    (`cloud/base.py`, `main.py`).
+    """
+    global _COMPACTOR, _COMPACT_WAKE, _COMPACT_LEFTOVER
+    loop = asyncio.get_running_loop()
+    if (_COMPACTOR is None or _COMPACTOR.done()
+            or _COMPACTOR.get_loop() is not loop):
+        _COMPACT_LEFTOVER = leftover
+        _COMPACT_WAKE = asyncio.Event()
+        _COMPACTOR = loop.create_task(_compactor(_COMPACT_WAKE, leftover))
+        _BG_TASKS.add(_COMPACTOR)
+        _COMPACTOR.add_done_callback(_BG_TASKS.discard)
+    else:
+        _COMPACT_LEFTOVER = _COMPACT_LEFTOVER or leftover
+        _COMPACT_WAKE.set()
 
 
 async def _worker(item_id: str) -> None:
@@ -578,6 +664,7 @@ async def _worker(item_id: str) -> None:
             item.get("group"), dict) else None
         if grupo:
             await run_storage(_group_batch_enter, grupo)
+        cortado = False
         try:
             async def _download():
                 return await ys.YtDlpSource().download(
@@ -602,19 +689,36 @@ async def _worker(item_id: str) -> None:
             if _es_cancel_local(e, cancel):
                 _update(item_id, status="cancelled", phase=None, save=False)
             else:
+                from .cloud.tokens import AccountChanged
+                cortado = isinstance(e, AccountChanged)
                 job = ys.get_job(item_id) or {}
                 _update(item_id, status="error",
                         error=job.get("error") or str(e),
-                        error_code=job.get("error_code"), save=False)
+                        error_code=job.get("error_code"), save=False,
+                        keep_cancelled=True)
         finally:
             # El job es la verdad del estado final y de los campos de resultado.
             _sync_from_job(item_id, ys.get_job(item_id) or {}, save=True)
             _CANCELS.pop(item_id, None)
             _finish_task(item_id)
-            if grupo:
-                await run_storage(_group_batch_exit, grupo)
-            if not any(it.get("status") in BUSY_STATES for it in get_items()):
-                await run_storage(_compact_idle)
+            if (cortado and not cancel.is_set()
+                    and _REQUEUED.get(item_id, 0) < ACCOUNT_REQUEUES):
+                # Cambio la cuenta a media descarga: va de nuevo, con la actual.
+                # Salvo que el usuario lo cancelara o lo quitara mientras.
+                _REQUEUED[item_id] = _REQUEUED.get(item_id, 0) + 1
+                try:
+                    retry(item_id)
+                except (NotFound, AlreadyFinished):
+                    _REQUEUED.pop(item_id, None)
+            elif (get_item(item_id) or {}).get("status") == "done":
+                _REQUEUED.pop(item_id, None)
+            try:
+                if grupo:
+                    await run_storage(_group_batch_exit, grupo)
+            finally:
+                # Tambien con la cola ocupada: una racha larga no espera al
+                # hueco. Y si fallo la subida del grupo, queda quien reintente.
+                compact_when_due()
 
 
 async def _con_cpu(cpu: asyncio.Semaphore, accion) -> dict:
@@ -792,7 +896,11 @@ def job_view(item: dict) -> dict:
 
 def reset_for_tests() -> None:
     """Deja el modulo como al arrancar (lo usan los tests de la cola)."""
-    global _activity_on, _reported
+    global _activity_on, _reported, _COMPACTOR, _COMPACT_WAKE
+    _COMPACTOR = _COMPACT_WAKE = None
+    # Una tarea de otro event loop rompe a quien espere a las pendientes.
+    _BG_TASKS.clear()
+    _REQUEUED.clear()
     with _LOCK:
         _QUEUE.clear()
         _CANCELS.clear()
