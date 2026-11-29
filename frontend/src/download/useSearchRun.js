@@ -71,8 +71,9 @@ export default function useSearchRun({ onRequest } = {}) {
   const albumAbort = useRef(null);
   const artistAbort = useRef(null);
   /* La lista y la cola de filas "lazy" viven aca: un cambio de busqueda
-     corta los pedidos que quedaron volando. */
-  const listRef = useRef(null);
+     corta los pedidos que quedaron volando. La lista va en estado (ref de
+     callback): en la primera busqueda el <ul> aparece despues de `runs`. */
+  const [list, listRef] = useState(null);
   const waveQueue = useRef(null);
   /* Un lote no reconstruye el observador: se crea por busqueda y solo observa
      las filas nuevas. La lista actual se lee de un ref, no del closure. */
@@ -86,11 +87,9 @@ export default function useSearchRun({ onRequest } = {}) {
   const modeRef = useRef(mode);
   modeRef.current = mode;
 
-  /* Un lote que llega reemplaza su fila sin moverla. Los dos adelantos
-     dedupean por URL, asi que llamarlos por lote no cuesta red de mas. */
+  /* Un lote que llega reemplaza su fila sin moverla. */
   const mergeIntoResults = useCallback((updates) => {
     setResults((prev) => mergeMatchedTracks(prev, updates));
-    paint(updates);
   }, []);
 
   /* Una sola funcion de busqueda, con el texto y el modo que llegan POR
@@ -201,6 +200,7 @@ export default function useSearchRun({ onRequest } = {}) {
         onTracks: (tracks) => {
           if (seq !== searchSeq.current) return;
           mergeIntoResults(tracks);
+          paint(tracks);
         },
       });
       /* El evento done es la ultima linea: al terminar la lectura el finally
@@ -236,6 +236,12 @@ export default function useSearchRun({ onRequest } = {}) {
         setLoading(false);
         setStreamDone(true);
         setShelvesPending(false);
+        /* Un stream cortado deja filas «pending» que ya nadie va a resolver:
+           pasan a «lazy» y se buscan al verse. */
+        setResults((prev) => prev.some((x) => matchState(x) === "pending")
+          ? prev.map((x) => matchState(x) === "pending"
+            ? { ...x, extra: { ...x.extra, match_state: "lazy" } } : x)
+          : prev);
       }
     }
   }, []);
@@ -337,24 +343,39 @@ export default function useSearchRun({ onRequest } = {}) {
   }, [run, setQ]);
 
   /* Una cola por busqueda: cambiar de texto, de modo o salir corta los
-     pedidos de las filas que todavia esperaban su version completa. */
+     pedidos de las filas que todavia esperaban su version completa. Los
+     match de un mismo fotograma se pintan juntos, y solo reemplazan filas que
+     siguen en la lista (limpiar o buscar otra cosa no las resucita). */
   useEffect(() => {
     if (mode !== "matched") return;
+    let batch = [], frame = 0;
+    const flush = () => {
+      const ready = batch;
+      batch = [];
+      frame = 0;
+      setResults((prev) => {
+        const keys = new Set(prev.map(rowKey));
+        return mergeMatchedTracks(prev, ready.filter((t) => keys.has(rowKey(t))));
+      });
+    };
     const q = createWaveQueue({
       match: fetchTrackMatch,
-      onMatched: (full) => mergeIntoResults([full]),
+      onMatched: (full) => {
+        paint([full]);
+        batch.push(full);
+        frame ||= requestAnimationFrame(flush);
+      },
     });
     waveQueue.current = q;
-    return () => { q.abort(); waveQueue.current = null; };
-  }, [mode, runs, mergeIntoResults]);
+    return () => { q.abort(); if (frame) cancelAnimationFrame(frame); waveQueue.current = null; };
+  }, [mode, runs]);
 
   /* Un solo observador por busqueda. Antes cada lote de la ola reconstruia el
      IntersectionObserver y volvia a observar toda la lista; ahora el observador
-     se crea al cambiar de busqueda (o de modo) y el efecto de filas solo anade
-     las que aún no se habian visto. */
+     se crea al cambiar de busqueda (o de modo, o de <ul>) y el efecto de filas
+     solo anade las que aún no se habian visto. */
   useEffect(() => {
-    const root = listRef.current;
-    if (!root || typeof IntersectionObserver === "undefined") return undefined;
+    if (!list || typeof IntersectionObserver === "undefined") return undefined;
     const io = new IntersectionObserver((entries) => {
       for (const en of entries) {
         if (!en.isIntersecting) continue;
@@ -373,18 +394,18 @@ export default function useSearchRun({ onRequest } = {}) {
       ioRef.current = null;
       observedRows.current = new WeakSet();
     };
-  }, [runs, mode]);
+  }, [list, runs, mode]);
 
+  /* Sin dependencias: los filtros de la pantalla tambien montan filas nuevas. */
   useEffect(() => {
-    const root = listRef.current;
     const io = ioRef.current;
-    if (!root || !io) return;
-    root.querySelectorAll('[data-wave="lazy"]').forEach((el) => {
+    if (!list || !io) return;
+    list.querySelectorAll('[data-wave="lazy"]').forEach((el) => {
       if (observedRows.current.has(el)) return;
       observedRows.current.add(el);
       io.observe(el);
     });
-  }, [results, runs, mode, filter]);
+  });
 
   /* La barra de arriba (en escritorio) lee este bit para su "Buscando". */
   useEffect(() => {
