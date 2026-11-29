@@ -16,7 +16,7 @@ import os
 import secrets
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Iterator
+from typing import Callable, Iterator
 
 import httpx
 
@@ -57,6 +57,8 @@ FOLDER_MIME = "application/vnd.google-apps.folder"
 MULTIPART_LIMIT = 5 * 1024 * 1024
 #: 8 MiB por chunk: multiplo de 256 KiB, como exige el upload resumable.
 UPLOAD_CHUNK = 8 * 1024 * 1024
+#: Cada cuanto avisa su avance una subida (no agrega requests).
+UPLOAD_BLOCK = 256 * 1024
 #: Tope de `files.list` por pagina (el default de Drive es 100).
 LIST_PAGE_SIZE = 1000
 
@@ -104,19 +106,61 @@ def _stamp(meta: dict) -> str:
     return f"{modified}|{meta.get('version', '')}|{meta.get('size', '')}"
 
 
-def _multipart_body(boundary: str, metadata: bytes, media: bytes,
-                    media_type: str) -> bytes:
-    """Cuerpo `multipart/related` de un upload chico: metadata + media."""
+def _multipart_frame(boundary: str, metadata: bytes,
+                     media_type: str) -> tuple[bytes, bytes]:
+    """Lo que va antes y despues de la media en un `multipart/related`."""
     b = boundary.encode("ascii")
-    return b"".join([
+    head = b"".join([
         b"--", b, b"\r\n",
         b"Content-Type: application/json; charset=UTF-8\r\n\r\n",
         metadata, b"\r\n",
         b"--", b, b"\r\n",
         f"Content-Type: {media_type}\r\n\r\n".encode("ascii"),
-        media, b"\r\n",
-        b"--", b, b"--\r\n",
     ])
+    return head, b"".join([b"\r\n--", b, b"--\r\n"])
+
+
+class _Blocks:
+    """Cuerpo de una subida en bloques de `UPLOAD_BLOCK`, avisando el avance.
+
+    `data` es el tramo que empieza en `offset` de un archivo de `size` bytes.
+    Un bloque se avisa cuando httpx pide el siguiente (ya salio); el que
+    completa el archivo no: ese lo confirma la respuesta. No es un generador a
+    proposito: un reintento de `_request` lo vuelve a recorrer entero.
+    """
+
+    def __init__(self, data: bytes, on_sent: Callable[[int], None], size: int,
+                 offset: int, head: bytes, tail: bytes) -> None:
+        self.data = data
+        self.on_sent = on_sent
+        self.size = size
+        self.offset = offset
+        self.head = head
+        self.tail = tail
+
+    def __iter__(self) -> Iterator[bytes]:
+        if self.head:
+            yield self.head
+        for start in range(0, len(self.data), UPLOAD_BLOCK):
+            block = self.data[start:start + UPLOAD_BLOCK]
+            yield block
+            sent = self.offset + start + len(block)
+            if sent < self.size:
+                self.on_sent(sent)
+        if self.tail:
+            yield self.tail
+
+
+def _body(data: bytes, headers: dict[str, str],
+          on_sent: Callable[[int], None] | None, size: int, offset: int = 0,
+          head: bytes = b"", tail: bytes = b"") -> dict:
+    """`content` y `headers` de una subida: en bloques si hay que avisar."""
+    if on_sent is None:
+        return {"content": head + data + tail, "headers": headers}
+    # Sin el largo, httpx mandaria el cuerpo `chunked` y Drive lo pide.
+    length = len(head) + len(data) + len(tail)
+    return {"content": _Blocks(data, on_sent, size, offset, head, tail),
+            "headers": {**headers, "Content-Length": str(length)}}
 
 
 # ------------------------------------------------------------------- adapter
@@ -249,19 +293,23 @@ class DriveStorage(CloudStorage):
 
     # ------------------------------------------------------------------- subidas
     def _multipart_create(self, name: str, parents: list[str], data: bytes,
-                          media_type: str) -> dict:
+                          media_type: str,
+                          on_sent: Callable[[int], None] | None = None) -> dict:
         boundary = "spitifo-" + secrets.token_hex(16)
         metadata = json.dumps({"name": name, "parents": parents}).encode("utf-8")
+        head, tail = _multipart_frame(boundary, metadata, media_type)
         resp = self._request(
             "POST", DRIVE_UPLOAD,
             params={"uploadType": "multipart",
                     "fields": "id,size,version,modifiedTime"},
-            content=_multipart_body(boundary, metadata, data, media_type),
-            headers={"Content-Type": f'multipart/related; boundary="{boundary}"'})
+            **_body(data, {"Content-Type":
+                           f'multipart/related; boundary="{boundary}"'},
+                    on_sent, len(data), head=head, tail=tail))
         return resp.json()
 
     def _resumable(self, method: str, url: str, metadata: dict, src: Path,
-                   size: int, media_type: str) -> dict:
+                   size: int, media_type: str,
+                   on_sent: Callable[[int], None] | None = None) -> dict:
         """Sesion resumable: abre con Location y sube en chunks de `UPLOAD_CHUNK`."""
         start = self._request(
             method, url,
@@ -280,45 +328,52 @@ class DriveStorage(CloudStorage):
                 f.seek(ini)
                 last = self._request(
                     "PUT", location, expect=(308,),
-                    content=f.read(fin - ini + 1),
-                    headers={"Content-Range": f"bytes {ini}-{fin}/{size}",
-                             "Content-Type": media_type})
+                    **_body(f.read(fin - ini + 1),
+                            {"Content-Range": f"bytes {ini}-{fin}/{size}",
+                             "Content-Type": media_type},
+                            on_sent, size, offset=ini))
         if last is None:
             raise OAuthError("Drive: la subida resumable no mando ninguna parte")
         return last.json()
 
     def _upload_new(self, name: str, folder_id: str, src: Path, size: int,
-                    media_type: str) -> dict:
+                    media_type: str,
+                    on_sent: Callable[[int], None] | None = None) -> dict:
         if size <= MULTIPART_LIMIT:
             return self._multipart_create(name, [folder_id], src.read_bytes(),
-                                          media_type)
+                                          media_type, on_sent)
         return self._resumable("POST", DRIVE_UPLOAD,
                                {"name": name, "parents": [folder_id]},
-                               src, size, media_type)
+                               src, size, media_type, on_sent)
 
     def _upload_replace(self, file_id: str, src: Path, size: int,
-                        media_type: str) -> dict:
+                        media_type: str,
+                        on_sent: Callable[[int], None] | None = None) -> dict:
         if size <= MULTIPART_LIMIT:
+            data = src.read_bytes()
             resp = self._request(
                 "PATCH", f"{DRIVE_UPLOAD}/{file_id}",
                 params={"uploadType": "media",
                         "fields": "id,size,version,modifiedTime"},
-                content=src.read_bytes(),
-                headers={"Content-Type": media_type})
+                **_body(data, {"Content-Type": media_type}, on_sent, len(data)))
             return resp.json()
         return self._resumable("PATCH", f"{DRIVE_UPLOAD}/{file_id}", {},
-                               src, size, media_type)
+                               src, size, media_type, on_sent)
 
     def _upload(self, key: str, src: Path, size: int, media_type: str,
-                existing_remote_id: str | None) -> tuple[str, str]:
+                existing_remote_id: str | None,
+                on_sent: Callable[[int], None] | None = None
+                ) -> tuple[str, str]:
         """Sube `src` a `key` y devuelve `(remote_id, revision)` (el `version`)."""
         if existing_remote_id is not None:
-            meta = self._upload_replace(existing_remote_id, src, size, media_type)
+            meta = self._upload_replace(existing_remote_id, src, size,
+                                        media_type, on_sent)
             remote_id = existing_remote_id
         else:
             name = key.rsplit("/", 1)[-1]
             meta = self._with_fresh_folders(lambda: self._upload_new(
-                name, self._folder_id(_parent(key)), src, size, media_type))
+                name, self._folder_id(_parent(key)), src, size, media_type,
+                on_sent))
             remote_id = str(meta["id"])
         return remote_id, str(meta.get("version", "")) or "0"
 

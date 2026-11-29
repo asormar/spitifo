@@ -1362,7 +1362,7 @@ class YtDlpSource(Source):
         outtmpl = f"{stem}.%(ext)s"
         paths = {"home": str(work), "temp": str(work)}
 
-        state = {"total": None, "downloaded": 0, "ultimo_intento": False}
+        state = {"total": None, "archivo": None, "ultimo_intento": False}
         cancel = cancel if cancel is not None else threading.Event()
 
         def _check_cancel():
@@ -1377,6 +1377,12 @@ class YtDlpSource(Source):
             estado = d["status"]
             with _JOBS_LOCK:
                 if estado == "downloading":
+                    # Video y audio por separado son dos archivos, cada uno con
+                    # su 0-100: el segundo no hereda el avance del primero.
+                    archivo = d.get("filename")
+                    if state["archivo"] not in (None, archivo):
+                        JOBS[job_id]["progress"] = 0.0
+                    state["archivo"] = archivo
                     total = d.get("total_bytes") or d.get("total_bytes_estimate")
                     got = d.get("downloaded_bytes") or 0
                     if total:
@@ -1386,9 +1392,6 @@ class YtDlpSource(Source):
                     JOBS[job_id]["speed"] = d.get("speed")
                     JOBS[job_id]["eta"] = d.get("eta")
                     JOBS[job_id]["phase"] = "downloading"
-                elif estado == "finished":
-                    JOBS[job_id]["status"] = "processing"
-                    JOBS[job_id]["phase"] = "converting"
             if estado == "error" and state["ultimo_intento"]:
                 # FUERA del with de arriba: _finish toma el lock y Lock no es
                 # reentrante, asi que llamarlo adentro cuelga el hook.
@@ -1399,11 +1402,24 @@ class YtDlpSource(Source):
             if on_progress is not None:
                 on_progress()
 
+        def pp_hook(d):
+            # El `finished` del progress hook es por ARCHIVO y puede faltar otro
+            # por bajar. Los postprocesadores (merger, conversion, mover) solo
+            # arrancan cuando estan todos.
+            if d.get("status") != "started":
+                return
+            with _JOBS_LOCK:
+                JOBS[job_id]["status"] = "processing"
+                JOBS[job_id]["phase"] = "converting"
+            if on_progress is not None:
+                on_progress()
+
         opts = youtube_opts({
             "quiet": True, "no_warnings": True, "noprogress": True,
             "outtmpl": outtmpl,
             "paths": paths,
             "progress_hooks": [hook],
+            "postprocessor_hooks": [pp_hook],
             "socket_timeout": 60, "retries": 2,
             "overwrites": True,
             "continuedl": True,
@@ -1639,9 +1655,10 @@ class YtDlpSource(Source):
                     or (not query and not track.extra.get("from_itunes")))
 
                 def _on_upload_bytes(done: int, total: int) -> None:
-                    # El storage la llama antes y despues de cada archivo: en
-                    # la nube corta la subida y borra lo nuevo. En local los
-                    # movimientos son inmediatos y la excepcion se ignora.
+                    # El storage la llama antes y despues de cada archivo (en
+                    # la nube tambien por bloques): en la nube corta la subida y
+                    # borra lo nuevo. En local los movimientos son inmediatos y
+                    # la excepcion se ignora.
                     if cancel.is_set():
                         raise UploadCancelled()
                     with _JOBS_LOCK:
