@@ -9,7 +9,10 @@ import { useNotice } from "./Notice.jsx";
 class Node {
   constructor(nodeType, localName = "", data = "") {
     Object.assign(this, { nodeType, localName, data, childNodes: [], parentNode: null, attrs: {}, listeners: {} });
-    this.style = { setProperty() {} };
+    this.style = { setProperty(name, value) { this[name] = value; } };
+    this.classList = { add() {} };
+    this.offsetWidth = 300;
+    this.moves = 0;
   }
   get firstChild() { return this.childNodes[0] || null; }
   get nextSibling() {
@@ -17,7 +20,10 @@ class Node {
     return list?.[list.indexOf(this) + 1] || null;
   }
   insertBefore(node, ref) {
-    node.parentNode?.removeChild(node);
+    if (node.parentNode) {
+      node.moves += 1;
+      node.parentNode.removeChild(node);
+    }
     const at = ref ? this.childNodes.indexOf(ref) : this.childNodes.length;
     this.childNodes.splice(at, 0, node);
     node.parentNode = this;
@@ -68,6 +74,26 @@ const press = (start) => {
 const deletion = () => ({ label: "Deshacer", run: vi.fn(), commit: vi.fn() });
 const undo = () => ({ label: "Deshacer", run: vi.fn() });
 
+/* Un dedo sobre el aviso: se llama a lo que bindSwipe haya enganchado. */
+const pointer = (node, type, x, timeStamp) =>
+  act(() => node.listeners[type].fn({ type, pointerId: 1, button: 0, clientX: x, clientY: 0, timeStamp }));
+const flick = async (node) => {
+  await pointer(node, "pointerdown", 0, 0);
+  await pointer(node, "pointermove", 200, 300);
+  await pointer(node, "pointerup", 200, 600);
+};
+/* Un borrado por letra, seguidos o cada `step` ms. */
+const deleteAll = async (names, step = 0) => {
+  const actions = [];
+  for (const name of names) {
+    actions.push(deletion());
+    await say(`${name} borrada`, actions.at(-1));
+    if (step) await wait(step);
+  }
+  return actions;
+};
+const bar = (node) => node.all("ltoast__bar")[0];
+
 beforeEach(async () => {
   vi.useFakeTimers();
   vi.stubGlobal("document", {
@@ -115,7 +141,7 @@ describe("useNotice: el Deshacer sigue a la vista mientras corre su plazo", () =
     expect(toast("Lista «Verano»")).toBeDefined();
     await press("Lista «Verano»");
     expect(action.run).toHaveBeenCalledTimes(1);
-    expect(texts()).toEqual(["Añadida a la cola", "Lista creada"]);
+    expect(texts()).toEqual(["Lista creada"]);
   });
 
   it("tres borrados seguidos: los tres Deshacer a la vista y se puede deshacer el primero", async () => {
@@ -161,5 +187,109 @@ describe("useNotice: el Deshacer sigue a la vista mientras corre su plazo", () =
     expect(second.commit).not.toHaveBeenCalled();
     await wait(1000);
     expect(second.commit).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("useNotice: tope de avisos con botón", () => {
+  it("seis borrados: tres nodos, y los dos más nuevos son los mismos de antes, sin moverse", async () => {
+    await deleteAll(["A", "B", "C", "D", "E"]);
+    const kept = toast("E");
+    await say("F borrada", deletion());
+    const newest = toast("F");
+
+    expect(texts()).toEqual(["y 4 másDeshacer", "E borradaDeshacer", "F borradaDeshacer"]);
+    expect(toast("E") === kept).toBe(true);
+    expect(kept.moves).toBe(0);
+    await say("G borrada", deletion());
+    expect(toast("F") === newest).toBe(true);
+    expect(newest.moves).toBe(0);
+  });
+
+  it("el Deshacer del resumen deshace los ocultos, del más nuevo al más viejo, y no los borra", async () => {
+    const actions = await deleteAll(["A", "B", "C", "D", "E", "F"]);
+    const order = [];
+    actions.forEach((a, i) => a.run.mockImplementation(() => order.push(i)));
+    await press("y 4 más");
+
+    expect(order).toEqual([3, 2, 1, 0]);
+    expect(texts()).toEqual(["E borradaDeshacer", "F borradaDeshacer"]);
+    await wait(8180);
+    expect(actions.map((a) => a.commit.mock.calls.length)).toEqual([0, 0, 0, 0, 1, 1]);
+  });
+
+  it("los ocultos conservan su plazo: se borran a su hora y salen de la cuenta", async () => {
+    const actions = await deleteAll(["A", "B", "C", "D", "E"], 1000);
+    expect(texts()[0]).toBe("y 3 másDeshacer");
+    await wait(3000); // A cumple sus 8 s
+    expect(actions[0].commit).toHaveBeenCalledTimes(1);
+    expect(texts()[0]).toBe("y 2 másDeshacer");
+    await press("y 2 más");
+    expect(actions.map((a) => a.run.mock.calls.length)).toEqual([0, 1, 1, 0, 0]);
+  });
+
+  it("la barra del resumen es la del oculto que vence antes", async () => {
+    await deleteAll(["A", "B", "C"], 1000);
+    await say("D borrada", deletion());
+
+    expect(bar(toast("y 2 más")).style.animationDelay).toBe("-3000ms");
+    expect(bar(toast("y 2 más")).style["--dismiss"]).toBe("8000ms");
+  });
+
+  it("un oculto que vuelve sigue su barra y no se re-anuncia, re-anima ni pide el foco", async () => {
+    await deleteAll(["A", "B", "C", "D"], 1000);
+    expect(toast("B") === undefined).toBe(true);
+    await press("D");
+
+    const back = toast("B");
+    expect(texts()).toEqual(["A borradaDeshacer", "B borradaDeshacer", "C borradaDeshacer"]);
+    expect(bar(back).style.animationDelay).toBe("-3000ms");
+    expect(back.attrs["aria-live"]).toBe("off");
+    expect(back.style.animationDelay).toBe("-1s");
+    expect(Boolean(back.all("ltoast__act")[0].autoFocus)).toBe(false);
+    expect(toast("C").attrs["aria-live"]).toBeUndefined();
+
+    await wait(5000); // B cumple sus 8 s: la salida si se anima
+    expect(Boolean(toast("B").style.animationDelay)).toBe(false);
+  });
+});
+
+describe("useNotice: un aviso de texto que no cupo no vuelve", () => {
+  it("al deshacer otro aviso no reaparece el de texto oculto", async () => {
+    await say("Añadida a la cola");
+    await say("Quitada de «X»", undo());
+    await say("Lista creada");
+    await press("Quitada");
+
+    expect(texts()).toEqual(["Lista creada"]);
+  });
+});
+
+describe("useNotice: deslizar mientras la pila se repinta", () => {
+  it("un aviso que ya salía se quita aunque llegue otro a mitad", async () => {
+    const action = deletion();
+    await say("A borrada", action);
+    await flick(toast("A"));
+    await wait(100);
+    await say("B borrada", deletion());
+    await wait(80);
+
+    expect(texts()).toEqual(["B borradaDeshacer"]);
+    expect(action.commit).toHaveBeenCalledTimes(1);
+  });
+
+  it("un arrastre a medias no pierde el dedo", async () => {
+    const action = deletion();
+    await say("A borrada", action);
+    const node = toast("A");
+    await pointer(node, "pointerdown", 0, 0);
+    await pointer(node, "pointermove", 60, 400);
+    await say("B borrada", deletion());
+    await pointer(node, "pointermove", 200, 800);
+    expect(node.style.transform).toBe("translateX(200px)");
+    await pointer(node, "pointerup", 200, 900);
+    await wait(180);
+
+    expect(texts()).toEqual(["B borradaDeshacer"]);
+    expect(action.commit).toHaveBeenCalledTimes(1);
   });
 });
