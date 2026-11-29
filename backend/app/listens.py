@@ -50,6 +50,9 @@ from dataclasses import dataclass, field
 from . import saved
 from .storage import validate_key
 
+#: Clave de un mes en `recent` del agregado.
+_MONTH_KEY = re.compile(r"\d{4}-\d{2}")
+
 log = logging.getLogger(__name__)
 
 #: Version del formato. Un major distinto se rechaza en vez de adivinar.
@@ -383,7 +386,10 @@ class ListenAggregate:
             artists={k: m for k, m in ((k, Metric.from_dict(v))
                                        for k, v in artists.items()) if m},
             folded_through=folded,
-            recent={month: _id_list(ids) for month, ids in recent.items()},
+            # Solo meses AAAA-MM: una clave rara (archivo danado o editado a
+            # mano) haria fallar todos los appends al plegar.
+            recent={month: _id_list(ids) for month, ids in recent.items()
+                    if isinstance(month, str) and _MONTH_KEY.fullmatch(month)},
         )
 
 
