@@ -97,16 +97,17 @@ export default function BulkBar({ view }) {
         <button
           type="button"
           className="selbar__btn"
+          title="Añadir a cola"
           onClick={() => {
             const tracks = tracksFor(picked, model.byKey, model.savedById, keyUrl);
             tracks.forEach((t) => engine.enqueue(t));
             done(tracks.length ? `Añadidas ${tracks.length} a la cola` : "No se pudo añadir a la cola");
           }}
         >
-          <Icon name="Queue" size="sm" /> Añadir a cola
+          <Icon name="Queue" size="sm" /> <span className="selbar__txt">Añadir a cola</span>
         </button>
-        <button type="button" className="selbar__btn" onClick={() => setPicking(true)}>
-          <Icon name="Plus" size="sm" /> Añadir a playlist
+        <button type="button" className="selbar__btn" title="Añadir a playlist" onClick={() => setPicking(true)}>
+          <Icon name="Plus" size="sm" /> <span className="selbar__txt">Añadir a playlist</span>
         </button>
         {/* Sin «Quitar»: hideKeys solo oculta hasta reiniciar y no borra.
             Vuelve cuando use el borrado diferido con confirmación y Deshacer. */}

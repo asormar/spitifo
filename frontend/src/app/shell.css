@@ -757,8 +757,15 @@ html[data-vt="mode"]::view-transition-new(screen) {
   }
 
   html[data-rp="docked"] .topbar,
-  html[data-rp="docked"] .lnotice {
+  html[data-rp="docked"] .lnotice,
+  html[data-rp="docked"] .stream-note {
     right: calc(var(--np-fit) + var(--sp-6));
+  }
+
+  /* El aviso de un stream, en el mismo hueco que los demas y que la barra de
+     seleccion. */
+  html[data-rp="docked"] .stream-note {
+    left: var(--dock-l);
   }
 }
 

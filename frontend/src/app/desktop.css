@@ -415,6 +415,19 @@ body.has-queue.has-mini .selbar {
   bottom: calc(max(var(--sp-6), env(safe-area-inset-bottom)) + var(--nav-h) + var(--mini-h) + var(--queue-h) + var(--sp-5));
 }
 
+/* Con "Ahora suena" acoplada la barra se centra en el hueco de las paginas,
+   como los avisos (shell.css), y no pisa la columna. El ancho es definido para
+   que la propia barra sepa si le caben los textos. */
+@media (--pc) {
+  html[data-rp="docked"] .selbar {
+    left: calc((100% + var(--dock-l) - var(--np-fit) - var(--sp-6)) / 2);
+    justify-content: center;
+    width: min(30rem, calc(100% - var(--dock-l) - var(--np-fit) - var(--sp-6) - var(--sp-2)));
+    padding-left: var(--sp-3);
+    container: selbar / inline-size;
+  }
+}
+
 /* Con la barra abierta (body.has-sel) los avisos suben enteros por encima:
    nunca tapa su texto ni su "Deshacer". Con `translate`, sobre el `bottom` que
    ya tenga cada caso; los sp-4 cubren los 8px en que la barra empieza mas arriba
@@ -435,6 +448,9 @@ body.has-sel.has-queue .stream-note {
 }
 
 .selbar b {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: var(--fs-caption);
   white-space: nowrap;
 }
@@ -463,6 +479,25 @@ body.has-sel.has-queue .stream-note {
   width: var(--sp-10);
   padding: 0;
   justify-content: center;
+}
+
+/* Estrecha: las dos acciones quedan en su icono; el texto sigue siendo su
+   nombre para el lector y `title` lo dice al raton. */
+@container selbar (max-width: 27.5rem) {
+  .selbar__btn {
+    justify-content: center;
+    width: var(--sp-10);
+    padding: 0;
+  }
+
+  .selbar__txt {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 }
 
 .bulk__picker {
