@@ -108,15 +108,18 @@ def api(monkeypatch, tmp_path):
 
 
 def _wait_connected(c: TestClient, timeout: float = 8.0) -> dict:
-    """Espera a que el flujo termine: tokens guardados Y google como activo.
+    """Espera a que el flujo termine y devuelve un cuerpo pedido DESPUES.
 
-    `on_connected` guarda el ajuste despues de los tokens, asi que mirar solo
-    `connected` puede leer un cuerpo anterior al cambio de activo.
+    El cuerpo se arma por partes (adapter, ajuste activo, estado del flujo):
+    uno pedido a mitad de `on_connected` puede decir `google` con la
+    biblioteca local. El flujo pasa a `connected` despues de `on_connected`.
     """
     limite = time.monotonic() + timeout
     while time.monotonic() < limite:
-        body = c.get("/api/storage").json()
-        if body["providers"][0]["connected"] and body["active"] == "google":
+        if c.get("/api/storage").json()["connect"]["state"] == "connected":
+            body = c.get("/api/storage").json()
+            assert body["providers"][0]["connected"]
+            assert body["active"] == "google"
             return body
         time.sleep(0.02)
     raise AssertionError("el proveedor nunca quedo conectado y activo")

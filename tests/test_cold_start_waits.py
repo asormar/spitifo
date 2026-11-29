@@ -76,21 +76,29 @@ def test_un_recorrido_lento_no_retrasa_la_primera_respuesta(library,
                                                             monkeypatch):
     _guardar_instantanea()
     (library / "A" / "b.mp3").write_bytes(b"y" * 8)
-    _recorrido_lento(monkeypatch)
+    # El recorrido no avanza hasta que el test lo suelta: que la respuesta
+    # llegue antes no depende de lo cargada que este la maquina.
+    soltar = threading.Event()
+    terminados: list[bool] = []
+    real = LocalStorage._scan_files
+
+    def retenido(self):
+        soltar.wait(10)
+        terminados.append(True)
+        return real(self)
+
+    monkeypatch.setattr(LocalStorage, "_scan_files", retenido)
 
     with TestClient(main.create_app()) as c:
-        t0 = time.monotonic()
-        primera = c.get("/api/library")
-        elapsed = time.monotonic() - t0
-
-        assert elapsed < 0.5, f"espero al recorrido: {elapsed:.2f} s"
+        try:
+            primera = c.get("/api/library")
+            assert not terminados, "espero al recorrido"
+        finally:
+            soltar.set()
         assert primera.headers.get(main.LIBRARY_PENDING_HEADER) == "1"
         assert primera.json()["count"] == 1  # la instantanea
 
-        time.sleep(2.5)  # firma + recorrido del escaneo de fondo
-        segunda = c.get("/api/library")
-        assert segunda.json()["count"] == 2
-        assert main.LIBRARY_PENDING_HEADER not in segunda.headers
+        assert _hasta_final(c).json()["count"] == 2
 
 
 def test_sin_cambios_el_reintento_no_queda_pendiente(library, monkeypatch):
@@ -277,8 +285,10 @@ def test_construir_drive_no_retrasa_el_arranque(tmp_path, monkeypatch):
     (root / "A" / "a.mp3").write_bytes(b"x" * 8)
     construidos: list[str] = []
 
+    soltar = threading.Event()
+
     def lento():
-        time.sleep(1.0)
+        soltar.wait(10)
         construidos.append(threading.current_thread().name)
         return LocalStorage(root, device_id="d1")
 
@@ -286,11 +296,12 @@ def test_construir_drive_no_retrasa_el_arranque(tmp_path, monkeypatch):
     monkeypatch.setenv("SPITIFO_STORAGE", "google")
     set_storage(None)
     try:
-        t0 = time.monotonic()
         with TestClient(main.create_app()) as c:
-            arranque = time.monotonic() - t0
-            assert arranque < 0.5, f"READY espero a Drive: {arranque:.2f} s"
-            assert c.get("/api/library").json()["count"] == 1
+            try:
+                assert not construidos, "READY espero a Drive"
+            finally:
+                soltar.set()
+            assert _hasta_final(c).json()["count"] == 1
         assert len(construidos) == 1
     finally:
         set_storage(None)

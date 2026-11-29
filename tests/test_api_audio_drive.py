@@ -15,6 +15,7 @@ from backend.app.cloud.drive import DriveStorage
 from backend.app.cloud.tokens import ReconnectRequired
 from backend.app.main import create_app
 from backend.app.storage import set_storage
+from conftest import esperar_precalentado
 from fake_drive import FakeDrive
 
 CONTENIDO = bytes(range(256)) * 4  # 1 KiB, cada offset se distingue
@@ -45,6 +46,7 @@ def api(tmp_path):
     set_storage(storage)
     try:
         with TestClient(create_app()) as c:
+            esperar_precalentado(c)
             yield c, fake, tokens
     finally:
         set_storage(None)

@@ -101,6 +101,11 @@ def fake(monkeypatch):
     monkeypatch.setitem(sys.modules, "yt_dlp", _modulo_falso())
     _limpiar_fake()
     yield FakeYoutubeDL
+    # Cerrar el loop no corta los hilos de yt-dlp: se esperan, para que no
+    # sigan tocando los contadores en el test siguiente.
+    limite = time.monotonic() + 5
+    while FakeYoutubeDL.activas and time.monotonic() < limite:
+        time.sleep(0.01)
     _limpiar_fake()
 
 
@@ -136,18 +141,41 @@ def spec(titulo: str, *, key: str | None = None) -> dict:
 
 
 # -------------------------------------------------------------------- la cola
-def test_limite_global_de_dos_y_fifo(fake, storage_temporal, tmp_path):
+def test_limite_global_de_dos_y_fifo(fake, storage_temporal, tmp_path,
+                                      monkeypatch):
     storage_temporal(tmp_path / "lib")
+    # El turno se anota al entrar en la fase limitada, en el loop: entre dos
+    # que corren a la vez, cual hilo arranca antes lo decide el sistema.
+    turnos: list[str] = []
+    descargar = ys.YtDlpSource.download
+
+    async def anotar(self, track, *a, **kw):
+        turnos.append(track.title)
+        return await descargar(self, track, *a, **kw)
+
+    monkeypatch.setattr(ys.YtDlpSource, "download", anotar)
+    # Ninguna avanza hasta que haya dos a la vez: el maximo no depende de lo
+    # que tarde en arrancar el segundo hilo.
+    pareja = threading.Event()
+
+    def esperar_pareja(i):
+        if fake.activas >= 2:
+            pareja.set()
+        assert pareja.wait(5), "nunca hubo dos descargas a la vez"
+
+    fake.en_tick = esperar_pareja
 
     async def correr():
         salida = d.enqueue([spec(f"Tema {i}") for i in range(5)])
-        await d.wait_item(salida[-1]["id"])
+        # La ultima encolada puede terminar antes que la anterior: todas.
+        for item in salida:
+            await d.wait_item(item["id"])
 
     asyncio.run(correr())
 
     assert fake.max_activas == 2
     # el semaforo es FIFO: arrancaron en el orden en que se encolaron
-    assert fake.inicios == [f"Artista - Tema {i}.%(ext)s" for i in range(5)]
+    assert turnos == [f"Tema {i}" for i in range(5)]
     assert all(it["status"] == "done" for it in d.get_items())
 
 
