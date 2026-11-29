@@ -164,8 +164,10 @@ class FakeDrive:
 
     def _add(self, name: str, parents: list[str], mime: str, data: bytes = b"",
              version: int = 1) -> str:
-        file_id = f"f{self._next_id}"
-        self._next_id += 1
+        with self._bookkeeping:
+            # Dos altas a la vez no pueden compartir id, como en Drive.
+            file_id = f"f{self._next_id}"
+            self._next_id += 1
         self.files[file_id] = {
             "name": name,
             "parents": list(parents),
@@ -303,7 +305,8 @@ class FakeDrive:
         params = request.url.params
         fields = params.get("fields", "").replace("nextPageToken,", "")
         files = [self._public(fid, f, fields)
-                 for fid, f in self.files.items() if self._match(f, terms)]
+                 # Copia: otro hilo puede estar dando de alta un archivo.
+                 for fid, f in list(self.files.items()) if self._match(f, terms)]
         # Paginado como Drive: `pageSize` (que el test puede achicar con
         # `page_size_cap`) y `pageToken` = offset del proximo corte.
         size = int(params.get("pageSize", 100))

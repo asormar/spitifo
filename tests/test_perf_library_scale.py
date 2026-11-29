@@ -215,6 +215,9 @@ def test_dos_dispositivos_escribiendo_a_la_vez_mergean_sin_perder_nada(tmp_path)
     now = [1000.0]
     a = _storage(fake, tmp_path, "A", clock=lambda: now[0])
     b = _storage(fake, tmp_path, "B", clock=lambda: now[0])
+    # La carpeta `Spitifo` ya existe: dos que la crean a la vez sobre un Drive
+    # vacio quedan con una cada uno, y lo que se prueba aqui es el indice.
+    a.list()
 
     ta = threading.Thread(target=_put, args=(a, tmp_path, "A/a.mp3"))
     tb = threading.Thread(target=_put, args=(b, tmp_path, "B/b.mp3"))
