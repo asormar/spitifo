@@ -97,7 +97,7 @@ export default function SearchResults({ r, query, byKey, ctx }) {
           type="button"
           className="lbtn lbtn--go"
           onClick={() => {
-            requestSearch(q);
+            requestSearch(q, { remember: true });
             nav.goTab("search");
           }}
         >

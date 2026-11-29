@@ -16,13 +16,18 @@ import "./sfield.css";
    `go`: texto del boton de enviar (sin el, el campo no lleva boton; Enter
    sigue llamando a onSubmit). `big`: la version de pantalla del telefono.
    Con `listId` el campo pasa a ser un combobox real: sugerencias con
-   `aria-activedescendant`, flechas y un toque que elige. Sin `listId` sigue
-   siendo el input de siempre, para la barra y la biblioteca.
+   `aria-activedescendant`, flechas y un toque que elige. La lista solo se abre
+   al escribir en el campo; enviar, elegir, Escape o perder el foco la cierran,
+   y ni un texto puesto desde fuera ni unas sugerencias que lleguen tarde la
+   reabren. `onTyping` cuenta lo mismo hacia fuera: el texto tecleado, y null
+   al cerrarse. Sin `listId` sigue siendo el input de siempre, para la
+   biblioteca.
    ------------------------------------------------------------------------- */
 
 export default function SearchField({
   value,
   onChange,
+  onTyping,
   onSubmit,
   onFocus,
   onPaste,
@@ -43,17 +48,22 @@ export default function SearchField({
   const own = useRef(null);
   const ref = inputRef || own;
   const [active, setActive] = useState(-1);
-  const [closed, setClosed] = useState(false);
+  const [typing, setTyping] = useState(false);
 
   const combobox = Boolean(listId);
-  const open = combobox && !closed && suggestions.length > 0;
+  const open = combobox && typing && suggestions.length > 0;
 
   /*Una sugerencia nueva reempieza el foco activo; no heredamos un indice de la
     lista anterior cuando cambia el texto.*/
   useEffect(() => {
     setActive(-1);
-    setClosed(false);
   }, [value, suggestions.length]);
+
+  const close = () => {
+    onTyping?.(null);
+    setTyping(false);
+    setActive(-1);
+  };
 
   /* La lupa orbita mientras busca. Al llegar la respuesta NO se corta: sigue
      hasta cerrar la vuelta en curso (la orbita empieza y acaba en reposo), asi
@@ -71,16 +81,14 @@ export default function SearchField({
 
   const clear = () => {
     onChange("");
-    setClosed(false);
-    setActive(-1);
+    close();
     ref.current?.focus({ preventScroll: true });
   };
 
   const pick = (i) => {
     const item = suggestions[i];
     if (!item) return;
-    setClosed(true);
-    setActive(-1);
+    close();
     onPickSuggestion?.(item);
   };
 
@@ -111,8 +119,7 @@ export default function SearchField({
     if (open) {
       e.preventDefault();
       e.stopPropagation();
-      setClosed(true);
-      setActive(-1);
+      close();
       return;
     }
     e.stopPropagation();
@@ -127,6 +134,7 @@ export default function SearchField({
         role="search"
         onSubmit={(e) => {
           e.preventDefault();
+          close();
           onSubmit?.(e);
         }}
         onAnimationIteration={(e) => {
@@ -150,8 +158,13 @@ export default function SearchField({
           aria-controls={combobox ? listId : undefined}
           aria-autocomplete={combobox ? "list" : undefined}
           aria-activedescendant={open && active >= 0 ? `${listId}-opt-${active}` : undefined}
-          onChange={(e) => onChange(e.target.value)}
+          onChange={(e) => {
+            setTyping(true);
+            onTyping?.(e.target.value);
+            onChange(e.target.value);
+          }}
           onFocus={onFocus}
+          onBlur={close}
           onPaste={onPaste}
           onKeyDown={onKeyDown}
         />
@@ -167,7 +180,14 @@ export default function SearchField({
         )}
       </form>
       {open && (
-        <div className="sfcombo" id={listId} role="listbox" aria-label="Sugerencias">
+        /* Pulsar la lista (o su barra de scroll) no le quita el foco al campo. */
+        <div
+          className="sfcombo"
+          id={listId}
+          role="listbox"
+          aria-label="Sugerencias"
+          onMouseDown={(e) => e.preventDefault()}
+        >
           {suggestions.map((s, i) => (
             <div
               key={`${s.kind}:${s.id ?? s.title}`}
@@ -175,7 +195,6 @@ export default function SearchField({
               role="option"
               aria-selected={i === active}
               className={cx("sfcombo__row", i === active && "is-active")}
-              onMouseDown={(e) => e.preventDefault()}
               onClick={() => pick(i)}
             >
               <span className="sfcombo__cv" aria-hidden="true">

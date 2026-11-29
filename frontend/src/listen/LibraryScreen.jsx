@@ -93,7 +93,7 @@ export default function LibraryScreen({ ready, error, errorCode, active, onRetry
               type="button"
               className="lstick__cat"
               onClick={() => {
-                requestSearch(q);
+                requestSearch(q, { remember: true });
                 nav.goTab("search");
               }}
             >
