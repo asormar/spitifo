@@ -196,12 +196,12 @@ def test_reintenta_hasta_3_veces_y_recien_despues_es_error(yt_dlp_falso):
     assert job["error_code"] == "transient"
 
 
-@pytest.mark.parametrize("mensaje", [
-    "ERROR: [youtube] abc: Video unavailable",
-    "<urlopen error [Errno 7] No address associated with hostname>",
-    "ERROR: Requested format is not available",
+@pytest.mark.parametrize("mensaje, codigo", [
+    ("ERROR: [youtube] abc: Video unavailable", "unavailable"),
+    ("<urlopen error [Errno 7] No address associated with hostname>", "permanent"),
+    ("ERROR: Requested format is not available", "permanent"),
 ])
-def test_un_error_permanente_se_intenta_una_sola_vez(yt_dlp_falso, mensaje):
+def test_un_error_permanente_se_intenta_una_sola_vez(yt_dlp_falso, mensaje, codigo):
     yt_dlp_falso.guion = [DownloadError(mensaje)] * 3
     with pytest.raises(RuntimeError):
         _bajar("Permanente")
@@ -209,7 +209,8 @@ def test_un_error_permanente_se_intenta_una_sola_vez(yt_dlp_falso, mensaje):
     assert yt_dlp_falso.intentos == 1
     job = ys.get_job(YtDlpFalso.job_id)
     assert job["status"] == "error"
-    assert job["error_code"] == "permanent"
+    # El video retirado lleva su propio codigo: la fila no ofrece reintentar.
+    assert job["error_code"] == codigo
 
 
 def test_el_reintento_resetea_el_progreso_del_job(yt_dlp_falso):
@@ -391,3 +392,16 @@ def test_setup_ytdlp_dir_es_idempotente(tmp_path, monkeypatch):
     monkeypatch.setattr("backend.app.runtime.ytdlp_update_dir",
                         lambda: tmp_path / "sin-actualizacion")
     assert setup_ytdlp_dir() is False
+
+
+@pytest.mark.parametrize("msg, code", [
+    ("ERROR: [youtube] abc: Video unavailable", "unavailable"),
+    ("ERROR: [youtube] abc: Private video. Sign in if you've been granted access", "unavailable"),
+    ("ERROR: [youtube] abc: This video has been removed by the uploader", "unavailable"),
+    ("ERROR: Unable to download: getaddrinfo failed", "permanent"),
+    ("ERROR: Requested format is not available", "permanent"),
+    ("ERROR: HTTP Error 429: Too Many Requests", "transient"),
+])
+def test_failure_code_separa_el_video_retirado_del_resto(msg, code):
+    """Sin red (DNS) no es «el video ya no esta»: solo los retirados lo son."""
+    assert ys.failure_code(msg) == code

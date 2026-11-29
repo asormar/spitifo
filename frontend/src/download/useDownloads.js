@@ -47,7 +47,10 @@ export default function useDownloads({ query, mode, fmt, media, runs, onLibraryC
 
   /* El muro de verificacion de YouTube desde el menu de resoluciones: mismo
      aviso y misma salida que una descarga (importar cookies.txt). */
-  const onBotCheck = useCallback((msg) => setNotice(noticeFromError(msg, true)), []);
+  const onBotCheck = useCallback(
+    () => setNotice(noticeFromJob({ status: "error", error_code: "youtube_bot_check" })),
+    []
+  );
 
   const onDownload = useCallback(
     async (t, height) => {
@@ -62,7 +65,7 @@ export default function useDownloads({ query, mode, fmt, media, runs, onLibraryC
       } catch (e) {
         /* Parar una descarga no es un fallo: la hoja ya dice «Cancelada». */
         if (e.cancelled) return;
-        if (e.finished) setNotice(noticeFromJob(e.finished));
+        if (e.finished) setNotice(e.notice || noticeFromJob(e.finished));
         else setNotice(noticeFromError(fetchErr(e, e.message), e.cookies === true));
       } finally {
         /* Solo se saca ESTA clave del Set. */

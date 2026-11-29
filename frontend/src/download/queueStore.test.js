@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { activeGroup, backoffDelay, createQueueStore, groupItems, groupSummary, jobPatch, pollDelay, POLL_ACTIVE_MS, POLL_IDLE_MS, POLL_QUEUED_MS } from "./queueStore.js";
+import { activeGroup, backoffDelay, createQueueStore, groupItems, groupSummary, jobPatch, networkPayload, pollDelay, POLL_ACTIVE_MS, POLL_IDLE_MS, POLL_QUEUED_MS } from "./queueStore.js";
+import { noticeFromJob } from "./searchPlan.js";
 import { jobsStore } from "./jobsStore.js";
 import { verdictStore } from "./verdict.js";
 import { __setScreenOff } from "../shared/screenState.js";
@@ -512,6 +513,56 @@ describe("cola: sondeo con plazo", () => {
     expect(fetchImpl).toHaveBeenCalledTimes(2);
     expect(s.getOffline()).toBe(false);
     s.dispose();
+  });
+});
+
+describe("R05: el fallo de la cola se cuenta en español", () => {
+  it("un item fallido en inglés entrega su error_code y un finished que noticeFromJob traduce", async () => {
+    const s = createQueueStore();
+    const p = s.waitForItem("90");
+    s.applyPayload({ items: [item(90, "error", {
+      error: "ERROR: [youtube] Video unavailable", error_code: "unavailable",
+    })] });
+    const err = await p.catch((e) => e);
+    expect(err.error_code).toBe("unavailable");
+    expect(err.finished).toMatchObject({ status: "error", error_code: "unavailable" });
+    expect(noticeFromJob(err.finished)).toEqual({
+      tone: "err", text: "Este vídeo ya no está disponible.", cookies: false,
+    });
+    expect(err.notice.text).not.toContain("Video unavailable");
+    s.dispose();
+  });
+
+  it("un fallo sin código conocido tampoco deja escapar el texto de yt-dlp", async () => {
+    const s = createQueueStore();
+    const p = s.waitForItem("91");
+    s.applyPayload({ items: [item(91, "error", { error: "HTTPError 429: too many requests" })] });
+    const err = await p.catch((e) => e);
+    expect(noticeFromJob(err.finished)).toEqual({
+      tone: "err", text: "No se pudo descargar esta canción. Vuelve a intentarlo.", cookies: false,
+    });
+    expect(err.notice.text).not.toContain("HTTPError");
+    s.dispose();
+  });
+});
+
+describe("R05: el tipo de red no se inventa con effectiveType", () => {
+  it("sin tipo nativo, effectiveType deja el tipo en unknown aunque haya Solo Wi-Fi", () => {
+    vi.stubGlobal("window", {
+      navigator: { connection: { effectiveType: "4g" }, onLine: true },
+      localStorage: { getItem: (k) => (k === "spitifo:download-wifi-only" ? "1" : null) },
+    });
+    const payload = networkPayload();
+    expect(payload.type).toBe("unknown");
+    expect(payload.wifi_only).toBe(true);
+  });
+
+  it("navigator.connection.type sí se respeta", () => {
+    vi.stubGlobal("window", {
+      navigator: { connection: { type: "wifi", effectiveType: "4g" }, onLine: true },
+      localStorage: { getItem: () => null },
+    });
+    expect(networkPayload().type).toBe("wifi");
   });
 });
 

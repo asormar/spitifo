@@ -113,17 +113,14 @@ export function resultsHead(total, full, done = true) {
   return done ? `${head} · ${n(full, "completa", "completas")}` : head;
 }
 
-/* El estado de una fila de descarga vivo aparte (lo usa el shell en el chunk
-   de arranque); se reexporta para no tocar a quien lo importaba de aqui. */
-export { dlState, dlWaiting, dlText } from "./dlState.js";
+/* El estado y el aviso del job viven aparte (los usa el shell en el chunk de
+   arranque); se reexportan para no tocar a quien los importaba de aqui. */
+export { dlState, dlWaiting, dlText, noticeFromJob } from "./dlState.js";
 
 /* --- Avisos de la descarga --------------------------------------------------------
    Un solo aviso a la vez: { tone: "ok" | "warn" | "err", text, sub?, cookies?,
    key? }. `cookies`: el fallo fue el muro de verificacion de YouTube y el aviso
    ofrece importar cookies.txt. */
-
-const STILL_RUNNING =
-  "Esta descarga sigue corriendo en el servidor y va a aparecer en tu biblioteca cuando termine.";
 
 /* La descarga termino. "mismatch" y "unknown" avisan a proposito: el primero
    dice que el archivo no es lo buscado; el segundo, que nadie pudo leer de donde
@@ -146,19 +143,5 @@ export function noticeFromSuccess({ filename, size_mb: size, match, real_title: 
 
 export const noticeFromError = (text, cookies = false) => ({ tone: "err", text, cookies });
 
-/* El transporte (yt-dlp) nunca llega al usuario: el backend ya lo clasifico con
-   is_transient_error en "transient" (puede resolverse solo) o "permanent" (no). */
-const TRANSPORT_ERROR_TEXT = {
-  transient: "Problema de red. Puede resolverse solo.",
-  permanent: "Este archivo no está disponible.",
-};
-
-/* El job termino mal, o dejo de poder seguirse (tope de espera, ya no existe en
-   el servidor: eso no es un fallo, la descarga puede seguir corriendo). */
-export function noticeFromJob(finished) {
-  if (finished.status === "timeout" || finished.status === "gone") {
-    return { tone: "warn", text: finished.error || STILL_RUNNING };
-  }
-  const text = TRANSPORT_ERROR_TEXT[finished.error_code] || finished.error || "la descarga falló";
-  return noticeFromError(text, finished.error_code === "youtube_bot_check");
-}
+/* `noticeFromJob` se reexporta de dlState.js: el espejo de la cola lo usa en el
+   chunk de arranque y aqui sigue disponible para la pantalla de Buscar. */
