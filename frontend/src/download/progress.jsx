@@ -10,11 +10,13 @@ import { dlState, dlText } from "./dlState.js";
 
 /* Un toast por descarga en curso. Con dos a la vez se apilan en columna: el
    primero se apila pegado al borde inferior. Cada uno se retira solo a los 5 s
-   de terminar, con su propio temporizador (jobsStore). Lo monta el shell: la
-   pantalla de Buscar puede estar oculta mientras la descarga sigue. `inline`:
-   en escritorio las mismas tarjetas van dentro del menu lateral, sin flotar. */
+   de terminar, con su propio temporizador (jobsStore), tambien los fallidos: la
+   tarjeta sale del DOM, porque invisible se comeria los toques. Lo monta el
+   shell: la pantalla de Buscar puede estar oculta mientras la descarga sigue.
+   `inline`: en escritorio las mismas tarjetas van dentro del menu lateral, sin
+   flotar. */
 export function ProgressStack({ inline = false }) {
-  const lista = Object.values(useJobs());
+  const lista = Object.values(useJobs()).filter((j) => !j.cardGone);
   const varios = lista.length > 1;
   /* Siempre montado: una region viva que aparece junto con su contenido no se
      anuncia de forma fiable. Vacia no pinta nada. */

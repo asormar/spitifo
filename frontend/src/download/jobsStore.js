@@ -10,7 +10,9 @@ import { JOB_DISMISS_MS } from "./constants.js";
    de progreso (ProgressStack, o la lista del menu lateral en PC) lo pinta el
    shell, no la pantalla.
 
-   Un job terminal (done/error/timeout/gone) se retira solo a los `dismissMs`.
+   Un job terminal (done/cancelled/timeout/gone) se retira solo a los
+   `dismissMs`. Uno en error se queda (la fila sigue fallida) y a ese plazo solo
+   se marca `cardGone`: su tarjeta de progreso sale del DOM.
    Cada job tiene SU temporizador, creado una sola vez cuando pasa a terminal:
    el de la primera descarga no puede borrar el aviso de la segunda. Si la
    misma cancion se vuelve a bajar antes de que venza, el job ya no es
@@ -27,6 +29,14 @@ export function createJobsStore(dismissMs = JOB_DISMISS_MS) {
 
   const emit = () => listeners.forEach((fn) => fn());
 
+  /* Vence el plazo de un job terminado. El error no se borra: solo su tarjeta. */
+  const expire = (key) => {
+    if (jobs[key]?.status !== "error") return drop(key);
+    timers.delete(key);
+    jobs = { ...jobs, [key]: { ...jobs[key], cardGone: true } };
+    emit();
+  };
+
   const drop = (key) => {
     timers.delete(key);
     if (!isTerminal(jobs[key])) return;
@@ -37,17 +47,20 @@ export function createJobsStore(dismissMs = JOB_DISMISS_MS) {
   };
 
   /* Actualiza UN job sin tocar los demas. Un error NO se retira solo: la fila
-     se queda fallida (con su motivo y su reintento) hasta un reintento con
-     exito o un descarte explicito; solo el toast de progreso lee el mismo job
-     y ese sigue retirandose por su cuenta (Strip/ProgressBar no usan temporizador
-     propio). */
+     se queda fallida (con su motivo y su reintento) hasta un reintento o un
+     descarte explicito. */
   const setJobFor = (key, patch) => {
-    jobs = { ...jobs, [key]: { ...jobs[key], ...patch, key } };
-    if (!isTerminal(jobs[key]) || jobs[key].status === "error") {
+    const failed = jobs[key]?.status === "error";
+    const job = { ...jobs[key], ...patch, key };
+    if (job.status !== "error") delete job.cardGone;
+    jobs = { ...jobs, [key]: job };
+    /* Entrar o salir de error estrena plazo, igual que volver a estar en curso. */
+    if (!isTerminal(job) || failed !== (job.status === "error")) {
       clearTimeout(timers.get(key));
       timers.delete(key);
-    } else if (!timers.has(key)) {
-      timers.set(key, setTimeout(() => drop(key), dismissMs));
+    }
+    if (isTerminal(job) && !job.cardGone && !timers.has(key)) {
+      timers.set(key, setTimeout(() => expire(key), dismissMs));
     }
     emit();
   };
