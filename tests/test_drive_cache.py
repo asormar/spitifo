@@ -395,3 +395,152 @@ def test_un_rango_suelto_no_baja_el_archivo_entero(tmp_path):
     storage = _preparar(fake, tmp_path)
     assert b"".join(storage.open_range(CLAVE, 500, 599)) == CONTENIDO[500:600]
     assert [r for _id, r in fake.descargas] == ["bytes=500-599"]
+
+
+# ------------------------------------------------------ cuando el hilo no sirve
+def test_si_el_hilo_de_bajada_no_arranca_nada_queda_colgado(
+        tmp_path, monkeypatch):
+    storage = _preparar(FakeDrive(), tmp_path)
+    arrancar = threading.Thread.start
+    esperando = []
+
+    def sin_hilos(hilo):
+        if hilo.name != "drive-download" or esperando:
+            return arrancar(hilo)
+        # Otro play que ya se engancho a la bajada que no va a arrancar.
+        esperando.append(storage.open_range(CLAVE))
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(threading.Thread, "start", sin_hilos)
+    with pytest.raises(RuntimeError):
+        storage.open_range(CLAVE)
+    assert not storage._downloads
+    assert Hilo(lambda: b"".join(esperando[0])).resultado() == CONTENIDO
+    assert _sin_temporales(storage)
+
+    # El siguiente play vuelve a intentarlo, y queda guardada.
+    assert Hilo(lambda: b"".join(storage.open_range(CLAVE))
+                ).resultado() == CONTENIDO
+    _esperar(lambda: _cacheado(storage))
+
+
+@pytest.mark.parametrize("quien", ["open_range", "prefetch"])
+def test_si_falla_mirar_la_cache_la_bajada_no_queda_registrada(
+        tmp_path, monkeypatch, quien):
+    storage = _preparar(FakeDrive(), tmp_path)
+    mirar = storage.cache.has
+
+    def roto(*token):
+        if storage._downloads:
+            raise RuntimeError("cache rota")
+        return mirar(*token)
+
+    monkeypatch.setattr(storage.cache, "has", roto)
+    with pytest.raises(RuntimeError):
+        getattr(storage, quien)(CLAVE)
+    assert not storage._downloads
+
+
+def test_un_lector_que_no_pide_mas_no_retiene_la_bajada(tmp_path):
+    """El cuerpo de un cliente que corto puede no soltarse nunca: pasado el
+    plazo, la bajada se abandona aunque quede ese lector."""
+    fake = DrivePorTrozos()
+    storage = _preparar(fake, tmp_path)
+    storage.abandon_stall = 0.2
+    cuerpo = Hilo(lambda: storage.open_range(CLAVE)).resultado()
+    fake.soltar()
+    primero = _leer(cuerpo, TROZO)
+    _esperar(lambda: not storage._downloads and _sin_temporales(storage)
+             and not any(h.name == "drive-download"
+                         for h in threading.enumerate()))
+    assert not _cacheado(storage)
+
+    # Si vuelve, pide directo a Drive solo lo que le falta.
+    resto = Hilo(lambda: b"".join(cuerpo)).resultado()
+    assert primero + resto == CONTENIDO
+    assert fake.descargas[1][1] == f"bytes={len(primero)}-{len(CONTENIDO) - 1}"
+
+
+def test_un_lector_que_sigue_pidiendo_no_pierde_la_bajada(tmp_path):
+    """El plazo cuenta desde el ultimo pedido, no desde que empezo."""
+    fake = DrivePorTrozos()
+    storage = _preparar(fake, tmp_path)
+    storage.abandon_stall = 0.5
+    cuerpo = Hilo(lambda: storage.open_range(CLAVE)).resultado()
+    fake.soltar()
+    leido = b""
+    while len(leido) < len(CONTENIDO):
+        time.sleep(0.1)
+        leido += Hilo(lambda: next(cuerpo)).resultado()
+    assert leido == CONTENIDO
+    _esperar(lambda: _cacheado(storage))
+    assert len(fake.descargas) == 1
+
+
+def _adelanto_sobre_un_stream_que_se_corta(fake, storage):
+    cuerpo = Hilo(lambda: storage.open_range(CLAVE)).resultado()
+    adelanto = Hilo(lambda: storage.prefetch(CLAVE))
+    token = next(iter(storage._downloads))
+    _esperar(lambda: storage._downloads[token].held)
+    fake.cortar = True
+    fake.soltar()
+    return cuerpo, adelanto
+
+
+def test_un_adelanto_unido_a_un_stream_que_falla_reintenta(tmp_path):
+    fake = DrivePorTrozos()
+    storage = _preparar(fake, tmp_path)
+    cuerpo, adelanto = _adelanto_sobre_un_stream_que_se_corta(fake, storage)
+    assert adelanto.resultado() is True
+    assert _cacheado(storage)
+    assert [r for _id, r in fake.descargas] == [None, None]
+    assert Hilo(lambda: b"".join(cuerpo)).resultado() == CONTENIDO
+    assert _sin_temporales(storage)
+
+
+def test_el_adelanto_unido_reintenta_una_sola_vez(tmp_path):
+    class LuegoCorto(DrivePorTrozos):
+        def _download(self, request, file_id):
+            if (self.frenada and not request.headers.get("Range")
+                    and not self.files[file_id]["name"].endswith(".json")):
+                self.descargas.append((file_id, None))
+                return httpx.Response(200, content=iter([CONTENIDO[:TROZO]]))
+            return super()._download(request, file_id)
+
+    fake = LuegoCorto()
+    storage = _preparar(fake, tmp_path)
+    _cuerpo, adelanto = _adelanto_sobre_un_stream_que_se_corta(fake, storage)
+    with pytest.raises(httpx.ReadError, match="incompleta"):
+        adelanto.resultado()
+    assert [r for _id, r in fake.descargas] == [None, None]
+    assert not storage._downloads
+
+
+# ------------------------------------------------------------- el lock es hoja
+def test_el_temporal_se_abre_y_se_borra_sin_el_lock(tmp_path, monkeypatch):
+    storage = _preparar(FakeDrive(), tmp_path)
+    vistos: list[tuple[str, bool]] = []
+
+    def anotar(que, path):
+        if str(path).endswith(".tmp"):
+            vistos.append((que, storage._downloads_cond._is_owned()))
+
+    def abrir(path, *args, **kwargs):
+        anotar("open", path)
+        return open(path, *args, **kwargs)
+
+    borrar = base.Path.unlink
+
+    def unlink(path, *args, **kwargs):
+        anotar("unlink", path)
+        return borrar(path, *args, **kwargs)
+
+    monkeypatch.setattr(base, "open", abrir, raising=False)
+    monkeypatch.setattr(base.Path, "unlink", unlink)
+    uno = storage.open_range(CLAVE)
+    dos = storage.open_range(CLAVE)
+    for cuerpo in (uno, dos):
+        assert Hilo(lambda: b"".join(cuerpo)).resultado() == CONTENIDO
+    _esperar(lambda: _cacheado(storage) and _sin_temporales(storage))
+    assert {que for que, _ in vistos} == {"open", "unlink"}
+    assert not [que for que, con_lock in vistos if con_lock]
