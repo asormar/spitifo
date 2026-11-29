@@ -196,6 +196,33 @@ describe("volver a una pestana con paginas abiertas", () => {
     expect(s.web.window.location.search).toBe("?view=library");
   });
 
+  it("cambiar a una pestana que no se habia abierto la monta", () => {
+    const s = start("?view=library");
+    expect(s.nav.visited.has("home")).toBe(false);
+    s.run((nav) => nav.goTab("home"));
+    expect(s.nav.activeId).toBe("home");
+    expect(s.nav.visited.has("home")).toBe(true);
+  });
+
+  it("el atras del navegador a la raiz de otra pestana la monta", () => {
+    const s = start("", [
+      { state: null, url: "?view=home" },
+      { state: null, url: "?view=library" },
+    ]);
+    expect(s.nav.visited.has("home")).toBe(false);
+    s.systemBack();
+    expect(s.nav.activeId).toBe("home");
+    expect(s.nav.visited.has("home")).toBe(true);
+  });
+
+  it("abrir Ajustes la monta aunque no se arrancara en ella", () => {
+    const s = start("?view=library");
+    expect(s.nav.visited.has("settings")).toBe(false);
+    s.run((nav) => nav.openSettings());
+    expect(s.nav.activeId).toBe("settings");
+    expect(s.nav.visited.has("settings")).toBe(true);
+  });
+
   it("Ajustes tambien recupera su entrada", () => {
     const s = start("?view=library");
     s.run((nav) => nav.open(album));

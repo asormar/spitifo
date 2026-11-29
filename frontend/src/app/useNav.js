@@ -77,6 +77,8 @@ const settingsPage = (focus = null) => ({ type: "settings", focus });
 const top = (stack) => stack[stack.length - 1];
 const activeIdOf = (nav) => (top(nav.stack)?.type === "settings" ? "settings" : nav.tab);
 const withVisit = (visited, id) => (visited.has(id) ? visited : new Set(visited).add(id));
+/* `visited` monta las pantallas: una pestana que no este en el no se pinta. */
+const visitTab = (state) => ({ ...state, visited: withVisit(state.visited, state.tab) });
 
 /* La pila activa y el Map van siempre juntos: `withStack` y `switchTab`
    (navigation.js) son las unicas que los mueven. */
@@ -300,7 +302,7 @@ export default function useNavController({ leaveNp, warm, onNavigate } = {}) {
           return;
         }
         remember();
-        const switched = switchTab(cur, t);
+        const switched = visitTab(switchTab(cur, t));
         const next = root ? withStack(switched, []) : switched;
         commitScreen(next);
         unwind(cur.stack.length, () => layEntries(next));
@@ -319,7 +321,11 @@ export default function useNavController({ leaveNp, warm, onNavigate } = {}) {
           return;
         }
         remember();
-        const next = withStack(cur, [...cur.stack, settingsPage(focus)]);
+        /* `visited` monta la pantalla: sin "settings" no se pinta nada. */
+        const next = {
+          ...withStack(cur, [...cur.stack, settingsPage(focus)]),
+          visited: withVisit(cur.visited, "settings"),
+        };
         window.history.pushState({ [HISTORY_MARK]: next.stack.length }, "", routeFor(next));
         commitScreen(next);
       });
@@ -386,7 +392,7 @@ export default function useNavController({ leaveNp, warm, onNavigate } = {}) {
         } else if (view.tab !== cur.tab) {
           if (view.tab === "discover") hooks.current.warm?.(view.tab);
           remember();
-          const next = switchTab(cur, view.tab);
+          const next = visitTab(switchTab(cur, view.tab));
           commitScreen(next);
           if (next.stack.length) layEntries(next);
           else mirror(next);
