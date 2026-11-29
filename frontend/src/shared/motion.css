@@ -217,6 +217,29 @@ body.is-hidden :is(.eq i, .fy-btn.is-busy svg, .gmap__pulse, .breathe),
   }
 }
 
+/* Meneo compartido: un vaiven corto que senala "no ha salido". La ida usa
+   el paso de 4 px de la escala (el -5 del laboratorio no existe como token),
+   la vuelta la mitad, y el tiempo es el del meneo corto ya tokenizado. */
+@keyframes nudge {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  25% {
+    transform: translateX(calc(var(--sp-1) * -1));
+  }
+  55% {
+    transform: translateX(var(--sp-1));
+  }
+  80% {
+    transform: translateX(calc(var(--sp-1) / -2));
+  }
+}
+
+.nudge {
+  animation: nudge var(--t-scene) var(--ease);
+}
+
 .spin {
   animation: spin var(--app-spin-slow) var(--ease-linear) infinite;
 }
@@ -244,6 +267,7 @@ html[data-bg] *::after {
   }
 
   .spin,
+  .nudge,
   .skel,
   .eq i,
   .logo__o,

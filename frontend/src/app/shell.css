@@ -833,3 +833,35 @@ html[data-rp="wide"] .screens .eq i {
   margin: 0 0 0 var(--sp-2);
   pointer-events: auto;
 }
+
+/* La franja entra desde arriba en su sitio: -10 px salen de la media de los
+   pasos 8 y 12 de la escala, la escala es la de entrada y la curva, la comun.
+   El cuerpo va aparte para que el meneo compartido no reinicie la entrada. */
+@keyframes stripin {
+  from {
+    opacity: 0;
+    transform: translateY(var(--strip-rise)) scale(var(--pop));
+  }
+}
+
+.lib-sync__in {
+  --strip-rise: calc((var(--sp-2) + var(--sp-3)) / -2);
+  animation: stripin var(--t-enter) var(--ease) both;
+}
+
+/* Salida en quick, hacia arriba, antes del FLIP de las pantallas. */
+.lib-sync--exit {
+  --leave: calc(var(--sp-2) * -1);
+  animation: leave var(--t-quick) var(--ease) both;
+  pointer-events: none;
+}
+
+/* Rueda de espera del boton de reintentar: la misma forma que la de Buscar. */
+.lib-sync__sp {
+  display: inline-block;
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  border: 2px solid var(--s3);
+  border-top-color: var(--acc);
+  border-radius: 50%;
+}
