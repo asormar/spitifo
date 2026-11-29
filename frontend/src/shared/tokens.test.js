@@ -231,7 +231,7 @@ describe("@keyframes names", () => {
 });
 
 /* --bg esta copiado a mano donde no llega var(): la barra del navegador y del
-   sistema, y el fondo del reproductor. */
+   sistema. Ahora suena copia --player-dark, su propio fondo. */
 describe("theme colour copies match --bg", () => {
   const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 
@@ -244,10 +244,16 @@ describe("theme colour copies match --bg", () => {
     expect(metas.map((m) => m[1])).toEqual([light["--bg"]]);
   });
 
-  it("Ahora suena (system bars and tone tint) uses the dark --bg", () => {
+  it("Ahora suena (system bars and tone tint) uses --player-dark", () => {
     const bars = [...read("../player/NowPlaying.jsx").matchAll(/setBars\?\.\("(#[0-9a-fA-F]+)"/g)];
-    expect(bars.map((m) => m[1])).toEqual([dark["--bg"]]);
-    expect(toneTint(0)).toContain(`${dark["--bg"]})`);
+    expect(bars.map((m) => m[1])).toEqual([light["--player-dark"]]);
+    expect(toneTint(0)).toContain(`${light["--player-dark"]})`);
+  });
+
+  it("the Android system bars match --bg of both themes", () => {
+    const kt = read("../../../android/app/src/main/kotlin/dev/spitifo/MainActivity.kt");
+    const bar = (name) => `#${kt.match(new RegExp(`${name} = 0xFF([0-9A-Fa-f]{6})`))?.[1].toLowerCase()}`;
+    expect({ light: bar("BAR_LIGHT"), dark: bar("BAR_DARK") }).toEqual(THEME_COLOR);
   });
 
   it.each([
