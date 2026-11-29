@@ -40,6 +40,8 @@ export function createLibraryLoader({
     /* El borrado confirmado suelta sus claves antes de recargar: lo que no se
        pudo borrar tiene que volver a verse. `opts` puede ser un evento. */
     if (Array.isArray(opts?.release)) deletes.release(opts.release);
+    /* Esta carga sustituye al reintento que estuviera programado. */
+    clearTimeout(timer);
     const mine = ++turn;
     const fail = (code) => {
       if (mine !== turn) return;
@@ -83,7 +85,6 @@ export function createLibraryLoader({
          mira sus filas. */
       if (mine !== turn) return files;
       after();
-      clearTimeout(timer);
       const pending = r.headers.get("x-spitifo-library-pending") === "1";
       stalled = pending && attempt >= RETRY_LIMIT;
       if (pending && !stalled) {

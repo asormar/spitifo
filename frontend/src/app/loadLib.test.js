@@ -48,6 +48,17 @@ const setup = (cached = null) => {
 
 const keys = (list) => list.map((f) => f.key);
 
+/* Una respuesta que llega cuando el test quiere. */
+const held = () => {
+  let send;
+  let drop;
+  const promise = new Promise((ok, ko) => {
+    send = ok;
+    drop = ko;
+  });
+  return { promise, send, drop };
+};
+
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => {
   vi.useRealTimers();
@@ -219,6 +230,25 @@ describe("reintento de una respuesta pendiente", () => {
     expect(h.requests).toHaveLength(RETRIES);
   });
 
+  it("una carga pedida desde fuera cancela el reintento programado", async () => {
+    const h = setup();
+    h.next = forever;
+    await h.loader.load();
+    for (let i = 0; i < 5; i += 1) await vi.advanceTimersToNextTimerAsync();
+    const outside = held();
+    h.next = outside.promise;
+    h.requests.length = 0;
+    const load = h.loader.load();
+    await vi.advanceTimersByTimeAsync(15000);
+    expect(h.requests).toHaveLength(1);
+    h.next = forever;
+    outside.send(reply({ pending: true }));
+    await load;
+    const t = Date.now();
+    await vi.advanceTimersToNextTimerAsync();
+    expect(Date.now() - t).toBe(1200);
+  });
+
   it.each([
     ["se corta la red", () => new TypeError("Failed to fetch"), null],
     ["responde 500", () => reply({ status: 500, body: {} }), null],
@@ -264,16 +294,6 @@ describe("reintento de una respuesta pendiente", () => {
 });
 
 describe("respuestas viejas", () => {
-  /* Una respuesta que llega cuando el test quiere. */
-  const held = () => {
-    let send;
-    let drop;
-    const promise = new Promise((ok, ko) => {
-      send = ok;
-      drop = ko;
-    });
-    return { promise, send, drop };
-  };
   /* Lo que hace App al cambiar de storage. */
   const switchStorage = (h) => {
     h.loader.reset();
