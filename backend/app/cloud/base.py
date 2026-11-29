@@ -24,6 +24,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 from typing import Callable, ContextManager, Iterator, NamedTuple
 
@@ -40,7 +41,8 @@ from ..saved import SavedBook, SavedFormatError
 from ..runtime import MEDIA_MIME_TYPES
 from ..storage import StoredFile, validate_key
 from .cache import AudioCache
-from .index_journal import IndexJournal, apply_changes, journal_path
+from .index_journal import (IndexJournal, apply_changes, journal_path,
+                            newer_than)
 from .library_index import IndexEntry, IndexFormatError, LibraryIndex
 from .snapshot import RemoteFile, SmallFileSnapshot
 from .tokens import TokenSource, default_data_dir
@@ -777,7 +779,7 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
             return merged
 
     def _write_own(self, change: Callable[[LibraryIndex], None], *,
-                   journal: bool = False) -> None:
+                   journal: bool = False) -> LibraryIndex:
         """Aplica `change` al indice PROPIO y lo publica.
 
         Un solo escritor por archivo: no hace falta escritura condicional.
@@ -791,6 +793,15 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         el journal LOCAL: ni una relectura ni una re-subida del indice por
         tema. Se compacta al cerrar el grupo, al quedar la cola idle y al
         apagar la app.
+
+        Lo que cambia queda con un `updated_at` posterior al que se veia y al
+        de su linea en el journal, aunque el reloj se haya atrasado. Una clave
+        que `change` quita queda como tombstone. Devuelve el indice propio
+        resultante.
+
+        Si el journal no se puede leer, se anota TODO lo que cambia antes de
+        tocar la memoria; si tampoco se puede escribir, levanta OSError y no
+        cambia nada.
         """
         with self._index_lock:
             self._load_index()
@@ -803,9 +814,42 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
             if self._own_unreadable:
                 raise RuntimeError(
                     f"no se pudo leer {self._own_name()}: no se sobrescribe")
+            # El journal va encima ANTES de cambiar: una relectura pudo fallar
+            # y dejar `_own` sin alguna linea, que despues ganaria por hora.
+            pendientes, _seq = self._journal.snapshot()
+            self._apply_journal(pendientes)
             antes = self._own.entries
             own = LibraryIndex(entries=dict(antes))
             change(own)
+            # Sin tombstone, la copia del journal o de la nube la reviviria.
+            for key, previa in antes.items():
+                if key not in own.entries:
+                    own.entries[key] = (previa if previa.deleted else replace(
+                        previa, deleted=True, updated_at=self._clock()))
+            vista = self._index.entries if self._index is not None else {}
+            cambiados: list[IndexEntry] = []
+            for key, entry in list(own.entries.items()):
+                if antes.get(key) == entry:
+                    continue
+                for previa in (antes.get(key), vista.get(key)):
+                    if previa is not None:
+                        entry = newer_than(entry, previa.updated_at)
+                own.entries[key] = entry
+                cambiados.append(entry)
+            sin_anotar = False
+            if pendientes is None:
+                # No se sabe que lineas hay: la ultima de cada clave que cambia
+                # tiene que ser la nueva. Si falla en una descarga, se sale sin
+                # tocar nada; sin diario (un borrado ya en la papelera), la
+                # subida inmediata es lo unico que guarda el cambio: se sigue.
+                try:
+                    self._journal.append(cambiados)
+                except OSError as exc:
+                    if journal:
+                        raise
+                    sin_anotar = True
+                    log.warning("no se pudo anotar en el journal %s: %s",
+                                self._journal.path, exc)
             self._own = own
             # El indice recien escrito es el mas fresco para SUS claves: en un
             # empate de `updated_at` (el reloj de Windows tiene resolucion
@@ -815,26 +859,30 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
             self._index_at = self._clock()
             batching = self._index_batch_depth > 0
             if journal:
-                cambiados = [own.entries[k] for k in own.entries
-                             if k not in antes or antes[k] != own.entries[k]]
-                borrados = [k for k in antes if k not in own.entries]
-                self._journal.append(cambiados)
-                for key in borrados:
-                    self._journal.append_delete(key, self._clock())
                 # `_own_dirty` se deja como estaba: si una subida anterior
                 # fallo, esa si hay que terminarla al compactar.
+                if pendientes is not None:
+                    self._journal.append(cambiados)
             else:
                 self._own_dirty = True
-                # Si el journal aun tiene una linea de una clave que cambia
-                # aqui (p. ej. se borra algo recien bajado), se anota tambien el
-                # estado nuevo: la linea vieja no puede volver a aplicarse,
-                # aunque la subida falle o el reloj se haya atrasado.
-                pendientes, _seq = self._journal.snapshot()
-                self._journal.append(
-                    [own.entries[k] for k in pendientes
-                     if k in own.entries and own.entries[k] != antes.get(k)])
-        if not journal and not batching:
+                # Un borrado se anota siempre: si la subida no llega y el
+                # proceso se cierra, solo el journal lo recuerda. Y si este aun
+                # tiene una linea de una clave que cambia aqui, se anota el
+                # estado nuevo: la linea vieja no puede volver a aplicarse.
+                if pendientes is not None:
+                    try:
+                        self._journal.append(
+                            [e for e in cambiados
+                             if e.deleted or e.key in pendientes])
+                    except OSError as exc:
+                        # La subida es lo principal (un borrado ya esta en la
+                        # papelera): se sigue, y sin esperar a la tanda.
+                        sin_anotar = True
+                        log.warning("no se pudo anotar en el journal %s: %s",
+                                    self._journal.path, exc)
+        if not journal and (sin_anotar or not batching):
             self.flush_index()
+        return own
 
     def flush_index(self) -> None:
         """Sube el indice propio YA si tiene cambios sin subir. Bloqueante.
@@ -853,6 +901,11 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
             with self._index_lock:
                 if not self._own_dirty:
                     return
+                # Se descarta solo lo de ESTA lectura, y se aplica a lo que se
+                # sube: una relectura anterior pudo fallar y dejar `_own` sin
+                # esas lineas. Si falla esta, `seq` es 0: no se descarta nada.
+                cambios, seq = self._journal.snapshot()
+                self._apply_journal(cambios)
                 own = self._own
                 own_id = self._own_index_id
             remote_id = self._store_small(self._own_name(), own.to_bytes(),
@@ -861,18 +914,28 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
                 self._own_index_id = remote_id
                 if self._own is own:
                     self._own_dirty = False
+                if seq:
+                    self._journal.drop_applied(seq)
             # Si `self._own` cambio de nuevo mientras esto subia, queda sucio:
             # el proximo `flush_index` (o el cierre de la app) lo termina.
+
+    def _apply_journal(
+            self, cambios: dict[str, IndexEntry | float] | None) -> None:
+        """Pone `cambios` del journal sobre el indice propio y la vista en
+        memoria. Con `_index_lock` tomado."""
+        if cambios:
+            self._own = apply_changes(self._own, cambios)
+            self._index = self._own.merge(self._index or LibraryIndex())
 
     def compact_index_journal(self) -> None:
         """Funde el journal en `index-<device>.json` con UNA subida.
 
         Regla: los cambios del journal se aplican al indice propio en memoria,
-        se sube ese indice una vez y solo despues se descartan del journal las
-        lineas ya incluidas. Si el proceso se corta en medio, el journal se
-        vuelve a aplicar al arrancar (los upserts son idempotentes): ninguna
-        pista ya subida se pierde. Un cambio que llegue DURANTE la subida tiene
-        seq mayor y se conserva para la siguiente compactacion.
+        se sube ese indice una vez y solo despues `flush_index` descarta del
+        journal las lineas ya incluidas. Si el proceso se corta en medio, el
+        journal se vuelve a aplicar al arrancar (los upserts son idempotentes):
+        ninguna pista ya subida se pierde. Un cambio que llegue DURANTE la
+        subida tiene seq mayor y se conserva para la siguiente compactacion.
         """
         with self._journal_compact_lock:
             if self._index is None and self._journal.snapshot()[0]:
@@ -880,20 +943,18 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
                 # subirlo pisaria el de la nube.
                 self._load_index()
             with self._index_lock:
-                if self._own_unreadable:
-                    # Pisaria una biblioteca que no pudimos leer: mejor dejar
-                    # el journal para la proxima compactacion.
+                if self._index is None or self._own_unreadable:
+                    # Sin leer (el diario fallo arriba) o ilegible: subir
+                    # pisaria una biblioteca que no tenemos. El journal queda
+                    # para la proxima compactacion.
                     return
-                cambios, seq = self._journal.snapshot()
+                cambios, _seq = self._journal.snapshot()
                 if cambios:
                     # La vista en memoria ya los trae; reaplicar no cuesta.
-                    self._own = apply_changes(self._own, cambios)
-                    self._index = self._own.merge(self._index or LibraryIndex())
+                    self._apply_journal(cambios)
                     self._own_dirty = True
             if self._own_dirty:
                 self.flush_index()
-            if seq:
-                self._journal.drop_applied(seq)
 
     def journal_stats(self) -> dict:
         """Cuantos cambios del indice esperan compactacion (para Ajustes)."""
@@ -1479,12 +1540,20 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
                 continue
             prepared.append(result)
 
+        mtimes: dict[str, float] = {}
         if prepared:
             def change(index: LibraryIndex) -> None:
                 for entry, _existing, _src in prepared:
                     index.upsert(entry)
 
-            self._write_own(change, journal=journal)
+            written = self._write_own(change, journal=journal)
+            # La subida relee el journal y puede adelantar la hora: la mtime
+            # es la que dan `stat()` y `list()`.
+            with self._index_lock:
+                vista = self._index.entries
+                for entry, _existing, _src in prepared:
+                    mtimes[entry.key] = vista.get(
+                        entry.key, written.entries[entry.key]).updated_at
 
         out: list[StoredFile] = []
         for entry, existing, src in prepared:
@@ -1501,7 +1570,8 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
                 self.cache.pin(entry.remote_id, entry.revision)
             src.unlink()
             out.append(StoredFile(key=entry.key, size=entry.size,
-                                  mtime=entry.updated_at, etag=entry.revision,
+                                  mtime=mtimes[entry.key],
+                                  etag=entry.revision,
                                   duration=entry.duration))
         if failure is not None:
             raise failure
