@@ -83,6 +83,12 @@ _BG_TASKS: set = set()
 #: El unico vigilante del diario (`compact_when_due`) y su aviso.
 _COMPACTOR: asyncio.Task | None = None
 _COMPACT_WAKE: asyncio.Event | None = None
+#: La proxima revision tambien mira lo que haya en disco sin contar.
+_COMPACT_LEFTOVER = False
+
+#: Veces que un item se reencola solo si un cambio de cuenta lo corta.
+ACCOUNT_REQUEUES = 2
+_REQUEUED: dict[str, int] = {}
 
 # El semaforo se ata al loop en su primer uso: los tests corren varios
 # asyncio.run distintos en el mismo proceso y un semaforo con waiters de otro
@@ -575,17 +581,19 @@ async def _compact_wait(wake: asyncio.Event) -> None:
         pass
 
 
-async def _compactor(wake: asyncio.Event, leftover: bool) -> None:
+async def _compactor(wake: asyncio.Event, wait_first: bool) -> None:
     """Revisa el diario hasta que no quede nada sin subir."""
-    if leftover:
+    global _COMPACT_LEFTOVER
+    if wait_first:
         await _compact_wait(wake)  # no compite con el arranque
     while True:
         wake.clear()
+        leftover, _COMPACT_LEFTOVER = _COMPACT_LEFTOVER, False
         try:
             queda = await run_storage(_compact_if_due, leftover)
-            leftover = False
         except Exception as exc:
             log.warning("no se pudo compactar el diario del indice: %s", exc)
+            _COMPACT_LEFTOVER = _COMPACT_LEFTOVER or leftover
             queda = True
         # Un aviso llegado durante la revision pide otra: pudo no verlo.
         if not queda and not wake.is_set():
@@ -601,15 +609,17 @@ def compact_when_due(*, leftover: bool = False) -> None:
     de un grupo, el de la app y el cambio de cuenta compactan por su cuenta
     (`cloud/base.py`, `main.py`).
     """
-    global _COMPACTOR, _COMPACT_WAKE
+    global _COMPACTOR, _COMPACT_WAKE, _COMPACT_LEFTOVER
     loop = asyncio.get_running_loop()
     if (_COMPACTOR is None or _COMPACTOR.done()
             or _COMPACTOR.get_loop() is not loop):
+        _COMPACT_LEFTOVER = leftover
         _COMPACT_WAKE = asyncio.Event()
         _COMPACTOR = loop.create_task(_compactor(_COMPACT_WAKE, leftover))
         _BG_TASKS.add(_COMPACTOR)
         _COMPACTOR.add_done_callback(_BG_TASKS.discard)
     else:
+        _COMPACT_LEFTOVER = _COMPACT_LEFTOVER or leftover
         _COMPACT_WAKE.set()
 
 
@@ -647,6 +657,7 @@ async def _worker(item_id: str) -> None:
             item.get("group"), dict) else None
         if grupo:
             await run_storage(_group_batch_enter, grupo)
+        cortado = False
         try:
             async def _download():
                 return await ys.YtDlpSource().download(
@@ -671,6 +682,8 @@ async def _worker(item_id: str) -> None:
             if _es_cancel_local(e, cancel):
                 _update(item_id, status="cancelled", phase=None, save=False)
             else:
+                from .cloud.tokens import AccountChanged
+                cortado = isinstance(e, AccountChanged)
                 job = ys.get_job(item_id) or {}
                 _update(item_id, status="error",
                         error=job.get("error") or str(e),
@@ -680,6 +693,10 @@ async def _worker(item_id: str) -> None:
             _sync_from_job(item_id, ys.get_job(item_id) or {}, save=True)
             _CANCELS.pop(item_id, None)
             _finish_task(item_id)
+            if cortado and _REQUEUED.get(item_id, 0) < ACCOUNT_REQUEUES:
+                # Cambio la cuenta a media descarga: va de nuevo, con la actual.
+                _REQUEUED[item_id] = _REQUEUED.get(item_id, 0) + 1
+                retry(item_id)
             try:
                 if grupo:
                     await run_storage(_group_batch_exit, grupo)
@@ -868,6 +885,7 @@ def reset_for_tests() -> None:
     _COMPACTOR = _COMPACT_WAKE = None
     # Una tarea de otro event loop rompe a quien espere a las pendientes.
     _BG_TASKS.clear()
+    _REQUEUED.clear()
     with _LOCK:
         _QUEUE.clear()
         _CANCELS.clear()

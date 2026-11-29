@@ -104,6 +104,10 @@ class UploadCancelled(Exception):
     """`on_bytes` la levanta para cortar un `put_files` en curso."""
 
 
+#: Lo mas que `retire` espera una subida del indice en curso.
+RETIRE_WAIT_S = 15.0
+
+
 class QuotaExceeded(RuntimeError):
     """La cuenta de la nube esta llena: la UI avisa y la pista se queda local."""
 
@@ -533,7 +537,13 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
 
     # --------------------------------------------------------- HTTP con reintentos
     def _auth(self) -> dict[str, str]:
-        return {"Authorization": f"Bearer {self.tokens.access_token()}"}
+        while True:
+            source = self.tokens
+            token = source.access_token()
+            # `retire` cambia el origen ANTES de que entre otra cuenta: un token
+            # pedido al anterior puede ser ya de la nueva.
+            if source is self.tokens:
+                return {"Authorization": f"Bearer {token}"}
 
     def _is_retryable(self, resp: httpx.Response) -> bool:
         """Default: los status que se reintentan solos. El proveedor puede sumar."""
@@ -917,8 +927,11 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
                 # Se sigue: este listado pone en uso la biblioteca nueva.
                 log.warning("lo pendiente era de otra biblioteca: %s", exc)
         with self._index_lock:
-            if (not force and self._index is not None
-                    and (self._clock() - self._index_at) < INDEX_TTL):
+            if self._index is not None and (
+                    self._retired or (not force and (
+                        self._clock() - self._index_at) < INDEX_TTL)):
+                # Retirado no relee: lo que ya subio se anota en su diario
+                # aunque su cuenta ya no este.
                 return self._index
             merged = LibraryIndex()
             own = LibraryIndex()
@@ -1129,42 +1142,70 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         la version mas nueva al MISMO archivo.
         """
         with self._index_flush_lock:
-            with self._index_lock:
-                if self._retired or not self._own_dirty:
-                    return
-                # Se descarta solo lo de ESTA lectura, y se aplica a lo que se
-                # sube: una relectura anterior pudo fallar y dejar `_own` sin
-                # esas lineas. Si falla esta, `seq` es 0: no se descarta nada.
-                cambios, seq = self._journal.snapshot()
-                self._apply_journal(cambios)
-                own = self._own
-                own_id = self._own_index_id
-                library = self._journal_library
-            # Sin lineas del journal es solo la escritura en curso: se puede
-            # crear aunque la carpeta haya sido reemplazada.
-            self._index_target = library if cambios != {} else None
-            try:
-                remote_id = self._store_small(self._own_name(), own.to_bytes(),
-                                              own_id)
-            except LibraryChanged:
-                # La biblioteca en memoria ya no es la de la nube: la proxima
-                # lectura la relee y cambia de diario.
+            if self._retired or not self._own_dirty:
+                return
+            with self._uploading():
+                self._upload_own()
+
+    @contextmanager
+    def _uploading(self) -> Iterator[None]:
+        """El turno de subir el indice de esta biblioteca, tambien frente a otro
+        adapter (uno retirado cuya subida no habia terminado)."""
+        lock = self._journal.upload_lock
+        waited = not lock.acquire(blocking=False)
+        if waited:
+            lock.acquire()
+        try:
+            if waited:
+                # La otra subida pudo crear el archivo: se busca antes de
+                # crear otro con el mismo nombre.
+                ref = next((rf.remote_id for rf in self._list_small(
+                    INDEX_PREFIX, fresh=True) if rf.name == self._own_name()),
+                    None)
                 with self._index_lock:
-                    self._index = None
-                raise
-            finally:
-                self._index_target = None
+                    self._own_index_id = ref or self._own_index_id
+            yield
+        finally:
+            lock.release()
+
+    def _upload_own(self) -> None:
+        """El cuerpo de `flush_index`, con su turno tomado."""
+        with self._index_lock:
+            if not self._own_dirty:
+                return
+            # Se descarta solo lo de ESTA lectura, y se aplica a lo que se
+            # sube: una relectura anterior pudo fallar y dejar `_own` sin
+            # esas lineas. Si falla esta, `seq` es 0: no se descarta nada.
+            cambios, seq = self._journal.snapshot()
+            self._apply_journal(cambios)
+            own = self._own
+            own_id = self._own_index_id
+            library = self._journal_library
+        # Sin lineas del journal es solo la escritura en curso: se puede
+        # crear aunque la carpeta haya sido reemplazada.
+        self._index_target = library if cambios != {} else None
+        try:
+            remote_id = self._store_small(self._own_name(), own.to_bytes(),
+                                          own_id)
+        except LibraryChanged:
+            # La biblioteca en memoria ya no es la de la nube: la proxima
+            # lectura la relee y cambia de diario.
             with self._index_lock:
-                if library != self._journal_library:
-                    # Cambio mientras subia: `seq` es del otro journal.
-                    return
-                self._own_index_id = remote_id
-                if self._own is own:
-                    self._own_dirty = False
-                if seq:
-                    self._journal.drop_applied(seq)
-            # Si `self._own` cambio de nuevo mientras esto subia, queda sucio:
-            # el proximo `flush_index` (o el cierre de la app) lo termina.
+                self._index = None
+            raise
+        finally:
+            self._index_target = None
+        with self._index_lock:
+            if library != self._journal_library:
+                # Cambio mientras subia: `seq` es del otro journal.
+                return
+            self._own_index_id = remote_id
+            if self._own is own:
+                self._own_dirty = False
+            if seq:
+                self._journal.drop_applied(seq)
+        # Si `self._own` cambio de nuevo mientras esto subia, queda sucio:
+        # el proximo `flush_index` (o el cierre de la app) lo termina.
 
     def _apply_journal(
             self, cambios: dict[str, IndexEntry | float] | None) -> None:
@@ -1223,14 +1264,22 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
             return has_journal_lines(self._journal_dir, self.device_id)
         return bool(self._journal.snapshot()[0])
 
-    def retire(self) -> None:
+    def retire(self, wait: float = RETIRE_WAIT_S) -> None:
         """El adapter se reemplaza (otra cuenta u otro almacenamiento).
 
-        Espera la subida en curso y desde aqui no sube mas el indice: lo que
-        anote una descarga rezagada queda en el diario de su biblioteca.
+        Espera hasta `wait` segundos la subida en curso. Desde aqui no sube mas
+        el indice (lo que anote una descarga rezagada queda en el diario de su
+        biblioteca) ni usa el token de otra cuenta (`pinned`).
         """
-        with self._index_flush_lock:
+        free = self._index_flush_lock.acquire(timeout=max(0.0, wait))
+        try:
             self._retired = True
+            pin = getattr(self.tokens, "pinned", None)
+            if pin is not None:
+                self.tokens = pin()
+        finally:
+            if free:
+                self._index_flush_lock.release()
 
     @contextmanager
     def batch_index_writes(self) -> Iterator[None]:

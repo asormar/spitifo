@@ -1,0 +1,340 @@
+"""Cambiar de cuenta o de almacenamiento con el diario del indice a medias.
+
+Todo OFFLINE: un `FakeDrive` por cuenta, elegido por el token de cada request.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import threading
+import time
+from urllib.parse import parse_qs
+
+import httpx
+import pytest
+from starlette.testclient import TestClient
+
+from backend.app import downloads
+from backend.app.cloud import android, drive
+from backend.app.cloud.drive import DriveStorage
+from backend.app.cloud.snapshot import SmallFileSnapshot
+from backend.app.cloud.tokens import (PlainProtector, StaticTokenSource,
+                                      TokenStore)
+from backend.app.storage import get_storage, set_storage
+from test_journal_accounts import (Cuentas, Token, _bajar, _post, _storage,
+                                   api, cuentas)  # noqa: F401
+
+
+def _esperar(condicion, limite: float = 10.0) -> bool:
+    fin = time.monotonic() + limite
+    while not condicion():
+        if time.monotonic() > fin:
+            return False
+        time.sleep(0.02)
+    return True
+
+
+def _pendientes(tmp_path) -> list[str]:
+    claves: list[str] = []
+    for path in (tmp_path / "data").glob("index-journal-*.jsonl"):
+        claves += [json.loads(line)["k"]
+                   for line in path.read_bytes().splitlines()]
+    return sorted(claves)
+
+
+# ------------------------------------------------ escritorio: tokens guardados
+def test_conectar_b_no_deja_que_un_refresco_de_a_pise_sus_tokens(
+        api, cuentas, tmp_path, monkeypatch):
+    """Una descarga entra durante el sign-in de B, con el token de A vencido."""
+    c, conectar = api
+    conectar(c, "a")
+    viejo = get_storage()
+    viejo.list()
+    store = TokenStore(tmp_path / "data" / "tokens", PlainProtector())
+    nombre = "google"
+
+    def refrescar(request: httpx.Request) -> httpx.Response:
+        rt = parse_qs(request.content.decode())["refresh_token"][0]
+        return httpx.Response(200, json={
+            "access_token": "at-" + rt.rsplit("-", 1)[-1], "expires_in": 3600})
+
+    original = Cuentas.__call__
+
+    def handler(self, request):
+        if "Authorization" not in request.headers:
+            return refrescar(request)
+        return original(self, request)
+
+    monkeypatch.setattr(Cuentas, "__call__", handler)
+
+    # Entra una descarga durante el sign-in de B y despues vence el token de A.
+    from backend.app.cloud import connect
+    canjear = connect.exchange_code
+
+    def canje(*args, **kw):
+        tokens = canjear(*args, **kw)
+        if tokens.access_token == "at-b":
+            _bajar(viejo, tmp_path, "A/durante.mp3")
+            viejo.tokens._tokens = type(tokens)(
+                access_token="at-a", refresh_token="rt-a", expires_at=0.0)
+        return tokens
+
+    monkeypatch.setattr(connect, "exchange_code", canje)
+    conectar(c, "b")
+
+    assert store.load(nombre).access_token == "at-b"
+    assert cuentas.indice("a") == {"A/durante.mp3"}
+    assert cuentas.indice("b") == set()
+
+    # El adapter retirado ya no puede tocar los tokens guardados.
+    viejo.tokens.invalidate()
+    try:
+        viejo._load_index(force=True)
+        viejo.tokens.access_token()
+    except Exception:
+        pass
+    assert store.load(nombre).access_token == "at-b"
+
+
+# ----------------------------------------------------- Android: token del host
+@pytest.fixture
+def movil(monkeypatch, tmp_path, cuentas):
+    monkeypatch.setenv("SPITIFO_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("SPITIFO_LIBRARY", str(tmp_path / "library"))
+    monkeypatch.setenv("SPITIFO_PLATFORM", "android")
+    monkeypatch.delenv("SPITIFO_STORAGE", raising=False)
+    monkeypatch.setattr(android, "_tokens", None)
+    monkeypatch.setattr(android, "_flow", None)
+
+    def adapter() -> DriveStorage:
+        client = httpx.Client(transport=httpx.MockTransport(cuentas))
+        return DriveStorage(
+            android.android_tokens(), client, "dev", sleep=lambda _s: None,
+            snapshot=SmallFileSnapshot(tmp_path / "snapshot"))
+
+    monkeypatch.setattr(drive, "drive_storage_from_env", adapter)
+    from backend.app import main as main_mod
+    monkeypatch.setattr(main_mod, "_connect_flow", None)
+    set_storage(None)
+
+    def empujar(cuenta: str) -> None:
+        android.set_token(f"tok-{cuenta}", time.time() + 3000)
+
+    try:
+        with TestClient(main_mod.create_app()) as c:
+            yield c, empujar
+    finally:
+        set_storage(None)
+        main_mod._connect_flow = None
+
+
+def _pedir(c) -> None:
+    assert c.post("/api/storage/connect",
+                  json={"provider": "google"}).status_code == 202
+
+
+def test_en_android_lo_pendiente_de_a_no_sale_con_el_token_de_b(
+        movil, cuentas, tmp_path):
+    c, empujar = movil
+    _pedir(c)
+    empujar("a")
+    viejo = get_storage()
+    viejo.list()
+    _pedir(c)
+    _bajar(viejo, tmp_path, "A/durante.mp3")  # entra durante el sign-in
+
+    empujar("b")
+
+    assert cuentas.indice("b") == set()
+    assert cuentas.indice("a") == {"A/durante.mp3"}
+    assert get_storage() is not viejo
+    assert c.get("/api/storage").json()["connect"]["state"] == "connected"
+
+
+def test_una_descarga_a_medias_del_adapter_retirado_falla_sin_tocar_b(
+        movil, cuentas, tmp_path):
+    c, empujar = movil
+    _pedir(c)
+    empujar("a")
+    viejo = get_storage()
+    viejo.list()
+    _pedir(c)
+    empujar("b")
+    antes = _pendientes(tmp_path)
+
+    with pytest.raises(RuntimeError) as error:
+        _bajar(viejo, tmp_path, "A/tarde.mp3")
+
+    assert type(error.value).__name__ == "AccountChanged"
+    assert cuentas.drives["b"].files == {}
+    assert _pendientes(tmp_path) == antes
+
+
+def test_lo_ya_subido_por_el_retirado_se_anota_en_su_diario_sin_releer(
+        movil, cuentas, tmp_path, monkeypatch):
+    c, empujar = movil
+    _pedir(c)
+    empujar("a")
+    viejo = get_storage()
+    viejo.list()
+    _pedir(c)
+    subir = viejo._upload
+
+    def subir_y_cambiar(*args, **kw):
+        out = subir(*args, **kw)
+        viejo._index_at = float("-inf")  # el indice en memoria ya vencio
+        empujar("b")
+        return out
+
+    monkeypatch.setattr(viejo, "_upload", subir_y_cambiar)
+    _bajar(viejo, tmp_path, "A/justo.mp3")
+
+    assert _pendientes(tmp_path) == ["A/justo.mp3"]
+    assert cuentas.drives["b"].files == {}
+
+
+def test_el_token_pinchado_no_invalida_el_de_la_cuenta_nueva():
+    fuente = StaticTokenSource()
+    fuente.set("tok-a", time.time() + 100)
+    pinchado = fuente.pinned()
+    assert pinchado.access_token() == "tok-a"
+    fuente.set("tok-b", time.time() + 100)
+    pinchado.invalidate()
+    assert fuente.access_token() == "tok-b"
+
+
+# --------------------------------------------------- un diario por archivo
+def test_el_adapter_viejo_y_el_nuevo_comparten_el_diario(cuentas, tmp_path):
+    viejo = _storage(cuentas, tmp_path, Token())
+    viejo.list()
+    viejo.retire()
+    nuevo = _storage(cuentas, tmp_path, Token())
+    nuevo.list()
+    _bajar(nuevo, tmp_path, "A/uno.mp3")
+    subir = nuevo._store_small
+
+    def con_rezagada(name, data, ref=None):
+        if name.startswith("index-"):
+            _bajar(viejo, tmp_path, "A/rezagada.mp3")
+        return subir(name, data, ref)
+
+    nuevo._store_small = con_rezagada
+    nuevo.compact_index_journal()
+
+    assert viejo._journal is nuevo._journal
+    assert _pendientes(tmp_path) == ["A/rezagada.mp3"]
+
+
+def test_una_subida_abandonada_no_pisa_la_del_adapter_nuevo(cuentas, tmp_path):
+    viejo = _storage(cuentas, tmp_path, Token())
+    _bajar(viejo, tmp_path, "A/uno.mp3")
+    dentro, soltar = threading.Event(), threading.Event()
+    subir = viejo._create_file
+
+    def lenta(name, data):
+        dentro.set()
+        assert soltar.wait(10)
+        return subir(name, data)
+
+    viejo._create_file = lenta
+    hilo_viejo = threading.Thread(target=viejo.flush_all)
+    hilo_viejo.start()
+    assert dentro.wait(10)
+    empezo = time.monotonic()
+    viejo.retire(wait=0.1)
+    assert time.monotonic() - empezo < 5
+
+    nuevo = _storage(cuentas, tmp_path, Token())
+    nuevo.list()
+    _bajar(nuevo, tmp_path, "A/dos.mp3")
+    hilo_nuevo = threading.Thread(target=nuevo.compact_index_journal)
+    hilo_nuevo.start()
+    hilo_nuevo.join(0.5)
+    soltar.set()
+    hilo_viejo.join(10)
+    hilo_nuevo.join(10)
+    nuevo.flush_all()
+
+    vistas = {f.key for f in _storage(cuentas, tmp_path / "x", Token()).list()}
+    assert vistas == {"A/uno.mp3", "A/dos.mp3"}
+    indices = [f for f in cuentas.drives["a"].files.values()
+               if f["name"] == "index-dev.json"]
+    assert len(indices) == 1
+
+
+# ----------------------------------------------------- volver a la biblioteca
+@pytest.mark.parametrize("vuelta", ["usar", "conectar"])
+def test_al_volver_a_una_biblioteca_se_sube_lo_pendiente(
+        api, cuentas, tmp_path, monkeypatch, vuelta):
+    monkeypatch.setattr(downloads, "COMPACT_CHECK_S", 0.05)
+    c, conectar = api
+    conectar(c, "a")
+    _bajar(get_storage(), tmp_path, "A/x.mp3")
+    cuentas.caidas.add("a")
+    _post(c, "use", "local")
+    cuentas.caidas.clear()
+    assert cuentas.indice("a") == set()
+
+    if vuelta == "usar":
+        _post(c, "use", "google")
+    else:
+        conectar(c, "a")
+
+    assert _esperar(lambda: cuentas.indice("a") == {"A/x.mp3"}, 5)
+
+
+def test_volver_con_el_vigilante_en_marcha_tambien_sube_lo_pendiente(
+        monkeypatch):
+    """El aviso de la vuelta no se pierde si ya habia un vigilante."""
+    pedidas: list[bool] = []
+
+    def revisar(leftover=False):
+        pedidas.append(leftover)
+        return len(pedidas) < 2
+
+    monkeypatch.setattr(downloads, "_compact_if_due", revisar)
+    monkeypatch.setattr(downloads, "COMPACT_CHECK_S", 0.01)
+    downloads.reset_for_tests()
+
+    async def correr():
+        downloads.compact_when_due()
+        downloads.compact_when_due(leftover=True)
+        await asyncio.wait_for(downloads._COMPACTOR, 5)
+
+    asyncio.run(correr())
+
+    assert pedidas[0] is True
+
+
+# ------------------------------------------------------- tope de la subida
+@pytest.mark.parametrize("ruta", ["disconnect", "use", "connect"])
+def test_la_subida_previa_al_cambio_tiene_tope(
+        api, cuentas, tmp_path, monkeypatch, ruta):
+    c, conectar = api
+    conectar(c, "a")
+    _bajar(get_storage(), tmp_path, "A/x.mp3")
+    from backend.app import main as main_mod
+    monkeypatch.setattr(main_mod, "FLUSH_CAP_S", 0.3, raising=False)
+    soltar = threading.Event()
+    original = Cuentas.__call__
+
+    def colgada(self, request):
+        if (request.headers["Authorization"].endswith("-a")
+                and request.url.path.startswith("/upload/")):
+            soltar.wait(8)
+            raise httpx.ConnectError("sin red", request=request)
+        return original(self, request)
+
+    monkeypatch.setattr(Cuentas, "__call__", colgada)
+    empezo = time.monotonic()
+    if ruta == "connect":
+        assert c.post("/api/storage/connect",
+                      json={"provider": "google"}).status_code == 202
+        assert c.post("/api/storage/connect/cancel").status_code == 200
+    else:
+        _post(c, ruta, "local" if ruta == "use" else "google")
+    tardo = time.monotonic() - empezo
+    soltar.set()
+
+    assert tardo < 4
+    assert _pendientes(tmp_path) == ["A/x.mp3"]

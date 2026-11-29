@@ -981,6 +981,29 @@ def test_con_la_app_abierta_rato_tres_sueltas_suben_una_vez_como_mucho(drive):
     assert drive.subidas == [_SUELTAS]
 
 
+def test_una_descarga_cortada_por_cambio_de_cuenta_se_reintenta_sola(
+        drive, monkeypatch):
+    from backend.app.cloud.tokens import AccountChanged
+    real = drive.storage.put_files
+    fallos = [AccountChanged("cambio la cuenta")]
+
+    def put_files(items, **kw):
+        if fallos:
+            raise fallos.pop()
+        return real(items, **kw)
+
+    monkeypatch.setattr(drive.storage, "put_files", put_files)
+
+    async def correr():
+        (item_id,) = _encolar_pistas([0])
+        while downloads._BG_TASKS - {downloads._COMPACTOR}:
+            await asyncio.gather(
+                *(downloads._BG_TASKS - {downloads._COMPACTOR}))
+        assert downloads.get_item(item_id)["status"] == "done"
+
+    asyncio.run(correr())
+
+
 def test_si_falla_la_subida_el_item_queda_en_error(drive, monkeypatch):
     def put_files(items, **kw):
         raise RuntimeError("sin red al subir")

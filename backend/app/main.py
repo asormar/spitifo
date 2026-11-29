@@ -25,6 +25,7 @@ import weakref
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import asdict, dataclass, field, replace
+from functools import partial
 from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin
@@ -3910,22 +3911,38 @@ _CONNECT_PROVIDERS = ("google",)
 _STORAGE_CHOICES = ("local", "google")
 
 _connect_flow = None
+#: El event loop que pidio el ultimo connect: ahi corre el vigilante del diario.
+_connect_loop: asyncio.AbstractEventLoop | None = None
+
+#: Lo mas que un cambio de cuenta o de almacenamiento espera la subida previa.
+FLUSH_CAP_S = 15.0
 
 
 def _flush_storage():
-    """Sube lo pendiente del adapter activo y lo devuelve (None sin armar). Bloquea.
+    """Sube lo pendiente del adapter activo y lo devuelve (None sin armar).
+    Bloquea, como mucho `FLUSH_CAP_S`.
 
     Se llama mientras la cuenta de ese adapter todavia tiene credenciales. Si la
-    subida falla, el cambio sigue igual: lo pendiente queda en el diario de esa
-    biblioteca y sube cuando vuelva (`cloud/base.py`).
+    subida falla o no termina a tiempo, el cambio sigue igual: lo pendiente
+    queda en el diario de esa biblioteca y sube cuando vuelva (`cloud/base.py`).
     """
     storage = built_storage()
     flush_all = getattr(storage, "flush_all", None)
-    if flush_all is not None:
+    if flush_all is None:
+        return storage
+
+    def run() -> None:
         try:
             flush_all()
         except Exception as exc:
             log.warning("no se pudo subir el indice antes de cambiar: %s", exc)
+
+    upload = threading.Thread(target=run, daemon=True, name="storage-flush")
+    upload.start()
+    upload.join(FLUSH_CAP_S)
+    if upload.is_alive():
+        log.warning("la subida previa al cambio no termino en %.0f s",
+                    FLUSH_CAP_S)
     return storage
 
 
@@ -3933,13 +3950,29 @@ def _flush_storage():
 def _leaving_storage():
     """Cambio de cuenta o de almacenamiento: sube lo pendiente, retira el
     adapter, corre el bloque y deja que el proximo `get_storage` arme otro."""
+    deadline = time.monotonic() + FLUSH_CAP_S
     retire = getattr(_flush_storage(), "retire", None)
     if retire is not None:
-        retire()
+        retire(wait=deadline - time.monotonic())
     try:
         yield
     finally:
         reset_storage()
+
+
+@contextmanager
+def _switching_account():
+    """`_leaving_storage` para un sign-in, que termina fuera del event loop: al
+    salir, avisa ahi para subir lo que la cuenta nueva tuviera pendiente."""
+    with _leaving_storage():
+        yield
+    loop = _connect_loop
+    if loop is not None:
+        try:
+            loop.call_soon_threadsafe(
+                partial(downloads.compact_when_due, leftover=True))
+        except RuntimeError:
+            pass  # la app se esta cerrando
 
 
 def _new_connect_flow():
@@ -3951,18 +3984,16 @@ def _new_connect_flow():
     from .cloud.android import AndroidConnectFlow, is_android
     from .cloud.settings import set_active_storage
 
-    def _on_connected(provider: str) -> None:
-        with _leaving_storage():
-            set_active_storage(provider)
-
     if is_android():
-        return AndroidConnectFlow(on_connected=_on_connected)
+        return AndroidConnectFlow(on_connected=set_active_storage,
+                                  switching=_switching_account)
 
     from .cloud.connect import ConnectFlow
     from .cloud.tokens import TokenStore, default_protector, default_token_dir
 
     store = TokenStore(default_token_dir(), default_protector())
-    return ConnectFlow(store, on_connected=_on_connected)
+    return ConnectFlow(store, on_connected=set_active_storage,
+                       switching=_switching_account)
 
 
 def _get_connect_flow():
@@ -4046,6 +4077,8 @@ async def storage_connect(request: Request):
     body = await _json_body(request)
     provider = _provider_from_body(body, _CONNECT_PROVIDERS)
     flow = _get_connect_flow()
+    global _connect_loop
+    _connect_loop = asyncio.get_running_loop()
     # Puede ser otra cuenta: lo pendiente sube ahora, con la actual.
     await asyncio.to_thread(_flush_storage)
     try:
@@ -4083,6 +4116,8 @@ async def storage_use(request: Request):
             set_active_storage(provider)
 
     await asyncio.to_thread(_do)
+    # La biblioteca a la que se vuelve puede tener cambios sin subir.
+    downloads.compact_when_due(leftover=True)
     return JSONResponse(await asyncio.to_thread(_storage_payload, flow))
 
 
@@ -4104,6 +4139,7 @@ async def storage_disconnect(request: Request):
             set_active_storage("local")
 
     await asyncio.to_thread(_do)
+    downloads.compact_when_due(leftover=True)
     return JSONResponse(await asyncio.to_thread(_storage_payload, flow))
 
 

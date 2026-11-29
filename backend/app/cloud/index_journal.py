@@ -229,6 +229,9 @@ class IndexJournal:
         self._pending = 0
         #: Desde cuando hay cambios sin subir: de ahi cuenta `compact_age_s`.
         self._pending_since = clock()
+        #: Una sola subida del indice a la vez entre los adapters que comparten
+        #: el archivo. Se toma sin `_index_lock` tomado.
+        self.upload_lock = threading.Lock()
 
     def load(self) -> dict[str, IndexEntry]:
         """Estado vigente del journal: la ultima entrada por clave.
