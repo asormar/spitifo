@@ -17,14 +17,15 @@ import "./streamErrors.css";
    de la biblioteca tiene su propio camino de error.
    ------------------------------------------------------------------------- */
 
+let pending; /* pista con el reintento en cola: su fallo aun no se anuncia */
+
 /* Un reintento automatico por pista que falla sonando (o cargando): en pausa no
    arranca solo. Sin red no se pide nada: la recarga que hace el motor al volver
    (`online`) es ese unico intento. Volver a cambiar de pista lo devuelve. */
 function bindAutoRetry() {
   let last = engine.getState();
   let spent;
-  let timer;
-  const off = engine.subscribeState(() => {
+  return engine.subscribeState(() => {
     const was = last;
     last = engine.getState();
     const { track, failed, time } = last;
@@ -37,15 +38,13 @@ function bindAutoRetry() {
     /* En otra tarea: el rechazo de play() de este mismo fallo llega antes y no
        se confunde con el del reintento. Si para entonces ya hay otra pista (o
        el motor se recupero solo), no se toca. */
-    timer = setTimeout(() => {
+    pending = track.key;
+    setTimeout(() => {
+      pending = undefined;
       const now = engine.getState();
       if (now.failed && now.track?.key === spent) engine.reloadAt(time);
     });
   });
-  return () => {
-    clearTimeout(timer);
-    off();
-  };
 }
 
 export default function StreamErrors() {
@@ -63,6 +62,8 @@ export default function StreamErrors() {
   const title = track.title || "esta canción";
 
   if (failed) {
+    /* Un `alert` que entra en la pagina ya se lee, aunque dure un instante. */
+    if (pending === track.key) return null;
     const offline = !online;
     return (
       <div className="stream-note">
