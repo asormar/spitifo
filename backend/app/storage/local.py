@@ -112,6 +112,19 @@ def _media_info(p: Path) -> tuple[float | None, str | None, str | None,
             easy_number(f, "discnumber"), easy_album_id(f))
 
 
+def _resolved(path: Path) -> Path:
+    r"""`path.resolve()` sin el prefijo de ruta larga de Windows.
+
+    Si otro hilo crea la carpeta mientras se resuelve (dos descargas del mismo
+    artista nuevo), Python deja el `\\?\` puesto y la ruta ya no parece estar
+    dentro de la raiz.
+    """
+    real = str(path.resolve())
+    if real.startswith("\\\\?\\UNC\\"):
+        return Path("\\\\" + real[8:])
+    return Path(real.removeprefix("\\\\?\\"))
+
+
 class LocalStorage(ListensStorageMixin, ArtistInfoStorageMixin,
                    DiscoverStorageMixin, FileInfoStorageMixin):
     """`Storage` sobre una carpeta del disco (la biblioteca publica en Android)."""
@@ -148,7 +161,7 @@ class LocalStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         """
         validate_key(key)
         p = self.root / key
-        if not p.resolve().is_relative_to(self.root.resolve()):
+        if not _resolved(p).is_relative_to(_resolved(self.root)):
             raise InvalidKey(f"la clave sale de la biblioteca: {key}")
         return p
 

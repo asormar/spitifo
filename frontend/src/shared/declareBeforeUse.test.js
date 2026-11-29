@@ -137,6 +137,8 @@ describe("declarar antes de usar", () => {
     expect(readsBeforeDeclare(code)).toEqual([]);
   });
 
+  /* Parsea y recorre todo src: ~1,3 s solo y mas de 4 s con la suite entera,
+     compartiendo CPU. Los 5 s por defecto no le dejan margen. */
   it("ningun archivo de src lee un const o let antes de declararlo", () => {
     const problems = [];
     for (const path of sources()) {
@@ -144,5 +146,5 @@ describe("declarar antes de usar", () => {
       for (const hit of readsBeforeDeclare(readFileSync(path, "utf8"))) problems.push(`${file}: ${hit}`);
     }
     expect(problems).toEqual([]);
-  });
+  }, 30_000);
 });

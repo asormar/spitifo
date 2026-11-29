@@ -36,35 +36,41 @@ def library(tmp_path):
 def test_el_primer_get_no_espera_al_escaneo(library, monkeypatch):
     real = main.library_scan
     escaneo = threading.Event()
+    soltar = threading.Event()
+    terminados: list[bool] = []
 
-    def lento(storage=None):
+    def retenido(storage=None):
+        # No avanza hasta que el test lo suelta: sin umbrales de tiempo.
         escaneo.set()
-        time.sleep(0.8)
+        soltar.wait(10)
+        terminados.append(True)
         return real(storage) if storage is not None else real()
 
-    monkeypatch.setattr(main, "library_scan", lento)
+    monkeypatch.setattr(main, "library_scan", retenido)
     monkeypatch.setattr(main, "LIBRARY_SNAPSHOT_WAIT_S", 0.05)
 
     with TestClient(main.create_app()) as c:
-        t0 = time.monotonic()
-        primera = c.get("/api/library")
-        elapsed = time.monotonic() - t0
-
-        assert escaneo.is_set()
-        assert elapsed < 0.5, "la UI no puede esperar al escaneo inicial"
+        try:
+            primera = c.get("/api/library")
+            assert escaneo.wait(5)
+            assert not terminados, "la UI no puede esperar al escaneo inicial"
+        finally:
+            soltar.set()
         assert primera.headers.get(main.LIBRARY_PENDING_HEADER) == "1"
         assert primera.json()["count"] == 0
 
         # Cuando el escaneo de fondo termina, la misma URL da la lista real y
-        # ya no va marcada como pendiente.
-        deadline = time.monotonic() + 3
-        while time.monotonic() < deadline:
+        # ya no va marcada como pendiente. La lista nueva puede llegar antes
+        # que la marca se quite (la vuelta siguiente aun firma): se repite
+        # hasta que falte, como hace el frontend.
+        deadline = time.monotonic() + 10
+        while True:
             segunda = c.get("/api/library")
-            if segunda.json()["count"] == 1:
+            if main.LIBRARY_PENDING_HEADER not in segunda.headers:
                 break
+            assert time.monotonic() < deadline, "quedo pendiente"
             time.sleep(0.05)
         assert segunda.json()["count"] == 1
-        assert main.LIBRARY_PENDING_HEADER not in segunda.headers
 
 
 def test_la_instantanea_sobrevive_al_reinicio(library, monkeypatch):

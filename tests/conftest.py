@@ -16,6 +16,7 @@ test_*.py marcados con `@pytest.mark.integration` y llevan timeout explícito.
 """
 from __future__ import annotations
 
+import asyncio
 import io
 import os
 import shutil
@@ -121,6 +122,74 @@ def _sin_cache_de_match_de_pista():
     main._TRACK_RAW_CACHE.clear()
     main._YT_CANDIDATES_CACHE.clear()
     main._breaker_reset()
+
+@pytest.fixture(scope="session", autouse=True)
+def _sin_hilo_de_autoupdate():
+    """El lifespan no deja un hilo de autoupdate vivo.
+
+    Duerme 10 s y recien ahi lee el entorno: despertaba en medio de OTRO test,
+    con su `SPITIFO_YTDLP_DIR` y sus parches, y salia a GitHub de verdad. Con
+    `delay=` explicito (el test del hilo) corre el real."""
+    from backend.app import ytdlp_update
+
+    real = ytdlp_update.start_background_check
+
+    def _solo_a_pedido(delay=None):
+        return None if delay is None else real(delay)
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(ytdlp_update, "start_background_check", _solo_a_pedido)
+        yield
+
+
+@pytest.fixture(autouse=True)
+def _cola_y_actividad_aisladas(monkeypatch, tmp_path):
+    """Cada test con su cola de descargas y su contador de actividad.
+
+    Con la ruta compartida, un item que un test dejaba a medias lo reanudaba el
+    lifespan de otro: descargaba con yt-dlp real y avisaba actividad."""
+    from backend.app import activity, downloads
+
+    monkeypatch.setattr(downloads, "queue_path",
+                        lambda: tmp_path / "downloads-queue.json")
+    monkeypatch.setattr(activity, "_listeners", list(activity._listeners))
+    monkeypatch.setattr(activity, "_removed_listeners",
+                        list(activity._removed_listeners))
+
+    def _limpiar():
+        downloads.reset_for_tests()
+        with activity._lock:
+            activity._count = 0
+
+    _limpiar()
+    yield
+    _limpiar()
+
+
+@pytest.fixture(autouse=True)
+def _primera_biblioteca_sin_servir(monkeypatch):
+    """`FIRST_LIBRARY_SERVED` es una vez por proceso: abierta por un test, cada
+    lifespan posterior arrancaba el precalentado de yt-dlp (hilos y red)."""
+    from backend.app import main
+    monkeypatch.setattr(main, "FIRST_LIBRARY_SERVED", asyncio.Event())
+
+
+def esperar_precalentado(cliente) -> None:
+    """Espera el `warm_small_files` que lanza el lifespan de `cliente`.
+
+    Va en segundo plano: sin esperarlo, su `files.list` puede caer despues del
+    `reset_calls()` de un test que cuenta pedidos a Drive."""
+    from backend.app import main
+
+    async def _esperar():
+        loop = asyncio.get_running_loop()
+        await asyncio.gather(*[
+            t for t in list(main.BG_TASKS)
+            if t.get_loop() is loop
+            and t.get_coro().__name__ == "_warm_storage_after_ready"])
+
+    cliente.portal.call(_esperar)
+
 
 # --- tiempo maximo para cualquier test que hable con una API externa ----------
 TIMEOUT_RED = 30.0

@@ -67,7 +67,10 @@ def test_stream_album_primero_done_ultimo_y_pistas_incrementales(cliente, monkey
     import backend.app.main as main
 
     canciones = [_song(i, f"P{i}") for i in range(1, 5)]
-    retardos = {"1": 0.0, "2": 0.03, "3": 0.01, "4": 0.02}
+    # Las sueltas terminan en este orden, cada una despues de la anterior: sin
+    # relojes (en Windows avanzan de a 15 ms y cambiaban el orden).
+    orden = ["3", "4", "2"]
+    terminada = {clave: asyncio.Event() for clave in orden}
     llamadas = []
 
     async def _enrich(tracks, query, ysrc, limit=40, videos=None):
@@ -79,7 +82,10 @@ def test_stream_album_primero_done_ultimo_y_pistas_incrementales(cliente, monkey
                 _video("1", "P1") if t is tracks[0] else
                 {"video": None, "score": 0.0, "why": "sin-señal"}
             ) for t in tracks}
-        await asyncio.sleep(retardos[clave])
+        turno = orden.index(clave)
+        if turno:
+            await terminada[orden[turno - 1]].wait()
+        terminada[clave].set()
         return {clave: _video(clave, f"P{clave}")}
 
     _instalar(cliente, monkeypatch, canciones, _enrich)
