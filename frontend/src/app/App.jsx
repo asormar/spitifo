@@ -1057,7 +1057,7 @@ export default function App() {
             pending={libPending}
             error={libErr && libReady}
             code={libErrCode}
-            onRetry={loadLib}
+            onRetry={async () => Boolean(await loadLib())}
             openSettings={nav.openSettings}
           />
           <div className="screens" ref={screensRef} inert={wide}>

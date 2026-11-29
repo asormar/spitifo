@@ -1,4 +1,5 @@
 import { render } from "preact";
+import { act } from "preact/test-utils";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import LibraryStrip from "./LibraryStrip.jsx";
@@ -15,6 +16,20 @@ const fakeDocument = () => {
     childNodes: [],
     attributes: [],
     parentNode: null,
+    listeners: {},
+    classes: new Set(),
+    offsetWidth: 10,
+    offsetHeight: 20,
+    get classList() {
+      const set = this.classes;
+      return { add: (c) => set.add(c), remove: (c) => set.delete(c), contains: (c) => set.has(c) };
+    },
+    addEventListener(type, fn) {
+      this.listeners[type] = fn;
+    },
+    removeEventListener(type) {
+      delete this.listeners[type];
+    },
     get firstChild() {
       return this.childNodes[0] || null;
     },
@@ -42,23 +57,41 @@ const fakeDocument = () => {
     },
     setAttribute() {},
     removeAttribute() {},
-    addEventListener() {},
-    removeEventListener() {},
     focus() {
       doc.activeElement = this;
     },
   });
   doc.body = node("body");
   doc.screen = node("section");
+  doc.screens = { style: {}, offsetWidth: 0 };
   doc.activeElement = doc.body;
   doc.createElementNS = (_, name) => node(name);
   doc.createTextNode = (text) => node(undefined, text);
   doc.getElementById = (id) => (id === "main-content" ? doc.screen : null);
+  doc.querySelector = (sel) => (sel === ".screens" ? doc.screens : null);
   return doc;
 };
 
 const find = (root, name) =>
   root.localName === name ? root : root.childNodes.reduce((hit, c) => hit || find(c, name), null);
+
+const text = (root) =>
+  root.localName === undefined ? root.data : root.childNodes.map(text).join("");
+
+/* Preact guarda el handler real en `l` y deja en addEventListener solo su
+   delegado; aqui se llama al primero, que es lo que haria el delegado. */
+const click = (el) => {
+  const type = Object.keys(el.l || {}).find((t) => t.toLowerCase().startsWith("click"));
+  el.l[type]({ currentTarget: el, type: "Click" });
+};
+
+/* La carga se deja pendiente a mano: el estado «Cargando…» solo existe
+   mientras la promesa no se resuelve. */
+const deferred = () => {
+  let finish;
+  const promise = new Promise((r) => { finish = r; });
+  return { promise, finish };
+};
 
 const html = (props) => renderToStaticMarkup(<LibraryStrip {...props} />);
 
@@ -145,5 +178,82 @@ describe("foco al quitarse el boton", () => {
     button.focus();
     render(<LibraryStrip error code="reconnect_required" />, doc.body);
     expect(doc.activeElement).toBe(button);
+  });
+});
+
+describe("reintento de la franja", () => {
+  let doc;
+  beforeEach(() => {
+    vi.useFakeTimers();
+    doc = fakeDocument();
+    vi.stubGlobal("document", doc);
+    vi.stubGlobal("getComputedStyle", () => ({ marginBottom: "12px" }));
+  });
+  afterEach(() => {
+    render(null, doc.body);
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it("tras un reintento bueno dice «Biblioteca al día» y despues desaparece", async () => {
+    const load = deferred();
+    const retry = vi.fn(() => load.promise);
+    await act(() => render(<LibraryStrip error onRetry={retry} />, doc.body));
+    click(find(doc.body, "button"));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(text(doc.body)).toContain("Cargando…");
+    /* App ya ha limpiado el error: el texto propio de la franja manda. */
+    await act(() => render(<LibraryStrip onRetry={retry} />, doc.body));
+    expect(text(doc.body)).toContain("Cargando…");
+    await act(async () => {
+      load.finish(true);
+      await Promise.resolve();
+    });
+    expect(text(doc.body)).toContain("Biblioteca al día");
+    await act(() => vi.advanceTimersByTime(900));
+    expect(text(doc.body)).toContain("Biblioteca al día");
+    await act(() => vi.advanceTimersByTime(180));
+    expect(text(doc.body)).toBe("");
+    expect(doc.screens.style.transition).toBe("transform var(--t-move) var(--ease)");
+    expect(retry).toHaveBeenCalledTimes(1);
+  });
+
+  it("con movimiento reducido no espera a animaciones que no corren", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: true }));
+    const load = deferred();
+    const retry = vi.fn(() => load.promise);
+    await act(() => render(<LibraryStrip error onRetry={retry} />, doc.body));
+    click(find(doc.body, "button"));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    await act(() => render(<LibraryStrip onRetry={retry} />, doc.body));
+    await act(async () => {
+      load.finish(true);
+      await Promise.resolve();
+    });
+    expect(text(doc.body)).toBe("");
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("tras un reintento malo vuelve el error con el meneo", async () => {
+    const load = deferred();
+    const retry = vi.fn(() => load.promise);
+    await act(() => render(<LibraryStrip error onRetry={retry} />, doc.body));
+    const region = doc.body.firstChild;
+    click(find(doc.body, "button"));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(text(doc.body)).toContain("Cargando…");
+    await act(async () => {
+      load.finish(false);
+      await Promise.resolve();
+    });
+    expect(text(doc.body)).toContain("No se pudo cargar la biblioteca.");
+    expect(text(doc.body)).toContain("Reintentar");
+    expect(region.classList.contains("nudge")).toBe(true);
   });
 });
