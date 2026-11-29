@@ -69,6 +69,7 @@ export default function useSearchRun({ onRequest } = {}) {
   const lastSig = useRef("");
   /* El texto de la ultima busqueda lanzada: es lo que repite «Reintentar». */
   const lastText = useRef("");
+  const lastMode = useRef("");
   const searchSeq = useRef(0);
   const searchAbort = useRef(null);
   const albumAbort = useRef(null);
@@ -110,6 +111,7 @@ export default function useSearchRun({ onRequest } = {}) {
     const matched = m === "matched";
     lastSig.current = searchSig(m, t);
     lastText.current = t;
+    lastMode.current = m;
     pastedLink.set("");
     setLoading(true);
     setStreamDone(false);
@@ -266,8 +268,13 @@ export default function useSearchRun({ onRequest } = {}) {
     return true;
   }, [run]);
 
-  /* Reintentar repite la busqueda que fallo, no lo que haya ahora en el campo. */
-  const retry = useCallback(() => submit(lastText.current), [submit]);
+  /* Reintentar repite la busqueda que fallo, con su texto y su modo, no lo que
+     haya ahora en el campo ni el modo elegido despues. */
+  const retry = useCallback(() => {
+    const m = lastMode.current || modeRef.current;
+    if (m !== modeRef.current) setMode(m);
+    run(lastText.current, m);
+  }, [run]);
 
   /* Vuelve a la pantalla de reposo: cancela lo que vuele, borra resultados y
      avisos y quita `q` de la URL. El texto del campo no se toca. */

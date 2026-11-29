@@ -6,6 +6,7 @@ import TopBar from "../app/TopBar.jsx";
 import { NavContext } from "../app/useNav.js";
 import { searchBusy, searchDraft, searchSuggestions } from "./searchDraft.js";
 import { requestSearch, takeSearch } from "./searchRequest.js";
+import { pastedLink } from "./pasteLink.js";
 
 const view = vi.hoisted(() => ({ pc: false, downloads: null }));
 
@@ -185,6 +186,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(() => render(null, root));
   vi.unstubAllGlobals();
+  pastedLink.set("");
 });
 
 describe("un solo «Reintentar» en cada estado de error", () => {
