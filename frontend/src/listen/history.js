@@ -110,11 +110,13 @@ const localCache = {
       return null;
     }
   },
+  /* `false` si no cupo: quien llama lo reintenta. */
   writeDropped: (rows) => {
     try {
       localStorage.setItem(DROPPED_KEY, JSON.stringify(rows));
+      return true;
     } catch {
-      /* Sin sitio se vuelve a saber de ellas al cargar del servidor. */
+      return false;
     }
   },
 };
@@ -174,11 +176,13 @@ export function createHistory({
   let loading = null;
   let writeTimer = null;
 
-  /* El registro va primero: si algo falla despues, no se pierde lo recortado. */
+  /* El registro va primero, y sin el no se guarda la foto recortada: la que
+     queda en disco aun sabe de esas pistas. Sigue pendiente hasta que quepa. */
   const write = () => {
     if (droppedDirty) {
+      const rows = [...dropped].map(([key, stats]) => [key, ...stats]);
+      if (cache?.writeDropped?.(rows) === false) return;
       droppedDirty = false;
-      cache?.writeDropped?.([...dropped].map(([key, stats]) => [key, ...stats]));
     }
     cache?.write({ tracks: state.tracks, recent: state.recent });
   };

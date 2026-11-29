@@ -505,6 +505,41 @@ describe("tracks dropped by the cap", () => {
     expect(unheard(store)).toEqual(["soloOmitida", "vieja", "nunca"]);
   });
 
+  /* Cuota llena: el registro falla y la foto recortada no debe pisar la que
+     aun tiene esas pistas. */
+  const quota = () => {
+    const disk = storage();
+    const state = { full: true };
+    const { setItem } = localStorage;
+    localStorage.setItem = (k, text) => {
+      if (state.full && k === DROPPED_KEY) throw new Error("QuotaExceededError");
+      setItem(k, text);
+    };
+    return { ...disk, state };
+  };
+
+  it("keeps dropped tracks across a restart when the side record cannot be written", async () => {
+    const { items } = quota();
+    items.set("spitifo:history", JSON.stringify({ tracks: summaryOf(), recent: [] }));
+    open(null).flush();
+    expect(unheard(open(null))).toEqual(["nunca"]);
+    expect(open(null).getState().plays.get("vieja")).toBe(1);
+  });
+
+  it("retries the side record on the next write after a failure", async () => {
+    const disk = quota();
+    const store = open(summaryOf());
+    await store.load();
+    store.flush();
+    expect(disk.items.has("spitifo:history")).toBe(false);
+    disk.state.full = false;
+    store.record(event({ t: 2_000_000, k: "k2999" }));
+    store.flush();
+    expect(disk.dropped().map(([key]) => key)).toContain("vieja");
+    expect(unheard(open(null))).toEqual(["nunca"]);
+    expect(open(null).getState().tracks.k2999.plays).toBe(2);
+  });
+
   it("ignores a broken side record", () => {
     const { items } = storage();
     for (const text of ["{", '{"a":1}', '[null,3,["a"],[1,2,3,4]]']) {
