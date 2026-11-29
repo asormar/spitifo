@@ -47,7 +47,7 @@ class Node {
   removeEventListener() {}
   getClientRects() { return []; }
   getBoundingClientRect() { return { top: boxTop }; }
-  focus() {}
+  focus() { this.focused = true; }
   find(match) {
     return match(this) ? this : this.childNodes.reduce((hit, n) => hit || n.find(match), null);
   }
@@ -127,6 +127,8 @@ describe("«Nueva lista» despues de cancelar", () => {
       expect(field()).toBeFalsy();
       act(() => again());
       expect(field()).toBeTruthy();
+      /* `autoFocus` solo vale una vez por documento: el campo se enfoca solo. */
+      expect(field().focused).toBe(true);
     }
   });
 
