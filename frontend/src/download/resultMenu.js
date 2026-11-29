@@ -1,5 +1,5 @@
 import { canOpenAlbumSheet } from "../player/npLinks.js";
-import { trackState } from "./constants.js";
+import { FORMATS, trackState } from "./constants.js";
 import { needsResolve } from "./resolveResult.js";
 
 /* ---------------------------------------------------------------------------
@@ -26,7 +26,7 @@ export const CLOSE_PLAYER_GROUP = {
   items: [{ kind: "closePlayer", icon: "X", text: "Cerrar reproductor" }],
 };
 
-export function resultMenuGroups(t, { downloaded = false } = {}) {
+export function resultMenuGroups(t, { fmt, downloaded = false } = {}) {
   const groups = [{ label: "Escuchar", items: PLAY_ITEMS }];
 
   if (downloaded) {
@@ -35,9 +35,14 @@ export function resultMenuGroups(t, { downloaded = false } = {}) {
       items: [{ kind: "downloaded", icon: "Check", text: "Descargada", disabled: true }],
     });
   } else if (canDownload(t)) {
+    /* El formato llega de la misma preferencia que usa Ajustes y la descarga;
+       la etiqueta visible sale de FORMATS, no de un literal new. */
+    const format = FORMATS.find((f) => f.value === fmt);
     groups.push({
       label: "Tu biblioteca",
-      items: [{ kind: "download", icon: "DownloadSimple", text: "Descargar" }],
+      items: [
+        { kind: "download", icon: "DownloadSimple", text: "Descargar", ...(format && { sub: format.label, pill: true }) },
+      ],
     });
   }
 

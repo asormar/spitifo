@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { h } from "preact";
+import { renderToStaticMarkup } from "react-dom/server";
 import { resultMenuGroups } from "./resultMenu.js";
+import { MenuBody } from "./ResultMenu.jsx";
 
 const labels = (groups) => groups.map((g) => g.label);
 
@@ -22,6 +25,19 @@ describe("resultMenuGroups", () => {
       "Ir al álbum «Pablo Honey»",
       "Ir a Radiohead",
     ]);
+  });
+
+  it("la fila de descarga lleva el formato elegido y cambia si cambia el ajuste", () => {
+    const downloadItem = (fmt) => resultMenuGroups(full, { fmt }).find((g) => g.label === "Tu biblioteca").items[0];
+    expect(downloadItem("m4a")).toMatchObject({ kind: "download", sub: "m4a", pill: true });
+    expect(downloadItem("mp3")).toMatchObject({ sub: "mp3", pill: true });
+    expect(downloadItem("original")).toMatchObject({ sub: "original", pill: true });
+
+    const html = renderToStaticMarkup(
+      h(MenuBody, { groups: resultMenuGroups(full, { fmt: "m4a" }), title: "Creep", onPick: () => {} })
+    );
+    expect(html).toContain('aria-label="Descargar · m4a"');
+    expect(html).toContain('class="rm__pill num">m4a<');
   });
 
   it("no ofrece descargar un resultado que solo tiene 30 s, pero sí compartirlo", () => {
