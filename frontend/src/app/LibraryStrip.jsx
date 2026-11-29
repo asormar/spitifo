@@ -26,6 +26,10 @@ export default function LibraryStrip({ pending, error, code, onRetry, openSettin
     screens.offsetWidth;
     screens.style.transition = "transform var(--t-move) var(--ease)";
     screens.style.transform = "";
+    /* Al acabar, las pantallas vuelven sin transicion propia. */
+    motionAfter(() => {
+      screens.style.transition = "";
+    }, 360);
   };
 
   /* `run` devuelve una promesa que resuelve verdadero solo si la carga dio
