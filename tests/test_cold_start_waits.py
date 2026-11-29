@@ -1,0 +1,296 @@
+"""Las esperas que quedaban antes del primer `/api/library`.
+
+- El recorrido de la carpeta (`fast_signature`) no puede retrasar la primera
+  respuesta cuando hay instantanea guardada (P-cold-start-1).
+- La comprobacion del zip de yt-dlp va despues de la primera biblioteca
+  (P-cold-start-4).
+- `httpx` y el conector de Drive no se importan al arrancar con la biblioteca
+  local, y construir Drive no retrasa el READY (P-cold-start-5).
+"""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+import zipfile
+from pathlib import Path
+
+import pytest
+from starlette.testclient import TestClient
+
+from backend.app import main
+from backend.app.storage import set_storage
+from backend.app.storage.local import LocalStorage
+
+RAIZ = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture
+def library(tmp_path):
+    root = tmp_path / "lib"
+    (root / "A").mkdir(parents=True)
+    (root / "A" / "a.mp3").write_bytes(b"x" * 8)
+    set_storage(LocalStorage(root, device_id="d1"))
+    try:
+        yield root
+    finally:
+        set_storage(None)
+
+
+def _guardar_instantanea() -> None:
+    with TestClient(main.create_app()) as c:
+        assert _hasta_final(c).json()["count"] == 1
+
+
+def _recorrido_lento(monkeypatch, segundos: float = 1.0) -> list[float]:
+    real = LocalStorage._scan_files
+    recorridos: list[float] = []
+
+    def lento(self):
+        recorridos.append(time.monotonic())
+        time.sleep(segundos)
+        return real(self)
+
+    monkeypatch.setattr(LocalStorage, "_scan_files", lento)
+    return recorridos
+
+
+def _hasta_final(c, segundos: float = 10.0):
+    """Repite como el frontend hasta una respuesta sin marca de pendiente."""
+    limite = time.monotonic() + segundos
+    while True:
+        respuesta = c.get("/api/library")
+        if main.LIBRARY_PENDING_HEADER not in respuesta.headers:
+            return respuesta
+        assert time.monotonic() < limite, "la biblioteca quedo pendiente"
+        time.sleep(0.05)
+
+
+# ------------------------------------------------------------- P-cold-start-1
+def test_un_recorrido_lento_no_retrasa_la_primera_respuesta(library,
+                                                            monkeypatch):
+    _guardar_instantanea()
+    (library / "A" / "b.mp3").write_bytes(b"y" * 8)
+    _recorrido_lento(monkeypatch)
+
+    with TestClient(main.create_app()) as c:
+        t0 = time.monotonic()
+        primera = c.get("/api/library")
+        elapsed = time.monotonic() - t0
+
+        assert elapsed < 0.5, f"espero al recorrido: {elapsed:.2f} s"
+        assert primera.headers.get(main.LIBRARY_PENDING_HEADER) == "1"
+        assert primera.json()["count"] == 1  # la instantanea
+
+        time.sleep(2.5)  # firma + recorrido del escaneo de fondo
+        segunda = c.get("/api/library")
+        assert segunda.json()["count"] == 2
+        assert main.LIBRARY_PENDING_HEADER not in segunda.headers
+
+
+def test_sin_cambios_el_reintento_no_queda_pendiente(library, monkeypatch):
+    """Con un recorrido mas lento que el plazo, la primera respuesta sale
+    pendiente, pero el reintento tiene que cerrar: si no, el frontend pediria
+    cada 1,2 s para siempre."""
+    _guardar_instantanea()
+    _recorrido_lento(monkeypatch, 0.6)
+
+    with TestClient(main.create_app()) as c:
+        assert c.get("/api/library").headers.get(
+            main.LIBRARY_PENDING_HEADER) == "1"
+        segunda = c.get("/api/library")
+        assert segunda.json()["count"] == 1
+        assert main.LIBRARY_PENDING_HEADER not in segunda.headers
+
+
+def test_un_cambio_durante_un_recorrido_no_se_da_por_final(library,
+                                                           monkeypatch):
+    """Un pedido que llega con un recorrido en marcha no se contesta con ese
+    resultado como definitivo: lo que cambio despues tiene que aparecer."""
+    _guardar_instantanea()
+    real = LocalStorage._scan_files
+
+    def lento(self):
+        found = real(self)  # la foto es de ANTES de la espera
+        time.sleep(0.6)
+        return found
+
+    monkeypatch.setattr(LocalStorage, "_scan_files", lento)
+
+    with TestClient(main.create_app()) as c:
+        c.get("/api/library")  # pendiente: el recorrido sigue
+        (library / "A" / "b.mp3").write_bytes(b"y" * 8)
+        assert _hasta_final(c).json()["count"] == 2
+
+
+def test_el_refresco_no_repite_recorridos(library, monkeypatch):
+    _guardar_instantanea()
+    (library / "A" / "b.mp3").write_bytes(b"y" * 8)
+    recorridos = _recorrido_lento(monkeypatch, 0.0)
+    monkeypatch.setattr(main, "LIBRARY_SNAPSHOT_WAIT_S", 10)  # sin reintentos
+
+    with TestClient(main.create_app()) as c:
+        assert c.get("/api/library").json()["count"] == 2
+
+    # Arranque: firma + escaneo. El primer pedido: su propia firma.
+    assert len(recorridos) <= 3, f"{len(recorridos)} recorridos"
+
+
+def test_el_refresco_sigue_al_storage_activo(tmp_path, library):
+    """Si la app arranca con un storage sin firma (Drive) y se cambia a la
+    carpeta local, el refresco tiene que escanear la local."""
+    class SinFirma:
+        def __init__(self, real):
+            self._real = real
+
+        def __getattr__(self, nombre):
+            if nombre == "fast_signature":
+                raise AttributeError(nombre)
+            return getattr(self._real, nombre)
+
+    otra = tmp_path / "otra"
+    otra.mkdir()
+    set_storage(SinFirma(LocalStorage(otra, device_id="d1")))
+    with TestClient(main.create_app()) as c:
+        assert c.get("/api/library").json()["count"] == 0
+        set_storage(LocalStorage(library, device_id="d1"))
+        assert _hasta_final(c, 3).json()["count"] == 1
+
+
+# ------------------------------------------------------------- P-cold-start-4
+_SCRIPT_ZIP = """
+import sys, time
+from starlette.testclient import TestClient
+from backend.app import main, runtime, stream
+
+async def nada(*a, **k):
+    return None
+
+stream.warm_visitor = nada          # sin red
+main._prewarm_search = nada
+assert runtime._zip_pendiente, "no quedo un zip por probar"
+with TestClient(main.create_app()) as c:
+    time.sleep(0.8)                 # lo que arranque solo, que arranque
+    assert "yt_dlp" not in sys.modules, "yt_dlp importado antes de la biblioteca"
+    assert c.get("/api/library").status_code == 200
+    limite = time.monotonic() + 15
+    while runtime._zip_pendiente or "yt_dlp" not in sys.modules:
+        assert time.monotonic() < limite, "el zip no se comprobo"
+        time.sleep(0.05)
+    assert sys.modules["yt_dlp"].__file__.startswith(sys.path[0])
+print("OK")
+"""
+
+
+def _entorno(tmp_path, **extra) -> dict[str, str]:
+    return {**os.environ,
+            "SPITIFO_LIBRARY": str(tmp_path / "lib"),
+            "SPITIFO_DATA_DIR": str(tmp_path / "datos"),
+            "SPITIFO_CACHE_DIR": str(tmp_path / "cache"),
+            "SPITIFO_TEMP_DIR": str(tmp_path / "tmp"),
+            "SPITIFO_YTDLP_AUTOUPDATE": "0", **extra}
+
+
+def _python(codigo: str, env: dict[str, str]) -> str:
+    r = subprocess.run([sys.executable, "-c", codigo], cwd=RAIZ, env=env,
+                       capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr[-3000:]
+    return r.stdout.strip()
+
+
+@pytest.mark.parametrize("habilitado", ["0", "1"])
+def test_el_zip_de_ytdlp_se_comprueba_despues_de_la_biblioteca(tmp_path,
+                                                               habilitado):
+    carpeta = tmp_path / "ytdlp"
+    carpeta.mkdir()
+    (tmp_path / "lib").mkdir()
+    zip_path = carpeta / "yt-dlp-9999.1.1.zip"
+    with zipfile.ZipFile(zip_path, "w") as z:
+        z.writestr("yt_dlp/__init__.py", "class YoutubeDL:\n    pass\n")
+        z.writestr("yt_dlp/version.py", "__version__ = '9999.1.1'\n")
+    (carpeta / "current.json").write_text(json.dumps({
+        "version": "9999.1.1", "file": zip_path.name,
+        "sha256": hashlib.sha256(zip_path.read_bytes()).hexdigest(),
+    }), encoding="utf-8")
+    env = _entorno(tmp_path, SPITIFO_YTDLP_DIR=str(carpeta),
+                   YTDLP_ENABLED=habilitado)
+    assert _python(_SCRIPT_ZIP, env).endswith("OK")
+
+
+def test_una_biblioteca_que_falla_tambien_libera_la_comprobacion(monkeypatch):
+    monkeypatch.setattr(main, "FIRST_LIBRARY_SERVED", asyncio.Event())
+
+    def falla():
+        raise RuntimeError("sin storage")
+
+    app = main.create_app()
+    with TestClient(app, raise_server_exceptions=False) as c:
+        monkeypatch.setattr(main, "get_storage", falla)
+        assert c.get("/api/library").status_code == 500
+        assert main.FIRST_LIBRARY_SERVED.is_set()
+        monkeypatch.undo()
+
+
+# ------------------------------------------------------------- P-cold-start-5
+def test_importar_el_backend_no_importa_httpx_ni_drive(tmp_path):
+    salida = _python(
+        "import backend.app.main, sys; "
+        "print('httpx' in sys.modules, 'backend.app.cloud.drive' in sys.modules)",
+        _entorno(tmp_path))
+    assert salida == "False False"
+
+
+def test_los_errores_de_la_nube_siguen_traducidos():
+    from starlette.routing import Route
+
+    import httpx
+    from backend.app.cloud.base import QuotaExceeded
+
+    def ruta(path, exc):
+        async def endpoint(request):
+            raise exc
+        return Route(path, endpoint)
+
+    app = main.create_app()
+    app.router.routes[:0] = [
+        ruta("/x/red", httpx.ConnectError("sin red")),
+        ruta("/x/cuota", QuotaExceeded("lleno")),
+    ]
+    c = TestClient(app)
+    r = c.get("/x/red", headers={"Origin": "http://otro"})
+    assert (r.status_code, r.json()["code"]) == (502, "storage_unreachable")
+    assert r.headers["access-control-allow-origin"] == "*"
+    r = c.get("/x/cuota")
+    assert (r.status_code, r.json()["code"]) == (507, "quota_exceeded")
+
+
+def test_construir_drive_no_retrasa_el_arranque(tmp_path, monkeypatch):
+    from backend.app.cloud import drive
+
+    root = tmp_path / "nube"
+    (root / "A").mkdir(parents=True)
+    (root / "A" / "a.mp3").write_bytes(b"x" * 8)
+    construidos: list[str] = []
+
+    def lento():
+        time.sleep(1.0)
+        construidos.append(threading.current_thread().name)
+        return LocalStorage(root, device_id="d1")
+
+    monkeypatch.setattr(drive, "drive_storage_from_env", lento)
+    monkeypatch.setenv("SPITIFO_STORAGE", "google")
+    set_storage(None)
+    try:
+        t0 = time.monotonic()
+        with TestClient(main.create_app()) as c:
+            arranque = time.monotonic() - t0
+            assert arranque < 0.5, f"READY espero a Drive: {arranque:.2f} s"
+            assert c.get("/api/library").json()["count"] == 1
+        assert len(construidos) == 1
+    finally:
+        set_storage(None)

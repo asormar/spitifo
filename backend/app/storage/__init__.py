@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -197,6 +198,9 @@ def _library_root() -> Path:
 #: Adapter activo del proceso. Se arma la primera vez que hace falta y los tests
 #: lo pisan con `set_storage`.
 _storage: Storage | None = None
+#: Drive se arma en un hilo tras READY: dos hilos no pueden armar dos adapters
+#: (dos caches del indice, dos diarios).
+_storage_lock = threading.RLock()
 
 
 def _build_google() -> Storage:
@@ -229,6 +233,15 @@ def _setting_backend() -> str:
     return active_storage()
 
 
+def cloud_storage_pending() -> bool:
+    """True si el proximo `get_storage` tiene que armar Drive: es lo unico caro
+    y el arranque lo deja para despues de READY."""
+    if _storage is not None:
+        return False
+    backend = os.getenv("SPITIFO_STORAGE", "").strip()
+    return backend == "google" or (not backend and _setting_backend() == "google")
+
+
 def get_storage() -> Storage:
     """Adapter activo.
 
@@ -239,26 +252,34 @@ def get_storage() -> Storage:
     importarse aunque el paquete de nube no este disponible.
     """
     global _storage
-    if _storage is None:
-        backend = os.getenv("SPITIFO_STORAGE", "").strip()
-        if backend == "google":
-            from ..cloud.drive import drive_storage_from_env
-            _storage = drive_storage_from_env()
-        elif backend:
-            raise ValueError(
-                f"SPITIFO_STORAGE desconocido: {backend!r} (usar 'google')")
-        elif _setting_backend() == "google":
-            _storage = _build_google()
-        else:
-            from .local import LocalStorage
-            _storage = LocalStorage(_library_root())
-    return _storage
+    activo = _storage
+    if activo is not None:
+        return activo
+    with _storage_lock:
+        if _storage is None:
+            _storage = _build_storage()
+        return _storage
+
+
+def _build_storage() -> Storage:
+    backend = os.getenv("SPITIFO_STORAGE", "").strip()
+    if backend == "google":
+        from ..cloud.drive import drive_storage_from_env
+        return drive_storage_from_env()
+    if backend:
+        raise ValueError(
+            f"SPITIFO_STORAGE desconocido: {backend!r} (usar 'google')")
+    if _setting_backend() == "google":
+        return _build_google()
+    from .local import LocalStorage
+    return LocalStorage(_library_root())
 
 
 def set_storage(s: Storage | None) -> None:
     """Instala un adapter (tests) o vuelve al de siempre con `None`."""
     global _storage
-    _storage = s
+    with _storage_lock:
+        _storage = s
 
 
 def reset_storage() -> None:
@@ -268,4 +289,3 @@ def reset_storage() -> None:
     cambiar el almacenamiento activo.
     """
     set_storage(None)
-
