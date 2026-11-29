@@ -279,24 +279,57 @@ def test_dos_pistas_que_abren_la_tanda_a_la_vez_cuentan_las_dos(
     set_storage(None)
 
 
-@pytest.mark.parametrize("como", ["usar", "directo"])
 def test_en_android_un_refresco_de_la_misma_cuenta_no_tumba_al_retirado(
-        movil, cuentas, tmp_path, como):
-    """Retirado sin sign-in (cambio de almacenamiento): sigue siendo su cuenta."""
+        movil, cuentas, tmp_path):
+    """Retirado sin dejar la cuenta: sigue siendo la suya."""
     c, empujar = movil
     _pedir(c)
     empujar("a")
     viejo = get_storage()
     viejo.list()
-    if como == "usar":
-        _post(c, "use", "local")
-    else:
-        viejo.retire(wait=0)
+    viejo.retire(wait=0)
 
     android.set_token("tok2-a", time.time() + 3000)  # refresco silencioso
     _bajar(viejo, tmp_path, "A/en-curso.mp3")
 
     assert _pendientes(tmp_path) == ["A/en-curso.mp3"]
+
+
+@pytest.mark.parametrize("ruta,destino", [
+    ("disconnect", "google"), ("use", "local"), ("use", "google"),
+], ids=["desconectar", "pasar-a-local", "rearmar-drive"])
+def test_en_android_dejar_la_cuenta_tumba_al_retirado_aunque_haya_refresco(
+        movil, cuentas, tmp_path, ruta, destino):
+    c, empujar = movil
+    _pedir(c)
+    empujar("a")
+    viejo = get_storage()
+    viejo.list()
+    _post(c, ruta, destino)
+    antes = set(cuentas.drives["a"].files)
+
+    android.set_token("tok2-a", time.time() + 3000)  # refresco silencioso
+
+    with pytest.raises(RuntimeError) as error:
+        _bajar(viejo, tmp_path, "A/tarde.mp3")
+    assert type(error.value).__name__ == "AccountChanged"
+    assert set(cuentas.drives["a"].files) == antes
+    assert _pendientes(tmp_path) == []
+
+
+def test_en_android_desconectar_tumba_a_un_adapter_retirado_antes(movil):
+    """`disconnect` con otro almacenamiento activo no rearma nada: la epoca la
+    sube el propio flujo."""
+    c, empujar = movil
+    _pedir(c)
+    empujar("a")
+    pinchado = android.android_tokens().pinned()
+
+    android._current_flow().disconnect("google")
+    android.set_token("tok2-a", time.time() + 3000)
+
+    with pytest.raises(AccountChanged):
+        pinchado.access_token()
 
 
 def test_en_android_un_sign_in_posterior_tumba_a_los_ya_retirados(
@@ -306,7 +339,7 @@ def test_en_android_un_sign_in_posterior_tumba_a_los_ya_retirados(
     empujar("a")
     viejo = get_storage()
     viejo.list()
-    _post(c, "use", "local")
+    viejo.retire(wait=0)
     _pedir(c)
     empujar("b")
 

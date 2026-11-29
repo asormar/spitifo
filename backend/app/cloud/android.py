@@ -134,7 +134,10 @@ class AndroidConnectFlow:
         """Tira el token de memoria y olvida la marca (no toca el ajuste activo)."""
         if provider_id not in PROVIDERS:
             raise ValueError(f"proveedor desconocido: {provider_id!r}")
-        android_tokens().invalidate()
+        tokens = android_tokens()
+        # Un refresco posterior no puede servir a los adapters ya retirados.
+        tokens.new_epoch()
+        tokens.invalidate()
         set_google_connected(False)
 
     # ------------------------------------------------- lo que reporta Kotlin

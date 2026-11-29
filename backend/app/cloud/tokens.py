@@ -403,8 +403,9 @@ class StaticTokenSource:
         self._epoch = 0
 
     def new_epoch(self) -> None:
-        """Entra otra cuenta (quiza la misma, no se sabe): los `pinned()` de
-        antes dejan de servir. Se llama ANTES del `set()` de su token."""
+        """Se deja la cuenta o entra otra (quiza la misma, no se sabe): los
+        `pinned()` de antes dejan de servir. Se llama ANTES del `set()` del
+        token que venga."""
         with self._cond:
             self._epoch += 1
 
