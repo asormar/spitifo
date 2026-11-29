@@ -981,6 +981,21 @@ def test_con_la_app_abierta_rato_tres_sueltas_suben_una_vez_como_mucho(drive):
     assert drive.subidas == [_SUELTAS]
 
 
+def test_si_falla_la_subida_el_item_queda_en_error(drive, monkeypatch):
+    def put_files(items, **kw):
+        raise RuntimeError("sin red al subir")
+
+    monkeypatch.setattr(drive.storage, "put_files", put_files)
+    (item_id,) = _encolar_pistas([0])
+
+    async def correr():
+        await downloads._worker(item_id)
+
+    asyncio.run(correr())
+
+    assert downloads.get_item(item_id)["status"] == "error"
+
+
 def test_una_racha_larga_compacta_sin_esperar_a_la_cola_libre(
         drive, monkeypatch):
     drive.storage.list()  # ya con el diario de su biblioteca

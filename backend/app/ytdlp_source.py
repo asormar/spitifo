@@ -1731,6 +1731,11 @@ class YtDlpSource(Source):
                     # como "cancelled" y el progress hook ya aborto la bajada.
                     cancelado = True
                     _finish(job_id, status="cancelled")
+                elif (isinstance(e, Exception)
+                        and (get_job(job_id) or {}).get("status") != "error"):
+                    # P. ej. fallo la subida: sin esto el item de la cola queda
+                    # en "processing" y no se puede reintentar.
+                    _finish(job_id, status="error", error=str(e))
                 raise
             finally:
                 if cover_task is not None and not cover_task.done():
