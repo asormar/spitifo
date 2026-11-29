@@ -321,6 +321,217 @@ def test_una_portada_lenta_no_retrasan_el_done(ytdlp, monkeypatch):
     assert res["thumb_key"] is None
 
 
+# ------------------------------------------------- cancelar durante la subida
+_BASE = "Linkin Park/Linkin Park - Numb"
+
+
+@pytest.fixture
+def nube(ytdlp, monkeypatch, tmp_path):
+    """La cola completa sobre Drive: audio y dos portadas por descarga."""
+    from backend.app import covers
+    from backend.app.cloud import base
+    from backend.app.cloud.cache import AudioCache
+    from backend.app.storage import set_storage
+
+    async def portada(client, url):
+        return b"\xff\xd8\xff\xe0" + b"\x00" * 40
+
+    monkeypatch.setattr(covers, "_get", portada)
+    # De a una y en orden (audio, grande, chica): el corte es determinista.
+    monkeypatch.setattr(base, "SMALL_FILE_WORKERS", 1)
+    fake = FakeDrive()
+    storage = _storage(fake, tmp_path)
+    storage.cache = AudioCache(tmp_path / "cache", budget_bytes=1 << 20)
+    set_storage(storage)
+    downloads.reset_for_tests()
+    monkeypatch.setattr(downloads, "_save", lambda: None)
+    yield types.SimpleNamespace(fake=fake, storage=storage)
+    downloads.reset_for_tests()
+
+
+def _numb_con_portadas() -> Track:
+    track = _numb()
+    track.artwork_url = "https://is1-ssl.mzstatic.com/image/thumb/x/300x300bb.jpg"
+    track.extra["from_itunes"] = True
+    return track
+
+
+def _encolar() -> str:
+    (item,) = downloads.enqueue([{
+        "source": "itunes", "track": _numb_con_portadas().to_dict(),
+        "fmt": "original", "media": "audio", "key_base": _BASE,
+    }])
+    return item["id"]
+
+
+def _correr(item_id: str) -> tuple[dict, dict]:
+    """Corre el worker hasta el final: (item de la cola, job)."""
+    from backend.app import ytdlp_source as ys
+    asyncio.run(downloads._worker(item_id))
+    return downloads.get_item(item_id), ys.get_job(item_id)
+
+
+def _medios(fake: FakeDrive) -> list[str]:
+    """Audio y portadas vivos en Drive (ni carpetas, ni indices, ni shards)."""
+    return sorted(f["name"] for f in fake.files.values()
+                  if not f["trashed"] and f["name"].endswith((".m4a", ".jpg")))
+
+
+def _cancelar_al_subir(storage, monkeypatch, item_id, cual: int) -> list[str]:
+    """Cancela justo cuando termina la subida numero `cual`."""
+    subidas: list[str] = []
+    real = storage._upload
+
+    def subir(key, *args):
+        out = real(key, *args)
+        subidas.append(key)
+        if len(subidas) == cual:
+            downloads.cancel(item_id)
+        return out
+
+    monkeypatch.setattr(storage, "_upload", subir)
+    return subidas
+
+
+def _sin_rastro(nube, item: dict, job: dict) -> None:
+    assert item["status"] == "cancelled"
+    assert job["status"] == "cancelled"
+    assert _medios(nube.fake) == [], "quedo audio huerfano en Drive"
+    assert nube.storage.list() == []
+    assert nube.storage.journal_stats()["pending"] == 0
+    assert _indices(nube.fake) == []
+    assert nube.storage.cache._index == {}
+
+
+@pytest.mark.parametrize("cual", [1, 3], ids=["a-mitad", "tras-el-ultimo"])
+def test_cancelar_durante_la_subida_no_deja_nada(cual, nube, monkeypatch):
+    item_id = _encolar()
+    subidas = _cancelar_al_subir(nube.storage, monkeypatch, item_id, cual)
+
+    item, job = _correr(item_id)
+
+    assert len(subidas) == cual, "se corta entre archivos"
+    _sin_rastro(nube, item, job)
+
+
+def test_cancelar_con_subidas_en_paralelo_borra_las_que_llegaron(nube, monkeypatch):
+    from backend.app.cloud import base
+    monkeypatch.setattr(base, "SMALL_FILE_WORKERS", 4)
+    item_id = _encolar()
+    barrera = threading.Barrier(3, timeout=5)
+    real = nube.storage._upload
+
+    def subir(key, *args):
+        if barrera.wait() == 0:
+            downloads.cancel(item_id)
+        barrera.wait()
+        return real(key, *args)
+
+    monkeypatch.setattr(nube.storage, "_upload", subir)
+
+    item, job = _correr(item_id)
+
+    assert nube.fake.multipart_uploads >= 3, "las tres llegaron a Drive"
+    _sin_rastro(nube, item, job)
+
+
+def test_cancelar_cuando_ya_se_esta_indexando_la_deja_descargada(
+        nube, monkeypatch):
+    """Punto de no retorno: con el indice escribiendose, la pista ya es de la
+    biblioteca y la fila dice la verdad (`done`)."""
+    item_id = _encolar()
+    real = nube.storage._write_own
+
+    def escribir(change, **kw):
+        downloads.cancel(item_id)
+        return real(change, **kw)
+
+    monkeypatch.setattr(nube.storage, "_write_own", escribir)
+
+    item, _job = _correr(item_id)
+
+    assert item["status"] == "done"
+    assert len(nube.storage.list()) == 3
+    assert len(_medios(nube.fake)) == 3
+
+
+def test_sin_cancelar_la_descarga_a_drive_queda_igual(nube):
+    item, _job = _correr(_encolar())
+
+    assert item["status"] == "done"
+    assert sorted(f.key for f in nube.storage.list()) == [
+        f"{_BASE}.jpg", f"{_BASE}.m4a", f"{_BASE}.s.jpg"]
+    assert len(_medios(nube.fake)) == 3
+
+
+def test_cancelar_al_volver_a_bajar_conserva_lo_que_ya_estaba(
+        nube, monkeypatch, tmp_path):
+    """El audio ya indexado se piso en Drive: no se borra, y el indice tiene que
+    describir lo que quedo."""
+    key = f"{_BASE}.m4a"
+    nube.storage.put_files([(key, _origen(tmp_path, key, b"viejo"))],
+                           journal=True)
+    item_id = _encolar()
+    _cancelar_al_subir(nube.storage, monkeypatch, item_id, 1)
+
+    item, job = _correr(item_id)
+
+    assert item["status"] == job["status"] == "cancelled"
+    assert _medios(nube.fake) == ["Linkin Park - Numb.m4a"]
+    (quedo,) = nube.storage.list()
+    (archivo,) = [f for f in nube.fake.files.values()
+                  if f["name"].endswith(".m4a")]
+    assert (quedo.key, quedo.size) == (key, len(archivo["data"]))
+    assert quedo.etag == str(archivo["version"])
+
+
+def test_si_no_se_puede_borrar_lo_subido_queda_indexado(nube, monkeypatch):
+    """Mejor visible (y borrable) que huerfano en Drive."""
+
+    def sin_papelera(remote_id):
+        raise OSError("se cayo la red")
+
+    monkeypatch.setattr(nube.storage, "_trash", sin_papelera)
+    item_id = _encolar()
+    _cancelar_al_subir(nube.storage, monkeypatch, item_id, 1)
+
+    item, _job = _correr(item_id)
+
+    assert item["status"] == "cancelled"
+    assert [f.key for f in nube.storage.list()] == [f"{_BASE}.m4a"]
+
+
+@pytest.mark.parametrize("donde", ["nube", "local"])
+def test_cancelar_antes_de_subir_no_sube_nada(donde, ytdlp, monkeypatch,
+                                              tmp_path):
+    """Cancelar entre el fin de la bajada y la subida (tags, portadas)."""
+    from backend.app import downloader as dl
+    from backend.app import ytdlp_source as ys
+    from backend.app.storage import set_storage
+
+    fake = FakeDrive()
+    storage = ytdlp if donde == "local" else _storage(fake, tmp_path)
+    set_storage(storage)
+    cancel = threading.Event()
+    original = dl._write_tags
+
+    def tags(path, track):
+        original(path, track)
+        cancel.set()
+
+    monkeypatch.setattr(dl, "_write_tags", tags)
+    job_id = ys.new_job("Numb")
+
+    with pytest.raises(BaseException) as error:
+        asyncio.run(ys.YtDlpSource().download(
+            _numb(), "original", job_id=job_id, cancel=cancel))
+
+    assert ys._es_cancel(error.value)
+    assert ys.get_job(job_id)["status"] == "cancelled"
+    assert list(storage.list()) == []
+    assert _medios(fake) == []
+
+
 # --------------------------------------------------------------- red / Wi-Fi
 def test_espera_wifi_y_arranca_cuando_vuelve(monkeypatch):
     """Un item con «solo Wi-Fi» espera con fase visible y arranca al volver."""
