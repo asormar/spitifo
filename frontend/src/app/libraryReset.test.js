@@ -44,4 +44,11 @@ describe("al cambiar de almacenamiento", () => {
     expect(body).toContain("sameStorage");
     expect(read("settings/SettingsView.jsx")).toContain("onChanged?.({ sameStorage: true })");
   });
+
+  it("desconectar Drive con el disco local activo no suelta la lista", () => {
+    const src = read("settings/StorageSettings.jsx");
+    const disconnect = src.slice(src.indexOf("const disconnect"), src.indexOf("const connectErr"));
+    expect(disconnect).toContain('const sameStorage = activeProvider !== "google"');
+    expect(disconnect).toContain("onChanged({ sameStorage })");
+  });
 });
