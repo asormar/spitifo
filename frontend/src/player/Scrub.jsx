@@ -107,6 +107,9 @@ export default function Scrub({ duration, label, children }) {
     engine.seek(pct * duration);
     paint(pct, false);
   };
+  /* Sin soltar no hay seek: vuelve a la posicion del motor. Vale tambien si el
+     navegador quita la captura sin mandar `pointerup` ni `pointercancel`; la que
+     se suelta despues de ellos llega con el arrastre ya cerrado. */
   const onPointerCancel = () => {
     if (dragRef.current === null) return;
     dragRef.current = null;
@@ -146,6 +149,7 @@ export default function Scrub({ duration, label, children }) {
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerCancel}
+        onLostPointerCapture={onPointerCancel}
         onKeyDown={disabled ? undefined : onKeyDown}
       >
         <span ref={railRef} className="scrub__rail">
