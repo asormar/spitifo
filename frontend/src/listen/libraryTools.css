@@ -316,9 +316,12 @@
 .lnote .btn { margin-top: var(--sp-4); }
 
 /* El aviso de «Descargar lista» sale debajo del botón que lo produjo. */
-.dacts__dl { display: flex; flex-direction: column; align-items: center; width: 100%; }
+/* Sin caja propia: el boton sigue en la fila y el aviso ocupa la suya. */
+.dacts__dl { display: contents; }
 .lhelp {
+  flex-basis: 100%;
   margin: var(--sp-1) 0 0;
+  text-align: inherit;
   color: var(--bad-t);
   font: 500 var(--fs-caption) var(--font-body);
   animation: var(--rise-both);

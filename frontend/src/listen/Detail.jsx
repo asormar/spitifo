@@ -144,14 +144,16 @@ export function ListDownload({ rows, pl, ctx, disabled }) {
       ctx.show("Todas las canciones de esta lista ya están descargadas");
       return;
     }
+    /* Las directas bajan enteras: no se esperan aqui. Su fallo lo publica la
+       cola en su fila (downloadTrack lo anota antes de lanzar). */
+    for (const [t, q] of direct) downloadTrack(t, { query: q, fmt }).catch(() => {});
     try {
-      await Promise.all([
-        ...direct.map(([t, q]) => downloadTrack(t, { query: q, fmt })),
-        items.length && queueStore.enqueue({
+      if (items.length) {
+        await queueStore.enqueue({
           items,
           group: { id: `playlist:${pl.id}`, title: pl.name, artwork_url: null },
-        }),
-      ]);
+        });
+      }
       setPhase("");
     } catch {
       nudge(btn.current);
