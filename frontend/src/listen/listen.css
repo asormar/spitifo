@@ -283,7 +283,6 @@
   overflow: hidden;
   background-color: color-mix(in oklab, var(--c, var(--genre-2)) 84%, var(--listen-black));
   color: var(--listen-white);
-  letter-spacing: -0.05em;
 }
 
 :root[data-theme="dark"] :is(.cv, .art) {
@@ -296,9 +295,9 @@
   width: var(--s, var(--sp-10));
   height: var(--s, var(--sp-10));
   border-radius: var(--r-md);
-  /* La letra crece con el hueco real, no con --s: una cabecera puede estirar
-     la portada sin arrastrar su tamano de ficha (antes, 340 px en el artista). */
-  font: 800 clamp(11px, 28cqw, 120px) / 1 var(--font-display);
+  /* Techo de la inicial: cada pantalla puede bajarlo con su font-size en .cv.
+     El tamano real lo pone el hijo, que si puede medir esta caja. */
+  font: 800 var(--cover-initial-max) / 1 var(--font-display);
 }
 
 .art {
@@ -306,12 +305,18 @@
   height: var(--hit);
   border-radius: var(--r-sm);
   font: 800 var(--fs-body) / 1 var(--font-display);
+  letter-spacing: -0.05em;
 }
 
 /* La inicial va al centro: place-items del contenedor ya la alinea, y asi
-   sigue siendo una portada equilibrada en cualquier tamano o recorte. */
+   sigue siendo una portada equilibrada en cualquier tamano o recorte.
+   Crece con el hueco real, no con --s: una cabecera puede estirar la portada
+   sin arrastrar su tamano de ficha. cqw mide el contenedor ANTECESOR: puesto
+   en el propio .cv mediria la ventana. */
 .cv > span:first-child {
   min-width: 0;
+  font-size: clamp(11px, 28cqw, min(1em, var(--cover-initial-max)));
+  letter-spacing: -0.05em;
 }
 
 .cv.cv--round {
@@ -352,7 +357,7 @@
 }
 
 .cv--round > span:first-child {
-  font-size: 1.15em;
+  font-size: clamp(11px, 32cqw, min(1.15em, calc(var(--cover-initial-max) * 1.15)));
 }
 
 /* Portada sin imagen: dos tonos del genero y un disco, en vez de una letra que

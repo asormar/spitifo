@@ -540,11 +540,16 @@
 }
 
 .lcd .lcd__art {
-  display: block;
   width: 40px;
   height: 40px;
   border-radius: var(--r-sm);
   object-fit: cover;
+}
+
+/* Solo la imagen: la portada generada (.cv) necesita su grid para centrar la
+   inicial. */
+.lcd img.lcd__art {
+  display: block;
 }
 
 .lcd__time {
