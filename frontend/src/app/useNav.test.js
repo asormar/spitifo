@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import useNavController from "./useNav.js";
 import { depthOf, isNpEntry } from "./navigation.js";
 import { createNpHistory } from "./npHistory.js";
@@ -48,6 +48,7 @@ function browser(search, entries) {
   const list = entries ?? [{ state: null, url: search }];
   let at = list.length - 1;
   const pending = [];
+  let held = false;
   const listeners = new Set();
   const location = { pathname: "/", search: "", href: "" };
   const sync = () => {
@@ -87,8 +88,16 @@ function browser(search, entries) {
     },
     /* WebView.canGoBack(): MainActivity sale de la app cuando es falso. */
     canGoBack: () => at > 0,
+    /* Retiene los recorridos pedidos: sus popstate llegan tarde. */
+    hold() {
+      held = true;
+    },
+    release() {
+      held = false;
+      this.flush();
+    },
     flush() {
-      while (pending.length) {
+      while (!held && pending.length) {
         const next = at + pending.shift();
         if (next < 0 || next >= list.length) continue;
         at = next;
@@ -99,8 +108,9 @@ function browser(search, entries) {
   };
 }
 
-function start(search = "", entries, opts) {
+function start(search = "", entries, opts, prepare) {
   const web = browser(search, entries);
+  prepare?.(web);
   vi.stubGlobal("window", web.window);
   runtime.slots = [];
   const render = () => {
@@ -561,5 +571,205 @@ describe("el salto al catalogo apila sobre la pila de Buscar", () => {
     s.run((nav) => nav.open(album));
     s.run((nav) => nav.goTo("library", { type: "list", id: "3" }));
     expectAligned(s, [{ type: "list", id: "3" }]);
+  });
+});
+
+describe("sin popstate tras go(-n): el temporizador de rescate", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  const npEntry = { state: { spitifo: "np", spitifoNav: 0 }, url: "?view=library" };
+  /* Antes de rescatar, el historial falso descarta (o retiene) lo pedido. */
+  const rescue = (s) => {
+    s.web.flush();
+    vi.advanceTimersByTime(400);
+    s.web.flush();
+  };
+  /* El recorrido numero `nth` se pierde: no se mueve ni avisa. */
+  const lose = (s, nth = 1) => {
+    const { history } = s.web.window;
+    const go = history.go;
+    let calls = 0;
+    history.go = (n) => {
+      calls += 1;
+      if (calls !== nth) go(n);
+    };
+  };
+  const stays = (s) => {
+    expectResponsive(s);
+    expect(depthOf(s.web.window.history.state)).toBe(s.nav.stack.length);
+    expect(isNpEntry(s.web.window.history.state)).toBe(false);
+  };
+
+  it("arranque sobre Ahora suena sin nada debajo: lo pedido corre al rescatar", () => {
+    const s = start("", [{ ...npEntry }]);
+    s.run((nav) => nav.open(album));
+    expect(s.nav.stack).toEqual([]);
+    rescue(s);
+    expect(s.nav.stack).toEqual([album]);
+    s.run((nav) => nav.back());
+    stays(s);
+  });
+
+  it("arranque sobre Ahora suena con una pagina: queda con su entrada y la raiz", () => {
+    const url = "?view=library&page=album%3A168";
+    const s = start("", [{ state: { spitifo: "np", spitifoNav: 1 }, url }]);
+    rescue(s);
+    expectAligned(s, [album]);
+    stays(s);
+  });
+
+  it("settle: la entrada de Ahora suena de la que no se puede bajar", () => {
+    const s = start("?view=library");
+    const { history } = s.web.window;
+    history.pushState({ spitifo: "np", spitifoNav: 0 }, "");
+    history.pushState({ spitifoNav: 1 }, "");
+    history.go(-2);
+    s.web.flush();
+    /* 1: adelante; 2: saltar la muerta; 3: bajar de la de Ahora suena. */
+    lose(s, 3);
+    s.forward(2);
+    rescue(s);
+    /* No reintenta sin fin. */
+    expect(vi.getTimerCount()).toBe(0);
+    stays(s);
+  });
+
+  it("adelante hacia una entrada muerta", () => {
+    const s = start("?view=library");
+    s.run((nav) => nav.open(album));
+    s.run((nav) => nav.goTab("home"));
+    lose(s, 2);
+    s.forward();
+    rescue(s);
+    expect(s.nav.tab).toBe("home");
+    stays(s);
+  });
+
+  it.each([
+    ["«Volver»", (nav) => nav.back()],
+    ["cambiar de pestana", (nav) => nav.goTab("home")],
+    ["saltar a otra pestana", (nav) => nav.goTo("search", catalog)],
+  ])("%s", (_, leave) => {
+    const s = start("?view=library");
+    s.run((nav) => nav.open(album));
+    lose(s);
+    s.run(leave);
+    const depth = s.nav.stack.length;
+    s.run((nav) => nav.open(artist));
+    rescue(s);
+    expect(s.nav.stack).toHaveLength(depth + 1);
+    stays(s);
+  });
+
+  it("un popstate que llega a tiempo desarma el temporizador", () => {
+    const s = start("?view=library");
+    s.run((nav) => nav.open(album));
+    s.run((nav) => nav.back());
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  describe("y el popstate llega tarde", () => {
+    it("tras el arranque", () => {
+      const root = { state: null, url: "?view=library" };
+      const s = start("", [root, { ...npEntry }], undefined, (web) => web.hold());
+      rescue(s);
+      s.web.release();
+      expectAligned(s, []);
+      stays(s);
+    });
+
+    it("tras «Volver»: la pagina de debajo sigue a la vista", () => {
+      const s = start("?view=library");
+      s.run((nav) => nav.open(album));
+      s.run((nav) => nav.open(artist));
+      s.web.hold();
+      s.run((nav) => nav.back());
+      rescue(s);
+      s.web.release();
+      expectAligned(s, [album]);
+      stays(s);
+    });
+
+    it("tras abrir otra pagina: como mucho la cierra", () => {
+      const s = start("?view=library");
+      s.run((nav) => nav.open(album));
+      s.web.hold();
+      s.run((nav) => nav.back());
+      rescue(s);
+      s.run((nav) => nav.open(artist));
+      s.web.release();
+      stays(s);
+    });
+
+    it("tras cambiar de pestana", () => {
+      const s = start("?view=library");
+      s.run((nav) => nav.open(album));
+      s.web.hold();
+      s.run((nav) => nav.goTab("home"));
+      rescue(s);
+      s.web.release();
+      expect(s.nav.tab).toBe("home");
+      stays(s);
+    });
+  });
+});
+
+describe("la barra de PC pide Buscar en su raiz", () => {
+  const page = { type: "itunesartist", id: "1" };
+  const toRoot = (nav) => nav.goTab("search", { root: true });
+  const fromHome = (opts) => {
+    const s = start("?view=search", undefined, opts);
+    s.run((nav) => nav.open(page));
+    s.run((nav) => nav.goTab("home"));
+    return s;
+  };
+
+  it.each([1, 3])("desde otra pestana, con %i teclas queda en la raiz", (keys) => {
+    const s = fromHome();
+    for (let i = 0; i < keys; i++) {
+      toRoot(s.nav);
+      /* Ni un cuadro con la pagina que Buscar tenia abierta. */
+      expect(s.nav.stackOf("search")).toEqual([]);
+    }
+    s.web.flush();
+    expect(s.nav.tab).toBe("search");
+    expectAligned(s, []);
+    expectResponsive(s);
+  });
+
+  it("desde una pagina de otra pestana la deja guardada", () => {
+    const s = fromHome();
+    s.run((nav) => nav.open(album));
+    s.run(toRoot);
+    expectAligned(s, []);
+    s.run((nav) => nav.goTab("home"));
+    expectAligned(s, [album]);
+  });
+
+  it("dentro de Buscar cierra la pagina abierta", () => {
+    const s = start("?view=search");
+    s.run((nav) => nav.open(page));
+    s.run(toRoot);
+    expectAligned(s, []);
+    expectResponsive(s);
+  });
+
+  it("con Ahora suena abierto conserva la peticion de raiz", () => {
+    let open = false;
+    let pending = null;
+    const s = fromHome({
+      leaveNp: (then) => {
+        if (!open) return false;
+        open = false;
+        pending = then;
+        return true;
+      },
+    });
+    open = true;
+    s.run(toRoot);
+    s.run(() => pending());
+    expectAligned(s, []);
+    expect(s.nav.tab).toBe("search");
   });
 });

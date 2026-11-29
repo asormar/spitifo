@@ -12,8 +12,9 @@ import { backToLabel } from "./crossMode.js";
 
    "Volver" mientras hay una pagina abierta o Ajustes (en escritorio no pintan
    el suyo; una hoja o un menu no son paginas), EL buscador de la app y el tema. El buscador comparte el
-   texto con Buscar (searchDraft): escribir lleva a Buscar y sugiere, y Enter
-   lanza la busqueda de descargas. Enfocarlo no cambia de vista.
+   texto con Buscar (searchDraft): escribir lleva a Buscar (a su raiz, donde
+   estan los resultados) y sugiere, y Enter lanza la busqueda de descargas.
+   Enfocarlo no cambia de vista.
    ------------------------------------------------------------------------- */
 
 export default function TopBar({ onHelp }) {
@@ -25,21 +26,23 @@ export default function TopBar({ onHelp }) {
   const dark = theme === "dark";
   const toggle = `Cambiar al tema ${dark ? "claro" : "oscuro"}`;
 
+  const showResults = () => nav.goTab("search", { root: true });
+
   const type = (text) => {
     setQ(text);
-    if (text) nav.goTab("search");
+    if (text) showResults();
   };
 
   const submit = () => {
     requestSearch(q, { remember: true });
-    nav.goTab("search");
+    showResults();
   };
 
   const pick = (item) => {
     const text = item?.title || "";
     setQ(text);
     requestSearch(text, { remember: true });
-    nav.goTab("search");
+    showResults();
   };
 
   /* En PC el campo esta aqui: bajar con la lista cerrada lleva el foco a la
