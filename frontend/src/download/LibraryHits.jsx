@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { useListen } from "../listen/ListenProvider.jsx";
 import useLibraryHits from "./useLibraryHits.js";
 
@@ -16,6 +17,7 @@ const SHOWN = 4;
 export default function LibraryHits({ active }) {
   const { ctx } = useListen();
   const lib = useLibraryHits(active);
+  const shown = useMemo(() => lib?.songs.slice(0, SHOWN), [lib]);
   if (!lib || !lib.songs.length) return null;
 
   const { songs, q } = lib;
@@ -25,7 +27,7 @@ export default function LibraryHits({ active }) {
       <h2 className="sh2" id="lhits-h">
         En tu biblioteca
       </h2>
-      <div className="lpanel">{songs.slice(0, SHOWN).map((e) => ctx.song(e, songs, { from }))}</div>
+      <div className="lpanel">{shown.map((e) => ctx.song(e, songs, { from, visible: shown }))}</div>
       {songs.length > SHOWN && (
         <button type="button" className="lhits__all" onClick={() => ctx.open({ type: "all", what: "r-songs", q })}>
           Ver las {songs.length} canciones

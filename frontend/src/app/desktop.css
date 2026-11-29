@@ -354,34 +354,112 @@ body.np-resizing .np-divider__grip {
   color: var(--ink);
 }
 
-/* --- Barra de seleccion multiple -------------------------------------------- */
+/* --- Seleccion multiple: filas elegidas y barra ----------------------------- */
 
-.bulkbar {
+/* Tinte de cobalto, mas fuerte que el 6 % de la fila que suena. Las cuatro
+   clases y atributos (is-selected va repetida a proposito) ganan a los :hover de
+   listen.css y home.css sin depender del orden en que carguen. El texto
+   terciario sube a secundario: sobre el tinte, --dim no llega a 4.5:1. */
+.srow.is-selected.is-selected[data-song-key] {
+  --dim: var(--mut);
+  background: color-mix(in srgb, var(--action) 14%, transparent);
+}
+
+:root {
+  --selbar-h: calc(var(--sp-12) + var(--sp-1));
+}
+
+.selbar {
   position: fixed;
   z-index: 55;
   left: 50%;
-  bottom: var(--sp-5);
-  translate: -50% var(--sp-3);
+  bottom: calc(var(--nav-h) + var(--sp-5));
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: var(--sp-2);
-  max-width: calc(100% - var(--sp-8));
-  height: calc(var(--sp-12) + var(--sp-1));
-  padding: 0 var(--sp-2) 0 var(--sp-5);
+  /* Ancho definido para que la propia barra sepa si le caben los textos. */
+  width: min(31.5rem, calc(100% - var(--sp-8)));
+  container: selbar / inline-size;
+  height: var(--selbar-h);
+  padding: 0 var(--sp-2) 0 var(--sp-3);
   border-radius: var(--r-pill);
   background: var(--ink);
   color: var(--on);
   box-shadow: var(--shadow);
+  /* Cerrada: la visibilidad espera a que termine la salida. */
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  translate: -50% var(--sp-3);
+  transition: opacity var(--t-quick) var(--ease), translate var(--t-quick) var(--ease),
+    visibility 0s var(--ease-linear) var(--t-quick);
+}
+
+.selbar[data-state="open"] {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
   translate: -50% 0;
   transition: opacity var(--t-quick) var(--ease), translate var(--t-quick) var(--ease);
 }
 
-.bulkbar b {
+/* Nunca encima del reproductor ni de la pildora de descargas: mismas alturas
+   que los avisos (queuePill.css). */
+body.has-mini .selbar {
+  bottom: calc(var(--nav-h) + var(--mini-h) + var(--sp-2));
+}
+
+body.has-queue .selbar {
+  bottom: calc(max(var(--sp-6), env(safe-area-inset-bottom)) + var(--nav-h) + var(--queue-h) + var(--sp-2));
+}
+
+body.has-queue.has-mini .selbar {
+  bottom: calc(max(var(--sp-6), env(safe-area-inset-bottom)) + var(--nav-h) + var(--mini-h) + var(--queue-h) + var(--sp-5));
+}
+
+/* La barra se centra en el hueco de las paginas, entre el riel y el borde o la
+   columna "Ahora suena", como los avisos (shell.css, streamErrors.css). */
+@media (--pc) {
+  .selbar {
+    --sel-end: var(--sp-3);
+    left: calc((100% + var(--dock-l) - var(--sel-end)) / 2);
+    width: min(31.5rem, calc(100% - var(--dock-l) - var(--sel-end) - var(--sp-2)));
+  }
+
+  html[data-rp="docked"] .selbar {
+    --sel-end: calc(var(--np-fit) + var(--sp-6));
+  }
+}
+
+/* Con la barra abierta (body.has-sel) los avisos suben enteros por encima:
+   nunca tapa su texto ni su "Deshacer". Con `translate`, sobre el `bottom` que
+   ya tenga cada caso; los sp-4 cubren los 8px en que la barra empieza mas arriba
+   que el aviso mas el aire entre los dos. */
+.lnotice,
+.stream-note {
+  transition: translate var(--t-quick) var(--ease);
+}
+
+body.has-sel .lnotice,
+body.has-sel .stream-note {
+  translate: 0 calc(-1 * (var(--selbar-h) + var(--sp-4)));
+}
+
+/* El aviso de un stream no sube con la pildora de descargas (los demas si). */
+body.has-sel.has-queue .stream-note {
+  translate: 0 calc(-1 * (var(--selbar-h) + var(--sp-4) + var(--queue-h)));
+}
+
+.selbar b {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: var(--fs-caption);
   white-space: nowrap;
 }
 
-.bulkbar__btn {
+.selbar__btn {
   display: flex;
   align-items: center;
   gap: var(--sp-1);
@@ -397,18 +475,40 @@ body.np-resizing .np-divider__grip {
   white-space: nowrap;
 }
 
-.bulkbar__btn:hover {
+.selbar__btn:hover {
   background: color-mix(in srgb, var(--on) 22%, transparent);
 }
 
-.bulkbar__btn--danger {
-  color: var(--bad);
-}
-
-.bulkbar__btn--close {
+.selbar__btn--close {
   width: var(--sp-10);
   padding: 0;
   justify-content: center;
+}
+
+/* Estrecha: las dos acciones quedan en su icono; el texto sigue siendo su
+   nombre para el lector y `title` lo dice al raton. Los tres botones miden 44px
+   y se juntan para que la cuenta siga entera en el hueco minimo. */
+@container selbar (max-width: 29.75rem) {
+  .selbar__btn {
+    justify-content: center;
+    width: calc(var(--sp-10) + var(--sp-1));
+    height: calc(var(--sp-10) + var(--sp-1));
+    margin-left: calc(-1 * var(--sp-1));
+    padding: 0;
+  }
+
+  .selbar__btn--close {
+    margin-right: calc(-1 * var(--sp-1));
+  }
+
+  .selbar__txt {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 }
 
 .bulk__picker {
@@ -439,7 +539,10 @@ body.np-resizing .np-divider__grip {
 
 @media (prefers-reduced-motion: reduce) {
   .leftnav,
-  .bulkbar,
+  .selbar,
+  .selbar[data-state="open"],
+  .lnotice,
+  .stream-note,
   .rail-divider__grip,
   .np-divider__grip {
     transition: none;

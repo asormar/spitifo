@@ -47,6 +47,7 @@ import { collapsedSetting, watchPrefs } from "./desktop.js";
 import TitleBar from "./TitleBar.jsx";
 import ShortcutsSheet from "./ShortcutsSheet.jsx";
 import BulkBar from "./BulkBar.jsx";
+import { escapeSelection } from "./selection.js";
 import PanelDivider from "./PanelDivider.jsx";
 import { playlists } from "../listen/playlists.js";
 import { swapNowPlaying } from "./screenSwap.js";
@@ -222,7 +223,8 @@ const typing = () =>
 /* Las teclas de toda la app, UNA vez.
    Escape, de lo mas pequeno a lo mas grande (gana el primero que actua):
    "Ahora suena" (a pantalla completa la cierra; ampliada en escritorio la
-   reduce; la columna no se cierra con Escape), lo de arriba de la pila (un menu, una hoja, la pagina o
+   reduce; la columna no se cierra con Escape), la seleccion multiple si no hay
+   un menu encima, lo de arriba de la pila (un menu, una hoja, la pagina o
    Ajustes).
    "/" y Ctrl/Cmd+K llevan el foco al buscador de la pantalla a la vista o al
    de la barra de arriba. El ultimo no actua mientras se escribe en otro campo;
@@ -240,6 +242,7 @@ function Hotkeys({ nav, escapeNp, npOpen, wide, pc, onHelp, onRail, onPanel }) {
     const onKey = (e) => {
       if (e.key === "Escape") {
         if (escapeNp()) return;
+        if (escapeSelection(e, nav.getStack())) return;
         if (nav.getStack().length) nav.back();
         return;
       }
@@ -1042,7 +1045,7 @@ export default function App() {
         <StreamErrors />
         <TitleBar />
         <PanelDivider active={pc && mode === "docked"} />
-        <BulkBar />
+        <BulkBar view={viewId} />
         <main className="app" inert={full}>
           {/* Un solo juego de chrome a la vez: el menu lateral y la barra de
               arriba en escritorio; la barra inferior y la pastilla, en telefono. */}

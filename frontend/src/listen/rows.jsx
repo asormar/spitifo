@@ -15,7 +15,7 @@ import { rowState } from "./offline.js";
 import { useShow } from "./Notice.jsx";
 import { useArtRecord } from "./art.js";
 import { songTarget } from "./artLogic.js";
-import { selection } from "../app/selection.js";
+import { selection, useSelected } from "../app/selection.js";
 import { isPc } from "../shared/viewport.js";
 
 /* ---------------------------------------------------------------------------
@@ -63,7 +63,9 @@ const BAD_ART = new Set();
    Las listas pasan ademas `drag` ({ transform, dragging, handleRef, handleProps },
    las del arrastre de useDragSort: esas filas no son memo, son pocas) y
    `onRemove(entry)`. `from` es el origen de la cola ("album:X", "library:"...):
-   una cadena, para que la fila siga siendo memo. */
+   una cadena, para que la fila siga siendo memo. `visible` lo pasa una seccion
+   que solo ensena las primeras filas de `list` (la cola): Mayus+clic no sale de
+   ellas. Ambos identifican ademas la lista de la seleccion. */
 export const SongRow = memo(function SongRow({
   entry,
   list,
@@ -80,9 +82,10 @@ export const SongRow = memo(function SongRow({
   drag,
   from,
   select,
+  visible,
 }) {
   const { key, title, artist, album } = entry;
-  selection.remember(entry);
+  const selected = useSelected(key);
   const pc = isPc();
   const online = useOnline();
   const show = useShow();
@@ -174,8 +177,6 @@ export const SongRow = memo(function SongRow({
       openRowMenu(r.left + 24, r.bottom, el);
     }
   };
-  const siblingKeys = (el) =>
-    [...el.parentElement.querySelectorAll("[data-song-key]")].map((n) => n.dataset.songKey);
 
   return (
     <div
@@ -187,6 +188,7 @@ export const SongRow = memo(function SongRow({
         num != null && "srow--n",
         drag && "qrow",
         isCurrent && "is-current",
+        selected && "is-selected",
         drag?.dragging && "is-drag",
         state.blocked && "is-locked",
         enter != null && "is-in"
@@ -204,7 +206,9 @@ export const SongRow = memo(function SongRow({
       }}
       onContextMenu={onContext}
       onKeyDown={onRowKey}
-      onDoubleClick={() => {
+      onDoubleClick={(e) => {
+        /* Dos clics seguidos con teclas de seleccion no piden reproducir. */
+        if (e.ctrlKey || e.metaKey || e.shiftKey) return;
         if (!isCurrent && !state.blocked) onPlay(entry, undefined, list, from);
       }}
     >
@@ -231,22 +235,22 @@ export const SongRow = memo(function SongRow({
       <button
         type="button"
         className="srow__main"
-        aria-label={
+        /* La eleccion va en el nombre: la fila no es option ni row (lleva
+           botones y enlaces dentro), asi que aria-selected no se anunciaria. */
+        aria-label={`${
           state.blocked ? state.label
             : video
               ? `Abrir el vídeo ${title}`
               : `${playing ? "Pausar" : "Reproducir"} ${title}, ${artist}${entry.downloaded ? ", descargada" : ""}`
-        }
+        }${selected ? ", seleccionada" : ""}`}
         aria-disabled={state.blocked ? "true" : undefined}
         onClick={(e) => {
-          if (e.ctrlKey || e.metaKey) {
+          const mod = e.ctrlKey || e.metaKey;
+          if (mod || e.shiftKey) {
             e.preventDefault();
-            selection.toggle(entry);
-            return;
-          }
-          if (e.shiftKey) {
-            e.preventDefault();
-            selection.rangeFromKeys(siblingKeys(e.currentTarget), entry.key);
+            const id = from ?? visible ?? list;
+            if (e.shiftKey) selection.range(visible ?? list, key, { id, add: mod });
+            else selection.toggle(entry, id);
             return;
           }
           /* El segundo clic de un doble clic no debe pausar lo que el primero

@@ -22,6 +22,14 @@ body.has-mini .stream-note {
   bottom: calc(max(var(--sp-6), env(safe-area-inset-bottom)) + var(--nav-h) + var(--mini-h) + var(--sp-5));
 }
 
+/* Escritorio: en el hueco de las paginas, como .lnotice (shell.css). */
+@media (--pc) {
+  .stream-note {
+    left: var(--dock-l);
+    right: var(--sp-3);
+  }
+}
+
 .stream-note__card {
   display: flex;
   align-items: center;
