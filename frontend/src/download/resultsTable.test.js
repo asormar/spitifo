@@ -96,6 +96,10 @@ describe("tabla de resultados en PC", () => {
     }
   }
 
+  it(".rsec es el contenedor de las reglas @container rsec", () => {
+    expect(rows).toMatch(/\.rsec\s*\{[^}]*container:\s*rsec\s*\/\s*inline-size/);
+  });
+
   it("el titulo llega a 160 px en todo ancho de contenido desde 260", () => {
     const short = [];
     for (let w = 260; w <= 1200; w++) if (titleWidth(w) < 160) short.push(w);

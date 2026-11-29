@@ -9,6 +9,14 @@ import { clampPanel, panelSetting } from "./desktop.js";
    flotando o ampliado no se pinta.
    ------------------------------------------------------------------------- */
 
+/* El panel puede verse mas estrecho que el ancho guardado (se encoge para
+   dejar sitio al contenido): el asa parte de lo que se ve. */
+const shownWidth = (saved) => {
+  const pane = typeof document !== "undefined" ? document.querySelector(".np--pane") : null;
+  const real = pane?.getBoundingClientRect().width;
+  return real ? Math.min(saved, Math.round(real)) : saved;
+};
+
 export default function PanelDivider({ active }) {
   const dragging = useRef(false);
   const start = useRef({ x: 0, w: 340 });
@@ -28,11 +36,11 @@ export default function PanelDivider({ active }) {
       aria-label="Redimensionar el panel de Ahora suena"
       aria-valuemin={280}
       aria-valuemax={520}
-      aria-valuenow={width}
+      aria-valuenow={shownWidth(width)}
       tabIndex={0}
       onPointerDown={(e) => {
         dragging.current = true;
-        start.current = { x: e.clientX, w: width };
+        start.current = { x: e.clientX, w: shownWidth(width) };
         document.body.classList.add("np-resizing");
         e.currentTarget.setPointerCapture(e.pointerId);
       }}
@@ -42,8 +50,9 @@ export default function PanelDivider({ active }) {
       onPointerUp={end}
       onPointerCancel={end}
       onKeyDown={(e) => {
-        if (e.key === "ArrowLeft") panelSetting.set(clampPanel(panelSetting.get() + 12));
-        else if (e.key === "ArrowRight") panelSetting.set(clampPanel(panelSetting.get() - 12));
+        const now = shownWidth(panelSetting.get());
+        if (e.key === "ArrowLeft") panelSetting.set(clampPanel(now + 12));
+        else if (e.key === "ArrowRight") panelSetting.set(clampPanel(now - 12));
         else return;
         e.preventDefault();
       }}
