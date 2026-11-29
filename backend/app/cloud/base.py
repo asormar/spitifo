@@ -485,6 +485,9 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         self._index_target: str | None = None
         # Adapter ya reemplazado (`retire`): no vuelve a subir el indice.
         self._retired = False
+        # Ultima linea del journal en uso cuando se olvidaron los ids de
+        # carpeta: lo anotado despues subio a la carpeta que se resolvio luego.
+        self._folders_reset_seq = 0
         self._journal_compact_lock = threading.Lock()
         # Sube cada vez que un archivo chico se crea o se borra: un listado
         # combinado pedido ANTES de ese cambio no se guarda como fresco.
@@ -881,7 +884,9 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
 
     def _forget_folders(self) -> None:
         """Olvida TODOS los ids de carpeta (memoria y disco): hay que buscarlos."""
+        seq = self._journal.snapshot()[1]
         with self._lock:
+            self._folders_reset_seq = seq
             self._folders.clear()
             self._folders_from_disk = False
             self._persist_folders()
@@ -996,22 +1001,33 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
     def _bind_journal(self) -> None:
         """Pone en uso el journal de la biblioteca leida. Con `_index_lock`.
 
-        Si el adapter ya servia otra (cambio la cuenta sin rearmarlo), lo
-        pendiente en memoria era de aquella y se suelta; su journal queda.
+        Si el adapter ya servia otra (la carpeta `Spitifo` se recreo), lo
+        pendiente en memoria era de aquella y se suelta. Del journal pasa a la
+        nueva solo lo anotado despues de perder la carpeta vieja: su audio se
+        subio a la nueva. Lo anterior apunta a audio de la vieja (borrada o en
+        la papelera) y espera en su diario, por si vuelve.
         """
         library = self._library_id()
         if not library or library == self._journal_library:
             return
+        previous = None
         if self._journal_library is not None:
             if self._retired:
                 return
-            log.warning("cambio la biblioteca de la nube: lo pendiente de la "
-                        "anterior espera en su diario")
+            log.warning("cambio la carpeta de la biblioteca: lo anotado antes "
+                        "espera en el diario de la anterior")
             self._own_dirty = False
             self._missing.clear()
+            previous = self._journal
         path = journal_path(self._journal_dir, self.device_id, library)
         adopt(journal_path(self._journal_dir, self.device_id), path)
         self._journal = shared_journal(path, clock=self._clock)
+        if previous is not None:
+            try:
+                self._journal.absorb(previous, self._folders_reset_seq)
+            except OSError as exc:
+                log.warning("no se pudo pasar el diario a la carpeta nueva: %s",
+                            exc)
         self._journal_library = library
         self._journal_loaded = False
 
@@ -1188,11 +1204,16 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
             remote_id = self._store_small(self._own_name(), own.to_bytes(),
                                           own_id)
         except LibraryChanged:
-            # La biblioteca en memoria ya no es la de la nube: la proxima
-            # lectura la relee y cambia de diario.
+            # La carpeta se recreo: lo de la nueva pasa a su diario y la
+            # proxima lectura la relee. Retirado, espera en el suyo.
             with self._index_lock:
                 self._index = None
-            raise
+                if not self._retired:
+                    self._bind_journal()
+                if self._journal_library == library:
+                    raise
+            log.warning("la carpeta de la biblioteca cambio: se sube despues")
+            return
         finally:
             self._index_target = None
         with self._index_lock:
@@ -1260,8 +1281,10 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
     def _journal_leftover(self) -> bool:
         """True si el disco tiene cambios que podrian faltar en la nube."""
         if self._journal_library is None:
-            # Sin leer la nube no se sabe cual de los diarios es el suyo.
-            return has_journal_lines(self._journal_dir, self.device_id)
+            # Sin leer la nube, el de la carpeta que se uso la ultima vez (los
+            # ids del disco). Sin ellos no se sabe cual es: cualquiera.
+            return has_journal_lines(self._journal_dir, self.device_id,
+                                     self._library_id())
         return bool(self._journal.snapshot()[0])
 
     def retire(self, wait: float = RETIRE_WAIT_S) -> None:

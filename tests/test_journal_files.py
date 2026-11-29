@@ -9,7 +9,7 @@ import json
 import pytest
 
 from backend.app.cloud.index_journal import IndexJournal, adopt, journal_path
-from backend.app.cloud.library_index import IndexEntry
+from backend.app.cloud.library_index import IndexEntry, LibraryIndex
 from test_journal_accounts import Token, _bajar, _storage, cuentas  # noqa: F401
 
 
@@ -83,8 +83,8 @@ def test_tras_recrear_la_carpeta_se_puede_seguir_escribiendo(
     _bajar(storage, tmp_path, "A/perdida.mp3")
     cuentas.drives["a"].files.clear()  # borraron `Spitifo` en Drive
 
-    with pytest.raises(RuntimeError):
-        storage.compact_index_journal()
+    # Misma cuenta: no falla, y lo de la carpeta borrada no pasa a la nueva.
+    storage.compact_index_journal()
 
     _bajar(storage, tmp_path, "A/nueva.mp3", journal=False)
     storage.delete("A/nueva.mp3")
@@ -104,6 +104,61 @@ def test_una_relectura_forzada_no_falla_por_la_carpeta_recreada(
     storage._load_index(force=True)
 
     assert storage.list() == []
+
+
+def _indexado(cuentas) -> dict[str, bool]:
+    """Clave -> si su audio existe, de los indices subidos a la cuenta "a"."""
+    drive = cuentas.drives["a"]
+    out: dict[str, bool] = {}
+    for f in list(drive.files.values()):
+        if f["name"].startswith("index-"):
+            for key, e in LibraryIndex.from_bytes(f["data"]).entries.items():
+                if not e.deleted:
+                    out[key] = e.remote_id in drive.files
+    return out
+
+
+@pytest.mark.parametrize("como", ["compactando", "releyendo"])
+def test_con_la_carpeta_recreada_lo_bajado_despues_llega_al_indice(
+        cuentas, tmp_path, como):
+    storage = _storage(cuentas, tmp_path, Token())
+    storage.list()
+    vieja = storage._folders[""]
+    _bajar(storage, tmp_path, "A/perdida.mp3")  # su audio se va con la carpeta
+    cuentas.drives["a"].files.clear()  # vaciaron la papelera con `Spitifo`
+    _bajar(storage, tmp_path, "A/1.mp3")  # el audio va a la carpeta nueva
+    _bajar(storage, tmp_path, "A/2.mp3")
+    if como == "releyendo":
+        storage._index_at = float("-inf")  # vence la cache del indice
+        storage.list()
+
+    storage.compact_index_journal()
+    storage.compact_index_journal()  # la siguiente revision del vigilante
+
+    assert _indexado(cuentas) == {"A/1.mp3": True, "A/2.mp3": True}
+    assert sorted(f.key for f in storage.list()) == ["A/1.mp3", "A/2.mp3"]
+    # Lo de la carpeta borrada no se indexa en la nueva, pero no se tira.
+    resto, _seq = IndexJournal(
+        journal_path(tmp_path / "data", "dev", vieja)).snapshot()
+    assert list(resto) == ["A/perdida.mp3"]
+
+
+# ------------------------------------------------------- otra cuenta en disco
+def test_lo_pendiente_de_otra_cuenta_no_obliga_a_leer_la_nube(
+        cuentas, tmp_path):
+    a = _storage(cuentas, tmp_path, Token("a"))
+    a.list()
+    _bajar(a, tmp_path, "A/pendiente.mp3")
+    b = _storage(cuentas, tmp_path, Token("b"))
+    b.list()
+    b.flush_all()
+
+    reiniciado = _storage(cuentas, tmp_path, Token("b"))
+
+    assert not reiniciado.journal_due(leftover=True)
+    # La cuenta que tiene algo pendiente si lo ve al arrancar.
+    _storage(cuentas, tmp_path, Token("a")).list()
+    assert _storage(cuentas, tmp_path, Token("a")).journal_due(leftover=True)
 
 
 # ------------------------------------------------------- diario sin disco

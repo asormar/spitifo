@@ -68,11 +68,14 @@ def journal_path(data_dir: Path, device_id: str, library: str = "") -> Path:
     return Path(data_dir) / f"{PREFIX}{device_id}{suffix}.jsonl"
 
 
-def has_journal_lines(data_dir: Path, device_id: str) -> bool:
-    """True si ALGUN journal del dispositivo, de cualquier biblioteca, tiene
-    algo escrito."""
+def has_journal_lines(data_dir: Path, device_id: str,
+                      library: str | None = None) -> bool:
+    """True si el journal antiguo o el de `library` tienen algo escrito. Sin
+    `library`, cualquier journal del dispositivo, de cualquier biblioteca."""
     base = f"{PREFIX}{device_id}"
-    for pattern in (f"{base}.jsonl", f"{base}-*.jsonl"):
+    other = (journal_path(Path(data_dir), device_id, library).name if library
+             else f"{base}-*.jsonl")
+    for pattern in (f"{base}.jsonl", other):
         for path in Path(data_dir).glob(pattern):
             try:
                 if path.stat().st_size:
@@ -183,6 +186,13 @@ def _records(path: Path) -> list[tuple[float, dict]]:
         reached = max(reached, _time(parsed[1]))
         out.append((reached, json.loads(line.decode("utf-8"))))
     return out
+
+
+def _seq_of(raw: dict) -> int:
+    try:
+        return int(raw.get("n", 0))
+    except (TypeError, ValueError):
+        return 0
 
 
 def _same_change(raw: dict) -> str:
@@ -352,7 +362,7 @@ class IndexJournal:
             # Lo que queda llego mientras subia: su plazo empieza ahora.
             self._pending_since = self._clock()
 
-    def absorb(self, legacy: "IndexJournal") -> None:
+    def absorb(self, legacy: "IndexJournal", after_seq: int = 0) -> None:
         """Suma las lineas de `legacy` a este journal y borra aquel.
 
         Se intercalan por hora sin alterar el orden de cada archivo: para una
@@ -360,9 +370,14 @@ class IndexJournal:
         llevan una secuencia posterior a las de aqui, asi que una subida en
         curso no las descarta. Una linea que ya esta (un corte antes de borrar
         `legacy`) no se repite. Levanta OSError sin perder nada.
+
+        Con `after_seq`, solo pasan las lineas de `legacy` con secuencia mayor;
+        las demas se quedan en el.
         """
         with legacy._lock, self._lock:
-            incoming = _records(legacy.path)
+            records = _records(legacy.path)
+            incoming = [r for r in records if _seq_of(r[1]) > after_seq]
+            stay = [raw for _at, raw in records if _seq_of(raw) <= after_seq]
             if incoming:
                 mine = _records(self.path)
                 seen = {_same_change(raw) for _at, raw in mine}
@@ -382,8 +397,13 @@ class IndexJournal:
                 if not self._pending:
                     self._pending_since = self._clock()
                 self._pending = len(lines)
-            legacy.path.unlink(missing_ok=True)
-            legacy._pending = 0
+            if stay:
+                legacy._replace(b"".join(
+                    json.dumps(raw, sort_keys=True, ensure_ascii=False)
+                    .encode("utf-8") + b"\n" for raw in stay))
+            else:
+                legacy.path.unlink(missing_ok=True)
+            legacy._pending = len(stay)
 
     def _replace(self, data: bytes) -> None:
         """Reescribe el archivo con replace atomico. Con `_lock` tomado."""
