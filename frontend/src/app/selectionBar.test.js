@@ -102,9 +102,16 @@ describe("barra de seleccion en el hueco de las paginas", () => {
   it("con textos solo si caben; si no, iconos, que caben en el hueco minimo", () => {
     const inner = token("--sp-3") + token("--sp-2");
     const threshold = 16 * parseFloat(desktop.match(/@container selbar \(max-width:\s*([\d.]+)rem\)/)?.[1]);
-    expect(threshold + inner).toBeGreaterThanOrEqual(475);
+    expect(threshold).toBeGreaterThanOrEqual(475);
     expect(boxes({ vw: 960, nav: 320, panel: 520 }).bar.width).toBeGreaterThanOrEqual(282);
     expect(boxes({ vw: 1920, nav: 232, panel: 340 }).bar.width - inner).toBeGreaterThan(threshold);
+  });
+
+  it("con la columna flotando (over), los avisos no la tapan", () => {
+    for (const cls of ["lnotice", "stream-note"]) {
+      const re = new RegExp(String.raw`html\[data-rp="over"\] \.${cls}[^{]*\{\s*right: calc\(var\(--np-w\) \+ var\(--sp-6\)\)`);
+      expect(shell).toMatch(re);
+    }
   });
 
   it("en modo iconos los tres botones miden 44px", () => {

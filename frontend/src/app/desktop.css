@@ -379,7 +379,7 @@ body.np-resizing .np-divider__grip {
   justify-content: center;
   gap: var(--sp-2);
   /* Ancho definido para que la propia barra sepa si le caben los textos. */
-  width: min(30rem, calc(100% - var(--sp-8)));
+  width: min(31.5rem, calc(100% - var(--sp-8)));
   container: selbar / inline-size;
   height: var(--selbar-h);
   padding: 0 var(--sp-2) 0 var(--sp-3);
@@ -424,7 +424,7 @@ body.has-queue.has-mini .selbar {
   .selbar {
     --sel-end: var(--sp-3);
     left: calc((100% + var(--dock-l) - var(--sel-end)) / 2);
-    width: min(30rem, calc(100% - var(--dock-l) - var(--sel-end) - var(--sp-2)));
+    width: min(31.5rem, calc(100% - var(--dock-l) - var(--sel-end) - var(--sp-2)));
   }
 
   html[data-rp="docked"] .selbar {
@@ -488,7 +488,7 @@ body.has-sel.has-queue .stream-note {
 /* Estrecha: las dos acciones quedan en su icono; el texto sigue siendo su
    nombre para el lector y `title` lo dice al raton. Los tres botones miden 44px
    y se juntan para que la cuenta siga entera en el hueco minimo. */
-@container selbar (max-width: 28.5rem) {
+@container selbar (max-width: 29.75rem) {
   .selbar__btn {
     justify-content: center;
     width: calc(var(--sp-10) + var(--sp-1));

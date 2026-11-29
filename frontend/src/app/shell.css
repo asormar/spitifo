@@ -752,7 +752,9 @@ html[data-vt="mode"]::view-transition-new(screen) {
     right: calc(var(--np-fit) + var(--sp-3) - var(--sp-1));
   }
 
-  html[data-rp="over"] .topbar {
+  html[data-rp="over"] .topbar,
+  html[data-rp="over"] .lnotice,
+  html[data-rp="over"] .stream-note {
     right: calc(var(--np-w) + var(--sp-6));
   }
 
