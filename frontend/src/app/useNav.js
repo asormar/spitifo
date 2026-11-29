@@ -26,12 +26,15 @@ import { swapScreens } from "./screenSwap.js";
    cual está activa) y cada pagina conserva su clave de scroll. Ajustes es una
    pagina mas de la pila activa.
 
-   Historial = la entrada de la raiz + una entrada por pagina abrierta en la
-   pestana activa. Cambiar de pestana nunca empuja entradas (replaceState): el
-   atras de Android en la raiz sale de la app. Cada entrada de pagina lleva en
-   su estado cuantas paginas habia al crearla (HISTORY_MARK): un popstate que
-   la propia pantalla no pidio (atras del navegador o de Android) se resuelve
-   con esa cifra. Esa mecanica NO cambia.
+   Historial = la entrada de la raiz + una entrada por pagina abierta en la
+   pestana activa, siempre. Al cambiar de pestana se deshacen las entradas de
+   la que dejas y `layEntries` crea las de la pila que se restaura (igual al
+   arrancar con ?page=): sin ellas, atras no tiene a donde ir, no llega ningun
+   popstate y la cola de acciones se queda esperando. Una pestana en su raiz no
+   anade entradas: el atras de Android ahi sale de la app. Cada entrada de
+   pagina lleva en su estado cuantas paginas habia al crearla (HISTORY_MARK):
+   un popstate que la propia pantalla no pidio (atras del navegador o de
+   Android) se resuelve con esa cifra.
 
    La URL es un espejo de solo lectura de la pagina visible (?view= y ?page=):
    cada open/replace/pop la reescribe, sin anadir entradas nuevas. Al arrancar
@@ -78,6 +81,16 @@ const routeFor = (state) => {
    explicito porque window.history.state puede ser el de "Ahora suena". */
 const mirror = (state, histState = window.history.state) =>
   window.history.replaceState(histState, "", routeFor(state));
+
+/* La entrada actual pasa a ser la raiz de la pestana y cada pagina de su pila
+   empuja la suya encima. */
+const layEntries = (state) => {
+  const at = (depth) => routeFor({ ...state, stack: state.stack.slice(0, depth) });
+  window.history.replaceState(null, "", at(0));
+  state.stack.forEach((_, i) => {
+    window.history.pushState({ [HISTORY_MARK]: i + 1 }, "", at(i + 1));
+  });
+};
 
 export default function useNavController({ leaveNp, warm, onNavigate } = {}) {
   const [nav, setNav] = useState(() => {
@@ -206,8 +219,7 @@ export default function useNavController({ leaveNp, warm, onNavigate } = {}) {
         if (t === "discover") hooks.current.warm?.(t);
         if (hooks.current.leaveNp?.(() => goTo(t, view))) return;
         const cur = ref.current;
-        const n = cur.stack.length;
-        if (t === cur.tab && !view && !n) return;
+        if (t === cur.tab && !view) return;
         remember();
         const stacks = new Map(cur.stacks).set(cur.tab, cur.stack);
         const stack = view ? [view] : stacks.get(t) ?? [];
@@ -215,34 +227,23 @@ export default function useNavController({ leaveNp, warm, onNavigate } = {}) {
         const next = { tab: t, stack, stacks, visited: withVisit(cur.visited, t) };
         if (view) scrolls.current.delete(viewKey(t, stack));
         commitScreen(next);
-        unwind(n, () => {
-          window.history.replaceState(null, "", routeFor({ ...next, stack: [] }));
-          if (view) window.history.pushState({ [HISTORY_MARK]: 1 }, "", routeFor(next));
-          else if (stack.length) window.history.replaceState({ [HISTORY_MARK]: stack.length }, "", routeFor(next));
-        });
+        unwind(cur.stack.length, () => layEntries(next));
       });
 
     /* Tocar la barra: solo cambia la pestana activa en el Map; la pila de la
-       que dejas NO se borra. El historial se comporta como siempre (unwind de
-       las paginas de la pestana saliente y replaceState sin entradas nuevas)
-       para que el atras fisico de Android siga exactamente igual. */
+       que dejas NO se borra. En la pestana en la que ya estas no hace nada. */
     const goTab = (t) =>
       act(() => {
         if (!TAB_SET.has(t)) return;
         if (t === "discover") hooks.current.warm?.(t);
+        /* Como goTo: con Ahora suena abierto, primero se cierra su entrada. */
+        if (hooks.current.leaveNp?.(() => goTab(t))) return;
         const cur = ref.current;
-        const n = cur.stack.length;
-        if (t === cur.tab && !n) return;
+        if (t === cur.tab) return;
         remember();
         const next = switchTab(cur, t);
         commitScreen(next);
-        unwind(n, () => {
-          window.history.replaceState(
-            next.stack.length ? { [HISTORY_MARK]: next.stack.length } : null,
-            "",
-            routeFor(next)
-          );
-        });
+        unwind(cur.stack.length, () => layEntries(next));
       });
 
     const openSettings = (focus = null) =>
@@ -306,7 +307,8 @@ export default function useNavController({ leaveNp, warm, onNavigate } = {}) {
           remember();
           const next = switchTab(cur, view.tab);
           commitScreen(next);
-          mirror(next);
+          if (next.stack.length) layEntries(next);
+          else mirror(next);
         }
       }
     };
@@ -335,26 +337,17 @@ export default function useNavController({ leaveNp, warm, onNavigate } = {}) {
   }, [actions]);
 
   /* Arranque: la ruta se replaya sobre la pila en el estado inicial (antes
-     del primer pintado).Una profundidad vieja en el estado se descarta y
-     ?view=settings deja Inicio debajo para que Volver no salga de la app. */
+     del primer pintado) y cada pagina recibe su entrada, con la raiz debajo
+     para que Volver no salga de la app. Si la profundidad ya coincide (una
+     recarga) las entradas estan puestas; una profundidad vieja se descarta. */
   useEffect(() => {
     /* El scroll lo recuerda cada vista (scrolls): sin esto el navegador lo
        devolvia al cerrar un menu que se cerro porque la pagina se movio. */
     window.history.scrollRestoration = "manual";
-    const boot = readRoute(window.location.search);
-    const depth = boot.page ? 1 : 0;
-    if (depthOf(window.history.state) !== depth) {
-      window.history.replaceState(depth ? { [HISTORY_MARK]: depth } : null, "", window.location.href);
-    }
-    if (boot.settings) {
-      const base = writeRoute(window.location.search, { tab: boot.tab });
-      window.history.replaceState(null, "", base || window.location.pathname);
-      window.history.pushState(
-        { [HISTORY_MARK]: 1 },
-        "",
-        writeRoute(base, { tab: boot.tab, settings: true })
-      );
-    }
+    const state = ref.current;
+    if (depthOf(window.history.state) === state.stack.length) return;
+    if (state.stack.length) layEntries(state);
+    else window.history.replaceState(null, "", window.location.href);
   }, []);
 
   /* Cada vista recuerda su scroll: volver la deja donde estaba. Va en layout

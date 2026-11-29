@@ -2,13 +2,14 @@
    MODELO DE NAVEGACION
 
    Puro, sin React ni DOM. Cuatro pestanas (Inicio, Buscar, Tu biblioteca,
-   Descubrir) y, encima de la pestana activa, UNA pila de paginas (un album, un
-   artista, Ajustes...) que se vacia al cambiar de pestana.
+   Descubrir) y una pila de paginas por pestana (un album, un artista,
+   Ajustes...). Al cambiar de pestana la pila de la que dejas se guarda y la
+   de la que abres se restaura, con una entrada de historial por pagina.
 
-   La URL guarda la pestana y si Ajustes esta abierto (?view=); los parametros
-   q y mode son de Buscar y sobreviven. Las paginas no estan en la URL: al
-   recargar se vuelve a la raiz de la pestana. Asi el boton atras de Android
-   (que primero pasa por el historial del WebView) y un enlace compartido
+   La URL refleja la pestana y la pagina visible (?view= y ?page=); los
+   parametros q y mode son de Buscar y sobreviven. Al recargar o abrir un
+   enlace con ?page= la pila se rehace con su entrada debajo, asi que el atras
+   de Android (que primero pasa por el historial del WebView) y el de la app
    hacen exactamente lo mismo.
    ------------------------------------------------------------------------- */
 

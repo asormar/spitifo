@@ -18,7 +18,8 @@ export default function SearchPage({ view, active }) {
      (la de discografia o la ficha de un disco) que no cambia la pagina. */
   const stack = nav.stackOf("search");
   const artist = stack.find((e) => e.type === "itunesartist");
-  const origin = view?.origin;
+  /* Un origen de la propia Buscar no es un salto: no hay a donde volver. */
+  const origin = view?.origin?.tab === "search" ? null : view?.origin;
   let content;
   if (artist) {
     content = (
