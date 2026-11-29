@@ -196,6 +196,14 @@ describe("volver a una pestana con paginas abiertas", () => {
     expect(s.web.window.location.search).toBe("?view=library");
   });
 
+  it("abrir Ajustes la monta aunque no se arrancara en ella", () => {
+    const s = start("?view=library");
+    expect(s.nav.visited.has("settings")).toBe(false);
+    s.run((nav) => nav.openSettings());
+    expect(s.nav.activeId).toBe("settings");
+    expect(s.nav.visited.has("settings")).toBe(true);
+  });
+
   it("Ajustes tambien recupera su entrada", () => {
     const s = start("?view=library");
     s.run((nav) => nav.open(album));

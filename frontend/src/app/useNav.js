@@ -319,7 +319,11 @@ export default function useNavController({ leaveNp, warm, onNavigate } = {}) {
           return;
         }
         remember();
-        const next = withStack(cur, [...cur.stack, settingsPage(focus)]);
+        /* `visited` monta la pantalla: sin "settings" no se pinta nada. */
+        const next = {
+          ...withStack(cur, [...cur.stack, settingsPage(focus)]),
+          visited: withVisit(cur.visited, "settings"),
+        };
         window.history.pushState({ [HISTORY_MARK]: next.stack.length }, "", routeFor(next));
         commitScreen(next);
       });
