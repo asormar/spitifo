@@ -227,7 +227,7 @@ class ReconnectRequired(RuntimeError):
 
 
 class AccountChanged(RuntimeError):
-    """Un adapter retirado ya no tiene el token de su cuenta: no usa otro. Lo
+    """Un adapter retirado ya no tiene un token de su cuenta: no usa otro. Lo
     que quedo a medias se reintenta con el adapter nuevo."""
 
 
@@ -399,6 +399,15 @@ class StaticTokenSource:
         self._first_token_wait_s = float(first_token_wait_s)
         self._expect_first_token = expect_first_token
         self._first_settled = False
+        # Cuenta los cambios de cuenta (`new_epoch`), no los refrescos.
+        self._epoch = 0
+
+    def new_epoch(self) -> None:
+        """Se deja la cuenta o entra otra (quiza la misma, no se sabe): los
+        `pinned()` de antes dejan de servir. Se llama ANTES del `set()` del
+        token que venga."""
+        with self._cond:
+            self._epoch += 1
 
     def _valid(self) -> bool:
         return bool(self._token) and self._clock() < self._expires_at
@@ -421,10 +430,11 @@ class StaticTokenSource:
             self._cond.notify_all()
 
     def pinned(self) -> "_PinnedToken":
-        """Solo el token de ahora: si el shell empuja otro (puede ser de otra
-        cuenta) o este vence, levanta `AccountChanged`."""
+        """Los tokens de la cuenta de ahora: sus refrescos sirven; tras un
+        `new_epoch`, o sin un token vigente, levanta `AccountChanged`."""
         with self._cond:
-            return _PinnedToken(self, self._token)
+            return _PinnedToken(
+                self, None if self._token is None else self._epoch)
 
     def access_token(self) -> str:
         with self._cond:
@@ -449,18 +459,19 @@ class StaticTokenSource:
 
 
 class _PinnedToken:
-    """El token que tenia un `StaticTokenSource` al retirar un adapter."""
+    """La cuenta que tenia un `StaticTokenSource` al retirar un adapter:
+    `epoch` es la de entonces, o None si no habia token (no se sabe cual era)."""
 
-    def __init__(self, source: StaticTokenSource, token: str | None) -> None:
+    def __init__(self, source: StaticTokenSource, epoch: int | None) -> None:
         self._source = source
-        self._token = token
+        self._epoch = epoch
 
     def access_token(self) -> str:
         with self._source._lock:
-            if (self._token is None or self._source._token != self._token
+            if (self._epoch != self._source._epoch
                     or not self._source._valid()):
-                raise AccountChanged("el token de este adapter ya no esta")
-            return self._token
+                raise AccountChanged("la cuenta de este adapter ya no esta")
+            return self._source._token
 
     def invalidate(self) -> None:
         """Nada: el origen compartido puede tener ya la cuenta nueva."""

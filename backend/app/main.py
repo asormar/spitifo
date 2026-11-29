@@ -2142,7 +2142,7 @@ async def downloads_network(request: Request):
     tipo = body.get("type")
     if tipo is not None and not isinstance(tipo, str):
         raise _invalid(["body", "type"], "Input should be a valid string")
-    return JSONResponse(downloads.set_network(
+    return JSONResponse(downloads.report_network(
         type=tipo,
         online=body.get("online"),
         wifi_only=body.get("wifi_only"),
@@ -3950,10 +3950,14 @@ def _flush_storage():
 def _leaving_storage():
     """Cambio de cuenta o de almacenamiento: sube lo pendiente, retira el
     adapter, corre el bloque y deja que el proximo `get_storage` arme otro."""
+    from .cloud.android import android_tokens, is_android
     deadline = time.monotonic() + FLUSH_CAP_S
     retire = getattr(_flush_storage(), "retire", None)
     if retire is not None:
         retire(wait=deadline - time.monotonic())
+    if is_android():
+        # Ningun token que llegue desde aqui sirve a un adapter retirado.
+        android_tokens().new_epoch()
     try:
         yield
     finally:

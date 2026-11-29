@@ -852,8 +852,13 @@ class _Pausa:
     def __init__(self) -> None:
         self.wake: asyncio.Event | None = None
         self.seguir: asyncio.Event | None = None
+        #: Los segundos que el vigilante pidio dormir en cada espera.
+        self.plazos: list[float] = []
 
-    async def __call__(self, wake: asyncio.Event) -> None:
+    async def __call__(self, wake: asyncio.Event,
+                       plazo: float | None = None) -> None:
+        self.plazos.append(downloads.COMPACT_CHECK_S if plazo is None
+                           else plazo)
         self.wake, self.seguir = wake, asyncio.Event()
         esperas = [asyncio.ensure_future(e.wait())
                    for e in (wake, self.seguir)]
@@ -981,11 +986,14 @@ def test_con_la_app_abierta_rato_tres_sueltas_suben_una_vez_como_mucho(drive):
     assert drive.subidas == [_SUELTAS]
 
 
+@pytest.mark.parametrize("error", ["cuenta", "biblioteca"])
 def test_una_descarga_cortada_por_cambio_de_cuenta_se_reintenta_sola(
-        drive, monkeypatch):
+        error, drive, monkeypatch):
+    from backend.app.cloud.base import LibraryChanged
     from backend.app.cloud.tokens import AccountChanged
     real = drive.storage.put_files
-    fallos = [AccountChanged("cambio la cuenta")]
+    tipo = AccountChanged if error == "cuenta" else LibraryChanged
+    fallos = [tipo("cambio la cuenta")]
 
     def put_files(items, **kw):
         if fallos:
@@ -1118,6 +1126,28 @@ def test_si_falla_la_subida_el_item_queda_en_error(drive, monkeypatch):
     assert downloads.get_item(item_id)["status"] == "error"
 
 
+def test_si_no_se_puede_abrir_la_tanda_la_descarga_queda_en_error(
+        drive, monkeypatch):
+    from backend.app import ytdlp_source as ys
+
+    def sin_tanda(group_id):
+        raise RuntimeError("sin almacenamiento")
+
+    monkeypatch.setattr(downloads, "_group_batch_enter", sin_tanda)
+    (item_id,) = _encolar_pistas([0], group={"id": "g1"})
+
+    async def correr():
+        await downloads._worker(item_id)
+
+    asyncio.run(correr())
+
+    item = downloads.get_item(item_id)
+    assert (item["status"], item["error"]) == ("error", "sin almacenamiento")
+    assert ys.get_job(item_id)["status"] == "error"
+    assert item_id not in downloads._CANCELS
+    assert downloads._DONE[item_id].is_set()
+
+
 def test_una_racha_larga_compacta_sin_esperar_a_la_cola_libre(
         drive, monkeypatch):
     drive.storage.list()  # ya con el diario de su biblioteca
@@ -1144,11 +1174,11 @@ def test_un_grupo_sube_al_cerrar_salvo_que_el_diario_crezca_demasiado(
 
     async def correr():
         # La tanda sigue abierta entre pistas, como con workers en paralelo.
-        downloads._group_batch_enter("g1")
+        tanda = downloads._group_batch_enter("g1")
         await _bajar(ids[:2])
         await drive.pausa.quieto()
         await _bajar(ids[2:])
-        downloads._group_batch_exit("g1")
+        downloads._group_batch_exit(tanda)
 
     asyncio.run(correr())
 
@@ -1210,6 +1240,253 @@ def test_una_compactacion_fallida_se_reintenta(drive, monkeypatch):
     asyncio.run(correr())
 
     assert drive.subidas == [_SUELTAS[:1]]
+
+
+@pytest.mark.parametrize("fallo", ["sin-red", "diario-bloqueado"])
+def test_si_compactar_no_avanza_el_vigilante_espera_cada_vez_mas(
+        fallo, drive, monkeypatch, tmp_path, caplog):
+    drive.storage.list()
+    monkeypatch.setattr(drive.storage._journal, "_compact_entries", 1)
+    drive.storage.put_files(
+        [("A/x.mp3", _origen(tmp_path, "A/x.mp3", b"x"))], journal=True)
+    intentos: list[str] = []
+    real = drive.storage._store_small
+
+    def sin_red(name, data, ref=None):
+        if name.startswith("index-"):
+            intentos.append(name)
+            raise httpx.ConnectError("sin red")
+        return real(name, data, ref)
+
+    def bloqueado(data):
+        raise PermissionError("archivo en uso")
+
+    if fallo == "sin-red":
+        monkeypatch.setattr(drive.storage, "_store_small", sin_red)
+    else:
+        monkeypatch.setattr(drive.storage._journal, "_replace", bloqueado)
+
+    async def correr():
+        downloads.compact_when_due()
+        await drive.pausa.quieto()
+        for _ in range(5):
+            await drive.pausa.seguir_una_vez()
+
+    asyncio.run(correr())
+
+    assert drive.pausa.plazos == [60, 120, 240, 480, 600, 600]
+    assert len(intentos or drive.subidas) == 6
+    avisos = [r for r in caplog.records
+              if "no se pudo compactar el diario del indice" in r.getMessage()]
+    assert len(avisos) == 1
+
+
+def test_al_volver_a_avanzar_la_espera_vuelve_a_la_normal(drive, monkeypatch):
+    caida = httpx.ConnectError("sin red")
+    revisiones = [caida, caida, True, caida, False]
+
+    def revisar(leftover=False):
+        resultado = revisiones.pop(0)
+        if isinstance(resultado, Exception):
+            raise resultado
+        return resultado
+
+    monkeypatch.setattr(downloads, "_compact_if_due", revisar)
+
+    async def correr():
+        downloads.compact_when_due()
+        await drive.pausa.quieto()
+        while not downloads._COMPACTOR.done():
+            await drive.pausa.seguir_una_vez()
+
+    asyncio.run(correr())
+
+    assert drive.pausa.plazos == [60, 120, 30, 60]
+
+
+def test_lo_anotado_durante_la_subida_no_cuenta_como_atasco(
+        drive, monkeypatch, tmp_path):
+    drive.storage.list()
+    monkeypatch.setattr(drive.storage._journal, "_compact_entries", 1)
+
+    def anotar(key: str) -> None:
+        drive.storage.put_files(
+            [(key, _origen(tmp_path, key, b"x"))], journal=True)
+
+    anotar("A/x.mp3")
+    real = drive.storage._store_small
+
+    def store(name, data, ref=None):
+        if name.startswith("index-"):
+            anotar("A/durante.mp3")  # otra descarga termina mientras sube
+        return real(name, data, ref)
+
+    monkeypatch.setattr(drive.storage, "_store_small", store)
+
+    assert downloads._compact_if_due() is True
+    assert drive.subidas == [["A/x.mp3"]]
+    assert drive.storage.journal_stats()["pending"] == 1
+
+
+def _siempre_falla(monkeypatch) -> list[bool]:
+    """`_compact_if_due` sin red: anota cada revision."""
+    revisiones: list[bool] = []
+
+    def revisar(leftover=False):
+        revisiones.append(leftover)
+        raise httpx.ConnectError("sin red")
+
+    monkeypatch.setattr(downloads, "_compact_if_due", revisar)
+    return revisiones
+
+
+async def _informar(*informes: dict) -> None:
+    """POST /api/downloads/network en este mismo event loop."""
+    from backend.app import main as main_mod
+    transporte = httpx.ASGITransport(app=main_mod.create_app())
+    async with httpx.AsyncClient(transport=transporte,
+                                 base_url="http://testserver") as c:
+        for informe in informes:
+            r = await c.post("/api/downloads/network", json=informe)
+            assert r.status_code == 200
+
+
+_WIFI = {"type": "wifi", "online": True}
+
+
+@pytest.mark.parametrize("antes,despues", [
+    ({"type": "none", "online": False}, _WIFI),
+    ({"online": False}, {"online": True}),
+    (_WIFI, {"type": "cellular", "online": True}),
+], ids=["vuelve-la-red", "vuelve-sin-tipo", "cambia-de-red"])
+def test_al_volver_la_red_se_revisa_ya_y_la_espera_vuelve_a_empezar(
+        antes, despues, drive, monkeypatch):
+    revisiones = _siempre_falla(monkeypatch)
+
+    async def correr():
+        await _informar(antes)
+        downloads.compact_when_due()
+        await drive.pausa.quieto()
+        await drive.pausa.seguir_una_vez()
+        await drive.pausa.seguir_una_vez()
+        await _informar(despues)
+        await drive.pausa.quieto()
+
+    asyncio.run(correr())
+
+    assert len(revisiones) == 4
+    assert drive.pausa.plazos == [60, 120, 240, 60]
+
+
+@pytest.mark.parametrize("informes", [
+    [_WIFI], [_WIFI, _WIFI], [_WIFI, {"type": "none", "online": False}],
+], ids=["primero", "repetido", "se-va-la-red"])
+def test_un_informe_sin_red_nueva_no_corta_la_espera(
+        informes, drive, monkeypatch):
+    """Android informa a cada cambio de senal, y el primero llega al arrancar."""
+    revisiones = _siempre_falla(monkeypatch)
+
+    async def correr():
+        await _informar(*informes[:-1])
+        downloads.compact_when_due()
+        await drive.pausa.quieto()
+        await _informar(informes[-1])
+        await drive.pausa.quieto()
+
+    asyncio.run(correr())
+
+    assert len(revisiones) == 1
+
+
+def test_el_fin_de_una_descarga_no_corta_una_racha_de_fallos(
+        drive, monkeypatch):
+    revisiones = _siempre_falla(monkeypatch)
+
+    async def correr():
+        downloads.compact_when_due()
+        await drive.pausa.quieto()
+        downloads.compact_when_due()
+        downloads.compact_when_due()
+        await drive.pausa.quieto()
+        assert len(revisiones) == 1
+        await drive.pausa.seguir_una_vez()
+
+    asyncio.run(correr())
+
+    assert len(revisiones) == 2
+    assert drive.pausa.plazos == [60, 120]
+
+
+def test_una_descarga_que_termina_durante_un_fallo_no_reintenta_en_el_acto(
+        drive, monkeypatch):
+    revisiones: list[bool] = []
+
+    async def correr():
+        loop = asyncio.get_running_loop()
+
+        def revisar(leftover=False):
+            revisiones.append(leftover)
+            loop.call_soon_threadsafe(downloads.compact_when_due)
+            time.sleep(0.05)  # el aviso llega antes de que falle
+            raise httpx.ConnectError("sin red")
+
+        monkeypatch.setattr(downloads, "_compact_if_due", revisar)
+        downloads.compact_when_due()
+        while not revisiones:
+            await asyncio.sleep(0.001)
+        await asyncio.sleep(0.2)
+        await drive.pausa.quieto()
+
+    asyncio.run(correr())
+
+    assert len(revisiones) == 1
+
+
+def test_sin_fallos_el_fin_de_una_descarga_adelanta_la_revision(
+        drive, monkeypatch):
+    revisiones: list[bool] = []
+
+    def revisar(leftover=False):
+        revisiones.append(leftover)
+        return True
+
+    monkeypatch.setattr(downloads, "_compact_if_due", revisar)
+
+    async def correr():
+        downloads.compact_when_due()
+        await drive.pausa.quieto()
+        downloads.compact_when_due()
+        await drive.pausa.quieto()
+
+    asyncio.run(correr())
+
+    assert len(revisiones) == 2
+
+
+def test_un_cambio_de_cuenta_corta_la_espera_larga(monkeypatch):
+    downloads.reset_for_tests()
+    monkeypatch.setattr(downloads, "COMPACT_CHECK_S", 1000.0)
+    revisiones: list[bool] = []
+
+    def revisar(leftover=False):
+        revisiones.append(leftover)
+        if len(revisiones) == 1:
+            raise httpx.ConnectError("sin red")
+        return False
+
+    monkeypatch.setattr(downloads, "_compact_if_due", revisar)
+
+    async def correr():
+        downloads.compact_when_due()
+        while not revisiones:
+            await asyncio.sleep(0.001)
+        await asyncio.sleep(0.05)  # ya durmiendo
+        downloads.compact_when_due(leftover=True)
+        await asyncio.wait_for(downloads._COMPACTOR, 5)
+
+    asyncio.run(correr())
+
+    assert len(revisiones) == 2
 
 
 def test_un_cambio_que_llega_durante_la_revision_no_queda_sin_vigilar(

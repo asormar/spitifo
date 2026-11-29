@@ -134,20 +134,26 @@ class AndroidConnectFlow:
         """Tira el token de memoria y olvida la marca (no toca el ajuste activo)."""
         if provider_id not in PROVIDERS:
             raise ValueError(f"proveedor desconocido: {provider_id!r}")
-        android_tokens().invalidate()
+        tokens = android_tokens()
+        # Un refresco posterior no puede servir a los adapters ya retirados.
+        tokens.new_epoch()
+        tokens.invalidate()
         set_google_connected(False)
 
     # ------------------------------------------------- lo que reporta Kotlin
-    def _token_received(self, store: Callable[[], None]) -> None:
+    def _token_received(self, store: Callable[[], None],
+                        interactive: bool = False) -> None:
         """Token nuevo, que `store` guarda: si habia un connect pendiente, queda
-        conectado."""
-        if self.status()["state"] != "pending":
+        conectado. El de un consentimiento puede ser de otra cuenta aunque ya
+        no haya connect pendiente: tambien entra como un cambio de cuenta y
+        queda conectado."""
+        if self.status()["state"] != "pending" and not interactive:
             store()
             return
         with self._switching():
             store()
             with self._lock:
-                if self._state != "pending":
+                if self._state != "pending" and not interactive:
                     return
                 provider = self._provider or "google"
             if self._on_connected is not None:
@@ -157,8 +163,9 @@ class AndroidConnectFlow:
                     # El flujo ya esta conectado: un fallo de la UI no lo tumba.
                     log.exception("on_connected fallo")
         with self._lock:
-            if self._state == "pending":
+            if self._state == "pending" or interactive:
                 self._state = "connected"
+                self._provider = provider
                 self._error = None
 
     def _failed(self, message: str, cancelled: bool) -> None:
@@ -173,8 +180,8 @@ def set_token(token: str, expires_at: float, interactive: bool = False) -> None:
     """Kotlin empuja un access token: se guarda y Google queda como conectado.
 
     `expires_at` es epoch en segundos. `interactive` distingue el token que sale
-    del consentimiento del que llega por un refresco silencioso: solo se usa
-    para el log.
+    del consentimiento (cambio de cuenta) del que llega por un refresco
+    silencioso.
     """
     def store() -> None:
         android_tokens().set(token, float(expires_at))
@@ -187,7 +194,7 @@ def set_token(token: str, expires_at: float, interactive: bool = False) -> None:
     if flow is None:
         store()
     else:
-        flow._token_received(store)
+        flow._token_received(store, interactive)
 
 
 def connect_failed(message: str, cancelled: bool = False) -> None:

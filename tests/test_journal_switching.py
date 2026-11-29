@@ -18,8 +18,8 @@ from backend.app import downloads
 from backend.app.cloud import android, drive
 from backend.app.cloud.drive import DriveStorage
 from backend.app.cloud.snapshot import SmallFileSnapshot
-from backend.app.cloud.tokens import (PlainProtector, StaticTokenSource,
-                                      TokenStore)
+from backend.app.cloud.tokens import (AccountChanged, PlainProtector,
+                                      StaticTokenSource, TokenStore)
 from backend.app.storage import get_storage, set_storage
 from test_journal_accounts import (Cuentas, Token, _bajar, _post, _storage,
                                    api, cuentas)  # noqa: F401
@@ -193,6 +193,29 @@ def test_lo_ya_subido_por_el_retirado_se_anota_en_su_diario_sin_releer(
     assert cuentas.drives["b"].files == {}
 
 
+def test_el_token_pinchado_sigue_los_refrescos_hasta_que_cambia_la_cuenta():
+    fuente = StaticTokenSource()
+    fuente.set("tok-a", time.time() + 100)
+    pinchado = fuente.pinned()
+    fuente.set("tok2-a", time.time() + 100)
+    assert pinchado.access_token() == "tok2-a"
+
+    fuente.new_epoch()  # un cambio de cuenta, aun sin el token nuevo
+    with pytest.raises(AccountChanged):
+        pinchado.access_token()
+    fuente.set("tok-b", time.time() + 100)
+    with pytest.raises(AccountChanged):
+        pinchado.access_token()
+
+
+def test_el_token_pinchado_sin_token_no_toma_el_que_llegue_despues():
+    fuente = StaticTokenSource()
+    pinchado = fuente.pinned()
+    fuente.set("tok-b", time.time() + 100)
+    with pytest.raises(AccountChanged):
+        pinchado.access_token()
+
+
 def test_el_token_pinchado_no_invalida_el_de_la_cuenta_nueva():
     fuente = StaticTokenSource()
     fuente.set("tok-a", time.time() + 100)
@@ -201,6 +224,155 @@ def test_el_token_pinchado_no_invalida_el_de_la_cuenta_nueva():
     fuente.set("tok-b", time.time() + 100)
     pinchado.invalidate()
     assert fuente.access_token() == "tok-b"
+
+
+# ------------------------------------------------ la tanda de un grupo
+def test_la_pista_reencolada_no_entra_en_la_tanda_del_adapter_retirado(
+        cuentas, tmp_path):
+    downloads.reset_for_tests()
+    a = _storage(cuentas, tmp_path, Token("a"))
+    set_storage(a)
+    a.list()
+    vieja = downloads._group_batch_enter("g")  # el album empieza en A
+    a.retire(wait=0)
+    b = _storage(cuentas, tmp_path, Token("b"))
+    set_storage(b)
+    b.list()
+    nueva = downloads._group_batch_enter("g")  # pista reencolada, ya en B
+    _bajar(b, tmp_path, "B/pista.mp3")
+
+    downloads._group_batch_exit(nueva)  # cierra el grupo en B
+
+    assert b.journal_stats()["pending"] == 0
+    assert cuentas.indice("b") == {"B/pista.mp3"}
+    downloads._group_batch_exit(vieja)
+    assert downloads._BATCHES == {}
+    set_storage(None)
+
+
+def test_dos_pistas_que_abren_la_tanda_a_la_vez_cuentan_las_dos(
+        cuentas, tmp_path, monkeypatch):
+    downloads.reset_for_tests()
+    storage = _storage(cuentas, tmp_path, Token("a"))
+    set_storage(storage)
+    storage.list()
+    real = storage.batch_index_writes
+    otras: list = []
+
+    def con_otra_en_medio():
+        if not otras:
+            otras.append(None)
+            # La otra pista del grupo abre su tanda antes que esta.
+            otras[0] = downloads._group_batch_enter("g")
+        return real()
+
+    monkeypatch.setattr(storage, "batch_index_writes", con_otra_en_medio)
+    esta = downloads._group_batch_enter("g")
+    _bajar(storage, tmp_path, "A/pista.mp3")
+
+    downloads._group_batch_exit(otras[0])
+    assert cuentas.indice("a") == set(), "queda una pista en el grupo"
+    downloads._group_batch_exit(esta)
+
+    assert cuentas.indice("a") == {"A/pista.mp3"}
+    assert downloads._BATCHES == {}
+    set_storage(None)
+
+
+def test_en_android_un_refresco_de_la_misma_cuenta_no_tumba_al_retirado(
+        movil, cuentas, tmp_path):
+    """Retirado sin dejar la cuenta: sigue siendo la suya."""
+    c, empujar = movil
+    _pedir(c)
+    empujar("a")
+    viejo = get_storage()
+    viejo.list()
+    viejo.retire(wait=0)
+
+    android.set_token("tok2-a", time.time() + 3000)  # refresco silencioso
+    _bajar(viejo, tmp_path, "A/en-curso.mp3")
+
+    assert _pendientes(tmp_path) == ["A/en-curso.mp3"]
+
+
+@pytest.mark.parametrize("ruta,destino", [
+    ("disconnect", "google"), ("use", "local"), ("use", "google"),
+], ids=["desconectar", "pasar-a-local", "rearmar-drive"])
+def test_en_android_dejar_la_cuenta_tumba_al_retirado_aunque_haya_refresco(
+        movil, cuentas, tmp_path, ruta, destino):
+    c, empujar = movil
+    _pedir(c)
+    empujar("a")
+    viejo = get_storage()
+    viejo.list()
+    _post(c, ruta, destino)
+    antes = set(cuentas.drives["a"].files)
+
+    android.set_token("tok2-a", time.time() + 3000)  # refresco silencioso
+
+    with pytest.raises(RuntimeError) as error:
+        _bajar(viejo, tmp_path, "A/tarde.mp3")
+    assert type(error.value).__name__ == "AccountChanged"
+    assert set(cuentas.drives["a"].files) == antes
+    assert _pendientes(tmp_path) == []
+
+
+def test_en_android_desconectar_tumba_a_un_adapter_retirado_antes(movil):
+    """`disconnect` con otro almacenamiento activo no rearma nada: la epoca la
+    sube el propio flujo."""
+    c, empujar = movil
+    _pedir(c)
+    empujar("a")
+    pinchado = android.android_tokens().pinned()
+
+    android._current_flow().disconnect("google")
+    android.set_token("tok2-a", time.time() + 3000)
+
+    with pytest.raises(AccountChanged):
+        pinchado.access_token()
+
+
+def test_en_android_un_sign_in_posterior_tumba_a_los_ya_retirados(
+        movil, cuentas, tmp_path):
+    c, empujar = movil
+    _pedir(c)
+    empujar("a")
+    viejo = get_storage()
+    viejo.list()
+    viejo.retire(wait=0)
+    _pedir(c)
+    empujar("b")
+
+    with pytest.raises(RuntimeError) as error:
+        _bajar(viejo, tmp_path, "A/tarde.mp3")
+
+    assert type(error.value).__name__ == "AccountChanged"
+    assert cuentas.drives["b"].files == {}
+
+
+def test_en_android_un_consentimiento_sin_connect_pendiente_cambia_la_cuenta(
+        movil, cuentas, tmp_path):
+    """El connect se dio por fallido y despues se acepto la otra cuenta."""
+    c, empujar = movil
+    _pedir(c)
+    empujar("a")
+    viejo = get_storage()
+    viejo.list()
+    viejo.retire(wait=0)
+    _pedir(c)
+    android.connect_failed("fallo el refresco silencioso")
+
+    android.set_token("tok-b", time.time() + 3000, interactive=True)
+
+    with pytest.raises(RuntimeError) as error:
+        _bajar(viejo, tmp_path, "A/tarde.mp3")
+    assert type(error.value).__name__ == "AccountChanged"
+    assert cuentas.drives["b"].files == {}
+    body = c.get("/api/storage").json()
+    assert body["connect"] == {"state": "connected", "provider": "google",
+                               "error": None}
+    assert body["active"] == "google"
+    assert get_storage() is not viejo
 
 
 # --------------------------------------------------- un diario por archivo
@@ -412,3 +584,24 @@ def test_un_cambio_de_cuenta_a_mitad_de_peticion_pide_reintentar():
     for path in ("/x/cuenta", "/x/carpeta"):
         r = c.get(path)
         assert (r.status_code, r.json()["code"]) == (503, "account_changed")
+
+
+def test_la_tanda_del_adapter_retirado_no_frena_al_activo(
+        cuentas, tmp_path, monkeypatch):
+    downloads.reset_for_tests()
+    a = _storage(cuentas, tmp_path, Token("a"))
+    set_storage(a)
+    a.list()
+    vieja = downloads._group_batch_enter("g")  # album a medias en A
+    a.retire(wait=0)
+    b = _storage(cuentas, tmp_path, Token("b"))
+    set_storage(b)
+    b.list()
+    monkeypatch.setattr(b._journal, "_compact_entries", 1)
+    _bajar(b, tmp_path, "B/suelta.mp3")
+
+    downloads._compact_if_due()
+
+    assert cuentas.indice("b") == {"B/suelta.mp3"}
+    downloads._group_batch_exit(vieja)
+    set_storage(None)
