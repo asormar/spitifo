@@ -285,6 +285,28 @@ def test_un_symlink_que_escapa_de_la_raiz_no_se_sirve(tmp_path):
     assert [f.key for f in storage.list()] == []
 
 
+@pytest.mark.skipif(os.name != "nt", reason="el prefijo de ruta larga es de Windows")
+def test_crear_la_carpeta_mientras_se_valida_no_invalida_la_clave(tmp_path,
+                                                                  monkeypatch):
+    r"""Dos descargas del mismo artista nuevo: si una crea la carpeta mientras la
+    otra resuelve su ruta, `resolve()` la devuelve con el prefijo de ruta
+    larga adelante."""
+    import ntpath
+
+    storage = LocalStorage(tmp_path / "root")
+    resolver = ntpath._getfinalpathname_nonstrict
+
+    def con_carpeta_a_mitad(path, *args, **kwargs):
+        resuelta = resolver(path, *args, **kwargs)
+        (storage.root / "Nuevo").mkdir(exist_ok=True)
+        return resuelta
+
+    monkeypatch.setattr(ntpath, "_getfinalpathname_nonstrict",
+                        con_carpeta_a_mitad)
+    key = _poner(storage, tmp_path, "Nuevo/Nuevo - T.mp3", b"x")
+    assert [f.key for f in storage.list()] == [key]
+
+
 def test_describe_es_la_etiqueta_de_la_raiz(tmp_path):
     root = tmp_path / "root"
     storage = LocalStorage(root)
