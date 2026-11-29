@@ -7,6 +7,7 @@ import { NavContext } from "../app/useNav.js";
 import { searchBusy, searchDraft, searchSuggestions } from "./searchDraft.js";
 import { requestSearch, takeSearch } from "./searchRequest.js";
 import { pastedLink } from "./pasteLink.js";
+import { SHELF_FAIL } from "./searchNotices.js";
 
 const view = vi.hoisted(() => ({ pc: false, downloads: null }));
 
@@ -228,6 +229,17 @@ describe("un solo «Reintentar» en cada estado de error", () => {
     expect(asked("/search")[1].searchParams.get("q")).toBe("muse");
     expect(asked("/search")[1].searchParams.get("mode")).toBe(asked("/search")[0].searchParams.get("mode"));
     expect(input().value).toBe(later);
+  });
+
+  it("iTunes caido con 200 y failed: sale el aviso de estantes que ya existe", async () => {
+    api["/search"] = found;
+    api["/albums/search"] = () => json({ albums: [], failed: true });
+    api["/artists/search"] = () => json({ results: [] });
+    await mount();
+    await search("creep");
+
+    expect(shows(SHELF_FAIL)).toBe(1);
+    expect(buttons("Reintentar")).toHaveLength(1);
   });
 
   it("iTunes caido (artistas y albumes): un boton, y repite solo los estantes", async () => {

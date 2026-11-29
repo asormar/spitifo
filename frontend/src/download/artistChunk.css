@@ -313,3 +313,35 @@
     grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
   }
 }
+
+/* --- Fallo de Populares (R10) ---------------------------------------------- */
+
+/* La tarjeta del laboratorio: en el flujo, en su sitio, con el rojo de
+   veredicto en el icono y la entrada `rise` de la app. */
+.inl {
+  display: flex;
+  gap: var(--sp-3);
+  align-items: flex-start;
+  padding: var(--sp-4);
+  border-radius: var(--r-inner);
+  background: var(--s1);
+  box-shadow: inset 0 0 0 1.5px var(--s3);
+  animation: var(--rise-enter);
+}
+
+.inl > svg {
+  flex: none;
+  color: var(--bad);
+}
+
+.inl p {
+  margin: 0;
+  font-size: var(--fs-ui);
+}
+
+/* Salida rapida de lo que se va: filas o tarjeta, nunca ambas. */
+.aps .is-out {
+  opacity: 0;
+  transform: translateY(calc(var(--sp-2) * -1));
+  transition: opacity var(--t-quick) var(--ease), transform var(--t-quick) var(--ease);
+}

@@ -53,7 +53,7 @@ export async function fetchTrackMatch(t, signal, priority = false) {
    lleva solo si llegaron a tiempo; si no, vienen despues en `shelves`. */
 const shelvesOf = (ev) =>
   Array.isArray(ev.artists) || Array.isArray(ev.albums)
-    ? { artists: ev.artists || [], albums: ev.albums || [] }
+    ? { artists: ev.artists || [], albums: ev.albums || [], ...(ev.failed && { failed: true }) }
     : null;
 
 /* Lee el NDJSON de /api/search?stream=1. Devuelve false cuando la respuesta

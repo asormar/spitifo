@@ -153,7 +153,7 @@ def test_artists_search_fallo_da_lista_vacia(cliente, monkeypatch):
     monkeypatch.setattr(ITunesSource, "search_artists", _roto)
     r = cliente.get("/api/artists/search", params={"q": "x"})
     assert r.status_code == 200
-    assert r.json() == {"query": "x", "results": []}
+    assert r.json() == {"query": "x", "results": [], "failed": True}
 
 
 def test_search_artists_usa_entity_musicartist_y_filtra():

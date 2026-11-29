@@ -233,6 +233,36 @@ describe("filas lazy", () => {
   });
 });
 
+describe("estantes fallidos", () => {
+  it("un catalogo que trae failed enciende el aviso de estantes", async () => {
+    events = [{ ...catalog([row("a", "full")]), failed: true }, { type: "done" }];
+    await search();
+    expect(hook.shelfFailed).toBe(true);
+  });
+
+  it("un catalogo vacio de verdad no enciende el aviso", async () => {
+    events = [catalog([row("a", "full")]), { type: "done" }];
+    await search();
+    expect(hook.shelfFailed).toBe(false);
+  });
+
+  it("los estantes pedidos aparte tambien dicen failed", async () => {
+    const fetchNow = globalThis.fetch;
+    vi.stubGlobal("fetch", (url) => {
+      if (url.includes("/albums/search")) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve({ albums: [], failed: true }) });
+      }
+      if (url.includes("/artists/search")) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve({ results: [] }) });
+      }
+      return fetchNow(url);
+    });
+    events = [{ type: "catalog", catalog: "match", results: [row("a", "full")] }, { type: "done" }];
+    await search();
+    expect(hook.shelfFailed).toBe(true);
+  });
+});
+
 describe("el avance termina", () => {
   it("con el stream terminado, las filas lazy no lo mantienen", async () => {
     events = [catalog([row("a", "full"), row("b", "lazy")]), { type: "done" }];

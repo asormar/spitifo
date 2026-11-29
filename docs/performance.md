@@ -159,6 +159,8 @@ open to DevTools); everything else comes from the published files.
     moving to a shared chunk) and CSS 192,232 → 192,415 B (+183 B).
   - R05, download errors in Spanish shown in the queue row: JS 550,862 →
     551,936 B (+1,074 B) and CSS 192,415 → 193,462 B (+1,047 B).
+  - R10, an iTunes failure shown in Buscar and in Populares: JS 551,936 →
+    552,539 B (+603 B) and CSS 193,462 → 193,883 B (+421 B).
 - **2026-11-29**: CSS 193,000 → 197,000 B, approved by the owner, for the
   error states of R05, R10 and R14 (version B of the motion lab: errors shown
   where they happen). With R25 (#178) and R18 (#179) merged about 0.8 KiB

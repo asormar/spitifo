@@ -8,13 +8,15 @@ import { API, errMsg, rowKey } from "../shared/api.js";
    fetch pelado y el mismo manejo de errores.
    ------------------------------------------------------------------------- */
 
-/* GET /api/albums/search -> { query, albums: [...] }. iTunes caido devuelve
-   una lista vacia (no un error), asi que no hay estante en ese caso. */
+/* GET /api/albums/search -> { query, albums: [...], failed? }. iTunes caido
+   devuelve la lista vacia con `failed`, no un error. */
 export async function searchAlbums(q, signal) {
   const r = await fetch(`${API}/albums/search?q=${encodeURIComponent(q)}&limit=8`, { signal });
   const d = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(errMsg(d, "no se pudieron buscar los álbumes"));
-  return Array.isArray(d.albums) ? d.albums : [];
+  const list = Array.isArray(d.albums) ? d.albums : [];
+  if (d.failed) list.failed = true;
+  return list;
 }
 
 /* GET /api/album/{id}: la lista real del disco, con has_full todavia null. */

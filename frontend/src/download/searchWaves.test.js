@@ -93,6 +93,15 @@ describe("consumeWaves", () => {
     expect(onShelves).toHaveBeenCalledWith({ artists: [], albums: [album] });
   });
 
+  it("el evento shelves que llega tarde conserva el aviso de iTunes caido", async () => {
+    const tarde = { type: "shelves", artists: [], albums: [], failed: true };
+    const lineas = [{ type: "catalog", results: [] }, tarde, { type: "done" }]
+      .map((e) => JSON.stringify(e)).join("\n");
+    const onShelves = vi.fn();
+    await consumeWaves(ndjson([lineas]), { onCatalog: vi.fn(), onShelves });
+    expect(onShelves).toHaveBeenCalledWith({ artists: [], albums: [], failed: true });
+  });
+
   it("un catalogo sin estantes los deja en null: llegan despues", async () => {
     const onCatalog = vi.fn();
     await consumeWaves(ndjson(['{"type":"catalog","results":[]}\n']), { onCatalog });

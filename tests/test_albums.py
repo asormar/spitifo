@@ -169,7 +169,7 @@ def test_albums_search_fallo_da_lista_vacia(cliente, monkeypatch):
     monkeypatch.setattr(ITunesSource, "search_albums", _roto)
     r = cliente.get("/api/albums/search", params={"q": "x"})
     assert r.status_code == 200
-    assert r.json() == {"query": "x", "albums": []}
+    assert r.json() == {"query": "x", "albums": [], "failed": True}
 
 
 # ------------------------------------------------------------- /api/album/{id}

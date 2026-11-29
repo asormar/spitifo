@@ -10,14 +10,16 @@ import { popularSongs } from "./bestResultSong.js";
    Modulo del chunk del artista: el arranque no paga ni un byte.
    ------------------------------------------------------------------------- */
 
-/* GET /api/artist/{id}/top -> { id, name, songs: [Track, ...] }.
-   El backend responde 200 con songs: [] ante cualquier error, asi que esto
-   solo falla de verdad si la propia API no esta. */
+/* GET /api/artist/{id}/top -> [Track, ...] con `.failed` si cayo iTunes.
+   El backend responde 200 con songs: [] tanto si iTunes cayo como si el
+   artista no tiene populares: la marca distingue los dos casos. */
 export async function fetchArtistTop(id, signal) {
   const r = await fetch(`${API}/artist/${encodeURIComponent(id)}/top`, { signal });
   const d = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(errMsg(d, "no se pudieron cargar las canciones"));
-  return Array.isArray(d.songs) ? d.songs : [];
+  if (!r.ok) throw new Error(errMsg(d, "no se pudo cargar"));
+  const list = Array.isArray(d.songs) ? d.songs : [];
+  if (d.failed) list.failed = true;
+  return list;
 }
 
 /* Puro: elige la fuente de Populares. Gana la del backend; si no trae nada,
