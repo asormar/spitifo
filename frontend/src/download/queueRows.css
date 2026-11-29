@@ -50,7 +50,7 @@
   animation: pop var(--t-move) var(--ease-spring) both;
 }
 
-.ql__ibtn { background: var(--s2); color: var(--ink); }
+.ql__row .ql__ibtn { background: var(--s2); color: var(--ink); }
 .ql__cbtn { margin-top: 0; align-self: center; color: var(--acc); }
 
 .ql__ok {
