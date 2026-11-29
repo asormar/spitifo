@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { autoSaver, quality } from "../settings/playbackSettings.js";
 import { fetchFormats, formatsCache, prepareTopStreams, warmDownload } from "./api.js";
 
 const json = (data) => ({ ok: true, json: async () => data });
@@ -61,6 +62,27 @@ describe("prepareTopStreams", () => {
     prepareTopStreams(results);
     prepareTopStreams(results);
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("manda la calidad elegida y vuelve a preparar si cambia", () => {
+    const fetchMock = vi.fn(async () => json({}));
+    vi.stubGlobal("fetch", fetchMock);
+    const results = [streamable("https://z-q/1")];
+    autoSaver.set(false);
+    try {
+      for (const level of ["auto", "saver", "saver", "high"]) {
+        quality.set(level);
+        prepareTopStreams(results);
+      }
+    } finally {
+      quality.set("auto");
+      autoSaver.set(true);
+    }
+    expect(fetchMock.mock.calls.map(([, o]) => JSON.parse(o.body))).toEqual([
+      { url: "https://z-q/1" },
+      { url: "https://z-q/1", quality: "saver" },
+      { url: "https://z-q/1", quality: "high" },
+    ]);
   });
 
   it("se acota: tras 201 URLs distintas, la primera vuelve a prepararse", () => {

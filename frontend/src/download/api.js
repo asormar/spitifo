@@ -1,3 +1,4 @@
+import { streamQualityParam } from "../settings/playbackSettings.js";
 import { API, errMsg } from "../shared/api.js";
 import { addBoundedSet, setBoundedMap } from "../shared/bounded.js";
 import { canStream } from "./streamTrack.js";
@@ -61,19 +62,23 @@ export const warmTopResults = (results) =>
 
 /* Lo mismo para escuchar: los 2 primeros resultados con version completa
    dejan resuelta su URL de audio (una peticion liviana a YouTube por video),
-   asi el primer toque en el boton de reproducir suena sin esperar. */
+   asi el primer toque en el boton de reproducir suena sin esperar. Va con la
+   calidad que pedira ese toque, y cambiarla vuelve a preparar. */
 const PREPARED_SET_CAP = 200;
 const prepared = new Set();
-export const prepareTopStreams = (results) =>
+export const prepareTopStreams = (results) => {
+  const level = streamQualityParam();
+  const quality = level === "auto" ? undefined : level;
   results
     .filter(canStream)
     .slice(0, 2)
-    .map((t) => t.extra.webpage_url)
-    .filter((url) => !prepared.has(url))
-    .forEach((url) => {
-      addBoundedSet(prepared, url, PREPARED_SET_CAP);
-      fetch(`${API}/stream/prepare`, { method: "POST", body: JSON.stringify({ url }) }).catch(() => {});
+    .map((t) => JSON.stringify({ url: t.extra.webpage_url, quality }))
+    .filter((body) => !prepared.has(body))
+    .forEach((body) => {
+      addBoundedSet(prepared, body, PREPARED_SET_CAP);
+      fetch(`${API}/stream/prepare`, { method: "POST", body }).catch(() => {});
     });
+};
 
 export function buildSearchParams(q, mode) {
   const p = new URLSearchParams();
