@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createEngine } from "./engine.js";
 import { clearSnapshot, readSnapshot, writeSnapshot } from "./sessionSnapshot.js";
 
 const fakeStorage = (values = {}) => ({
@@ -8,6 +9,8 @@ const fakeStorage = (values = {}) => ({
 });
 
 const track = (key) => ({ key, src: `/audio/${key}`, title: key, kind: "library" });
+
+const fakeAudio = () => ({ addEventListener() {} });
 
 describe("sessionSnapshot", () => {
   afterEach(() => vi.unstubAllGlobals());
@@ -65,6 +68,31 @@ describe("sessionSnapshot", () => {
 
     values["spitifo:session"] = "{not json";
     expect(readSnapshot()).toBeNull();
+  });
+
+  it("conserva aleatorio y repetir, y restaurar no vuelve a barajar", () => {
+    vi.stubGlobal("localStorage", fakeStorage());
+    const queue = ["c", "a", "b"].map(track);
+    writeSnapshot(queue[1], queue, 7, { shuffle: true, repeat: "one" });
+    const snap = readSnapshot();
+    const engine = createEngine({ createAudio: fakeAudio, random: () => 0 });
+    engine.restore(snap.track, snap.queue, snap.index, snap.time, snap);
+    const state = engine.getState();
+    expect(state.shuffle).toBe(true);
+    expect(state.repeat).toBe("one");
+    expect(state.queue.map((t) => t.key)).toEqual(["c", "a", "b"]);
+    expect(state.index).toBe(1);
+    expect(state.track.key).toBe("a");
+  });
+
+  it("una sesion antigua sin esos campos carga con los valores por defecto", () => {
+    const old = { v: 1, track: track("a"), queue: [track("a")], index: 0, time: 3 };
+    vi.stubGlobal("localStorage", fakeStorage({ "spitifo:session": JSON.stringify(old) }));
+    const snap = readSnapshot();
+    expect(snap).not.toBeNull();
+    const engine = createEngine({ createAudio: fakeAudio });
+    engine.restore(snap.track, snap.queue, snap.index, snap.time, snap);
+    expect(engine.getState()).toMatchObject({ shuffle: false, repeat: "off", time: 3 });
   });
 
   it("clearSnapshot quita el snapshot guardado", () => {

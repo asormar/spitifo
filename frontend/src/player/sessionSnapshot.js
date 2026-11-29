@@ -1,8 +1,9 @@
 /* ---------------------------------------------------------------------------
    SESION DE ESCUCHA (R2-robustez-f)
 
-   Una foto ligera de que sonaba, la cola y en que segundo, para retomarla si
-   Android (o el usuario) mata la app. Funciones puras, sin React: se guarda
+   Una foto ligera de que sonaba, la cola, en que segundo y los modos, para
+   retomarla si Android (o el usuario) mata la app. Funciones puras, sin React:
+   se guarda
    cada ~5 s y al ocultarse (App.jsx) y se lee una vez al arrancar. Cualquier
    acceso a localStorage va con try/catch: un almacenamiento lleno o bloqueado
    no puede romper el arranque ni la reproduccion.
@@ -30,7 +31,7 @@ export function readSnapshot() {
 
 /* `null` en vez de pista borra el snapshot: nada que retomar. El indice se
    recalcula por clave: no depende de que el llamador lo lleve bien contado. */
-export function writeSnapshot(track, queue, time) {
+export function writeSnapshot(track, queue, time, { shuffle, repeat } = {}) {
   try {
     if (!track) {
       localStorage.removeItem(KEY);
@@ -48,6 +49,8 @@ export function writeSnapshot(track, queue, time) {
         queue: capped,
         index: capped.findIndex((t) => t.key === track.key),
         time: Number(time) || 0,
+        shuffle,
+        repeat,
         savedAt: Date.now(),
       })
     );

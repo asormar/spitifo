@@ -475,7 +475,7 @@ export default function App() {
   useEffect(() => {
     if (engine.getState().track) return;
     const snap = readSnapshot();
-    if (snap) engine.restore(snap.track, snap.queue, snap.index, snap.time);
+    if (snap) engine.restore(snap.track, snap.queue, snap.index, snap.time, snap);
   }, []);
 
   /* La foto se guarda cada ~5 s y al ocultarse la app (la pestana pierde foco
@@ -484,7 +484,7 @@ export default function App() {
   useEffect(() => {
     const save = () => {
       const s = engine.getState();
-      writeSnapshot(s.track, s.queue, s.time);
+      writeSnapshot(s.track, s.queue, s.time, s);
     };
     const id = setInterval(save, 5000);
     const onHidden = () => {
