@@ -1,6 +1,10 @@
 import { useEffect, useRef } from "react";
+import { canStartSwipe } from "../app/navigation.js";
 import { HAPTIC, haptic } from "./haptics.js";
 import { motionAfter } from "./motion.js";
+
+/* Movimiento minimo antes de decidir si es un tiron o un arrastre lateral. */
+const DECIDE_PX = 8;
 
 /* ---------------------------------------------------------------------------
    PULL TO REFRESH (U-mobile-native-feel-10)
@@ -9,6 +13,11 @@ import { motionAfter } from "./motion.js";
    resistencia, el indicador gira al pasar el umbral (un unico detente haptic,
    no uno por fotograma) y soltar por encima del umbral pide el refresco. El
    WebView lleva OVER_SCROLL_NEVER, asi que no aparece el brillo de Android.
+
+   El gesto no nace donde el dedo ya tiene otro dueno: las zonas sin swipe de
+   navigation.js (el mapa con su hoja «Para ti», las hojas, las asas de
+   reordenar, los controles) ni «Ahora suena». Y si arranca mas horizontal que
+   vertical, es de la fila o del carrusel.
    ------------------------------------------------------------------------- */
 
 export const PULL_THRESHOLD = 64;
@@ -21,6 +30,8 @@ export function pullOffset(raw) {
 }
 
 export const shouldRefresh = (offset) => offset >= PULL_THRESHOLD;
+
+const canStartPull = (target) => canStartSwipe(target) && !target?.closest?.(".np");
 
 export function usePullRefresh(onRefresh, enabled = true, externalRef = null) {
   const ownRef = useRef(null);
@@ -35,6 +46,7 @@ export function usePullRefresh(onRefresh, enabled = true, externalRef = null) {
     ind.setAttribute("aria-hidden", "true");
     document.body.appendChild(ind);
 
+    let x0 = 0;
     let y0 = 0;
     let offset = 0;
     let armed = false;
@@ -57,8 +69,9 @@ export function usePullRefresh(onRefresh, enabled = true, externalRef = null) {
     };
 
     const down = (e) => {
-      if (active || e.touches.length !== 1 || !atTop()) return;
+      if (active || e.touches.length !== 1 || !atTop() || !canStartPull(e.target)) return;
       active = true;
+      x0 = e.touches[0].clientX;
       y0 = e.touches[0].clientY;
       offset = 0;
       armed = false;
@@ -70,6 +83,15 @@ export function usePullRefresh(onRefresh, enabled = true, externalRef = null) {
       if (raw <= 0) {
         if (offset) reset();
         return;
+      }
+      if (!offset) {
+        /* La direccion se decide pasados unos px: un temblor no la fija. */
+        const dx = Math.abs(e.touches[0].clientX - x0);
+        if (Math.max(dx, raw) < DECIDE_PX) return;
+        if (dx > raw) {
+          reset();
+          return;
+        }
       }
       e.preventDefault(); /* El dedo tira de la lista: no la desplaza. */
       offset = pullOffset(raw);
