@@ -24,6 +24,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 from typing import Callable, ContextManager, Iterator, NamedTuple
 
@@ -832,7 +833,11 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
                 borrados = [k for k in antes if k not in own.entries]
                 self._journal.append(cambiados)
                 for key in borrados:
-                    self._journal.append_delete(key, self._clock())
+                    tumba = replace(antes[key], updated_at=self._clock())
+                    for previa in (antes[key], vista.get(key)):
+                        if previa is not None:
+                            tumba = newer_than(tumba, previa.updated_at)
+                    self._journal.append_delete(key, tumba.updated_at)
                 # `_own_dirty` se deja como estaba: si una subida anterior
                 # fallo, esa si hay que terminarla al compactar.
             else:
@@ -865,10 +870,13 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
             with self._index_lock:
                 if not self._own_dirty:
                     return
+                # Se descarta solo lo de ESTA lectura, y se aplica a lo que se
+                # sube: una relectura anterior pudo fallar y dejar `_own` sin
+                # esas lineas. Si falla esta, `seq` es 0: no se descarta nada.
+                cambios, seq = self._journal.snapshot()
+                self._apply_journal(cambios)
                 own = self._own
                 own_id = self._own_index_id
-                # Todo lo anotado hasta aqui ya esta en `own`.
-                _cambios, seq = self._journal.snapshot()
             remote_id = self._store_small(self._own_name(), own.to_bytes(),
                                           own_id)
             with self._index_lock:
@@ -879,6 +887,13 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
                     self._journal.drop_applied(seq)
             # Si `self._own` cambio de nuevo mientras esto subia, queda sucio:
             # el proximo `flush_index` (o el cierre de la app) lo termina.
+
+    def _apply_journal(self, cambios: dict[str, IndexEntry | float]) -> None:
+        """Pone `cambios` del journal sobre el indice propio y la vista en
+        memoria. Con `_index_lock` tomado."""
+        if cambios:
+            self._own = apply_changes(self._own, cambios)
+            self._index = self._own.merge(self._index or LibraryIndex())
 
     def compact_index_journal(self) -> None:
         """Funde el journal en `index-<device>.json` con UNA subida.
@@ -896,15 +911,15 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
                 # subirlo pisaria el de la nube.
                 self._load_index()
             with self._index_lock:
-                if self._own_unreadable:
-                    # Pisaria una biblioteca que no pudimos leer: mejor dejar
-                    # el journal para la proxima compactacion.
+                if self._index is None or self._own_unreadable:
+                    # Sin leer (el diario fallo arriba) o ilegible: subir
+                    # pisaria una biblioteca que no tenemos. El journal queda
+                    # para la proxima compactacion.
                     return
                 cambios, _seq = self._journal.snapshot()
                 if cambios:
                     # La vista en memoria ya los trae; reaplicar no cuesta.
-                    self._own = apply_changes(self._own, cambios)
-                    self._index = self._own.merge(self._index or LibraryIndex())
+                    self._apply_journal(cambios)
                     self._own_dirty = True
             if self._own_dirty:
                 self.flush_index()

@@ -13,6 +13,7 @@ from pathlib import Path
 import httpx
 import pytest
 
+from backend.app.cloud import index_journal
 from backend.app.cloud.base import INDEX_TTL
 from backend.app.cloud.drive import DriveStorage
 from backend.app.cloud.index_journal import IndexJournal
@@ -550,3 +551,112 @@ def test_compactar_con_lineas_cortadas_no_pierde_cambios(
     ultimo.compact_index_journal()
     assert _vivas(_subido(fake)) == ["A/new1.mp3", "A/new3.mp3"]
     assert ultimo.journal_stats()["pending"] == 0
+
+
+# ------------------------------------------- lectura del diario fallida (N133)
+def _falla_lectura_diario(monkeypatch, veces: int = 1) -> list[int]:
+    """Las proximas `veces` lecturas del diario dan un bloqueo pasajero."""
+    original = index_journal._latest
+    quedan = [veces]
+
+    def latest(path):
+        if quedan[0]:
+            quedan[0] -= 1
+            raise PermissionError("archivo bloqueado")
+        return original(path)
+
+    monkeypatch.setattr(index_journal, "_latest", latest)
+    return quedan
+
+
+def _con_una_descarga_solo_en_el_diario(fake, reloj, tmp_path) -> DriveStorage:
+    storage = _storage(fake, tmp_path, reloj)
+    _put(storage, tmp_path, "A/base.m4a", journal=False)
+    reloj.now += 1
+    _put(storage, tmp_path, "A/bajada.m4a")
+    reloj.now += INDEX_TTL + 1
+    return storage
+
+
+def test_una_relectura_sin_diario_no_hace_perder_la_descarga_al_subir(
+        fake, reloj, tmp_path, monkeypatch):
+    storage = _con_una_descarga_solo_en_el_diario(fake, reloj, tmp_path)
+    quedan = _falla_lectura_diario(monkeypatch)
+    assert _keys(storage) == ["A/base.m4a"]
+    assert quedan == [0]
+
+    _put(storage, tmp_path, "A/otra.m4a", journal=False)
+
+    esperado = ["A/base.m4a", "A/bajada.m4a", "A/otra.m4a"]
+    assert _vivas(_subido(fake)) == sorted(esperado)
+    assert _keys(storage) == sorted(esperado)
+    assert _keys(_storage(fake, tmp_path, reloj)) == sorted(esperado)
+
+
+def test_sin_poder_leer_el_diario_una_subida_no_descarta_nada(
+        fake, reloj, tmp_path, monkeypatch):
+    storage = _con_una_descarga_solo_en_el_diario(fake, reloj, tmp_path)
+    antes = storage._journal.path.read_bytes()
+    _falla_lectura_diario(monkeypatch, veces=1000)
+    _put(storage, tmp_path, "A/otra.m4a", journal=False)
+    assert storage._journal.path.read_bytes() == antes
+
+    monkeypatch.undo()
+    storage.compact_index_journal()
+    esperado = ["A/bajada.m4a", "A/base.m4a", "A/otra.m4a"]
+    assert _vivas(_subido(fake)) == esperado
+    assert storage._journal.path.read_bytes() == b""
+    assert _keys(_storage(fake, tmp_path, reloj)) == esperado
+
+
+def test_una_subida_normal_vacia_el_diario(fake, reloj, tmp_path):
+    storage = _con_una_descarga_solo_en_el_diario(fake, reloj, tmp_path)
+    _put(storage, tmp_path, "A/otra.m4a", journal=False)
+    assert storage._journal.path.read_bytes() == b""
+    assert _vivas(_subido(fake)) == [
+        "A/bajada.m4a", "A/base.m4a", "A/otra.m4a"]
+
+
+def test_tras_una_relectura_fallida_lo_que_entra_al_subir_se_conserva(
+        fake, reloj, tmp_path, monkeypatch):
+    storage = _con_una_descarga_solo_en_el_diario(fake, reloj, tmp_path)
+    _falla_lectura_diario(monkeypatch)
+    _keys(storage)
+    original = storage._store_small
+
+    def con_descarga_en_medio(name, data, ref=None):
+        if name.startswith("index-"):
+            _put(storage, tmp_path, "A/tarde.m4a")
+        return original(name, data, ref)
+
+    storage._store_small = con_descarga_en_medio
+    _put(storage, tmp_path, "A/otra.m4a", journal=False)
+    storage._store_small = original
+
+    assert list(storage._journal.snapshot()[0]) == ["A/tarde.m4a"]
+    assert _keys(_storage(fake, tmp_path, reloj)) == [
+        "A/bajada.m4a", "A/base.m4a", "A/otra.m4a", "A/tarde.m4a"]
+
+
+def test_compactar_sin_haber_leido_nada_no_pisa_el_indice_de_la_nube(
+        fake, reloj, tmp_path, monkeypatch):
+    _con_una_descarga_solo_en_el_diario(fake, reloj, tmp_path)
+    reiniciado = _storage(fake, tmp_path, reloj)
+    _falla_lectura_diario(monkeypatch)
+
+    reiniciado.compact_index_journal()
+
+    assert "A/base.m4a" in _vivas(_subido(fake))
+    reiniciado.compact_index_journal()
+    assert _vivas(_subido(fake)) == ["A/bajada.m4a", "A/base.m4a"]
+
+
+def test_un_borrado_duro_anotado_en_el_diario_gana_con_el_reloj_atrasado(
+        fake, reloj, tmp_path):
+    storage = _storage(fake, tmp_path, reloj)
+    _put(storage, tmp_path, "A/x.mp3", journal=False)
+    reloj.now -= 500
+
+    storage._write_own(lambda own: own.entries.pop("A/x.mp3"), journal=True)
+
+    _sigue_borrado(fake, reloj, tmp_path)
