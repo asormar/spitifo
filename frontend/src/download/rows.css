@@ -1037,16 +1037,96 @@
   }
 }
 
-/* Con la columna de "Ahora suena" al lado (html[data-rp], ver shell.css) la
-   tabla de resultados pierde la columna de la fuente: cabe en 628 px. */
-@media (min-width: 1200px) {
-  html[data-rp="docked"] .thead,
-  html[data-rp="docked"] .res {
-    grid-template-columns: 32px minmax(0, 1fr) 150px 100px;
+/* Las columnas dependen del ancho del contenido, no del de la ventana: el menu
+   y la columna de "Ahora suena" cambian lo que queda (R20). El titulo no baja de
+   160 px: primero se va la fuente (y la miniatura de video se iguala a las
+   demas), luego los detalles, el numero, y al final se encoge y se quita la
+   portada. Todo lo escondido sigue en el nombre accesible de la fila. El ancho
+   minimo, 260 px, lo asegura shell.css encogiendo el panel. */
+@media (--pc) {
+  .rsec {
+    container: rsec / inline-size;
   }
 
-  html[data-rp="docked"] .thead span:nth-child(3),
-  html[data-rp="docked"] .res__src {
-    display: none;
+  @container rsec (max-width: 741.98px) {
+    .thead,
+    .res {
+      grid-template-columns: 32px minmax(0, 1fr) 150px 100px;
+    }
+
+    .thead span:nth-child(3),
+    .res__src {
+      display: none;
+    }
+
+    .thumb--wide {
+      width: 56px;
+    }
+
+    /* Con el anillo de descarga las acciones no caben en una linea: saltan en
+       vez de pisar el titulo. */
+    .res__acts {
+      flex-wrap: wrap;
+    }
+  }
+
+  @container rsec (max-width: 545.98px) {
+    .thead,
+    .res {
+      grid-template-columns: 32px minmax(0, 1fr) 100px;
+    }
+
+    .thead span:nth-child(4),
+    .res__f {
+      display: none;
+    }
+
+    /* Las pistas de un concierto bajan sus datos a una segunda linea. */
+    .tr {
+      grid-template-columns: 30px minmax(0, 1fr) 44px;
+      grid-template-areas:
+        "n main btn"
+        ". info btn";
+      gap: var(--sp-1) var(--sp-3);
+    }
+
+    .setl {
+      padding-inline: var(--sp-3);
+    }
+  }
+
+  @container rsec (max-width: 383.98px) {
+    .thead,
+    .res {
+      grid-template-columns: minmax(0, 1fr) 100px;
+    }
+
+    .thead span:first-child,
+    .res__n {
+      display: none;
+    }
+  }
+
+  @container rsec (max-width: 339.98px) {
+    .thead,
+    .res {
+      grid-template-columns: minmax(0, 1fr) 88px;
+    }
+
+    .res__main {
+      gap: var(--sp-2);
+    }
+
+    .thumb,
+    .thumb--wide {
+      width: 40px;
+      height: 40px;
+    }
+  }
+
+  @container rsec (max-width: 307.98px) {
+    .res .thumb {
+      display: none;
+    }
   }
 }
