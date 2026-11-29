@@ -55,6 +55,12 @@ export default function BulkBar({ view }) {
     selection.clear();
   }, [view]);
 
+  /* Aparta los avisos mientras la barra se ve (CSS: body.has-sel). */
+  useLayoutEffect(() => {
+    document.body.classList.toggle("has-sel", open);
+    return () => document.body.classList.remove("has-sel");
+  }, [open]);
+
   /* El selector de listas no vive en la pila de navegacion: Escape lo cierra
      aqui, antes de que App lo lea como "limpiar" o "atras". */
   useLayoutEffect(() => {

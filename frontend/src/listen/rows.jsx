@@ -206,7 +206,9 @@ export const SongRow = memo(function SongRow({
       }}
       onContextMenu={onContext}
       onKeyDown={onRowKey}
-      onDoubleClick={() => {
+      onDoubleClick={(e) => {
+        /* Dos clics seguidos con teclas de seleccion no piden reproducir. */
+        if (e.ctrlKey || e.metaKey || e.shiftKey) return;
         if (!isCurrent && !state.blocked) onPlay(entry, undefined, list, from);
       }}
     >

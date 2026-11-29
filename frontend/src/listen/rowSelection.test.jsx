@@ -71,15 +71,16 @@ const entries = normalizeLibrary(
 );
 
 let root = null;
+const bodyClasses = new Set();
 
 /* Cada fila en su caja, como en VirtualList: ninguna es hermana de otra. */
-const mount = (shown = entries) =>
+const mount = (shown = entries, onPlay = () => {}) =>
   act(() =>
     render(
       <div>
         {shown.map((e) => (
           <div key={e.key} className="vrow">
-            <SongRow entry={e} list={entries} onPlay={() => {}} />
+            <SongRow entry={e} list={entries} onPlay={onPlay} />
           </div>
         ))}
       </div>,
@@ -106,7 +107,14 @@ beforeEach(() => {
     createTextNode: (text) => new Node(3, "", text),
     addEventListener() {},
     removeEventListener() {},
+    body: {
+      classList: {
+        toggle: (c, on) => (on ? bodyClasses.add(c) : bodyClasses.delete(c)),
+        remove: (c) => bodyClasses.delete(c),
+      },
+    },
   });
+  bodyClasses.clear();
   root = new Node(1, "div");
   selection.clear();
 });
@@ -230,6 +238,62 @@ describe("la barra de seleccion no tapa lo que flota abajo", () => {
     expect(bottom("body.has-queue .selbar")).toBeGreaterThanOrEqual(
       pill(".qpike") + tall);
     expect(bottom("body.has-queue.has-mini .selbar")).toBeGreaterThanOrEqual(pill("body.has-mini .qpike") + tall);
+  });
+
+  /* La cascada, a mano: gana la especificidad y, a igualdad, la que va despues
+     (`files` en orden de carga). Solo `.caja` y `body.x.y .caja`. */
+  const winner = (files, cls, body, name) => {
+    let best = { weight: -1, value: null };
+    for (const file of files) {
+      for (const [, selectors, decls] of plain(file).matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+        const value = prop(decls, name);
+        if (!value) continue;
+        for (const selector of selectors.split(",").map((x) => x.trim())) {
+          const m = selector.match(/^(?:body((?:\.[\w-]+)+) )?\.([\w-]+)$/);
+          if (!m || m[2] !== cls) continue;
+          const need = m[1]?.slice(1).split(".") ?? [];
+          if (!need.every((c) => body.includes(c))) continue;
+          if (need.length >= best.weight) best = { weight: need.length, value };
+        }
+      }
+    }
+    return best.value;
+  };
+
+  const states = [[], ["has-mini"], ["has-queue"], ["has-queue", "has-mini"]];
+
+  it.each([
+    ["lnotice", ["listen/listen.css", "app/shell.css", "download/queuePill.css", "app/desktop.css"]],
+    ["stream-note", ["player/streamErrors.css", "app/desktop.css"]],
+  ])("los avisos (.%s) quedan por encima de la barra abierta", (cls, files) => {
+    names["--selbar-h"] = () => px(prop(rule(desktop, ":root"), "--selbar-h"));
+    for (const state of states) {
+      const body = [...state, "has-sel"];
+      const bar = (name) => px(winner(["app/desktop.css"], "selbar", body, name));
+      const barTop = bar("bottom") + bar("height");
+      const lift = winner(files, cls, body, "translate");
+      const up = lift ? -px(lift.replace(/^0 /, "")) : 0;
+      const low = px(winner(files, cls, body, "bottom")) + up;
+      expect(low, `${cls} con body ${body.join(" ")}`).toBeGreaterThanOrEqual(barTop + 8);
+    }
+  });
+
+  it("sin seleccion los avisos no se mueven", () => {
+    for (const cls of ["lnotice", "stream-note"]) {
+      for (const state of states) expect(winner(["app/desktop.css"], cls, state, "translate")).toBeNull();
+    }
+  });
+
+  it("la barra abierta marca body.has-sel y la quita al cerrarse o desmontarse", () => {
+    act(() => render(<BulkBar view="library" />, root));
+    expect(bodyClasses.has("has-sel")).toBe(false);
+    act(() => selection.toggle(entries[0]));
+    expect(bodyClasses.has("has-sel")).toBe(true);
+    act(() => selection.clear());
+    expect(bodyClasses.has("has-sel")).toBe(false);
+    act(() => selection.toggle(entries[0]));
+    act(() => render(null, root));
+    expect(bodyClasses.has("has-sel")).toBe(false);
   });
 });
 
@@ -390,6 +454,30 @@ describe("inicio del rango y teclas", () => {
   });
 });
 
+describe("doble clic en una fila", () => {
+  const dblclick = (i, mods = {}) => {
+    const row = rows()[i];
+    const { type, fn } = row.listeners.dblclick;
+    return act(() => fn.call(row, { type, currentTarget: row, preventDefault() {}, ...mods }));
+  };
+
+  it("sin teclas reproduce la fila", () => {
+    const onPlay = vi.fn();
+    mount(entries, onPlay);
+    dblclick(1);
+    expect(onPlay).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["ctrlKey", "metaKey", "shiftKey"])("con %s no reproduce ni sustituye la cola", (mod) => {
+    const onPlay = vi.fn();
+    mount(entries, onPlay);
+    click(1, { [mod]: true });
+    click(1, { [mod]: true, detail: 2 });
+    dblclick(1, { [mod]: true });
+    expect(onPlay).not.toHaveBeenCalled();
+  });
+});
+
 describe("la barra: lector, comentario y animacion", () => {
   const bar = () => act(() => render(<BulkBar view="library" />, root));
 
@@ -434,6 +522,7 @@ describe("la barra: lector, comentario y animacion", () => {
     expect(prop(open, "translate")).toBe("-50% 0");
     const reduced = css.slice(css.indexOf("prefers-reduced-motion"));
     expect(reduced).toMatch(/\.selbar,\s*\.selbar\[data-state="open"\],[^{]*\{\s*transition:\s*none/);
+    expect(reduced).toMatch(/\.lnotice,\s*\.stream-note,[^{]*\{\s*transition:\s*none/);
   });
 
   it("la cabecera describe las acciones que hay", () => {

@@ -365,6 +365,10 @@ body.np-resizing .np-divider__grip {
   background: color-mix(in srgb, var(--action) 14%, transparent);
 }
 
+:root {
+  --selbar-h: calc(var(--sp-12) + var(--sp-1));
+}
+
 .selbar {
   position: fixed;
   z-index: 55;
@@ -374,7 +378,7 @@ body.np-resizing .np-divider__grip {
   align-items: center;
   gap: var(--sp-2);
   max-width: calc(100% - var(--sp-8));
-  height: calc(var(--sp-12) + var(--sp-1));
+  height: var(--selbar-h);
   padding: 0 var(--sp-2) 0 var(--sp-5);
   border-radius: var(--r-pill);
   background: var(--ink);
@@ -409,6 +413,25 @@ body.has-queue .selbar {
 
 body.has-queue.has-mini .selbar {
   bottom: calc(max(var(--sp-6), env(safe-area-inset-bottom)) + var(--nav-h) + var(--mini-h) + var(--queue-h) + var(--sp-5));
+}
+
+/* Con la barra abierta (body.has-sel) los avisos suben enteros por encima:
+   nunca tapa su texto ni su "Deshacer". Con `translate`, sobre el `bottom` que
+   ya tenga cada caso; los sp-4 cubren los 8px en que la barra empieza mas arriba
+   que el aviso mas el aire entre los dos. */
+.lnotice,
+.stream-note {
+  transition: translate var(--t-quick) var(--ease);
+}
+
+body.has-sel .lnotice,
+body.has-sel .stream-note {
+  translate: 0 calc(-1 * (var(--selbar-h) + var(--sp-4)));
+}
+
+/* El aviso de un stream no sube con la pildora de descargas (los demas si). */
+body.has-sel.has-queue .stream-note {
+  translate: 0 calc(-1 * (var(--selbar-h) + var(--sp-4) + var(--queue-h)));
 }
 
 .selbar b {
@@ -472,6 +495,8 @@ body.has-queue.has-mini .selbar {
   .leftnav,
   .selbar,
   .selbar[data-state="open"],
+  .lnotice,
+  .stream-note,
   .rail-divider__grip,
   .np-divider__grip {
     transition: none;
