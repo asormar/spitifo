@@ -64,6 +64,8 @@ BUSY_STATES = (QUEUED,) + ACTIVE
 
 #: Con cambios en el diario del indice sin subir, cada cuanto se mira si ya toca.
 COMPACT_CHECK_S = 30.0
+#: Tope de la espera cuando la compactacion falla una y otra vez.
+COMPACT_BACKOFF_MAX_S = 600.0
 #: Con una tanda abierta (album o lista) el diario espera a su cierre, salvo que
 #: acumule tantas veces su umbral de cambios.
 BATCH_BACKLOG_FACTOR = 10
@@ -560,11 +562,16 @@ def _group_batch_exit(group_id: str) -> None:
 
 
 # ------------------------------------------------------- diario del indice
+class CompactionStalled(RuntimeError):
+    """Se compacto y lo pendiente no bajo: cuenta como un fallo."""
+
+
 def _compact_if_due(leftover: bool = False) -> bool:
     """Sube el diario del indice si ya toca. True si quedan cambios sin subir.
 
     Toca segun `should_compact` (cantidad o tiempo). Con `leftover`, lo que dejo
     el proceso anterior toca ya: aun no esta contado, hay que mirar el archivo.
+    Levanta `CompactionStalled` si compacto y lo pendiente sigue igual o mayor.
     """
     from .storage import get_storage
     storage = get_storage()
@@ -577,13 +584,24 @@ def _compact_if_due(leftover: bool = False) -> bool:
         tope = stats["compact_after_entries"] * BATCH_BACKLOG_FACTOR
         if not en_tanda or stats["pending"] >= tope:
             storage.compact_index_journal()
+            pendientes = storage.journal_stats()["pending"]
+            if pendientes and pendientes >= stats["pending"]:
+                raise CompactionStalled(f"siguen {pendientes} cambios sin subir")
     return storage.journal_stats()["pending"] > 0
 
 
-async def _compact_wait(wake: asyncio.Event) -> None:
-    """Hasta la proxima revision: un aviso nuevo o COMPACT_CHECK_S."""
+def _compact_delay(fallos: int) -> float:
+    """Segundos hasta la proxima revision: con fallos seguidos (sin red, diario
+    bloqueado) se dobla cada vez, hasta COMPACT_BACKOFF_MAX_S."""
+    if not fallos:
+        return COMPACT_CHECK_S
+    return min(COMPACT_CHECK_S * 2 ** min(fallos, 16), COMPACT_BACKOFF_MAX_S)
+
+
+async def _compact_wait(wake: asyncio.Event, plazo: float) -> None:
+    """Hasta la proxima revision: un aviso nuevo o `plazo` segundos."""
     try:
-        await asyncio.wait_for(wake.wait(), COMPACT_CHECK_S)
+        await asyncio.wait_for(wake.wait(), plazo)
     except asyncio.TimeoutError:
         pass
 
@@ -592,20 +610,25 @@ async def _compactor(wake: asyncio.Event, wait_first: bool) -> None:
     """Revisa el diario hasta que no quede nada sin subir."""
     global _COMPACT_LEFTOVER
     if wait_first:
-        await _compact_wait(wake)  # no compite con el arranque
+        await _compact_wait(wake, COMPACT_CHECK_S)  # no compite con el arranque
+    fallos = 0  # revisiones seguidas sin avanzar
     while True:
         wake.clear()
         leftover, _COMPACT_LEFTOVER = _COMPACT_LEFTOVER, False
         try:
             queda = await run_storage(_compact_if_due, leftover)
+            fallos = 0
         except Exception as exc:
-            log.warning("no se pudo compactar el diario del indice: %s", exc)
+            fallos += 1
+            if fallos == 1:  # una racha se avisa una sola vez
+                log.warning("no se pudo compactar el diario del indice: %s",
+                            exc)
             _COMPACT_LEFTOVER = _COMPACT_LEFTOVER or leftover
             queda = True
         # Un aviso llegado durante la revision pide otra: pudo no verlo.
         if not queda and not wake.is_set():
             return
-        await _compact_wait(wake)
+        await _compact_wait(wake, _compact_delay(fallos))
 
 
 def compact_when_due(*, leftover: bool = False) -> None:

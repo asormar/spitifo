@@ -852,8 +852,13 @@ class _Pausa:
     def __init__(self) -> None:
         self.wake: asyncio.Event | None = None
         self.seguir: asyncio.Event | None = None
+        #: Los segundos que el vigilante pidio dormir en cada espera.
+        self.plazos: list[float] = []
 
-    async def __call__(self, wake: asyncio.Event) -> None:
+    async def __call__(self, wake: asyncio.Event,
+                       plazo: float | None = None) -> None:
+        self.plazos.append(downloads.COMPACT_CHECK_S if plazo is None
+                           else plazo)
         self.wake, self.seguir = wake, asyncio.Event()
         esperas = [asyncio.ensure_future(e.wait())
                    for e in (wake, self.seguir)]
@@ -1210,6 +1215,94 @@ def test_una_compactacion_fallida_se_reintenta(drive, monkeypatch):
     asyncio.run(correr())
 
     assert drive.subidas == [_SUELTAS[:1]]
+
+
+@pytest.mark.parametrize("fallo", ["sin-red", "diario-bloqueado"])
+def test_si_compactar_no_avanza_el_vigilante_espera_cada_vez_mas(
+        fallo, drive, monkeypatch, tmp_path, caplog):
+    drive.storage.list()
+    monkeypatch.setattr(drive.storage._journal, "_compact_entries", 1)
+    drive.storage.put_files(
+        [("A/x.mp3", _origen(tmp_path, "A/x.mp3", b"x"))], journal=True)
+    intentos: list[str] = []
+    real = drive.storage._store_small
+
+    def sin_red(name, data, ref=None):
+        if name.startswith("index-"):
+            intentos.append(name)
+            raise httpx.ConnectError("sin red")
+        return real(name, data, ref)
+
+    def bloqueado(data):
+        raise PermissionError("archivo en uso")
+
+    if fallo == "sin-red":
+        monkeypatch.setattr(drive.storage, "_store_small", sin_red)
+    else:
+        monkeypatch.setattr(drive.storage._journal, "_replace", bloqueado)
+
+    async def correr():
+        downloads.compact_when_due()
+        await drive.pausa.quieto()
+        for _ in range(5):
+            await drive.pausa.seguir_una_vez()
+
+    asyncio.run(correr())
+
+    assert drive.pausa.plazos == [60, 120, 240, 480, 600, 600]
+    assert len(intentos or drive.subidas) == 6
+    avisos = [r for r in caplog.records
+              if "no se pudo compactar el diario del indice" in r.getMessage()]
+    assert len(avisos) == 1
+
+
+def test_al_volver_a_avanzar_la_espera_vuelve_a_la_normal(drive, monkeypatch):
+    caida = httpx.ConnectError("sin red")
+    revisiones = [caida, caida, True, caida, False]
+
+    def revisar(leftover=False):
+        resultado = revisiones.pop(0)
+        if isinstance(resultado, Exception):
+            raise resultado
+        return resultado
+
+    monkeypatch.setattr(downloads, "_compact_if_due", revisar)
+
+    async def correr():
+        downloads.compact_when_due()
+        await drive.pausa.quieto()
+        while not downloads._COMPACTOR.done():
+            await drive.pausa.seguir_una_vez()
+
+    asyncio.run(correr())
+
+    assert drive.pausa.plazos == [60, 120, 30, 60]
+
+
+def test_un_aviso_nuevo_corta_la_espera_larga(monkeypatch):
+    downloads.reset_for_tests()
+    monkeypatch.setattr(downloads, "COMPACT_CHECK_S", 1000.0)
+    revisiones: list[bool] = []
+
+    def revisar(leftover=False):
+        revisiones.append(leftover)
+        if len(revisiones) == 1:
+            raise httpx.ConnectError("sin red")
+        return False
+
+    monkeypatch.setattr(downloads, "_compact_if_due", revisar)
+
+    async def correr():
+        downloads.compact_when_due()
+        while not revisiones:
+            await asyncio.sleep(0.001)
+        await asyncio.sleep(0.05)  # ya durmiendo
+        downloads.compact_when_due()
+        await asyncio.wait_for(downloads._COMPACTOR, 5)
+
+    asyncio.run(correr())
+
+    assert len(revisiones) == 2
 
 
 def test_un_cambio_que_llega_durante_la_revision_no_queda_sin_vigilar(
