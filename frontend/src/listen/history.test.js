@@ -589,6 +589,32 @@ describe("tracks dropped by the cap", () => {
     expect(open(null).getState().tracks.k2999.plays).toBe(2);
   });
 
+  it("keeps a returned track in the side record until a snapshot with it is saved", async () => {
+    const disk = storage();
+    const store = open(summaryOf());
+    await store.load();
+    store.flush();
+    const { setItem } = localStorage;
+    localStorage.setItem = (k, text) => {
+      if (k === "spitifo:history") throw new Error("SecurityError");
+      setItem(k, text);
+    };
+    /* `vieja` vuelve a `tracks` y el recorte siguiente reescribe el registro. */
+    store.record(event({ t: 2_000_000, k: "vieja" }));
+    for (let i = 0; i < 100; i++) store.record(event({ t: 2_000_001 + i, k: `nueva${i}` }));
+    store.flush();
+    expect(store.getState().tracks).toHaveProperty("vieja");
+    expect(disk.items.get("spitifo:history")).not.toContain('"vieja"');
+    expect(unheard(open(null))).toEqual(["nunca"]);
+    /* Con la foto ya guardada, la fila sobrante sale en el recorte siguiente. */
+    localStorage.setItem = setItem;
+    store.flush();
+    for (let i = 100; i < 250; i++) store.record(event({ t: 2_000_001 + i, k: `nueva${i}` }));
+    store.flush();
+    expect(disk.dropped().map(([key]) => key)).not.toContain("vieja");
+    expect(unheard(open(null))).toEqual(["nunca"]);
+  });
+
   it("keeps skips and time within the session for a row beyond the saved cap", async () => {
     storage();
     const tracks = summaryOf(15_000);

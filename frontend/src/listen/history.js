@@ -170,6 +170,8 @@ export function createHistory({
   let dropped = addDropped(saved, initial);
   /* El registro solo se reescribe cuando un recorte lo cambia. */
   let droppedDirty = initial.cut.length > 0;
+  /* El registro que acompana a la foto que hay en disco. */
+  let backed = saved;
   let state = {
     ...EMPTY,
     tracks: initial.tracks,
@@ -180,16 +182,27 @@ export function createHistory({
   let loading = null;
   let writeTimer = null;
 
-  /* Si el registro no cabe, se reintenta soltando su mitad mas antigua, hasta
-     dejarlo vacio. `true` si entro entero. */
+  /* Las que volvieron a `tracks` siguen en el registro hasta que se guarde una
+     foto que las tenga. Si no cabe, se reintenta soltando su mitad mas
+     antigua, hasta dejarlo vacio. `true` si entro entero. */
   const saveDropped = () => {
-    const rows = [...dropped].slice(0, DROPPED_CAP).map(([key, stats]) => [key, ...stats]);
+    const returned = [...backed].filter(
+      ([key]) => !dropped.has(key) && Object.hasOwn(state.tracks, key)
+    );
+    const rows = returned
+      .concat([...dropped])
+      .slice(0, DROPPED_CAP)
+      .map(([key, stats]) => [key, ...stats]);
     for (let n = rows.length; ; n >>= 1) {
       if (cache?.writeDropped?.(rows.slice(0, n)) !== false) return n === rows.length;
       if (!n) return false;
     }
   };
-  const savePhoto = () => cache?.write({ tracks: state.tracks, recent: state.recent }) !== false;
+  const savePhoto = () => {
+    if (cache?.write({ tracks: state.tracks, recent: state.recent }) === false) return false;
+    backed = dropped;
+    return true;
+  };
 
   /* El registro va primero, para que la foto recortada no deje sin rastro a
      esas pistas, pero la foto se guarda en todo caso: la anterior, mas grande,
