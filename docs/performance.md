@@ -154,6 +154,9 @@ open to DevTools); everything else comes from the published files.
     548,005 B (+1,031 B) and CSS 189,165 → 189,881 B (+716 B).
   - R18, the «Escucha algo ya» sample card on the empty Inicio: JS 548,005 →
     549,826 B (+1,821 B) and CSS 189,881 → 192,232 B (+2,351 B).
+  - R14, «Descargar lista» with Internet Archive tracks and an inline error:
+    JS 549,826 → 550,862 B (+1,036 B; about 230 B of it is `downloadTrack`
+    moving to a shared chunk) and CSS 192,232 → 192,415 B (+183 B).
 - **2026-11-29**: CSS 193,000 → 197,000 B, approved by the owner, for the
   error states of R05, R10 and R14 (version B of the motion lab: errors shown
   where they happen). With R25 (#178) and R18 (#179) merged about 0.8 KiB
