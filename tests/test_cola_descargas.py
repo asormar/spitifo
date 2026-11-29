@@ -11,6 +11,7 @@ workers (asyncio.create_task) se ejecuten; los tests de comandos puros parchean
 from __future__ import annotations
 
 import asyncio
+import json
 import sys
 import threading
 import time
@@ -680,3 +681,75 @@ def test_android_la_cola_retenida_no_cuenta_como_actividad(monkeypatch):
 
     asyncio.run(correr())
     assert avisos == [True, False]
+
+
+# ------------------------------------- el primer GET espera la recuperacion
+def _con_lifespan(monkeypatch, load_async, prueba) -> None:
+    """Corre `prueba(app, pedir)` dentro del lifespan, con `load_async` doble;
+    `pedir()` lanza GET /api/downloads como tarea."""
+    from backend.app import main
+
+    monkeypatch.setenv("YTDLP_ENABLED", "0")
+    monkeypatch.setattr(d, "load_async", load_async)
+
+    async def correr():
+        app = main.create_app()
+        async with main.lifespan(app):
+            peticion = types.SimpleNamespace(app=app)
+            await prueba(app, lambda: asyncio.create_task(
+                main.downloads_list(peticion)))
+
+    asyncio.run(correr())
+
+
+def _ids(respuesta) -> list[str]:
+    return [it["id"] for it in json.loads(respuesta.body)["items"]]
+
+
+def test_el_get_de_la_cola_espera_a_que_se_recupere(monkeypatch, bajadas):
+    jid = _cola_guardada(monkeypatch)
+    real = d.load_async
+    puerta = asyncio.Event()
+
+    async def lenta():
+        await puerta.wait()
+        await real()
+
+    async def prueba(app, pedir):
+        get = pedir()
+        for _ in range(20):
+            await asyncio.sleep(0)
+        assert not get.done(), "contesto antes de recuperar la cola"
+        puerta.set()
+        assert _ids(await asyncio.wait_for(get, 30)) == [jid]
+        assert await d.wait_item(jid, timeout=5)
+
+    _con_lifespan(monkeypatch, lenta, prueba)
+
+
+def test_una_recuperacion_fallida_no_retiene_el_get(monkeypatch):
+    async def rota():
+        raise RuntimeError("disco roto")
+
+    async def prueba(app, pedir):
+        await asyncio.wait_for(app.state.queue_recovered.wait(), 5)
+        assert _ids(await pedir()) == []
+
+    _con_lifespan(monkeypatch, rota, prueba)
+
+
+def test_el_get_de_la_cola_no_espera_mas_que_el_tope(monkeypatch):
+    from backend.app import main
+
+    monkeypatch.setattr(main, "QUEUE_RECOVERY_WAIT_S", 0.01)
+    nunca = asyncio.Event()
+
+    async def colgada():
+        await nunca.wait()
+
+    async def prueba(app, pedir):
+        assert _ids(await asyncio.wait_for(pedir(), 30)) == []
+        assert not app.state.queue_recovered.is_set()
+        nunca.set()
+
+    _con_lifespan(monkeypatch, colgada, prueba)
