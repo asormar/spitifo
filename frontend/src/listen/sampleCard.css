@@ -1,0 +1,28 @@
+/* «Escucha algo ya» reusa .vf, .mz__play, .mz__txt, .swap, .mixes,
+   .scrub__rail/.scrub__fill, .cbtn y .eq. */
+.smp{--rise:var(--sp-2);animation:var(--rise-enter);margin:var(--sp-4) 0 0;padding:var(--sp-4);border-radius:var(--r-card);background:var(--s1);overflow:hidden}
+.smp-t{display:block;margin-bottom:var(--sp-3);color:var(--action);font:700 var(--fs-label)/1.2 var(--font-body);text-transform:uppercase}
+.smp-m{display:flex;align-items:center;gap:var(--sp-3)}
+.smp-s{position:relative;width:96px;height:96px;flex:none;margin-right:var(--sp-8)}
+.smp-sl{position:absolute;inset:var(--sp-1);transition:transform var(--t-move) var(--ease)}
+.smp.on .smp-sl{transform:translateX(var(--sp-10))}
+.smp-d{position:absolute;inset:0;border-radius:50%;background:radial-gradient(circle,var(--sound) 0 30%,var(--listen-black) 31%);animation:spin var(--app-logo-spin) var(--ease-linear) infinite;animation-play-state:paused}
+.smp.run .smp-d{animation-play-state:running}
+.smp-c{position:absolute;inset:0;z-index:1;border-radius:var(--r-sm);background:var(--s3);overflow:hidden}
+.smp-c img{--rise:0px;display:block;width:100%;height:100%;object-fit:cover;animation:var(--rise-enter)}
+.smp-ctl{display:flex;align-items:center;gap:var(--sp-2);min-height:var(--hit);margin-top:var(--sp-3)}
+.smp.on .vf{padding:0;background:transparent}
+.smp .shrt,.smp-r{width:var(--hit);height:var(--hit)}
+.smp-r{background:var(--s2);color:var(--ink)}
+.smp .shrt.is-on{color:var(--sound)}
+.smp-time{margin-left:auto;color:var(--dim);font:700 var(--fs-micro)/1.2 var(--font-body)}
+.smp-prog{margin-top:var(--sp-2)}
+.smp .smp-q{margin:var(--sp-3) 0 0;padding:var(--sp-1)}
+.smp-q li{--rise:var(--sp-2);flex:none;animation:var(--rise-enter);animation-delay:calc(var(--i)*var(--stagger))}
+.smp-q button{position:relative;width:44px;height:44px;flex:none;padding:0;border:0;border-radius:var(--r-sm);background:var(--s3);overflow:hidden}
+.smp-q img{display:block;width:100%;height:100%;object-fit:cover}
+.smp.on .smp-q button:not(.cur){opacity:.55}
+.smp-q .cur{box-shadow:0 0 0 2px var(--s1),0 0 0 4px var(--sound)}
+.smp-q .cur:after{content:"";position:absolute;inset:0;background:var(--scrim)}
+.smp-q .eq{position:absolute;left:50%;top:50%;z-index:1;transform:translate(-50%,-50%)}
+@media(prefers-reduced-motion:reduce){.smp-d{animation:none!important}}

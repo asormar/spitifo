@@ -13,6 +13,20 @@ import { normalize } from "./map.js";
 export const SAMPLE_COUNT = 10;
 const SEARCH_LIMIT = 25;
 
+/* El genero de iTunes viaja en `extra.genre` (backend/app/sources.py). La
+   busqueda es por TEXTO: con "Rock" llegan "Rock" de Stepz (hip hop) y
+   "Jingle Bell Rock" (Holiday). Se ordenan primero los del genero pedido y se
+   completa con el resto, sin perder el reparto por artista de siempre. */
+const ROCK_KIN = /\b(?:rock|alternative|metal|punk|grunge|indie|emo|ska|hardcore)\b/i;
+
+function isGenre(t, genre) {
+  const want = normalize(genre);
+  const got = normalize(t?.extra?.genre || t?.genre);
+  if (!want || !got) return false;
+  if (got === want || got.includes(want) || want.includes(got)) return true;
+  return want === "rock" && ROCK_KIN.test(got);
+}
+
 /* Resultados de /api/search -> pistas del motor, una por artista primero y
    el resto despues, sin repetir preview. `metaOf(track)` cambia la segunda
    linea (por defecto "artista · muestra de <genero>"). */
@@ -29,7 +43,12 @@ export function pickSamples(results, genre, n = SAMPLE_COUNT, metaOf) {
     (artist && artists.has(artist) ? rest : first).push(t);
     if (artist) artists.add(artist);
   }
-  return [...first, ...rest].slice(0, Math.max(0, n)).map((t) => ({
+  const wanted = (list) => list.filter((t) => isGenre(t, genre));
+  const others = (list) => list.filter((t) => !isGenre(t, genre));
+  const ordered = [
+    ...wanted(first), ...wanted(rest), ...others(first), ...others(rest),
+  ];
+  return ordered.slice(0, Math.max(0, n)).map((t) => ({
     key: `preview:${t.preview_url}`,
     src: t.preview_url,
     title: t.title || "sin título",
