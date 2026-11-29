@@ -599,7 +599,8 @@ def test_sin_poder_leer_el_diario_una_subida_no_descarta_nada(
     antes = storage._journal.path.read_bytes()
     _falla_lectura_diario(monkeypatch, veces=1000)
     _put(storage, tmp_path, "A/otra.m4a", journal=False)
-    assert storage._journal.path.read_bytes() == antes
+    # Se anota lo nuevo, pero nada de lo que habia se descarta.
+    assert storage._journal.path.read_bytes().startswith(antes)
 
     monkeypatch.undo()
     storage.compact_index_journal()
@@ -659,4 +660,165 @@ def test_un_borrado_duro_anotado_en_el_diario_gana_con_el_reloj_atrasado(
 
     storage._write_own(lambda own: own.entries.pop("A/x.mp3"), journal=True)
 
+    _sigue_borrado(fake, reloj, tmp_path)
+
+
+# ------------------------------------------- diario bloqueado al escribir (N133)
+def _falla_escritura_diario(monkeypatch, veces: int = 1) -> list[int]:
+    """Las proximas `veces` escrituras del diario dan un bloqueo pasajero."""
+    original = IndexJournal._write
+    quedan = [veces]
+
+    def write(self, lines):
+        if quedan[0]:
+            quedan[0] -= 1
+            raise PermissionError("archivo bloqueado")
+        return original(self, lines)
+
+    monkeypatch.setattr(IndexJournal, "_write", write)
+    return quedan
+
+
+@pytest.mark.parametrize("en_tanda", [False, True], ids=["suelto", "en-tanda"])
+def test_borrar_con_el_diario_bloqueado_sube_el_indice(
+        fake, reloj, tmp_path, monkeypatch, en_tanda):
+    """El archivo ya esta en la papelera: el indice tiene que subir YA."""
+    storage = _storage(fake, tmp_path, reloj)
+    _put(storage, tmp_path, "A/x.m4a", journal=False)
+    reloj.now += 1
+    quedan = _falla_escritura_diario(monkeypatch)
+
+    if en_tanda:
+        with storage.batch_index_writes():
+            storage.delete("A/x.m4a")
+            assert _vivas(_subido(fake)) == []
+    else:
+        storage.delete("A/x.m4a")
+
+    assert quedan == [0]
+    assert _vivas(_subido(fake)) == []
+    _sigue_borrado(fake, reloj, tmp_path, "A/x.m4a")
+
+
+@pytest.mark.parametrize("reinicio", [False, True], ids=["mismo", "reinicio"])
+def test_sin_anotar_ni_subir_el_borrado_se_sube_despues(
+        fake, reloj, tmp_path, monkeypatch, reinicio):
+    """Diario sin escribir y sin red, con una linea vieja de la clave: mientras
+    el proceso viva, el borrado le gana. Si muere antes, se pierde."""
+    storage = _storage(fake, tmp_path, reloj)
+    _put(storage, tmp_path, "A/x.m4a", journal=False)
+    reloj.now += 1
+    _put(storage, tmp_path, "A/x.m4a", b"version 2")
+    reloj.now -= 500
+    _falla_escritura_diario(monkeypatch)
+    _sin_red(storage, lambda: storage.delete("A/x.m4a"))
+
+    if reinicio:
+        # Limite conocido: nada local recuerda el borrado.
+        assert _keys(_storage(fake, tmp_path, reloj)) == ["A/x.m4a"]
+        return
+    reloj.now += INDEX_TTL + 1
+    assert _keys(storage) == []
+    storage.flush_all()
+    _sigue_borrado(fake, reloj, tmp_path, "A/x.m4a")
+
+
+# ------------------------------------- reloj atrasado sin leer el diario (N133)
+def _con_una_linea_sin_aplicar(fake, reloj, tmp_path, monkeypatch,
+                               fallos: int) -> DriveStorage:
+    """`A/k.m4a` solo en el diario, una relectura que no lo pudo leer, el reloj
+    atrasado y `fallos - 1` lecturas mas por fallar."""
+    storage = _storage(fake, tmp_path, reloj)
+    _put(storage, tmp_path, "A/base.m4a", journal=False)
+    reloj.now += 1
+    _put(storage, tmp_path, "A/k.m4a", b"vieja")
+    reloj.now += INDEX_TTL + 1
+    _falla_lectura_diario(monkeypatch, veces=fallos)
+    assert _keys(storage) == ["A/base.m4a"]
+    reloj.now = 500.0
+    return storage
+
+
+@pytest.mark.parametrize("fallos", [1, 2], ids=["una-lectura", "dos-lecturas"])
+@pytest.mark.parametrize("journal", [False, True], ids=["sin-diario", "diario"])
+def test_un_reemplazo_gana_a_la_linea_que_no_se_pudo_leer(
+        fake, reloj, tmp_path, monkeypatch, fallos, journal):
+    storage = _con_una_linea_sin_aplicar(
+        fake, reloj, tmp_path, monkeypatch, fallos)
+    src = _origen(tmp_path, "A/k.m4a", b"nueva-mas-larga")
+    out = storage.put_files([("A/k.m4a", src)], journal=journal)[0]
+
+    if not journal:
+        assert _subido(fake).entries["A/k.m4a"].size == out.size
+    # Con el diario y dos fallos no hay forma de saber la hora de la linea.
+    if not (journal and fallos == 2):
+        assert storage.stat("A/k.m4a").mtime == out.mtime
+        listado = {f.key: f.mtime for f in storage.list()}
+        assert listado["A/k.m4a"] == out.mtime
+    assert storage.stat("A/k.m4a").size == out.size
+    reiniciado = _storage(fake, tmp_path, reloj)
+    assert reiniciado.stat("A/k.m4a").size == out.size
+    reiniciado.compact_index_journal()
+    assert _subido(fake).entries["A/k.m4a"].size == out.size
+
+
+def _borrar_k(storage: DriveStorage, reloj: _Reloj) -> None:
+    # `delete` no ve la clave si la vista no la tiene: se borra en el indice.
+    storage._write_own(lambda own: own.remove("A/k.m4a", reloj.now))
+
+
+@pytest.mark.parametrize("fallos", [1, 2], ids=["una-lectura", "dos-lecturas"])
+def test_un_borrado_gana_a_la_linea_que_no_se_pudo_leer(
+        fake, reloj, tmp_path, monkeypatch, fallos):
+    storage = _con_una_linea_sin_aplicar(
+        fake, reloj, tmp_path, monkeypatch, fallos)
+    _borrar_k(storage, reloj)
+
+    assert "A/k.m4a" not in _vivas(_subido(fake))
+    _sigue_borrado(fake, reloj, tmp_path, "A/k.m4a")
+
+
+@pytest.mark.parametrize("journal", [False, True], ids=["sin-diario", "diario"])
+def test_sin_leer_ni_escribir_el_diario_no_se_toca_nada(
+        fake, reloj, tmp_path, monkeypatch, journal):
+    storage = _con_una_linea_sin_aplicar(fake, reloj, tmp_path, monkeypatch, 2)
+    _falla_escritura_diario(monkeypatch)
+    propio, vista = storage._own, storage._index
+    subido = _subido(fake)
+
+    with pytest.raises(PermissionError):
+        storage._write_own(
+            lambda own: own.remove("A/base.m4a", reloj.now), journal=journal)
+
+    assert storage._own is propio and storage._index is vista
+    assert not storage._own_dirty
+    assert _subido(fake) == subido
+
+
+def test_leer_un_diario_vacio_no_es_lo_mismo_que_no_poder_leerlo(
+        tmp_path, monkeypatch):
+    diario = IndexJournal(tmp_path / "d.jsonl")
+    assert diario.snapshot() == ({}, 0)
+    _falla_lectura_diario(monkeypatch)
+    assert diario.snapshot() == (None, 0)
+
+
+# --------------------------------------------- clave quitada del todo (N133)
+@pytest.mark.parametrize("subida", [True, False], ids=["sube", "sin-red"])
+def test_quitar_una_clave_sin_diario_no_la_revive(fake, reloj, tmp_path, subida):
+    storage = _storage(fake, tmp_path, reloj)
+    _put(storage, tmp_path, "A/x.mp3", journal=False)
+    reloj.now += 1
+    _put(storage, tmp_path, "A/x.mp3", b"version 2")
+    reloj.now -= 500
+
+    def quitar():
+        storage._write_own(lambda own: own.entries.pop("A/x.mp3"))
+
+    if subida:
+        quitar()
+        assert _vivas(_subido(fake)) == []
+        assert _keys(storage) == []
+    else:
+        _sin_red(storage, quitar)
     _sigue_borrado(fake, reloj, tmp_path)

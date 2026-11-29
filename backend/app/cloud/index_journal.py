@@ -243,14 +243,14 @@ class IndexJournal:
         self._seq += len(lines)
         self._pending += len(lines)
 
-    def snapshot(self) -> tuple[dict[str, IndexEntry | float], int]:
+    def snapshot(self) -> tuple[dict[str, IndexEntry | float] | None, int]:
         """`(cambios, ultimo_seq)` del journal, sin borrar nada.
+
+        `cambios` es None si no se pudo leer (no es lo mismo que vacio).
 
         El ultimo seq permite descartar SOLO lo que ya se subio: un cambio que
         llegue mientras se sube el indice queda para la siguiente compactacion.
         """
-        changes: dict[str, IndexEntry | float] = {}
-        max_seq = 0
         try:
             # Con el lock: en Windows, leer mientras `drop_applied` reemplaza
             # el archivo hace fallar a uno de los dos.
@@ -261,6 +261,7 @@ class IndexJournal:
                 self._seq = max(self._seq, max_seq)
         except OSError as exc:
             log.warning("no se pudo leer el journal %s: %s", self.path, exc)
+            return None, 0
         return changes, max_seq
 
     def drop_applied(self, upto_seq: int) -> None:
