@@ -203,6 +203,59 @@ def test_el_token_pinchado_no_invalida_el_de_la_cuenta_nueva():
     assert fuente.access_token() == "tok-b"
 
 
+# ------------------------------------------------ la tanda de un grupo
+def test_la_pista_reencolada_no_entra_en_la_tanda_del_adapter_retirado(
+        cuentas, tmp_path):
+    downloads.reset_for_tests()
+    a = _storage(cuentas, tmp_path, Token("a"))
+    set_storage(a)
+    a.list()
+    vieja = downloads._group_batch_enter("g")  # el album empieza en A
+    a.retire(wait=0)
+    b = _storage(cuentas, tmp_path, Token("b"))
+    set_storage(b)
+    b.list()
+    nueva = downloads._group_batch_enter("g")  # pista reencolada, ya en B
+    _bajar(b, tmp_path, "B/pista.mp3")
+
+    downloads._group_batch_exit(nueva)  # cierra el grupo en B
+
+    assert b.journal_stats()["pending"] == 0
+    assert cuentas.indice("b") == {"B/pista.mp3"}
+    downloads._group_batch_exit(vieja)
+    assert downloads._BATCHES == {}
+    set_storage(None)
+
+
+def test_dos_pistas_que_abren_la_tanda_a_la_vez_cuentan_las_dos(
+        cuentas, tmp_path, monkeypatch):
+    downloads.reset_for_tests()
+    storage = _storage(cuentas, tmp_path, Token("a"))
+    set_storage(storage)
+    storage.list()
+    real = storage.batch_index_writes
+    otras: list = []
+
+    def con_otra_en_medio():
+        if not otras:
+            otras.append(None)
+            # La otra pista del grupo abre su tanda antes que esta.
+            otras[0] = downloads._group_batch_enter("g")
+        return real()
+
+    monkeypatch.setattr(storage, "batch_index_writes", con_otra_en_medio)
+    esta = downloads._group_batch_enter("g")
+    _bajar(storage, tmp_path, "A/pista.mp3")
+
+    downloads._group_batch_exit(otras[0])
+    assert cuentas.indice("a") == set(), "queda una pista en el grupo"
+    downloads._group_batch_exit(esta)
+
+    assert cuentas.indice("a") == {"A/pista.mp3"}
+    assert downloads._BATCHES == {}
+    set_storage(None)
+
+
 # --------------------------------------------------- un diario por archivo
 def test_el_adapter_viejo_y_el_nuevo_comparten_el_diario(cuentas, tmp_path):
     viejo = _storage(cuentas, tmp_path, Token())

@@ -1149,11 +1149,11 @@ def test_un_grupo_sube_al_cerrar_salvo_que_el_diario_crezca_demasiado(
 
     async def correr():
         # La tanda sigue abierta entre pistas, como con workers en paralelo.
-        downloads._group_batch_enter("g1")
+        tanda = downloads._group_batch_enter("g1")
         await _bajar(ids[:2])
         await drive.pausa.quieto()
         await _bajar(ids[2:])
-        downloads._group_batch_exit("g1")
+        downloads._group_batch_exit(tanda)
 
     asyncio.run(correr())
 

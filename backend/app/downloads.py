@@ -523,40 +523,50 @@ def enqueue(specs: list[dict], group: dict | None = None) -> list[dict]:
 #: todos sus workers: la abre la primera pista y la cierra la ultima, asi un
 #: album de 15 temas sube el indice UNA vez, no 15 (P-drive-io-2).
 _BATCH_LOCK = threading.Lock()
-_BATCHES: dict[str, tuple[object, int]] = {}
+#: La clave lleva el adapter: una pista reencolada tras un cambio de cuenta no
+#: entra en la tanda del retirado. `cm` lo mantiene vivo, asi su `id` no se repite.
+_BATCHES: dict[tuple[str, int], tuple[object, int]] = {}
 
 
-def _group_batch_enter(group_id: str) -> None:
+def _group_batch_enter(group_id: str) -> tuple[str, int] | None:
+    """Suma una pista a la tanda del grupo. Devuelve la clave para
+    `_group_batch_exit`, o None si no hay tanda."""
     from .storage import get_storage
+    storage = get_storage()
+    clave = (group_id, id(storage))
     with _BATCH_LOCK:
-        actual = _BATCHES.get(group_id)
+        actual = _BATCHES.get(clave)
         if actual is not None:
             cm, n = actual
-            _BATCHES[group_id] = (cm, n + 1)
-            return
-    gestor = getattr(get_storage(), "batch_index_writes", None)
+            _BATCHES[clave] = (cm, n + 1)
+            return clave
+    gestor = getattr(storage, "batch_index_writes", None)
     if gestor is None:
-        return  # storage local: no hay indice remoto que agrupar
+        return None  # storage local: no hay indice remoto que agrupar
     cm = gestor()
     cm.__enter__()
     with _BATCH_LOCK:
-        if group_id not in _BATCHES:
-            _BATCHES[group_id] = (cm, 1)
-            return
-    # Alguien mas abrio la tanda mientras tanto: cerramos la nuestra.
+        actual = _BATCHES.get(clave)
+        if actual is None:
+            _BATCHES[clave] = (cm, 1)
+            return clave
+        _BATCHES[clave] = (actual[0], actual[1] + 1)
+    # Alguien mas abrio la tanda mientras tanto: nos sumamos y cerramos la
+    # nuestra.
     cm.__exit__(None, None, None)
+    return clave
 
 
-def _group_batch_exit(group_id: str) -> None:
+def _group_batch_exit(clave: tuple[str, int] | None) -> None:
     with _BATCH_LOCK:
-        actual = _BATCHES.get(group_id)
+        actual = _BATCHES.get(clave)
         if actual is None:
             return
         cm, n = actual
         if n > 1:
-            _BATCHES[group_id] = (cm, n - 1)
+            _BATCHES[clave] = (cm, n - 1)
             return
-        _BATCHES.pop(group_id, None)
+        _BATCHES.pop(clave, None)
     # Cierra la ultima pista del grupo: aqui es donde se sube el indice.
     cm.__exit__(None, None, None)
 
@@ -685,8 +695,8 @@ async def _worker(item_id: str) -> None:
         cb = _progress_cb(item_id)
         grupo = (item.get("group") or {}).get("id") if isinstance(
             item.get("group"), dict) else None
-        if grupo:
-            await run_storage(_group_batch_enter, grupo)
+        tanda = (await run_storage(_group_batch_enter, grupo)
+                 if grupo else None)
         cortado = False
         try:
             async def _download():
@@ -736,8 +746,8 @@ async def _worker(item_id: str) -> None:
             elif (get_item(item_id) or {}).get("status") == "done":
                 _REQUEUED.pop(item_id, None)
             try:
-                if grupo:
-                    await run_storage(_group_batch_exit, grupo)
+                if tanda:
+                    await run_storage(_group_batch_exit, tanda)
             finally:
                 # Tambien con la cola ocupada: una racha larga no espera al
                 # hueco. Y si fallo la subida del grupo, queda quien reintente.
