@@ -12,7 +12,7 @@ import { albumId, artistId, rowArt } from "./library.js";
 import { useSaved } from "./saved.js";
 import { deferredDelete } from "./deleteSong.js";
 import { songMenuGroups } from "./songMenu.js";
-import { share } from "../shared/share.js";
+import { isAndroid, share } from "../shared/share.js";
 import { resultOf, savedEntry, tracksFor } from "../player/savedTrack.js";
 import { trackSpec } from "../download/albumText.js";
 import { queueStore } from "../download/queueStore.js";
@@ -59,8 +59,15 @@ const LIST_ITEMS = [
   ["description", "Note", "Editar descripción"],
   ["cover", "Image", "Cambiar portada"],
   ["import", "FileCsv", "Importar canciones"],
+  ["export", "DownloadSimple", "Exportar (M3U)"],
   ["delete", "Trash", "Borrar lista", "bad"],
 ];
+
+/* El WebView de Android no tiene DownloadListener: esconder la opcion es mas
+   honesto que bajar un archivo que nadie va a abrir. */
+export const listMenuItems = () => isAndroid()
+  ? LIST_ITEMS.filter(([kind]) => kind !== "export")
+  : LIST_ITEMS;
 
 /* El primer item toma el foco al abrir; las flechas recorren el menu en circulo.
    Solo lo usan ya los menus de album y de lista, que siguen siendo planos. */
@@ -183,7 +190,7 @@ export function TrackMenu({ entry, anchor, point, onClose, onPick, closePlayer =
 export function ListMenu({ name, anchor, point, onClose, onPick }) {
   return (
     <Popover anchor={anchor} point={point} onClose={onClose} width={232}>
-      <MenuItems items={LIST_ITEMS} label={`Opciones de ${name}`} onPick={onPick} />
+      <MenuItems items={listMenuItems()} label={`Opciones de ${name}`} onPick={onPick} />
     </Popover>
   );
 }

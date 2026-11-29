@@ -328,3 +328,30 @@ def validate_playlist(playlist_id: str, name: object, keys: object,
         seen.add(key)
         out.append(key)
     return clean, out
+
+
+# ------------------------------------------------------------- exportar M3U8
+def m3u_text(tracks) -> tuple[str, int]:
+    """Texto M3U8 y numero de entradas sin ubicacion (omitidas).
+
+    `tracks` son dicts con `title`, `artist`, `duration` (segundos o None) y
+    `location` (vacia si la cancion no tiene archivo). Sigue siendo un modulo
+    puro: la API resuelve la ubicacion segun el adapter activo (ruta absoluta
+    en disco, clave relativa en la nube).
+    """
+    lines = ["#EXTM3U"]
+    skipped = 0
+    for track in tracks:
+        location = track.get("location") or ""
+        if not location:
+            skipped += 1
+            continue
+        duration = track.get("duration")
+        seconds = (int(duration)
+                   if isinstance(duration, (int, float)) and duration > 0 else -1)
+        label = " - ".join(
+            parte for parte in (track.get("artist", ""), track.get("title", ""))
+            if parte)
+        lines.append(f"#EXTINF:{seconds},{label}")
+        lines.append(location)
+    return "\n".join(lines) + "\n", skipped

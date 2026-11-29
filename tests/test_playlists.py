@@ -6,6 +6,7 @@ sobre un `LocalStorage` en una carpeta temporal.
 from __future__ import annotations
 
 import json
+from urllib.parse import unquote
 
 import pytest
 from starlette.testclient import TestClient
@@ -18,7 +19,8 @@ from backend.app.playlists import (
     PlaylistFormatError,
     validate_playlist,
 )
-from backend.app.storage import get_storage, set_storage
+from backend.app.saved import SavedBook, SavedSong
+from backend.app.storage import StoredFile, get_storage, set_storage
 from backend.app.storage.local import LocalStorage
 
 
@@ -437,3 +439,138 @@ def test_re_put_despues_del_delete_la_revive(api):
         "name": "Dos", "keys": ["A/b.mp3"]}).json()
     assert nueva["updated_at"] > vieja["updated_at"]
     assert api.get("/api/playlists").json()["playlists"] == [nueva]
+
+
+# ----------------------------------------------------------- exportar M3U8
+class _StubStorage:
+    """Biblioteca de prueba con la forma del puerto, sin tocar el disco.
+
+    `root=None` simula el adapter de Drive: las ubicaciones salen relativas.
+    """
+
+    def __init__(self, files, book, saved=None, root=None):
+        self.root = root
+        self._files = list(files)
+        self._book = book
+        self._saved = saved if saved is not None else SavedBook()
+
+    def list(self):
+        return iter(self._files)
+
+    def load_playlists(self):
+        return self._book
+
+    def load_saved(self):
+        return self._saved
+
+    def describe(self):
+        return "biblioteca de prueba"
+
+
+def _get_export(storage, pid):
+    set_storage(storage)
+    try:
+        with TestClient(create_app()) as client:
+            return client.get(f"/api/playlists/{pid}/export")
+    finally:
+        set_storage(None)
+
+
+def test_export_local_rutas_absolutas_y_cabeceras(tmp_path):
+    claves = ("Bad Gyal/Despechá.m4a", "Satsuki/Mesmerizer.mp3",
+              "Otro/Un, dos y tres.mp3")
+    files = [
+        StoredFile(key=claves[0], size=1, mtime=1, duration=193.7,
+                   title="Despechá", artist="ROSALÍA"),
+        StoredFile(key=claves[1], size=1, mtime=1, duration=161.4,
+                   title="Mesmerizer", artist="Satsuki"),
+        StoredFile(key=claves[2], size=1, mtime=1, duration=200.0,
+                   title="Un, dos y tres", artist="La Oreja de Van Gogh"),
+    ]
+    # El nombre lleva caracteres prohibidos en Windows y una tilde.
+    book = PlaylistBook(playlists={"p1": _playlist("p1", "Víaje:/*?", claves)})
+
+    r = _get_export(_StubStorage(files, book, root=tmp_path), "p1")
+
+    assert r.status_code == 200
+    esperado = "\n".join([
+        "#EXTM3U",
+        "#EXTINF:193,ROSALÍA - Despechá",
+        str(tmp_path / claves[0]),
+        "#EXTINF:161,Satsuki - Mesmerizer",
+        str(tmp_path / claves[1]),
+        "#EXTINF:200,La Oreja de Van Gogh - Un, dos y tres",
+        str(tmp_path / claves[2]),
+    ]) + "\n"
+    assert r.text == esperado
+    assert r.content.startswith(b"#EXTM3U\n")  # UTF-8 sin BOM
+    assert r.headers["content-type"] == "audio/x-mpegurl; charset=utf-8"
+    disp = r.headers["content-disposition"]
+    assert disp.startswith('attachment; filename="Vaje.m3u8"')
+    assert unquote(disp.split("filename*=UTF-8''", 1)[1]) == "Víaje.m3u8"
+    assert r.headers["x-export-skipped"] == "0"
+
+
+def test_export_drive_claves_relativas_y_cuenta_omitidas():
+    clave = "Artista/Álbum/canción.m4a"
+    sid = "yt:dQw4w9WgXcQ"
+    files = [StoredFile(key=clave, size=1, mtime=1, duration=42.9,
+                        title="Canción", artist="Artista")]
+    guardada = SavedSong(
+        id=sid, title="Otra, canción", artist="Quizá", album="",
+        duration=180.0, artwork_url=None, source="youtube",
+        source_id="dQw4w9WgXcQ", itunes={}, file_key="Otra/Guardada.m4a",
+        added_at=1, updated_at=1)
+    sin_archivo = SavedSong(
+        id="yt:AAAAAAAAAAA", title="Sin bajar", artist="Nadie", album="",
+        duration=None, artwork_url=None, source="youtube",
+        source_id="AAAAAAAAAAA", itunes={}, file_key=None,
+        added_at=1, updated_at=1)
+    saved = SavedBook(songs={sid: guardada, sin_archivo.id: sin_archivo})
+    book = PlaylistBook(playlists={"p1": _playlist(
+        "p1", "Drive", (clave, sid, sin_archivo.id))})
+
+    r = _get_export(_StubStorage(files, book, saved=saved), "p1")
+
+    assert r.status_code == 200
+    assert r.text == "\n".join([
+        "#EXTM3U",
+        "#EXTINF:42,Artista - Canción",
+        clave,
+        "#EXTINF:180,Quizá - Otra, canción",
+        "Otra/Guardada.m4a",
+    ]) + "\n"
+    assert r.headers["x-export-skipped"] == "1"
+    assert unquote(r.headers["content-disposition"].split("filename*=UTF-8''", 1)[1]) \
+        == "Drive.m3u8"
+
+
+def test_export_sin_duracion_pone_menos_uno(tmp_path):
+    clave = "A/sin-duracion.mp3"
+    book = PlaylistBook(playlists={"p1": _playlist("p1", "X", (clave,))})
+    files = [StoredFile(key=clave, size=1, mtime=1)]
+
+    r = _get_export(_StubStorage(files, book, root=tmp_path), "p1")
+
+    assert r.text.splitlines()[1] == "#EXTINF:-1,sin-duracion"
+
+
+def test_export_de_lista_inexistente_da_404(tmp_path):
+    book = PlaylistBook()
+    book.upsert(_playlist("p1", "Borrada", (), deleted=True))
+    storage = _StubStorage([], book, root=tmp_path)
+
+    assert _get_export(storage, "no-existe").status_code == 404
+    assert _get_export(storage, "p1").status_code == 404
+
+
+def test_export_acepta_head_para_el_aviso_de_fallo(tmp_path):
+    """El frontend hace un HEAD antes de soltar el <a download>."""
+    book = PlaylistBook(playlists={"p1": _playlist("p1", "X", ("A/a.mp3",))})
+    set_storage(_StubStorage([], book, root=tmp_path))
+    try:
+        with TestClient(create_app()) as client:
+            assert client.head("/api/playlists/p1/export").status_code == 200
+            assert client.head("/api/playlists/no/export").status_code == 404
+    finally:
+        set_storage(None)
