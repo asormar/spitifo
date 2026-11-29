@@ -1,0 +1,336 @@
+import { render } from "preact";
+import { act } from "preact/test-utils";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import SearchScreen from "./SearchScreen.jsx";
+import TopBar from "../app/TopBar.jsx";
+import { NavContext } from "../app/useNav.js";
+import { searchBusy, searchDraft, searchSuggestions } from "./searchDraft.js";
+import { requestSearch, takeSearch } from "./searchRequest.js";
+
+const view = vi.hoisted(() => ({ pc: false, downloads: null }));
+
+vi.mock("../shared/viewport.js", () => ({ usePc: () => view.pc, isPc: () => view.pc }));
+vi.mock("../listen/ListenProvider.jsx", () => ({ useListen: () => ({ ctx: {} }) }));
+vi.mock("../listen/Notice.jsx", () => ({ useShow: () => () => {} }));
+vi.mock("../app/ChromeButtons.jsx", () => ({ default: () => null }));
+vi.mock("./useDownloads.js", () => ({ default: () => view.downloads }));
+vi.mock("./useLibraryHits.js", () => ({ default: () => null }));
+vi.mock("./useSuggestions.js", () => ({ default: () => ({ suggestions: [] }) }));
+vi.mock("./AlbumShelf.jsx", () => ({ default: () => null, AlbumShelfSkeleton: () => null }));
+vi.mock("./BestResult.jsx", () => ({ default: () => null, BestResultSkeleton: () => null }));
+vi.mock("./Choice.jsx", () => ({ default: () => null }));
+vi.mock("./Ficha.jsx", () => ({ default: () => null }));
+vi.mock("./Idle.jsx", () => ({ default: () => null }));
+vi.mock("./LibraryHits.jsx", () => ({ default: () => null }));
+vi.mock("./RecentSearches.jsx", () => ({ default: () => null }));
+vi.mock("./SourceLegend.jsx", () => ({ default: () => null }));
+vi.mock("./ResultRow.jsx", () => ({ ResultRow: () => null, Skeleton: () => null }));
+vi.mock("./ResultMenu.jsx", () => ({ MenuSurface: () => null }));
+vi.mock("./ResolutionMenu.jsx", () => ({ default: () => null }));
+vi.mock("./ShowGroup.jsx", () => ({ default: () => null }));
+
+const NOTE = "Enlace de YouTube detectado · listo para buscar";
+const LINK = "https://youtu.be/dQw4w9WgXcQ";
+
+/* Sin jsdom: lo minimo que Preact toca para montar la pantalla y disparar sus
+   eventos (el mismo que TopBar.test). */
+class Node {
+  constructor(nodeType, localName = "", data = "") {
+    Object.assign(this, { nodeType, localName, data, childNodes: [], parentNode: null, attributes: [], attrs: {}, style: {}, on: {} });
+  }
+  get firstChild() { return this.childNodes[0] || null; }
+  get nextSibling() {
+    const list = this.parentNode?.childNodes;
+    return list?.[list.indexOf(this) + 1] || null;
+  }
+  insertBefore(node, ref) {
+    node.parentNode?.removeChild(node);
+    const at = ref ? this.childNodes.indexOf(ref) : this.childNodes.length;
+    this.childNodes.splice(at, 0, node);
+    node.parentNode = this;
+    return node;
+  }
+  appendChild(node) { return this.insertBefore(node, null); }
+  removeChild(node) {
+    this.childNodes.splice(this.childNodes.indexOf(node), 1);
+    node.parentNode = null;
+    return node;
+  }
+  setAttribute(name, value) { this.attrs[name] = String(value); }
+  removeAttribute(name) { delete this.attrs[name]; }
+  addEventListener(type, fn) { this.on[type] = fn; }
+  removeEventListener(type) { delete this.on[type]; }
+  focus() {}
+  blur() {}
+  getBoundingClientRect() { return { top: 100, bottom: 120 }; }
+  get text() { return this.nodeType === 3 ? this.data : this.childNodes.map((n) => n.text).join(""); }
+  find(test) {
+    const own = test(this) ? [this] : [];
+    return own.concat(...this.childNodes.map((n) => n.find(test)));
+  }
+}
+
+let root;
+let calls;
+let api;
+
+const fire = (node, name, props = {}) => {
+  const type = Object.keys(node.on).find((t) => t.toLowerCase() === name);
+  if (!type) throw new Error(`sin oyente de ${name}`);
+  const e = {
+    type, target: node, currentTarget: node, defaultPrevented: false,
+    preventDefault() { this.defaultPrevented = true; },
+    stopPropagation() {},
+    ...props,
+  };
+  return act(() => node.on[type].call(node, e)).then?.(() => e) ?? e;
+};
+
+const flush = async () => {
+  for (let i = 0; i < 4; i++) await act(() => new Promise((r) => setTimeout(r, 0)));
+};
+const input = () => root.find((n) => n.localName === "input")[0];
+const form = () => root.find((n) => n.localName === "form")[0];
+const buttons = (label) => root.find((n) => n.localName === "button" && n.text.trim() === label);
+const lives = () => root.find((n) => (n.attrs.role === "status" || n.attrs["aria-live"]) && n.text.includes(NOTE));
+const shows = (text) => root.text.split(text).length - 1;
+const type = async (text) => {
+  input().value = text;
+  await fire(input(), "input");
+};
+const paste = (text) => fire(input(), "paste", { clipboardData: { getData: () => text } });
+const search = async (text) => {
+  await type(text);
+  await fire(form(), "submit");
+  await flush();
+};
+const asked = (path) => calls.filter((u) => u.pathname === path);
+
+const json = (body, ok = true) =>
+  Promise.resolve({ ok, headers: { get: () => "application/json" }, json: () => Promise.resolve(body) });
+const down = () => Promise.reject(new TypeError("Failed to fetch"));
+const SONG = { source: "itunes", source_id: "1", title: "Creep", artist: "Radiohead", extra: {} };
+
+const mount = async ({ pc = false, topbar = false, health = null, files = [] } = {}) => {
+  view.pc = pc;
+  const nav = {
+    tab: "search", settings: false, pageOf: () => null, stackOf: () => [], getStack: () => [],
+    goTab: vi.fn(), back: vi.fn(), open: vi.fn(),
+  };
+  await act(() =>
+    render(
+      <NavContext.Provider value={nav}>
+        {topbar && <TopBar onHelp={() => {}} />}
+        <SearchScreen active health={health} files={files} />
+      </NavContext.Provider>,
+      root
+    )
+  );
+  return nav;
+};
+
+beforeEach(() => {
+  vi.stubGlobal("document", {
+    body: {},
+    createElementNS: (_, name) => new Node(1, name),
+    createElement: (name) => new Node(1, name),
+    createTextNode: (data) => new Node(3, "", data),
+    querySelector: () => null,
+    querySelectorAll: () => [],
+  });
+  vi.stubGlobal("window", {
+    location: { search: "", pathname: "/" },
+    history: { state: null, replaceState() {} },
+    innerHeight: 800,
+    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+    addEventListener() {},
+    removeEventListener() {},
+  });
+  vi.stubGlobal("getComputedStyle", () => ({ getPropertyValue: () => "" }));
+  vi.stubGlobal("localStorage", { getItem: () => null, setItem() {}, removeItem() {} });
+  vi.stubGlobal("navigator", { onLine: true });
+  calls = [];
+  api = {};
+  vi.stubGlobal("fetch", (url) => {
+    const u = new URL(url, "http://x");
+    calls.push(u);
+    const path = u.pathname.replace(/^\/api/, "");
+    u.pathname = path;
+    return (api[path] || (() => json({ results: [], albums: [], artists: [] })))(u);
+  });
+  view.downloads = { notice: null, busyIds: new Set(), downloadedIds: new Set(), clearNotice() {}, onDownload() {} };
+  searchDraft.set("");
+  searchSuggestions.set([]);
+  searchBusy.set(false);
+  takeSearch();
+  root = new Node(1, "div");
+});
+
+afterEach(async () => {
+  await act(() => render(null, root));
+  vi.unstubAllGlobals();
+});
+
+describe("un solo «Reintentar» en cada estado de error", () => {
+  const found = () => json({ results: [SONG], catalog: "match" });
+
+  it.each([
+    ["sin red", false, down, "Sin conexión. Busca cuando vuelva la red."],
+    ["servidor caido", true, down, "El servidor no responde."],
+    ["YouTube caido", true, () => json({ detail: "YouTube no responde" }, false), "No se pudo buscar."],
+    ["iTunes caido (canciones)", true, () => json({ detail: "iTunes no responde" }, false), "No se pudo buscar."],
+  ])("%s: un boton, y repite la busqueda", async (_, onLine, fail, message) => {
+    navigator.onLine = onLine;
+    api["/search"] = fail;
+    await mount();
+    await search("creep");
+    expect(shows(message)).toBe(1);
+    expect(buttons("Reintentar")).toHaveLength(1);
+
+    api["/search"] = found;
+    await fire(buttons("Reintentar")[0], "click");
+    await flush();
+    expect(asked("/search")).toHaveLength(2);
+    expect(asked("/search")[1].searchParams.get("q")).toBe("creep");
+    expect(buttons("Reintentar")).toHaveLength(0);
+  });
+
+  it("iTunes caido (artistas y albumes): un boton, y repite solo los estantes", async () => {
+    api["/search"] = found;
+    api["/albums/search"] = () => json({}, false);
+    api["/artists/search"] = () => json({}, false);
+    await mount();
+    await search("creep");
+    expect(buttons("Reintentar")).toHaveLength(1);
+
+    delete api["/albums/search"];
+    delete api["/artists/search"];
+    await fire(buttons("Reintentar")[0], "click");
+    await flush();
+    expect(asked("/albums/search")).toHaveLength(2);
+    expect(asked("/search")).toHaveLength(1);
+    expect(buttons("Reintentar")).toHaveLength(0);
+  });
+});
+
+describe("«¿Quizás querías…?» cuando no hay resultados", () => {
+  const files = [{ title: "Mesmerizer", artist: "Satsuki" }];
+  const empty = (catalog) => () => json({ results: [], catalog });
+
+  it.each([
+    ["Musica, errata fuera del catalogo", "none", null],
+    ["Musica sin dato de catalogo", undefined, null],
+    ["Musica con YouTube apagado", "none", { sources: [] }],
+  ])("%s: sale una vez y busca la correccion", async (_, catalog, health) => {
+    api["/search"] = empty(catalog);
+    await mount({ files, health });
+    await search("Mesmeriser");
+    expect(shows("¿Quizás querías…?")).toBe(1);
+
+    await fire(buttons("Mesmerizer")[0], "click");
+    await flush();
+    expect(asked("/search")[1].searchParams.get("q")).toBe("Mesmerizer");
+  });
+
+  it("fuera de Musica sigue saliendo una vez", async () => {
+    window.location.search = "?q=Mesmeriser&mode=ytdlp";
+    api["/search"] = empty(undefined);
+    await mount({ files });
+    await flush();
+    expect(shows("¿Quizás querías…?")).toBe(1);
+  });
+
+  it("sin nada parecido en la biblioteca no se ofrece", async () => {
+    api["/search"] = empty("none");
+    await mount({ files });
+    await search("zzzzzzzz");
+    expect(shows("No está en el catálogo")).toBe(1);
+    expect(shows("¿Quizás querías…?")).toBe(0);
+  });
+
+  it("con resultados debiles no se ofrece", async () => {
+    api["/search"] = () => json({ results: [SONG], catalog: "weak" });
+    await mount({ files });
+    await search("Mesmeriser");
+    expect(shows("¿Quizás querías…?")).toBe(0);
+  });
+});
+
+describe.each([
+  ["telefono", {}],
+  ["PC", { pc: true, topbar: true }],
+])("aviso de enlace pegado en %s", (_, layout) => {
+  it("hay un solo campo y su region viva esta vacia antes de pegar", async () => {
+    await mount(layout);
+    expect(root.find((n) => n.localName === "input")).toHaveLength(1);
+    expect(shows(NOTE)).toBe(0);
+  });
+
+  it("pegar un enlace lo pone en el campo y avisa una sola vez, sin buscar", async () => {
+    await mount(layout);
+    const before = root.find((n) => n.attrs.role === "status");
+    const e = await paste(`  ${LINK}\n`);
+    expect(e.defaultPrevented).toBe(true);
+    expect(searchDraft.get()).toBe(LINK);
+    expect(shows(NOTE)).toBe(1);
+    expect(lives()).toHaveLength(1);
+    /* La region ya estaba montada: por eso el lector la anuncia. */
+    expect(before).toContain(lives()[0]);
+    expect(asked("/search")).toHaveLength(0);
+  });
+
+  it.each([
+    ["un texto cualquiera", "bohemian rhapsody"],
+    ["un enlace dentro de una frase", `mira ${LINK} que bueno`],
+    ["una direccion sin video", "youtube.com"],
+  ])("pegar %s se queda como estaba", async (_name, text) => {
+    await mount(layout);
+    const e = await paste(text);
+    expect(e.defaultPrevented).toBe(false);
+    expect(shows(NOTE)).toBe(0);
+  });
+
+  it("cambiar el texto lo quita, y volver a escribirlo no lo devuelve", async () => {
+    await mount(layout);
+    await paste(LINK);
+    expect(shows(NOTE)).toBe(1);
+    await type(`${LINK}x`);
+    expect(shows(NOTE)).toBe(0);
+    await type(LINK);
+    expect(shows(NOTE)).toBe(0);
+  });
+
+  it("un texto puesto por la app tambien lo quita para siempre", async () => {
+    await mount(layout);
+    await paste(LINK);
+    expect(shows(NOTE)).toBe(1);
+    await act(() => searchDraft.set("Pop"));
+    await act(() => searchDraft.set(LINK));
+    expect(shows(NOTE)).toBe(0);
+  });
+
+  it("buscar lo quita", async () => {
+    await mount(layout);
+    await paste(LINK);
+    expect(shows(NOTE)).toBe(1);
+    await fire(form(), "submit");
+    await flush();
+    expect(shows(NOTE)).toBe(0);
+    expect(asked("/search")[0].searchParams.get("q")).toBe(LINK);
+  });
+
+  it("una busqueda del mismo enlace pedida desde otra parte tambien", async () => {
+    await mount(layout);
+    await paste(LINK);
+    expect(shows(NOTE)).toBe(1);
+    await act(() => requestSearch(LINK));
+    await flush();
+    expect(shows(NOTE)).toBe(0);
+  });
+});
+
+it("pegar en la barra de PC lleva a Buscar en su raiz", async () => {
+  const nav = await mount({ pc: true, topbar: true });
+  await paste(LINK);
+  expect(nav.goTab).toHaveBeenCalledWith("search", { root: true });
+});
