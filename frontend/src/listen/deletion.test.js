@@ -77,20 +77,16 @@ describe("createDeferred (borrado diferido)", () => {
     expect(d.pending).toBe(false);
   });
 
-  it("un segundo aviso adelanta el commit del anterior en vez de perderlo", () => {
-    const first = vi.fn();
-    const second = vi.fn();
-    const a = createDeferred(first);
-    a.start(5000);
+  it("flush adelanta el commit, una sola vez", () => {
+    const run = vi.fn();
+    const d = createDeferred(run);
+    d.start(5000);
     vi.advanceTimersByTime(1000);
-    // show() de un aviso nuevo llama a flush() sobre el pendiente.
-    a.flush();
-    expect(first).toHaveBeenCalledTimes(1);
-    const b = createDeferred(second);
-    b.start(5000);
+    d.flush();
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(d.pending).toBe(false);
     vi.advanceTimersByTime(5000);
-    expect(first).toHaveBeenCalledTimes(1);
-    expect(second).toHaveBeenCalledTimes(1);
+    expect(run).toHaveBeenCalledTimes(1);
   });
 
   it("flush despues de deshacer o de vencer no repite nada", () => {
