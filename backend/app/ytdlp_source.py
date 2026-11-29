@@ -880,7 +880,23 @@ def thumb_sidecar_key(key: str) -> str:
     return base + ".jpg"
 
 
-async def fetch_thumb(video_id: str | None, key: str, work: Path) -> str | None:
+def _upload_target(inicio):
+    """Donde sube una descarga que empezo con el storage `inicio`.
+
+    El activo, salvo que se haya pasado de la nube a la biblioteca local sin
+    dejar la cuenta: ahi termina donde empezo.
+    """
+    from .storage import get_storage
+    activo = get_storage()
+    dejada = getattr(inicio, "account_left", None)
+    if (dejada is not None and not hasattr(activo, "account_left")
+            and not dejada()):
+        return inicio
+    return activo
+
+
+async def fetch_thumb(video_id: str | None, key: str, work: Path,
+                      storage=None) -> str | None:
     """Baja la miniatura del video y la guarda al lado de `key`. Best effort.
 
     Best effort de verdad: una miniatura que no llega NUNCA tiene que tumbar la
@@ -904,7 +920,8 @@ async def fetch_thumb(video_id: str | None, key: str, work: Path) -> str | None:
         tmp = work / f".thumb-{uuid.uuid4().hex[:8]}.jpg"
         tmp.write_bytes(data)
         await run_storage(
-            get_storage().put_files, [(thumb_key, tmp)], journal=True)
+            (storage or get_storage()).put_files, [(thumb_key, tmp)],
+            journal=True)
         return thumb_key
     except Exception as e:
         log.warning("ytdlp: no se pudo bajar la miniatura de %s: %s", video_id, e)
@@ -1301,7 +1318,9 @@ class YtDlpSource(Source):
                        media: str = "audio",
                        height: int | None = None,
                        cancel: threading.Event | None = None,
-                       on_progress: Callable[[], None] | None = None) -> dict:
+                       on_progress: Callable[[], None] | None = None,
+                       on_destination: Callable[[object], None] | None = None
+                       ) -> dict:
         """Descarga via yt-dlp (usa su postprocessor de ffmpeg) con progreso.
 
         No reutiliza downloader.download_track porque yt-dlp gestiona su propio
@@ -1324,15 +1343,20 @@ class YtDlpSource(Source):
         `cancel` es un Event que el progress hook mira para abortar de golpe
         (levanta DownloadCancelled) y `on_progress` avisa a la cola para que
         persista el avance como maximo una vez por segundo.
+
+        `on_destination` recibe, antes de subir, el storage donde va a quedar el
+        archivo (`_upload_target`).
         """
         import yt_dlp
         # import perezoso: downloader importa sources, que importa ytdlp_source
-        from .cloud.base import UploadCancelled
+        from .cloud.base import LibraryChanged, UploadCancelled
+        from .cloud.tokens import AccountChanged
         from .covers import fetch_itunes_covers
         from .downloader import (TEMP_DIR, _write_tags, build_download_record,
                                  thumb_small_sidecar)
         from .identify import verdict
-        from .storage import get_storage
+        from .storage import built_storage
+        inicio = built_storage()
         url = track.extra.get("webpage_url")
         if not url:
             raise ValueError("ytdlp: falta webpage_url")
@@ -1678,18 +1702,24 @@ class YtDlpSource(Source):
                     on_progress()
                 # Cancelado con la bajada ya terminada (tags, portadas).
                 _check_cancel()
+                destino = _upload_target(inicio)
+                if on_destination is not None:
+                    on_destination(destino)
                 try:
                     stored = (await run_storage(
-                        get_storage().put_files, items, journal=True,
+                        destino.put_files, items, journal=True,
                         fileinfo=(key, record) if record else None,
                         on_bytes=_on_upload_bytes))[0]
                 except Exception as e:
-                    if _es_cancel(e) or not covers:
+                    # Un cambio de cuenta no es "fallo una portada": el audio
+                    # esta (si esta) en la biblioteca que se dejo.
+                    if (_es_cancel(e) or not covers or isinstance(
+                            e, (AccountChanged, LibraryChanged))):
                         raise
                     # Si fallo una portada, el audio (el primero) ya quedo.
                     log.warning("ytdlp: fallaron las portadas de %s: %s", key, e)
                     try:
-                        stored = await run_storage(get_storage().stat, key)
+                        stored = await run_storage(destino.stat, key)
                     except Exception:
                         raise e
                     covers = None
@@ -1700,9 +1730,15 @@ class YtDlpSource(Source):
                 # Miniatura best effort SOLO para video: si falla, la descarga
                 # sigue y `thumb_key` queda en None (nunca tumba el job).
                 if kind == "video":
-                    thumb_key = await fetch_thumb(info.get("id"), key, work)
+                    thumb_key = await fetch_thumb(info.get("id"), key, work,
+                                                  destino)
                 else:
                     thumb_key = thumb_sidecar_key(key) if covers else None
+                # La miniatura tarda y se traga sus fallos: la cuenta pudo
+                # dejarse mientras tanto.
+                comprobar = getattr(destino, "check_account", None)
+                if comprobar is not None:
+                    comprobar()
 
                 # El veredicto ya se escribio DENTRO de `put_files` (mismo lote
                 # de hilos que el audio), asi que `_finish` puede marcar `done`

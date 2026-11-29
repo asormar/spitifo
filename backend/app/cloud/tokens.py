@@ -227,8 +227,27 @@ class ReconnectRequired(RuntimeError):
 
 
 class AccountChanged(RuntimeError):
-    """Un adapter retirado ya no tiene un token de su cuenta: no usa otro. Lo
-    que quedo a medias se reintenta con el adapter nuevo."""
+    """El adapter es de una cuenta que se dejo: no escribe mas en ella ni usa
+    el token de otra. Lo que quedo a medias se reintenta con el adapter
+    nuevo."""
+
+
+#: Epoca de la cuenta del proceso. Sube SOLO al desconectar y al iniciar sesion:
+#: pasar a la biblioteca local, o volver sin sign-in, no la toca.
+_account_epoch = 0
+_account_epoch_lock = threading.Lock()
+
+
+def account_epoch() -> int:
+    """La epoca de ahora: un adapter guarda la de cuando se armo."""
+    return _account_epoch
+
+
+def new_account_epoch() -> None:
+    """Se deja la cuenta o entra otra: lo armado antes queda de la anterior."""
+    global _account_epoch
+    with _account_epoch_lock:
+        _account_epoch += 1
 
 
 class TokenSource(Protocol):
@@ -270,10 +289,13 @@ class StoredTokenSource:
         # cuenta. `_store_lock` cubre solo el disco, nunca la red.
         self._detached = False
         self._store_lock = threading.Lock()
+        # De que cuenta es (`account_epoch`): suelto, no sobrevive a un cambio.
+        self._epoch = account_epoch()
 
     def pinned(self) -> "StoredTokenSource":
         """Desde aqui sigue con los tokens que ya tiene en memoria: no vuelve a
-        leer, escribir ni borrar los guardados. No espera a la red."""
+        leer, escribir ni borrar los guardados. No espera a la red. Tras un
+        cambio de cuenta, `access_token()` levanta `AccountChanged`."""
         with self._store_lock:
             if not self._detached:
                 if self._tokens is None:
@@ -282,6 +304,8 @@ class StoredTokenSource:
         return self
 
     def _load(self) -> TokenSet:
+        if self._detached and self._epoch != account_epoch():
+            raise AccountChanged(f"{self.provider.name}: la cuenta cambio")
         with self._store_lock:
             if self._tokens is None and not self._detached:
                 self._tokens = self.store.load(self.name)
@@ -408,6 +432,7 @@ class StaticTokenSource:
         token que venga."""
         with self._cond:
             self._epoch += 1
+        new_account_epoch()
 
     def _valid(self) -> bool:
         return bool(self._token) and self._clock() < self._expires_at

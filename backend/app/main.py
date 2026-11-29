@@ -3190,8 +3190,11 @@ def _saved_itunes_ids(track: dict) -> dict:
     return out
 
 
-def link_saved_download(track: dict, key: str | None) -> bool:
+def link_saved_download(track: dict, key: str | None, storage=None) -> bool:
     """Enlaza una descarga terminada con su cancion guardada, si la hay.
+
+    `storage` es donde quedo el archivo (sin el, el activo): su registro es el
+    que se enlaza.
 
     Sincrono y con el storage pegado: lo llama la cola desde un hilo. Una sola
     escritura del registro, solo si la cancion sigue viva y no apuntaba ya a
@@ -3205,7 +3208,8 @@ def link_saved_download(track: dict, key: str | None) -> bool:
     sid = song_id_for_track(track)
     if not sid:
         return False
-    storage = get_storage()
+    if storage is None:
+        storage = get_storage()
     now = time.time()
     try:
         old = storage.load_saved().songs.get(sid)
@@ -3947,20 +3951,34 @@ def _flush_storage():
 
 
 @contextmanager
-def _leaving_storage():
+def _leaving_storage(account_change: bool = False):
     """Cambio de cuenta o de almacenamiento: sube lo pendiente, retira el
-    adapter, corre el bloque y deja que el proximo `get_storage` arme otro."""
+    adapter, corre el bloque y deja que el proximo `get_storage` arme otro.
+
+    `account_change` (desconectar o iniciar sesion) sube la epoca de la cuenta:
+    las descargas en curso dejan de escribir en la que se deja. Sin el, un
+    adapter retirado termina lo suyo.
+    """
     from .cloud.android import android_tokens, is_android
+    from .cloud.tokens import new_account_epoch
+    if account_change:
+        # Antes de la subida del indice, que puede tardar: desde ya no se suben
+        # archivos a esta cuenta.
+        new_account_epoch()
     deadline = time.monotonic() + FLUSH_CAP_S
     retire = getattr(_flush_storage(), "retire", None)
     if retire is not None:
         retire(wait=deadline - time.monotonic())
-    if is_android():
-        # Ningun token que llegue desde aqui sirve a un adapter retirado.
+    if account_change and is_android():
+        # Despues de `retire`: ningun token que llegue desde aqui sirve a un
+        # adapter retirado.
         android_tokens().new_epoch()
     try:
         yield
     finally:
+        if account_change:
+            # Uno armado durante el bloque pudo leer las credenciales viejas.
+            new_account_epoch()
         reset_storage()
 
 
@@ -3968,7 +3986,7 @@ def _leaving_storage():
 def _switching_account():
     """`_leaving_storage` para un sign-in, que termina fuera del event loop: al
     salir, avisa ahi para subir lo que la cuenta nueva tuviera pendiente."""
-    with _leaving_storage():
+    with _leaving_storage(account_change=True):
         yield
     loop = _connect_loop
     if loop is not None:
@@ -4133,11 +4151,14 @@ async def storage_disconnect(request: Request):
     flow = _get_connect_flow()
 
     def _do() -> None:
+        from .cloud.tokens import new_account_epoch
         if active_storage() != provider:
             flow.disconnect(provider)
+            # Un adapter retirado antes aun puede estar subiendo.
+            new_account_epoch()
             return
         # La subida va antes de borrar los tokens.
-        with _leaving_storage():
+        with _leaving_storage(account_change=True):
             flow.disconnect(provider)
             # Sin tokens, dejar `google` activo solo daria errores al leer.
             set_active_storage("local")

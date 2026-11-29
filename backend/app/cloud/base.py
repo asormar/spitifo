@@ -45,7 +45,8 @@ from .index_journal import (adopt, apply_changes, has_journal_lines,
                             journal_path, newer_than, shared_journal)
 from .library_index import IndexEntry, IndexFormatError, LibraryIndex
 from .snapshot import RemoteFile, SmallFileSnapshot
-from .tokens import TokenSource, default_data_dir
+from .tokens import (AccountChanged, TokenSource, account_epoch,
+                     default_data_dir)
 
 log = logging.getLogger(__name__)
 
@@ -485,6 +486,8 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         self._index_target: str | None = None
         # Adapter ya reemplazado (`retire`): no vuelve a subir el indice.
         self._retired = False
+        # De que cuenta es: tras un cambio (`account_left`) no sube archivos.
+        self._account = account_epoch()
         # Ultima linea del journal en uso cuando se olvidaron los ids de
         # carpeta: lo anotado despues subio a la carpeta que se resolvio luego.
         self._folders_reset_seq = 0
@@ -1319,6 +1322,19 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
             if free:
                 self._index_flush_lock.release()
 
+    def account_left(self) -> bool:
+        """True si desde que se armo el adapter se desconecto o hubo un sign-in.
+
+        Solo frena subir archivos (`put_files`): la subida del indice previa al
+        cambio sigue, hasta que `retire` y el cambio de token la cortan.
+        """
+        return self._account != account_epoch()
+
+    def check_account(self) -> None:
+        """`AccountChanged` si la cuenta de este adapter ya se dejo."""
+        if self.account_left():
+            raise AccountChanged("la cuenta de este adapter ya no esta")
+
     @contextmanager
     def batch_index_writes(self) -> Iterator[None]:
         """Agrupa varios `_write_own` (una descarga de un album) en UNA sola
@@ -2018,8 +2034,14 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
           sin indexarse y se levanta `UploadCancelled`. Lo que piso un archivo
           que ya estaba (o no se pudo borrar) si se indexa: la nube ya lo
           tiene. El ultimo aviso, justo antes de indexar, es el punto de no
-          retorno. Una subida ya empezada no se interrumpe.
+          retorno. Una subida ya empezada no se interrumpe por una cancelacion.
+
+        Si la cuenta se deja (`account_left`), no se empieza ninguna subida, la
+        que avisa su avance se corta en el bloque siguiente y la llamada
+        levanta `AccountChanged`. Lo que ya habia subido queda anotado en su
+        biblioteca.
         """
+        self.check_account()
         for key, _src in items:
             validate_key(key)
 
@@ -2080,6 +2102,8 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
                 enviado = [0]
 
                 def _bloque(sent: int) -> None:
+                    # Levantar aqui aborta el envio en curso.
+                    self.check_account()
                     # Un reintento vuelve a mandar desde atras: no se descuenta.
                     with progreso_lock:
                         if sent > enviado[0]:
@@ -2087,6 +2111,7 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
                             enviado[0] = sent
                             _notify(progreso[0])
 
+                self.check_account()
                 remote_id, revision = self._upload(
                     key, src, size, _mime_of(key), existing_id,
                     None if on_bytes is None else _bloque)
@@ -2180,6 +2205,10 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
                                   mtime=mtimes[entry.key],
                                   etag=entry.revision,
                                   duration=entry.duration))
+        # La cuenta se dejo mientras subia: no cuenta como hecho, aunque los
+        # bytes llegaran. La cancelacion sigue ganando.
+        if not cortada.is_set():
+            self.check_account()
         if failure is not None:
             raise failure
         return out
@@ -2351,7 +2380,8 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         nuevo. `size` es el tamano de `src`: el proveedor decide con eso si
         sube de una o por partes. `on_sent(n)` avisa, mientras sube, que ya
         salieron `n` bytes de `src` (siempre menos que `size`: el total lo
-        confirma el retorno) y no levanta.
+        confirma el retorno). Solo levanta `AccountChanged`, y la subida se
+        deja ahi.
         """
         raise NotImplementedError
 
