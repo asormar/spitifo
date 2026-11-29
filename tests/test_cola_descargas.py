@@ -537,3 +537,87 @@ def test_tick_despues_de_5s_guarda(monkeypatch):
     ahora[0] = 1000.0 + d.PROGRESS_SAVE_S + 0.1
     cb()
     assert len(guardados) == 2, "pasados 5s el tick vuelve a persistir"
+
+
+# ------------------------------------------- red desconocida tras un reinicio
+@pytest.fixture
+def bajadas(monkeypatch):
+    """Doble de la descarga: anota que items llegaron a pedir bytes."""
+    llamadas: list[str] = []
+
+    async def falso(self, track, fmt, **kw):
+        llamadas.append(kw["job_id"])
+        return {"key": None, "filename": "x.mp3"}
+
+    monkeypatch.setattr(ys.YtDlpSource, "download", falso)
+    monkeypatch.setattr(d, "NETWORK_CHECK_S", 0.01)
+    return llamadas
+
+
+def _cola_guardada(monkeypatch) -> str:
+    """Deja un item en cola en disco y borra la memoria: un reinicio."""
+    with monkeypatch.context() as m:
+        m.setattr(d, "_schedule", lambda jid: None)
+        jid = d.enqueue([spec("Pendiente")])[0]["id"]
+    d.reset_for_tests()
+    return jid
+
+
+async def _hasta_fase(jid: str, fase: str, bajadas: list[str]) -> None:
+    """Espera a que el item espere en `fase`; si en cambio baja, falla."""
+    async def mirar():
+        while d.get_item(jid)["phase"] != fase:
+            assert bajadas == [], "arranco sin esperar la red"
+            await asyncio.sleep(0.005)
+
+    await asyncio.wait_for(mirar(), 5)
+
+
+def test_android_no_reanuda_hasta_conocer_la_red(monkeypatch, bajadas):
+    """«Solo Wi-Fi» y datos moviles: la cola recuperada no baja un byte."""
+    monkeypatch.setenv("SPITIFO_PLATFORM", "android")
+    jid = _cola_guardada(monkeypatch)
+
+    async def correr():
+        await d.load_async()
+        await _hasta_fase(jid, "waiting_report", bajadas)
+        d.set_network(type="cellular", online=True, wifi_only=True,
+                      roaming_allowed=True)
+        await _hasta_fase(jid, "waiting_wifi", bajadas)
+        assert bajadas == []
+        d.set_network(type="wifi")
+        assert await d.wait_item(jid, timeout=5)
+
+    asyncio.run(correr())
+    assert bajadas == [jid]
+
+
+def test_android_una_descarga_nueva_tambien_espera_el_informe(monkeypatch,
+                                                             bajadas):
+    """La UI puede encolar antes de informar; sin tipo de red no cuenta."""
+    monkeypatch.setenv("SPITIFO_PLATFORM", "android")
+
+    async def correr():
+        jid = d.enqueue([spec("Nueva")])[0]["id"]
+        await _hasta_fase(jid, "waiting_report", bajadas)
+        d.set_network(wifi_only=False)
+        assert d._network_wait() == "waiting_report"
+        assert bajadas == []
+        d.set_network(type="cellular", wifi_only=False)
+        assert await d.wait_item(jid, timeout=5)
+        return jid
+
+    jid = asyncio.run(correr())
+    assert bajadas == [jid]
+
+
+def test_pc_reanuda_sin_esperar_ningun_informe(monkeypatch, bajadas):
+    monkeypatch.delenv("SPITIFO_PLATFORM", raising=False)
+    jid = _cola_guardada(monkeypatch)
+
+    async def correr():
+        await d.load_async()
+        assert await d.wait_item(jid, timeout=5)
+
+    asyncio.run(correr())
+    assert bajadas == [jid]

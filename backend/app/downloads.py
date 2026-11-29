@@ -121,15 +121,22 @@ _NETWORK = {
     "roaming_allowed": True,
 }
 
+#: True desde que la UI informo el tipo de conexion en este proceso. Las
+#: preferencias viven en la UI: en Android, hasta ese informe no se sabe si
+#: hay «solo Wi-Fi» ni si el enlace son datos moviles.
+_reported = False
+
 
 def set_network(*, type: str | None = None, online: bool | None = None,
                 wifi_only: bool | None = None,
                 roaming_allowed: bool | None = None) -> dict:
     """Actualiza la ultima conexion conocida y las preferencias del usuario."""
+    global _reported
     tipos = ("wifi", "cellular", "roaming", "ethernet", "other", "none",
              "unknown")
     with _LOCK:
         if type is not None:
+            _reported = True
             _NETWORK["type"] = type if type in tipos else "unknown"
         if online is not None:
             _NETWORK["online"] = bool(online)
@@ -147,8 +154,14 @@ def network_payload() -> dict:
 
 def _network_wait() -> str | None:
     """Fase en la que debe esperar el item, o None si puede seguir."""
+    from .cloud.android import is_android
     with _LOCK:
         estado = dict(_NETWORK)
+        informado = _reported
+    # Solo Android: en la PC no hay datos moviles y la UI puede no informar
+    # nunca. La UI no traduce esta fase: la fila sigue «En cola».
+    if not informado and is_android():
+        return "waiting_report"
     if not estado["online"]:
         return "waiting_network"
     tipo = estado["type"]
@@ -771,11 +784,12 @@ def job_view(item: dict) -> dict:
 
 def reset_for_tests() -> None:
     """Deja el modulo como al arrancar (lo usan los tests de la cola)."""
-    global _activity_on
+    global _activity_on, _reported
     with _LOCK:
         _QUEUE.clear()
         _CANCELS.clear()
         _DONE.clear()
+        _reported = False
         _NETWORK.update(type="unknown", online=True, wifi_only=False,
                         roaming_allowed=True)
         estaba = _activity_on
