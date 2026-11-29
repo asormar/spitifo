@@ -31,7 +31,7 @@ open to DevTools); everything else comes from the published files.
 | Frames while the library drawer animates, 300 tracks | no frame over 2 refreshes | same | longest 50–67 ms ❌ | longest 125–150 ms ❌ | no drawer since session 17 | `ui.mjs`, by hand |
 | Frames while the map pans and zooms, and "Para ti" opens and closes | no frame over 2 refreshes | same | — | — | 60 fps, longest 17–33 ms ✅ | `ui.mjs`, by hand |
 | JavaScript bundle (raw, all `.js`) | — | 555,000 B | 314,126 B (gzip 88,464 B) | same file | 369,716 B | CI, `test.yml` |
-| CSS bundle (raw, all `.css`) | — | 193,000 B | 52,787 B (gzip 11,115 B) | same file | 102,395 B | CI, `test.yml` |
+| CSS bundle (raw, all `.css`) | — | 197,000 B | 52,787 B (gzip 11,115 B) | same file | 102,395 B | CI, `test.yml` |
 | Windows installer | — | 24,000,000 B | 22,707,225 B | — | 19,952,579 B (local build) | CI, `release.yml` |
 | Android APK | — | 31,000,000 B | — | 29,451,010 B | — | CI, `release.yml` |
 
@@ -152,6 +152,9 @@ open to DevTools); everything else comes from the published files.
     and CSS +236 B.
   - R25, the library strip's retry cycle and the shared `nudge`: JS 546,974 →
     548,005 B (+1,031 B) and CSS 189,165 → 189,881 B (+716 B).
+- **2026-11-29**: CSS 193,000 → 197,000 B, approved by the owner, for the
+  error states of R05, R10 and R14 (version B of the motion lab: errors shown
+  where they happen). With R25 and R18 merged about 0.8 KiB was left.
 - The speed numbers are medians of several runs (see each section). The PC
   figures were taken with nothing else running: a compile in the background
   made every start-up number about 20% worse.
