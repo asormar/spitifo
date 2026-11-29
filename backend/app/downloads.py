@@ -369,11 +369,16 @@ def get_item(item_id: str) -> dict | None:
         return dict(it) if it is not None else None
 
 
-def _update(item_id: str, *, save: bool = True, **campos) -> dict | None:
+def _update(item_id: str, *, save: bool = True, keep_cancelled: bool = False,
+            **campos) -> dict | None:
+    """`keep_cancelled`: si el usuario ya lo cancelo, no se toca (bajo el lock,
+    para que una cancelacion que llega a la vez no quede pisada)."""
     with _LOCK:
         it = _QUEUE.get(item_id)
         if it is None:
             return None
+        if keep_cancelled and it.get("status") == "cancelled":
+            return dict(it)
         it.update(campos)
         it["updated_at"] = time.time()
         copia = dict(it)
@@ -391,9 +396,10 @@ def _sync_from_job(item_id: str, job: dict, *, save: bool = False) -> None:
                                    "error", "error_code")
                if k in job}
     # Un aviso de progreso que llega justo despues de cancelar no puede
-    # devolver el item a "downloading": solo un estado final del job lo pisa.
+    # devolver el item a "downloading", ni un fallo de la subida a "error":
+    # solo un job terminado ("done") lo pisa.
     actual = (get_item(item_id) or {}).get("status")
-    if actual == "cancelled" and cambios.get("status") not in FINISHED:
+    if actual == "cancelled" and cambios.get("status") != "done":
         cambios.pop("status", None)
         cambios.pop("phase", None)
     if cambios:
@@ -688,7 +694,8 @@ async def _worker(item_id: str) -> None:
                 job = ys.get_job(item_id) or {}
                 _update(item_id, status="error",
                         error=job.get("error") or str(e),
-                        error_code=job.get("error_code"), save=False)
+                        error_code=job.get("error_code"), save=False,
+                        keep_cancelled=True)
         finally:
             # El job es la verdad del estado final y de los campos de resultado.
             _sync_from_job(item_id, ys.get_job(item_id) or {}, save=True)

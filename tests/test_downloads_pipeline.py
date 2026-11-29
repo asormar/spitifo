@@ -1080,7 +1080,27 @@ def test_lo_cancelado_mientras_fallaba_no_se_reencola(drive, monkeypatch):
     asyncio.run(correr())
 
     assert cancelado and reencolados == []
-    assert downloads.get_item(item_id)["status"] != "queued"
+    assert downloads.get_item(item_id)["status"] == "cancelled"
+
+
+@pytest.mark.parametrize("error", ["cuenta", "red"])
+def test_cancelada_mientras_sube_sigue_cancelada_si_la_subida_falla(
+        drive, monkeypatch, error):
+    from backend.app.cloud.tokens import AccountChanged
+    ids: list[str] = []
+
+    def put_files(items, **kw):
+        downloads.cancel(ids[0])  # el usuario cancela durante la subida
+        if error == "cuenta":
+            raise AccountChanged("cambio la cuenta")
+        raise RuntimeError("sin red al subir")
+
+    monkeypatch.setattr(drive.storage, "put_files", put_files)
+    ids += _encolar_pistas([0])
+
+    asyncio.run(downloads._worker(ids[0]))
+
+    assert downloads.get_item(ids[0])["status"] == "cancelled"
 
 
 def test_si_falla_la_subida_el_item_queda_en_error(drive, monkeypatch):
