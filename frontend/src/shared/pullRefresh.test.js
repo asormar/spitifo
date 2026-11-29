@@ -131,6 +131,11 @@ describe("usePullRefresh", () => {
     expect(onRefresh).not.toHaveBeenCalled();
   });
 
+  it("a few px of sideways jitter at the start do not cancel a straight pull", () => {
+    drag(inside({ cls: ["home"] }), [[3, 1], [5, 200]]);
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps a pull that drifts sideways after it started downwards", () => {
     drag(inside({ cls: ["home"] }), [[0, 40], [200, 160]]);
     expect(onRefresh).toHaveBeenCalledTimes(1);

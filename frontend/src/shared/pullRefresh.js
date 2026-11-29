@@ -3,6 +3,9 @@ import { canStartSwipe } from "../app/navigation.js";
 import { HAPTIC, haptic } from "./haptics.js";
 import { motionAfter } from "./motion.js";
 
+/* Movimiento minimo antes de decidir si es un tiron o un arrastre lateral. */
+const DECIDE_PX = 8;
+
 /* ---------------------------------------------------------------------------
    PULL TO REFRESH (U-mobile-native-feel-10)
 
@@ -81,9 +84,14 @@ export function usePullRefresh(onRefresh, enabled = true, externalRef = null) {
         if (offset) reset();
         return;
       }
-      if (!offset && Math.abs(e.touches[0].clientX - x0) > raw) {
-        reset();
-        return;
+      if (!offset) {
+        /* La direccion se decide pasados unos px: un temblor no la fija. */
+        const dx = Math.abs(e.touches[0].clientX - x0);
+        if (Math.max(dx, raw) < DECIDE_PX) return;
+        if (dx > raw) {
+          reset();
+          return;
+        }
       }
       e.preventDefault(); /* El dedo tira de la lista: no la desplaza. */
       offset = pullOffset(raw);
