@@ -123,7 +123,6 @@ export default function NowPlaying({ mode, onClose, onReveal, onWide, onGo }) {
   const track = useEngine((s) => s.track);
   const playing = useEngine((s) => s.playing);
   const engineDuration = useEngine((s) => s.duration);
-  const time = useEngine((s) => s.time);
   const source = useEngine((s) => s.source);
   /* Para el carrusel de deslizar la portada (vecinos que asoman) y la insignia
      de la cola. */
@@ -563,7 +562,6 @@ export default function NowPlaying({ mode, onClose, onReveal, onWide, onGo }) {
     panelBody = (
       <LyricsView
         track={track}
-        time={time}
         duration={duration}
         pc={pc}
         onClose={() => setLyricsOpen(false)}
@@ -664,7 +662,7 @@ export default function NowPlaying({ mode, onClose, onReveal, onWide, onGo }) {
           )}
         </div>
         <div className="np__cards">
-          <LyricsCard track={track} time={time} onOpen={() => setLyricsOpen(true)} />
+          <LyricsCard track={track} onOpen={() => setLyricsOpen(true)} />
           {library && <NowCards artist={artist} trackKey={track.key} />}
         </div>
       </div>

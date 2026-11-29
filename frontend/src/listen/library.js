@@ -192,6 +192,9 @@ export function toTrack(entry, keyUrl) {
     key: entry.key,
     src: keyUrl(entry.key),
     title: entry.title,
+    /* La letra y los datos de escucha los piden sueltos, no desde `meta`. */
+    artist: entry.artist,
+    album: entry.album,
     meta,
     duration: entry.duration,
     artwork: rowArt(entry, keyUrl),
