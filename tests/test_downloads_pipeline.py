@@ -1000,8 +1000,87 @@ def test_una_descarga_cortada_por_cambio_de_cuenta_se_reintenta_sola(
             await asyncio.gather(
                 *(downloads._BG_TASKS - {downloads._COMPACTOR}))
         assert downloads.get_item(item_id)["status"] == "done"
+        # Terminada, su cuenta de reintentos no sigue para otra vez.
+        assert item_id not in downloads._REQUEUED
 
     asyncio.run(correr())
+
+
+def _cortada_por_la_cuenta(drive, monkeypatch, al_fallar=None) -> list[str]:
+    """`put_files` siempre falla por cambio de cuenta (antes corre `al_fallar`);
+    anota los reencolados."""
+    from backend.app.cloud.tokens import AccountChanged
+
+    def put_files(items, **kw):
+        if al_fallar is not None:
+            al_fallar()
+        raise AccountChanged("cambio la cuenta")
+
+    monkeypatch.setattr(drive.storage, "put_files", put_files)
+    reencolados: list[str] = []
+    real = downloads.retry
+
+    def retry(item_id):
+        reencolados.append(item_id)
+        return real(item_id)
+
+    monkeypatch.setattr(downloads, "retry", retry)
+    return reencolados
+
+
+def test_si_el_reencolado_falla_el_grupo_cierra_su_tanda(drive, monkeypatch):
+    ids: list[str] = []
+
+    def limpiar() -> None:
+        # El usuario limpio la lista justo cuando fallaba.
+        with downloads._LOCK:
+            downloads._QUEUE.pop(ids[0])
+
+    reencolados = _cortada_por_la_cuenta(drive, monkeypatch, limpiar)
+    ids += _encolar_pistas([0], group={"id": "g1"})
+    (item_id,) = ids
+    avisos: list[bool] = []
+    monkeypatch.setattr(downloads, "compact_when_due",
+                        lambda **kw: avisos.append(True))
+
+    async def correr():
+        await downloads._worker(item_id)
+
+    asyncio.run(correr())
+
+    assert reencolados == [item_id]
+    assert downloads._BATCHES == {}
+    assert avisos
+
+
+def test_lo_cancelado_mientras_fallaba_no_se_reencola(drive, monkeypatch):
+    from backend.app import ytdlp_source as ys
+    fallo: list[bool] = []
+    reencolados = _cortada_por_la_cuenta(drive, monkeypatch,
+                                         lambda: fallo.append(True))
+    (item_id,) = _encolar_pistas([0])
+    real = ys.get_job
+    cancelado: list[bool] = []
+
+    def get_job(job_id):
+        # Entre ver que no estaba cancelada y marcarla en error: la segunda
+        # consulta tras el fallo (la primera es la del propio job).
+        if fallo and not cancelado and len(fallo) == 2:
+            cancelado.append(True)
+            downloads.cancel(item_id)
+        if fallo:
+            fallo.append(True)
+        return real(job_id)
+
+    monkeypatch.setattr(ys, "get_job", get_job)
+
+    async def correr():
+        await downloads._worker(item_id)
+
+    asyncio.run(correr())
+
+    assert cancelado and reencolados == []
+    assert downloads.get_item(item_id)["status"] != "queued"
 
 
 def test_si_falla_la_subida_el_item_queda_en_error(drive, monkeypatch):

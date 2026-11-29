@@ -230,6 +230,7 @@ def _purge_finished_locked(now: float) -> None:
               and now - it.get("updated_at", now) > FINISHED_TTL_S]
     for i in viejos:
         _QUEUE.pop(i, None)
+        _REQUEUED.pop(i, None)
 
 
 #: Serializa el guardado EN SI (el temp+replace de `_save_sync`), no el dict:
@@ -693,10 +694,17 @@ async def _worker(item_id: str) -> None:
             _sync_from_job(item_id, ys.get_job(item_id) or {}, save=True)
             _CANCELS.pop(item_id, None)
             _finish_task(item_id)
-            if cortado and _REQUEUED.get(item_id, 0) < ACCOUNT_REQUEUES:
+            if (cortado and not cancel.is_set()
+                    and _REQUEUED.get(item_id, 0) < ACCOUNT_REQUEUES):
                 # Cambio la cuenta a media descarga: va de nuevo, con la actual.
+                # Salvo que el usuario lo cancelara o lo quitara mientras.
                 _REQUEUED[item_id] = _REQUEUED.get(item_id, 0) + 1
-                retry(item_id)
+                try:
+                    retry(item_id)
+                except (NotFound, AlreadyFinished):
+                    _REQUEUED.pop(item_id, None)
+            elif (get_item(item_id) or {}).get("status") == "done":
+                _REQUEUED.pop(item_id, None)
             try:
                 if grupo:
                     await run_storage(_group_batch_exit, grupo)
