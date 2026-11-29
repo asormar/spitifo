@@ -127,6 +127,137 @@ def test_sin_instantanea_un_escaneo_roto_no_se_sirve_como_vacia(library,
         assert c.get("/api/library").status_code == 500
 
 
+def test_sin_instantanea_un_escaneo_roto_se_reintenta_como_mucho_una_vez(
+        library, monkeypatch):
+    escaneos: list = []
+
+    def roto(storage):
+        escaneos.append(storage)
+        time.sleep(0.2)
+        raise OSError("disco roto")
+
+    monkeypatch.setattr(main, "library_scan", roto)
+
+    with TestClient(main.create_app(), raise_server_exceptions=False) as c:
+        assert c.get("/api/library").status_code == 500
+        assert 1 <= len(escaneos) <= 2, f"{len(escaneos)} escaneos"
+        # "Reintentar" vuelve a escanear.
+        antes = len(escaneos)
+        assert c.get("/api/library").status_code == 500
+        assert len(escaneos) == antes + 1, f"{len(escaneos) - antes} escaneos"
+
+
+def test_sin_instantanea_el_reintento_que_sale_bien_contesta(library,
+                                                             monkeypatch):
+    escaneos: list = []
+    real = main.library_scan
+
+    def falla_una_vez(storage):
+        escaneos.append(storage)
+        time.sleep(0.4)  # el pedido llega con este en marcha
+        if len(escaneos) == 1:
+            raise OSError("disco roto")
+        return real(storage)
+
+    monkeypatch.setattr(main, "library_scan", falla_una_vez)
+
+    with TestClient(main.create_app(), raise_server_exceptions=False) as c:
+        respuesta = c.get("/api/library")
+
+    assert (respuesta.status_code, respuesta.json()["count"]) == (200, 1)
+    assert len(escaneos) == 2, f"{len(escaneos)} escaneos"
+
+
+# ------------------------------------------------------- instantanea sin nada
+def _guardar_instantanea_vacia(library: Path) -> None:
+    (library / "A" / "a.mp3").unlink()
+    with TestClient(main.create_app()) as c:
+        assert _hasta_final(c).json()["count"] == 0
+
+
+def _escaneo_lento(monkeypatch, segundos: float = 0.8) -> list:
+    escaneos: list = []
+    real = main.library_scan
+
+    def lento(storage):
+        escaneos.append(storage)
+        time.sleep(segundos)  # mas que el plazo de la primera respuesta
+        return real(storage)
+
+    monkeypatch.setattr(main, "library_scan", lento)
+    return escaneos
+
+
+def test_una_instantanea_vacia_espera_al_escaneo(library, monkeypatch):
+    """Guardada con cero canciones es como no tener ninguna: servirla pendiente
+    pintaria la biblioteca vacia con canciones ya en la carpeta."""
+    _guardar_instantanea_vacia(library)
+    (library / "A" / "b.mp3").write_bytes(b"y" * 8)
+    escaneos = _escaneo_lento(monkeypatch)
+
+    with TestClient(main.create_app()) as c:
+        primera = c.get("/api/library")
+
+    assert primera.json()["count"] == 1
+    assert main.LIBRARY_PENDING_HEADER not in primera.headers
+    assert len(escaneos) == 1, f"{len(escaneos)} escaneos"
+
+
+def test_con_la_app_abierta_lo_nuevo_en_una_carpeta_vacia_se_espera(
+        library, monkeypatch):
+    (library / "A" / "a.mp3").unlink()
+    with TestClient(main.create_app()) as c:
+        assert _hasta_final(c).json()["count"] == 0
+        _escaneo_lento(monkeypatch)
+        (library / "A" / "b.mp3").write_bytes(b"y" * 8)
+        siguiente = c.get("/api/library")
+
+    assert siguiente.json()["count"] == 1
+    assert main.LIBRARY_PENDING_HEADER not in siguiente.headers
+
+
+def test_una_biblioteca_vacia_de_verdad_contesta_sin_esperas_extra(
+        library, monkeypatch):
+    """La primera vez contesta vacia al terminar el escaneo; despues, sin
+    cambios, contesta sin escanear y sin marca de pendiente."""
+    (library / "A" / "a.mp3").unlink()
+    escaneos = _escaneo_lento(monkeypatch)
+
+    with TestClient(main.create_app()) as c:
+        primera = c.get("/api/library")
+    assert primera.json()["count"] == 0
+    assert main.LIBRARY_PENDING_HEADER not in primera.headers
+    assert len(escaneos) == 1, f"{len(escaneos)} escaneos"
+
+    with TestClient(main.create_app()) as c:
+        for _ in range(2):  # al abrir y en la siguiente recarga
+            antes = time.monotonic()
+            otra = c.get("/api/library")
+            tardo = time.monotonic() - antes
+            assert otra.json()["count"] == 0
+            assert main.LIBRARY_PENDING_HEADER not in otra.headers
+            assert tardo < 0.5, f"{tardo:.2f} s"
+    assert len(escaneos) == 1, f"{len(escaneos)} escaneos"
+
+
+def test_una_instantanea_vacia_con_el_escaneo_roto_da_error(library,
+                                                            monkeypatch):
+    _guardar_instantanea_vacia(library)
+    (library / "A" / "b.mp3").write_bytes(b"y" * 8)
+    escaneos: list = []
+
+    def roto(storage):
+        escaneos.append(storage)
+        time.sleep(0.4)
+        raise OSError("disco roto")
+
+    monkeypatch.setattr(main, "library_scan", roto)
+
+    with TestClient(main.create_app(), raise_server_exceptions=False) as c:
+        assert c.get("/api/library").status_code == 500
+    assert len(escaneos) <= 2, f"{len(escaneos)} escaneos"
+
+
 def test_con_instantanea_responde_sin_esperar_al_escaneo(library, monkeypatch):
     _guardar_instantanea()
     (library / "A" / "b.mp3").write_bytes(b"y" * 8)

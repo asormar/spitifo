@@ -2499,8 +2499,8 @@ _LIBRARY_CACHE = {"Cache-Control": "private, no-cache"}
 #: Cuanto espera la primera request a que termine el escaneo de fondo antes de
 #: servir la instantanea. Un escaneo normal tarda decenas de ms y entra aqui;
 #: un escaneo frenado por el primer analisis del antivirus no: la UI ve la
-#: biblioteca anterior y sigue usable (P-cold-start-1). Sin instantanea no hay
-#: plazo.
+#: biblioteca anterior y sigue usable (P-cold-start-1). Sin instantanea, o con
+#: una vacia, no hay plazo.
 LIBRARY_SNAPSHOT_WAIT_S = 0.25
 
 #: Header con el que se marca una respuesta servida de la instantanea mientras
@@ -2530,6 +2530,8 @@ class _Refresh:
         self.signature: str | None = None
         #: La instantanea quedo al dia con la firma de esta vuelta.
         self.fresh = False
+        #: Por que fallo la vuelta, si fallo.
+        self.error: Exception | None = None
 
 
 class _LibraryState:
@@ -2564,6 +2566,11 @@ class _LibraryState:
             return self.body_compact, self.etag_compact
         return self.body_files, self.etag_files
 
+    @property
+    def empty(self) -> bool:
+        """Sin instantanea, o con una de cero canciones: nada que ensenar."""
+        return self.body_files == _library_body(self.describe, [], False)[0]
+
     def refresh(self) -> _Refresh:
         """Pide una vuelta que firme la carpeta DESPUES de esta llamada.
 
@@ -2580,10 +2587,11 @@ class _LibraryState:
         return self._next
 
     async def wait_first_snapshot(self, vuelta: _Refresh) -> None:
-        """Sin instantanea: espera a la primera vuelta que deje una, sea la que
-        ya corre o `vuelta`. Vuelve sin ella si ninguna pudo."""
+        """Sin nada que ensenar: espera a la primera vuelta que deje canciones,
+        sea la que ya corre o `vuelta`. Si sigue sin nada es que `vuelta` ya
+        termino: vacia de verdad, o fallida."""
         for ronda in (self._current, vuelta):
-            if ronda is not None and self.signature is None:
+            if ronda is not None and self.empty:
                 await ronda.done.wait()
 
     async def wait_signature(self, vuelta: _Refresh) -> None:
@@ -2603,6 +2611,7 @@ class _LibraryState:
             try:
                 await self._refresh(vuelta)
             except Exception as exc:
+                vuelta.error = exc
                 log.info("no se pudo refrescar la instantanea de la "
                          "biblioteca: %s", exc)
             finally:
@@ -2693,16 +2702,20 @@ async def _library_response(request: Request) -> Response:
     vuelta = None
     if state is not None:
         vuelta = state.refresh()
-        if state.signature is None:
-            # Sin instantanea no hay nada que ensenar: una lista vacia marcada
-            # como pendiente se pintaria como biblioteca vacia. Se espera al
-            # escaneo, sin plazo, y la UI sigue con su esqueleto.
+        if state.empty:
+            # No hay nada que ensenar: una lista vacia marcada como pendiente
+            # se pintaria como biblioteca vacia. Se espera al escaneo, sin
+            # plazo, y la UI sigue con su esqueleto.
             await state.wait_first_snapshot(vuelta)
             if await asyncio.to_thread(get_storage) is not state.storage:
                 # Cambio durante la espera: esta carpeta ya no es la activa.
                 return await _library_response(request)
-        if state.signature is None:
-            vuelta = None  # no se pudo escanear: el camino sincronico lo dice
+            if state.empty:
+                if vuelta.error is not None:
+                    # Ya fallo aqui: repetirlo solo retrasa el "Reintentar".
+                    raise vuelta.error
+                if not vuelta.fresh:
+                    vuelta = None  # no se pudo firmar: camino sincronico
     if vuelta is not None:
         loop = asyncio.get_running_loop()
         deadline = loop.time() + LIBRARY_SNAPSHOT_WAIT_S
