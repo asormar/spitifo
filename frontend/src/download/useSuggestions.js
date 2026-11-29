@@ -22,6 +22,8 @@ export default function useSuggestions({ q, library = [], enabled = true }) {
   const term = suggestTerm(q);
   const seq = useRef(0);
   const abort = useRef(null);
+  /* Texto al que corresponde `remote`: una lista de otro texto no se ensena. */
+  const remoteFor = useRef("");
   const typed = useSyncExternalStore(searchTyped.subscribe, searchTyped.get) === q;
 
   useEffect(() => {
@@ -35,9 +37,15 @@ export default function useSuggestions({ q, library = [], enabled = true }) {
     const hit = cache.get(cacheKey);
     if (hit) {
       seq.current += 1;
+      remoteFor.current = cacheKey;
       setRemote(hit);
       setLoading(false);
       return undefined;
+    }
+    /* Solo se conserva la lista anterior mientras se afina el mismo texto. */
+    if (!cacheKey.startsWith(remoteFor.current)) {
+      remoteFor.current = "";
+      setRemote([]);
     }
     if (!typed) return undefined;
     const id = setTimeout(async () => {
@@ -56,7 +64,10 @@ export default function useSuggestions({ q, library = [], enabled = true }) {
         /* Vacia puede ser un fallo de iTunes: no se recuerda. */
         if (list.length) cache.set(cacheKey, list);
         if (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value);
-        if (intento === seq.current) setRemote(list);
+        if (intento === seq.current) {
+          remoteFor.current = cacheKey;
+          setRemote(list);
+        }
       } catch (e) {
         if (e?.name !== "AbortError" && intento === seq.current) setRemote([]);
       } finally {

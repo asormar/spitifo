@@ -402,6 +402,17 @@ describe("peticiones de sugerencias", () => {
     expect(titles()).toEqual(["sobre cupos"]);
   });
 
+  it("pasado el cupo, un texto distinto no ensena las sugerencias del anterior", async () => {
+    await mount({ withSuggest: true });
+    await type("queen");
+    await pause();
+    expect(titles()).toEqual(["sobre queen"]);
+    answer = () => ({ suggestions: [], throttled: true });
+    await type("metallica");
+    await pause();
+    expect(titles()).toEqual([]);
+  });
+
   it("borrar y volver a un texto ya pedido no repite la peticion", async () => {
     await mount({ withSuggest: true });
     await type("cache");
