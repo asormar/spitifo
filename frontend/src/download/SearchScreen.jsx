@@ -25,6 +25,7 @@ import { needsProgress, progressOf } from "./searchProgress.js";
 import { offlineText, shelfErrorText, typoBody, typoHead } from "./searchNotices.js";
 import { rememberRecent } from "./recentSearches.js";
 import useLibraryHits from "./useLibraryHits.js";
+import { searchTyped } from "./searchDraft.js";
 import useSuggestions from "./useSuggestions.js";
 import Choice from "./Choice.jsx";
 import Ficha from "./Ficha.jsx";
@@ -405,7 +406,7 @@ export default function SearchScreen({
   const getQueue = useCallback(() => shownRef.current, []);
 
   /* Escribir ya muestra sugerencias baratas: la biblioteca en memoria primero
-     y una peticion ligera a iTunes tras 160 ms. YouTube espera a elegir. */
+     y una peticion ligera a iTunes al dejar de teclear. YouTube espera a elegir. */
   const lib = useLibraryHits(active);
   const librarySuggestions = useMemo(
     () => (lib?.songs || []).slice(0, 4).map((e) => ({
@@ -485,6 +486,7 @@ export default function SearchScreen({
           inputRef={inputRef}
           value={q}
           onChange={(text) => { setQ(text); setLinkHint(false); }}
+          onTyping={searchTyped.set}
           onSubmit={onSubmit}
           onPaste={onPaste}
           go="Buscar"

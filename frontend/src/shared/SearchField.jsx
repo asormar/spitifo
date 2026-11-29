@@ -19,12 +19,15 @@ import "./sfield.css";
    `aria-activedescendant`, flechas y un toque que elige. La lista solo se abre
    al escribir en el campo; enviar, elegir, Escape o perder el foco la cierran,
    y ni un texto puesto desde fuera ni unas sugerencias que lleguen tarde la
-   reabren. Sin `listId` sigue siendo el input de siempre, para la biblioteca.
+   reabren. `onTyping` cuenta lo mismo hacia fuera: el texto tecleado, y null
+   al cerrarse. Sin `listId` sigue siendo el input de siempre, para la
+   biblioteca.
    ------------------------------------------------------------------------- */
 
 export default function SearchField({
   value,
   onChange,
+  onTyping,
   onSubmit,
   onFocus,
   onPaste,
@@ -57,6 +60,7 @@ export default function SearchField({
   }, [value, suggestions.length]);
 
   const close = () => {
+    onTyping?.(null);
     setTyping(false);
     setActive(-1);
   };
@@ -156,6 +160,7 @@ export default function SearchField({
           aria-activedescendant={open && active >= 0 ? `${listId}-opt-${active}` : undefined}
           onChange={(e) => {
             setTyping(true);
+            onTyping?.(e.target.value);
             onChange(e.target.value);
           }}
           onFocus={onFocus}

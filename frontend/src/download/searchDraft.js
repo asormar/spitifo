@@ -37,6 +37,11 @@ export const createSearchDraft = () => createStore("", (v) => String(v ?? ""));
 export const searchDraft = createSearchDraft();
 export const searchBusy = createStore(false, Boolean);
 
+/* El texto que se acaba de teclear en un campo con sugerencias; null cuando
+   su lista se cierra. Si no coincide con el borrador, el texto lo puso la app
+   y no se piden sugerencias. */
+export const searchTyped = createStore(null);
+
 /* [valor, escribir]: la misma forma que un useState. */
 export function useStore(store) {
   const value = useSyncExternalStore(store.subscribe, store.get);

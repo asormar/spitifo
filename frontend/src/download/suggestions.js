@@ -8,7 +8,9 @@ import { isYouTubeUrl } from "./constants.js";
    que decide que se muestra vive aca para probarlo en Node.
    ------------------------------------------------------------------------- */
 
-export const SUGGEST_MS = 160;
+/* El servidor admite 8 sugerencias por minuto entre todos: la espera tiene que
+   superar la pausa normal entre teclas. */
+export const SUGGEST_MS = 375;
 export const SUGGEST_MIN = 2;
 export const SUGGEST_MAX = 6;
 

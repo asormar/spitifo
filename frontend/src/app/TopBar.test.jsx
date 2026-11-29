@@ -3,10 +3,12 @@ import { act } from "preact/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import TopBar from "./TopBar.jsx";
 import { NavContext } from "./useNav.js";
-import { searchDraft, searchSuggestions } from "../download/searchDraft.js";
-import { takeSearch } from "../download/searchRequest.js";
+import { searchDraft, searchSuggestions, useSearchDraft } from "../download/searchDraft.js";
+import { requestSearch, takeSearch } from "../download/searchRequest.js";
 import { readRecent } from "../download/recentSearches.js";
 import useSearchRun from "../download/useSearchRun.js";
+import useSuggestions from "../download/useSuggestions.js";
+import { SUGGEST_MS } from "../download/suggestions.js";
 
 /* Sin jsdom: lo minimo que Preact toca para montar de verdad la barra y que
    sus eventos (teclas, foco, clic) corran. */
@@ -85,12 +87,20 @@ function Run() {
   return null;
 }
 
-const mount = async ({ withRun = false } = {}) => {
+/* El hook que en la app monta Buscar: pide y publica lo que pinta la barra. */
+function Suggest() {
+  const [q] = useSearchDraft();
+  useSuggestions({ q });
+  return null;
+}
+
+const mount = async ({ withRun = false, withSuggest = false } = {}) => {
   await act(() =>
     render(
       <NavContext.Provider value={nav}>
         <TopBar onHelp={() => {}} />
         {withRun && <Run />}
+        {withSuggest && <Suggest />}
       </NavContext.Provider>,
       root
     )
@@ -274,12 +284,134 @@ describe("busquedas recientes desde la barra de PC", () => {
     expect(readRecent()).toEqual([{ text: "Bizcochito", mode: "matched" }]);
   });
 
-  it("un pedido hecho antes de montar Buscar tambien se guarda, con el modo que se usa", async () => {
+  it("lo escrito antes de montar Buscar tambien se guarda, con el modo que se usa", async () => {
     await mount();
     await type("https://youtu.be/abc123");
     await enter();
     await mount({ withRun: true });
     await flush();
     expect(readRecent()).toEqual([{ text: "https://youtu.be/abc123", mode: "ytdlp" }]);
+  });
+
+  it("un pedido sin marca (un genero, un artista) busca pero no se guarda", async () => {
+    await mount({ withRun: true });
+    await act(() => requestSearch("Rock"));
+    await flush();
+    expect(searchDraft.get()).toBe("Rock");
+    expect(readRecent()).toEqual([]);
+  });
+
+  it("un pedido sin marca hecho antes de montar Buscar tampoco se guarda", async () => {
+    await mount();
+    await act(() => requestSearch("Jazz"));
+    await mount({ withRun: true });
+    await flush();
+    expect(searchDraft.get()).toBe("Jazz");
+    expect(readRecent()).toEqual([]);
+  });
+});
+
+describe("peticiones de sugerencias", () => {
+  let asked;
+  let answer;
+  const remote = (q) => ({ suggestions: [{ kind: "song", id: q, title: `sobre ${q}`, source: "itunes" }] });
+  const wait = (ms) => act(() => vi.advanceTimersByTimeAsync(ms));
+  const pause = () => wait(SUGGEST_MS + 20);
+  const titles = () => searchSuggestions.get().map((s) => s.title);
+  const blur = () => fire(input(), "focusout");
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    asked = [];
+    answer = remote;
+    vi.stubGlobal("fetch", (url) => {
+      const q = new URL(url, "http://x").searchParams.get("q");
+      asked.push(q);
+      return Promise.resolve({ ok: true, json: () => Promise.resolve(answer(q)) });
+    });
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("teclear a ritmo normal hace una sola peticion", async () => {
+    await mount({ withSuggest: true });
+    for (const text of ["bo", "boh", "bohe", "bohem"]) {
+      await type(text);
+      await wait(300);
+    }
+    await pause();
+    expect(asked).toEqual(["bohem"]);
+  });
+
+  it("un texto puesto por la app (URL, pedido de otra pantalla) no pide nada", async () => {
+    searchDraft.set("desde la url");
+    await mount({ withSuggest: true });
+    await pause();
+    await act(() => searchDraft.set("Pop"));
+    await pause();
+    expect(asked).toEqual([]);
+  });
+
+  it("volver desde la app a un texto ya escrito tampoco pide", async () => {
+    await mount({ withSuggest: true });
+    await type("indie");
+    await blur();
+    await act(() => searchDraft.set("Pop"));
+    await act(() => searchDraft.set("indie"));
+    await pause();
+    expect(asked).toEqual([]);
+  });
+
+  it("elegir una sugerencia no pide las del texto elegido", async () => {
+    await mount({ withSuggest: true });
+    await type("elig");
+    await pause();
+    await fire(options()[0], "click");
+    await pause();
+    expect(asked).toEqual(["elig"]);
+  });
+
+  it.each([
+    ["Enter", () => enter()],
+    ["Escape", async () => {
+      await suggest();
+      await key("Escape");
+    }],
+    ["perder el foco", () => blur()],
+  ])("%s antes de la espera cancela la peticion", async (_, close) => {
+    await mount({ withSuggest: true });
+    await type("rapido");
+    await close();
+    await pause();
+    expect(asked).toEqual([]);
+  });
+
+  it("pasado el cupo se queda la lista anterior, y la respuesta vacia no se recuerda", async () => {
+    await mount({ withSuggest: true });
+    await type("cupo");
+    await pause();
+    expect(titles()).toEqual(["sobre cupo"]);
+    answer = () => ({ suggestions: [], throttled: true });
+    await type("cupos");
+    await pause();
+    expect(titles()).toEqual(["sobre cupo"]);
+    expect(options()).toHaveLength(1);
+    answer = remote;
+    await type("cupo");
+    await type("cupos");
+    await pause();
+    expect(titles()).toEqual(["sobre cupos"]);
+  });
+
+  it("borrar y volver a un texto ya pedido no repite la peticion", async () => {
+    await mount({ withSuggest: true });
+    await type("cache");
+    await pause();
+    await type("cacher");
+    await pause();
+    await type("Cache");
+    await wait(0);
+    expect(titles()).toEqual(["sobre cache"]);
+    await pause();
+    expect(asked).toEqual(["cache", "cacher"]);
   });
 });

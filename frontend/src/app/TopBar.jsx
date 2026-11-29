@@ -2,7 +2,7 @@ import { Icon } from "../shared/icons.jsx";
 import SearchField from "../shared/SearchField.jsx";
 import { useTheme } from "../shared/theme.js";
 import { PLACEHOLDER } from "../download/constants.js";
-import { useSearchBusy, useSearchDraft, useSearchSuggestions } from "../download/searchDraft.js";
+import { searchTyped, useSearchBusy, useSearchDraft, useSearchSuggestions } from "../download/searchDraft.js";
 import { requestSearch } from "../download/searchRequest.js";
 import { useNav } from "./useNav.js";
 import { backToLabel } from "./crossMode.js";
@@ -31,14 +31,14 @@ export default function TopBar({ onHelp }) {
   };
 
   const submit = () => {
-    requestSearch(q);
+    requestSearch(q, { remember: true });
     nav.goTab("search");
   };
 
   const pick = (item) => {
     const text = item?.title || "";
     setQ(text);
-    requestSearch(text);
+    requestSearch(text, { remember: true });
     nav.goTab("search");
   };
 
@@ -72,6 +72,7 @@ export default function TopBar({ onHelp }) {
         className="topbar__field"
         value={q}
         onChange={type}
+        onTyping={searchTyped.set}
         onSubmit={submit}
         go="Buscar"
         ghost
