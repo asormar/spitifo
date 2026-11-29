@@ -338,3 +338,77 @@ def test_la_subida_previa_al_cambio_tiene_tope(
 
     assert tardo < 4
     assert _pendientes(tmp_path) == ["A/x.mp3"]
+
+
+# ------------------------------------------------------ conectar y errores
+def test_pedir_el_enlace_no_espera_a_subir_lo_pendiente(api, monkeypatch):
+    """La subida previa va al llegar el token, no antes de dar el enlace."""
+    c, conectar = api
+    from backend.app import main as main_mod
+    real = main_mod._flush_storage
+    estados: list[str] = []
+
+    def flush():
+        estados.append(main_mod._connect_flow.status()["state"])
+        return real()
+
+    monkeypatch.setattr(main_mod, "_flush_storage", flush)
+    conectar(c, "a")
+
+    assert estados and set(estados) == {"pending"}
+
+
+def test_en_android_conectar_en_frio_no_espera_al_primer_token(
+        movil, cuentas, tmp_path, monkeypatch):
+    from backend.app.cloud import settings
+    monkeypatch.setattr(android, "STARTUP_TOKEN_WAIT_S", 3.0)
+    settings.set_google_connected(True)  # el refresco silencioso no llega
+    settings.set_active_storage("google")
+    c, empujar = movil
+    # Lo que dejo el proceso anterior: el vigilante lo sube y espera al token.
+    from backend.app.cloud.index_journal import IndexJournal, journal_path
+    from test_journal_files import _entrada
+    IndexJournal(journal_path(tmp_path / "data", "dev")).append(
+        [_entrada("A/previa.mp3")])
+    _pedir(c)
+    set_storage(None)  # el arranque ya armo el adapter local
+    viejo = get_storage()
+
+    def compactar() -> None:
+        try:
+            viejo.compact_index_journal()
+        except RuntimeError:
+            pass  # retirado sin token de su cuenta: lo deja en su diario
+
+    vigilante = threading.Thread(target=compactar, daemon=True)
+    vigilante.start()
+    time.sleep(0.2)
+    assert vigilante.is_alive()  # esperando el primer token
+    empezo = time.monotonic()
+
+    empujar("a")
+
+    assert time.monotonic() - empezo < 2.0
+    vigilante.join(5)
+    assert c.get("/api/storage").json()["connect"]["state"] == "connected"
+
+
+def test_un_cambio_de_cuenta_a_mitad_de_peticion_pide_reintentar():
+    from starlette.routing import Route
+
+    from backend.app import main as main_mod
+    from backend.app.cloud.base import LibraryChanged
+    from backend.app.cloud.tokens import AccountChanged
+
+    def ruta(path, exc):
+        async def endpoint(request):
+            raise exc
+        return Route(path, endpoint)
+
+    app = main_mod.create_app()
+    app.router.routes[:0] = [ruta("/x/cuenta", AccountChanged("otra")),
+                             ruta("/x/carpeta", LibraryChanged("otra"))]
+    c = TestClient(app, raise_server_exceptions=False)
+    for path in ("/x/cuenta", "/x/carpeta"):
+        r = c.get(path)
+        assert (r.status_code, r.json()["code"]) == (503, "account_changed")

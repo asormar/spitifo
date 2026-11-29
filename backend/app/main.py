@@ -4078,9 +4078,9 @@ async def storage_connect(request: Request):
     provider = _provider_from_body(body, _CONNECT_PROVIDERS)
     flow = _get_connect_flow()
     global _connect_loop
+    # Lo pendiente de la cuenta actual sube al llegar el token
+    # (`_switching_account`): el enlace no lo espera.
     _connect_loop = asyncio.get_running_loop()
-    # Puede ser otra cuenta: lo pendiente sube ahora, con la actual.
-    await asyncio.to_thread(_flush_storage)
     try:
         url = await asyncio.to_thread(flow.start, provider)
     except OAuthNotConfigured as exc:
@@ -4406,6 +4406,13 @@ async def _reconnect_required(request: Request, exc: Exception) -> JSONResponse:
                         status_code=503)
 
 
+async def _account_changed(request: Request, exc: Exception) -> JSONResponse:
+    """La peticion cogio el adapter de la cuenta anterior a mitad del cambio:
+    repetirla ya va con la nueva."""
+    return JSONResponse({"detail": str(exc), "code": "account_changed"},
+                        status_code=503)
+
+
 async def _quota_exceeded(request: Request, exc: Exception) -> JSONResponse:
     return JSONResponse({"detail": str(exc), "code": "quota_exceeded"},
                         status_code=507)
@@ -4423,10 +4430,11 @@ def _exception_handlers() -> dict:
 
     Importa la clase recien aca: el conector solo existe si se usa.
     """
-    from .cloud.tokens import ReconnectRequired
+    from .cloud.tokens import AccountChanged, ReconnectRequired
     return {
         HTTPException: _http_exception,
         ReconnectRequired: _reconnect_required,
+        AccountChanged: _account_changed,
     }
 
 
@@ -4435,6 +4443,7 @@ def _cloud_error_handler(exc: Exception):
     define la clase no esta importado, nadie pudo haberla lanzado."""
     for modulo, clase, handler in (
             (f"{__package__}.cloud.base", "QuotaExceeded", _quota_exceeded),
+            (f"{__package__}.cloud.base", "LibraryChanged", _account_changed),
             ("httpx", "HTTPError", _storage_unreachable)):
         tipo = getattr(sys.modules.get(modulo), clase, None)
         if tipo is not None and isinstance(exc, tipo):
