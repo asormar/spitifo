@@ -62,6 +62,12 @@ ACTIVE = ("pending", "downloading", "processing", "saving")
 FINISHED = ("done", "error", "cancelled")
 BUSY_STATES = (QUEUED,) + ACTIVE
 
+#: Con cambios en el diario del indice sin subir, cada cuanto se mira si ya toca.
+COMPACT_CHECK_S = 30.0
+#: Con una tanda abierta (album o lista) el diario espera a su cierre, salvo que
+#: acumule tantas veces su umbral de cambios.
+BATCH_BACKLOG_FACTOR = 10
+
 # Campos del job que se copian al item (y al JSON) para la vista de cola y para
 # responder progreso aunque el proceso se haya reiniciado.
 _RESULT_FIELDS = (
@@ -74,6 +80,9 @@ _QUEUE: dict[str, dict] = {}
 _CANCELS: dict[str, threading.Event] = {}
 _DONE: dict[str, asyncio.Event] = {}
 _BG_TASKS: set = set()
+#: El unico vigilante del diario (`compact_when_due`) y su aviso.
+_COMPACTOR: asyncio.Task | None = None
+_COMPACT_WAKE: asyncio.Event | None = None
 
 # El semaforo se ata al loop en su primer uso: los tests corren varios
 # asyncio.run distintos en el mismo proceso y un semaforo con waiters de otro
@@ -340,6 +349,7 @@ async def load_async() -> None:
     corriendo en el hilo que lo llama.
     """
     reanudar = await run_storage(_load_sync)
+    compact_when_due(leftover=True)
     for jid in reanudar:
         _ensure_job(jid)
         _schedule(jid)
@@ -536,12 +546,71 @@ def _group_batch_exit(group_id: str) -> None:
     cm.__exit__(None, None, None)
 
 
-def _compact_idle() -> None:
-    """Con la cola vacia, terminar de subir el journal sin esperar al apagado."""
+# ------------------------------------------------------- diario del indice
+def _compact_if_due(leftover: bool = False) -> bool:
+    """Sube el diario del indice si ya toca. True si quedan cambios sin subir.
+
+    Toca segun `should_compact` (cantidad o tiempo). Con `leftover`, lo que dejo
+    el proceso anterior toca ya: aun no esta contado, hay que mirar el archivo.
+    """
     from .storage import get_storage
-    compactar = getattr(get_storage(), "compact_index_journal", None)
-    if compactar is not None:
-        compactar()
+    storage = get_storage()
+    journal = getattr(storage, "_journal", None)
+    if journal is None:
+        return False  # storage local: no hay indice remoto
+    if (leftover and journal.snapshot()[0]) or journal.should_compact():
+        with _BATCH_LOCK:
+            en_tanda = bool(_BATCHES)
+        stats = journal.stats()
+        tope = stats["compact_after_entries"] * BATCH_BACKLOG_FACTOR
+        if not en_tanda or stats["pending"] >= tope:
+            storage.compact_index_journal()
+    return journal.stats()["pending"] > 0
+
+
+async def _compact_wait(wake: asyncio.Event) -> None:
+    """Hasta la proxima revision: un aviso nuevo o COMPACT_CHECK_S."""
+    try:
+        await asyncio.wait_for(wake.wait(), COMPACT_CHECK_S)
+    except asyncio.TimeoutError:
+        pass
+
+
+async def _compactor(wake: asyncio.Event, leftover: bool) -> None:
+    """Revisa el diario hasta que no quede nada sin subir."""
+    if leftover:
+        await _compact_wait(wake)  # no compite con el arranque
+    while True:
+        wake.clear()
+        try:
+            queda = await run_storage(_compact_if_due, leftover)
+            leftover = False
+        except Exception as exc:
+            log.warning("no se pudo compactar el diario del indice: %s", exc)
+            queda = True
+        # Un aviso llegado durante la revision pide otra: pudo no verlo.
+        if not queda and not wake.is_set():
+            return
+        await _compact_wait(wake)
+
+
+def compact_when_due(*, leftover: bool = False) -> None:
+    """Avisa de que el diario pudo cambiar. Se llama desde el event loop.
+
+    No sube nada en el acto de la llamada: un unico vigilante compacta cuando
+    toca, para que cada descarga suelta no re-suba el indice entero. El cierre
+    de un grupo y el de la app compactan por su cuenta (`cloud/base.py`).
+    """
+    global _COMPACTOR, _COMPACT_WAKE
+    loop = asyncio.get_running_loop()
+    if (_COMPACTOR is None or _COMPACTOR.done()
+            or _COMPACTOR.get_loop() is not loop):
+        _COMPACT_WAKE = asyncio.Event()
+        _COMPACTOR = loop.create_task(_compactor(_COMPACT_WAKE, leftover))
+        _BG_TASKS.add(_COMPACTOR)
+        _COMPACTOR.add_done_callback(_BG_TASKS.discard)
+    else:
+        _COMPACT_WAKE.set()
 
 
 async def _worker(item_id: str) -> None:
@@ -611,10 +680,13 @@ async def _worker(item_id: str) -> None:
             _sync_from_job(item_id, ys.get_job(item_id) or {}, save=True)
             _CANCELS.pop(item_id, None)
             _finish_task(item_id)
-            if grupo:
-                await run_storage(_group_batch_exit, grupo)
-            if not any(it.get("status") in BUSY_STATES for it in get_items()):
-                await run_storage(_compact_idle)
+            try:
+                if grupo:
+                    await run_storage(_group_batch_exit, grupo)
+            finally:
+                # Tambien con la cola ocupada: una racha larga no espera al
+                # hueco. Y si fallo la subida del grupo, queda quien reintente.
+                compact_when_due()
 
 
 async def _con_cpu(cpu: asyncio.Semaphore, accion) -> dict:
@@ -792,7 +864,8 @@ def job_view(item: dict) -> dict:
 
 def reset_for_tests() -> None:
     """Deja el modulo como al arrancar (lo usan los tests de la cola)."""
-    global _activity_on, _reported
+    global _activity_on, _reported, _COMPACTOR, _COMPACT_WAKE
+    _COMPACTOR = _COMPACT_WAKE = None
     with _LOCK:
         _QUEUE.clear()
         _CANCELS.clear()

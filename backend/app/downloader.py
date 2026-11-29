@@ -13,7 +13,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from .config import IMAGE_EXTS, USER_AGENT, VIDEO_EXTS
-from . import fileinfo
+from . import downloads, fileinfo
 from .executors import run_storage
 from .models import Track, safe_name
 from .storage import get_storage
@@ -290,7 +290,10 @@ async def download_track(t: Track, fmt: str = "original") -> dict:
 
         filename = f"{stem}{target_ext}"
         key = f"{folder}/{filename}"
-        stored = await run_storage(get_storage().put_file, key, terminado)
+        # Por el diario, como la cola: no re-sube el indice entero.
+        (stored,) = await run_storage(
+            get_storage().put_files, [(key, terminado)], journal=True)
+        downloads.compact_when_due()
         size = stored.size
         await record_download(key, size, t)
         return {

@@ -903,7 +903,8 @@ async def fetch_thumb(video_id: str | None, key: str, work: Path) -> str | None:
             data = r.content
         tmp = work / f".thumb-{uuid.uuid4().hex[:8]}.jpg"
         tmp.write_bytes(data)
-        await run_storage(get_storage().put_file, thumb_key, tmp)
+        await run_storage(
+            get_storage().put_files, [(thumb_key, tmp)], journal=True)
         return thumb_key
     except Exception as e:
         log.warning("ytdlp: no se pudo bajar la miniatura de %s: %s", video_id, e)

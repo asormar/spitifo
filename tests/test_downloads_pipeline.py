@@ -26,8 +26,8 @@ import pytest
 
 from backend.app import downloads
 from backend.app.cloud.drive import DriveStorage
-from backend.app.cloud.index_journal import (COMPACT_ENTRIES, IndexJournal,
-                                             journal_path)
+from backend.app.cloud.index_journal import (COMPACT_AGE_S, COMPACT_ENTRIES,
+                                             IndexJournal, journal_path)
 from backend.app.cloud.library_index import LibraryIndex
 from backend.app.models import Track
 from backend.app.ytdlp_source import (COVER_WAIT_S, is_transcode,
@@ -835,3 +835,314 @@ def test_roaming_se_puede_prohibir():
         assert downloads._network_wait() is None, "sin saber el tipo no se bloquea"
     finally:
         downloads.reset_for_tests()
+
+
+# ------------------------------------------------ cuando se compacta (R32)
+class _Reloj:
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+class _Pausa:
+    """La espera del vigilante, en manos del test: nada depende del reloj."""
+
+    def __init__(self) -> None:
+        self.wake: asyncio.Event | None = None
+        self.seguir: asyncio.Event | None = None
+
+    async def __call__(self, wake: asyncio.Event) -> None:
+        self.wake, self.seguir = wake, asyncio.Event()
+        esperas = [asyncio.ensure_future(e.wait())
+                   for e in (wake, self.seguir)]
+        await asyncio.wait(esperas, return_when=asyncio.FIRST_COMPLETED)
+        for espera in esperas:
+            espera.cancel()
+        self.wake = self.seguir = None
+
+    async def quieto(self) -> None:
+        """El vigilante termino, o duerme sin ningun aviso por atender."""
+        async def esperar() -> None:
+            while not (downloads._COMPACTOR.done() or (
+                    self.wake is not None and not self.wake.is_set()
+                    and not self.seguir.is_set())):
+                await asyncio.sleep(0.001)
+
+        await asyncio.wait_for(esperar(), 5)
+
+    async def seguir_una_vez(self) -> None:
+        """Pasa la espera en curso y aguarda la revision siguiente."""
+        await self.quieto()
+        if self.seguir is not None:
+            self.seguir.set()
+        await self.quieto()
+
+
+@pytest.fixture
+def drive(ytdlp, monkeypatch, tmp_path):
+    """Drive activo con reloj falso, subidas del indice anotadas y la espera
+    del vigilante bajo control."""
+    from backend.app.storage import set_storage
+
+    fake, reloj = FakeDrive(), _Reloj()
+    client = httpx.Client(transport=httpx.MockTransport(fake))
+    storage = DriveStorage(_FakeTokens(), client, "A", clock=reloj,
+                           journal_dir=tmp_path / "data")
+    subidas: list[list[str]] = []
+    real = storage._store_small
+
+    def store(name, data, ref=None):
+        out = real(name, data, ref)
+        if name.startswith("index-"):
+            subidas.append(sorted(LibraryIndex.from_bytes(data).entries))
+        return out
+
+    monkeypatch.setattr(storage, "_store_small", store)
+    set_storage(storage)
+    pausa = _Pausa()
+    monkeypatch.setattr(downloads, "_compact_wait", pausa, raising=False)
+    monkeypatch.setattr(downloads, "_save", lambda: None)
+    return types.SimpleNamespace(fake=fake, reloj=reloj, storage=storage,
+                                 subidas=subidas, pausa=pausa)
+
+
+def _en_otro_dispositivo(fake: FakeDrive, tmp_path: Path) -> list[str]:
+    otro = _storage(fake, tmp_path / "otro", "B")
+    return sorted(f.key for f in otro.list())
+
+
+def _encolar_pistas(numeros, group: dict | None = None) -> list[str]:
+    return [downloads.enqueue([{
+        "source": "ytdlp",
+        "track": Track(source="ytdlp", source_id=f"s{i}", title=f"suelta{i}",
+                       artist="A", extra=dict(_numb().extra)).to_dict(),
+        "fmt": "original", "media": "audio", "key_base": f"A/suelta{i}",
+    }], group=group)[0]["id"] for i in numeros]
+
+
+async def _bajar(ids: list[str]) -> None:
+    """Corre a mano items encolados sin loop (la cola sigue ocupada)."""
+    for item_id in ids:
+        await downloads._worker(item_id)
+        assert downloads.get_item(item_id)["status"] == "done"
+
+
+async def _sueltas(numeros) -> None:
+    """Cada una se pide con la cola ya libre: `enqueue` agenda su worker."""
+    for i in numeros:
+        (item_id,) = _encolar_pistas([i])
+        workers = [t for t in downloads._BG_TASKS
+                   if t is not getattr(downloads, "_COMPACTOR", None)]
+        await asyncio.gather(*workers)
+        assert downloads.get_item(item_id)["status"] == "done"
+
+
+_SUELTAS = [f"A/A - suelta{i}.m4a" for i in range(3)]
+
+
+@pytest.mark.parametrize("como", ["plazo", "cierre"])
+def test_tres_descargas_sueltas_suben_el_indice_una_vez_como_mucho(
+        como, drive, tmp_path):
+    async def correr():
+        await _sueltas(range(3))
+        assert len(drive.subidas) <= 1, "una subida del indice por descarga"
+        await drive.pausa.quieto()
+        assert drive.subidas == []
+        if como == "plazo":
+            drive.reloj.now += COMPACT_AGE_S
+            await drive.pausa.seguir_una_vez()
+            assert downloads._COMPACTOR.done(), "sin pendientes no vigila"
+        else:
+            await asyncio.to_thread(drive.storage.flush_all)
+
+    asyncio.run(correr())
+
+    assert drive.subidas == [_SUELTAS]
+    assert drive.storage.journal_stats()["pending"] == 0
+    assert _en_otro_dispositivo(drive.fake, tmp_path) == _SUELTAS
+
+
+def test_con_el_plazo_vencido_se_compacta_en_el_primer_hueco(drive):
+    drive.storage.list()  # el plazo cuenta desde la primera carga
+    drive.reloj.now += COMPACT_AGE_S
+
+    async def correr():
+        await _sueltas([0])
+        await drive.pausa.quieto()
+        assert drive.subidas == [_SUELTAS[:1]]
+        await _sueltas([1, 2])
+        await drive.pausa.quieto()
+
+    asyncio.run(correr())
+
+    assert len(drive.subidas) == 1
+    assert drive.storage.journal_stats()["pending"] == 2
+
+
+def test_una_racha_larga_compacta_sin_esperar_a_la_cola_libre(
+        drive, monkeypatch):
+    monkeypatch.setattr(drive.storage._journal, "_compact_entries", 2)
+    ids = _encolar_pistas(range(3))
+
+    async def correr():
+        await _bajar(ids[:2])  # la tercera sigue en cola
+        await drive.pausa.quieto()
+        assert drive.subidas == [_SUELTAS[:2]]
+
+    asyncio.run(correr())
+
+
+@pytest.mark.parametrize("tope,subidas", [(10, [3]), (1, [2, 3])],
+                         ids=["una-al-cerrar", "atraso-grande"])
+def test_un_grupo_sube_al_cerrar_salvo_que_el_diario_crezca_demasiado(
+        tope, subidas, drive, monkeypatch):
+    monkeypatch.setattr(drive.storage._journal, "_compact_entries", 2)
+    monkeypatch.setattr(downloads, "BATCH_BACKLOG_FACTOR", tope,
+                        raising=False)
+    ids = _encolar_pistas(range(3), group={"id": "g1"})
+
+    async def correr():
+        # La tanda sigue abierta entre pistas, como con workers en paralelo.
+        downloads._group_batch_enter("g1")
+        await _bajar(ids[:2])
+        await drive.pausa.quieto()
+        await _bajar(ids[2:])
+        downloads._group_batch_exit("g1")
+
+    asyncio.run(correr())
+
+    assert [len(s) for s in drive.subidas] == subidas
+    assert drive.storage.journal_stats()["pending"] == 0
+
+
+def test_lo_que_dejo_el_proceso_anterior_se_compacta_al_arrancar(
+        drive, tmp_path):
+    """En Android el sistema mata el proceso sin pasar por el cierre."""
+    anterior = _storage(drive.fake, tmp_path)  # mismo diario y dispositivo
+    anterior.put_files(
+        [("A/x.mp3", _origen(tmp_path, "A/x.mp3", b"x"))], journal=True)
+
+    async def correr():
+        await downloads.load_async()
+        await drive.pausa.quieto()
+        assert drive.subidas == [], "no compite con el arranque"
+        await drive.pausa.seguir_una_vez()
+
+    asyncio.run(correr())
+
+    assert drive.subidas == [["A/x.mp3"]]
+    assert _en_otro_dispositivo(drive.fake, tmp_path) == ["A/x.mp3"]
+
+
+def test_arrancar_sin_nada_pendiente_no_lee_ni_sube_nada(drive):
+    async def correr():
+        await downloads.load_async()
+        await drive.pausa.quieto()
+        await drive.pausa.seguir_una_vez()
+        assert downloads._COMPACTOR.done()
+
+    asyncio.run(correr())
+
+    assert drive.fake.calls == []
+
+
+def test_una_compactacion_fallida_se_reintenta(drive, monkeypatch):
+    real = drive.storage._store_small
+    caida = [True]
+
+    def store(name, data, ref=None):
+        if name.startswith("index-") and caida:
+            caida.pop()
+            raise httpx.ConnectError("sin red")
+        return real(name, data, ref)
+
+    monkeypatch.setattr(drive.storage, "_store_small", store)
+
+    async def correr():
+        await _sueltas([0])
+        await drive.pausa.quieto()
+        drive.reloj.now += COMPACT_AGE_S
+        await drive.pausa.seguir_una_vez()
+        assert not caida and drive.subidas == []
+        await drive.pausa.seguir_una_vez()
+
+    asyncio.run(correr())
+
+    assert drive.subidas == [_SUELTAS[:1]]
+
+
+def test_un_cambio_que_llega_durante_la_revision_no_queda_sin_vigilar(
+        drive, monkeypatch, tmp_path):
+    real = downloads._compact_if_due
+    revisiones: list[bool] = []
+
+    async def correr():
+        loop = asyncio.get_running_loop()
+
+        def revisar(*args):
+            queda = real(*args)
+            if not revisiones:
+                drive.storage.put_files(
+                    [("A/x.mp3", _origen(tmp_path, "A/x.mp3", b"x"))],
+                    journal=True)
+                loop.call_soon_threadsafe(downloads.compact_when_due)
+            revisiones.append(queda)
+            return queda
+
+        monkeypatch.setattr(downloads, "_compact_if_due", revisar)
+        downloads.compact_when_due()
+        await drive.pausa.quieto()
+        assert revisiones == [False, True]
+        assert not downloads._COMPACTOR.done()
+
+    asyncio.run(correr())
+
+
+def test_la_descarga_directa_pasa_por_el_diario(drive, monkeypatch, tmp_path):
+    from backend.app import downloader as dl
+
+    async def bajar(url, dest, progress=None):
+        dest.write_bytes(b"OggS" + b"\x00" * 60)
+        return dest
+
+    monkeypatch.setattr(dl, "_download_to", bajar)
+
+    async def correr():
+        claves = []
+        for i in range(3):
+            pista = Track(source="archive", source_id=str(i), title=f"Tono{i}",
+                          artist="Phish",
+                          audio_url="https://example.org/tono.ogg")
+            claves.append((await dl.download_track(pista))["key"])
+        assert drive.subidas == [], "una subida del indice por descarga"
+        await drive.pausa.quieto()
+        assert drive.storage.journal_stats()["pending"] == 3
+        drive.reloj.now += COMPACT_AGE_S
+        await drive.pausa.seguir_una_vez()
+        return claves
+
+    claves = asyncio.run(correr())
+
+    assert drive.subidas == [claves]
+    assert _en_otro_dispositivo(drive.fake, tmp_path) == claves
+
+
+def test_la_miniatura_de_video_pasa_por_el_diario(drive, monkeypatch, tmp_path):
+    from backend.app import ytdlp_source as ys
+    cliente = httpx.AsyncClient
+    imagen = httpx.MockTransport(
+        lambda _r: httpx.Response(200, content=b"\xff\xd8\xff\xe0"))
+    monkeypatch.setattr(httpx, "AsyncClient",
+                        lambda **kw: cliente(transport=imagen, **kw))
+
+    assert asyncio.run(
+        ys.fetch_thumb("abc", "A/v.mp4", tmp_path)) == "A/v.jpg"
+    assert drive.subidas == []
+    assert drive.storage.journal_stats()["pending"] == 1
+
+    drive.storage.compact_index_journal()
+
+    assert drive.subidas == [["A/v.jpg"]]
+    assert _en_otro_dispositivo(drive.fake, tmp_path) == ["A/v.jpg"]
