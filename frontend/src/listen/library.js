@@ -102,9 +102,12 @@ export const DOWNLOAD_FILTERS = [
   ["stream", "Solo streaming"],
 ];
 
+/* Acepta filas envueltas ({entry, plays} en "Lo que mas escuchas"). */
+const isDownloaded = (row) => (row.entry ?? row).downloaded;
+
 export function filterByDownload(entries, filter) {
-  if (filter === "downloaded") return entries.filter((e) => e.downloaded);
-  if (filter === "stream") return entries.filter((e) => !e.downloaded);
+  if (filter === "downloaded") return entries.filter(isDownloaded);
+  if (filter === "stream") return entries.filter((e) => !isDownloaded(e));
   return entries;
 }
 
