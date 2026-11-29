@@ -132,6 +132,15 @@ describe("useNotice: el Deshacer sigue a la vista mientras corre su plazo", () =
     expect(texts()).toEqual([]);
   });
 
+  it("el Deshacer de un borrado que ya vencio no hace nada mientras el aviso sale", async () => {
+    const action = deletion();
+    await say("«Despechá» borrada", action);
+    await wait(8000);
+    expect(action.commit).toHaveBeenCalledTimes(1);
+    if (toast("«Despechá»")) await press("«Despechá»");
+    expect(action.run).not.toHaveBeenCalled();
+  });
+
   it("un Deshacer sin borrado diferido tampoco sale de pantalla, y funciona", async () => {
     const action = undo();
     await say("Lista «Verano» borrada", action);

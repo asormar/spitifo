@@ -100,6 +100,8 @@ export function useNotice() {
   }, []);
 
   const act = (n) => {
+    /* Vencido y saliendo: su borrado ya salio, deshacer pintaria filas fantasma. */
+    if (n.out) return;
     deferreds.current.get(n.id)?.cancel();
     deferreds.current.delete(n.id);
     n.action.run();
