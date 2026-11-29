@@ -157,6 +157,8 @@ open to DevTools); everything else comes from the published files.
   - R14, «Descargar lista» with Internet Archive tracks and an inline error:
     JS 549,826 → 550,862 B (+1,036 B; about 230 B of it is `downloadTrack`
     moving to a shared chunk) and CSS 192,232 → 192,415 B (+183 B).
+  - R10, an iTunes failure shown in Buscar and in Populares: JS 550,862 →
+    551,465 B (+603 B) and CSS 192,415 → 192,836 B (+421 B).
 - **2026-11-29**: CSS 193,000 → 197,000 B, approved by the owner, for the
   error states of R05, R10 and R14 (version B of the motion lab: errors shown
   where they happen). With R25 (#178) and R18 (#179) merged about 0.8 KiB
