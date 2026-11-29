@@ -104,6 +104,12 @@ body.has-mini .vhost[data-mode="mini"] .vhost__card {
   display: none;
 }
 
+/* Recibe el foco al saltar al contenido o al quitarse "Reintentar": sin marco
+   alrededor de toda la pantalla; el siguiente Tab entra en ella. */
+.screen:focus-visible {
+  outline: none;
+}
+
 /* Volver a una pantalla ya vista entra con el deslizamiento de la pantalla: sus
    secciones no repiten el fundido (display:none -> block reinicia las
    animaciones CSS). */
@@ -767,7 +773,7 @@ html[data-vt="mode"]::view-transition-new(screen) {
 
 /* Ampliada, la columna tapa las paginas: no se pintan (en los 12 px de aire
    que dejan se veria lo de debajo) y lo que se mueve se detiene. */
-html[data-rp="wide"] .screens {
+html[data-rp="wide"] :is(.screens, .lib-sync--error) {
   visibility: hidden;
 }
 
@@ -794,8 +800,8 @@ html[data-rp="wide"] .screens .eq i {
 .skip-link:focus {
   transform: none;
 }
-/* Aviso de refresco de la biblioteca: aparece sobre la pantalla mientras el
-   escaneo de fondo termina, sin tapar ni bloquear la lista del espejo. */
+/* Estado de la biblioteca (actualizando, o sin poder cargar): flota sobre la
+   pantalla sin bloquear la lista del espejo; solo su boton recibe toques. */
 .lib-sync {
   position: fixed;
   z-index: 60;
@@ -810,4 +816,20 @@ html[data-rp="wide"] .screens .eq i {
   font-size: var(--fs-label);
   box-shadow: var(--app-lib-sync-shadow);
   pointer-events: none;
+}
+
+/* Con error se queda hasta que una carga salga bien: va en el flujo, sin
+   pegarse, para empujar la cabecera sin tapar nada al hacer scroll. */
+.lib-sync--error {
+  position: static;
+  width: max-content;
+  max-width: 100%;
+  margin: 0 auto var(--sp-3);
+  text-align: center;
+  transform: none;
+}
+
+.lib-sync .vf {
+  margin: 0 0 0 var(--sp-2);
+  pointer-events: auto;
 }

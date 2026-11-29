@@ -151,7 +151,7 @@ export default function HomeScreen({ ready, error, errorCode, active, onRetry, s
         </div>
       </header>
       <h1 className="sr-only">Inicio</h1>
-      {ready && !error && <p className="hm__greet">{homeGreeting(model.entries.length)}</p>}
+      {ready && <p className="hm__greet">{homeGreeting(model.entries.length)}</p>}
       {showFirstRun && (
         <Suspense fallback={null}>
           <FirstRunCard folder={folder} />

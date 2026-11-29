@@ -40,6 +40,14 @@ describe("al cambiar de almacenamiento", () => {
     }
   });
 
+  it("solo al cambiar de storage corta las cargas anteriores y su aviso", () => {
+    const branch = body.match(/if \(!opts\?\.sameStorage\) \{([\s\S]*?)\n    \}/)?.[1] ?? "";
+    expect(branch).toContain("loader.reset()");
+    expect(branch).toContain("setLibPending(false)");
+    expect(branch).toContain("setLibStalled(false)");
+    expect(body.split("loader.")).toHaveLength(2);
+  });
+
   it("guardar portadas recarga sin soltar la lista", () => {
     expect(body).toContain("sameStorage");
     expect(read("settings/SettingsView.jsx")).toContain("onChanged?.({ sameStorage: true })");
