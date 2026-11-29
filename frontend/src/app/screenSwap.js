@@ -101,7 +101,7 @@ export function swapNowPlaying(update, opening) {
     const first = document.querySelector(".mini__art")?.getBoundingClientRect();
     flushSync(update);
     document.querySelector(".np")?.animate(up, slide);
-    const art = first && document.querySelector(".np__art");
+    const art = first && document.querySelector(".np__art--now");
     const last = art?.getBoundingClientRect();
     if (last) {
       const dx = first.left - last.left;
@@ -109,7 +109,11 @@ export function swapNowPlaying(update, opening) {
       const sx = first.width / last.width;
       const sy = first.height / last.height;
       art.animate(
-        [{ transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})` }, { transform: "none" }],
+        /* Las medidas salen de las esquinas: se escala desde la misma. */
+        [
+          { transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})`, transformOrigin: "top left" },
+          { transform: "none", transformOrigin: "top left" },
+        ],
         { duration: 360, easing: "cubic-bezier(0.32, 0.72, 0, 1)" }
       );
     }

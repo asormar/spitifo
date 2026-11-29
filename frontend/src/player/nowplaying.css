@@ -911,8 +911,10 @@ html[data-vt="np"] .mini[data-state="open"] {
   view-transition-name: vt-mini;
 }
 
-/* Si las dos tienen portada, la imagen viaja por su cuenta de una a otra. */
-html[data-vt="np"] img.np__art,
+/* Si las dos tienen portada, la imagen viaja por su cuenta de una a otra. Solo
+   la actual: las vecinas del carrusel repetirian el nombre y la transicion se
+   abortaria. */
+html[data-vt="np"] img.np__art--now,
 html[data-vt="np"] .mini[data-state="open"] .mini__art {
   view-transition-name: vt-np-art;
 }

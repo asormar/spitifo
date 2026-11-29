@@ -60,6 +60,10 @@ const SLOP = 8;
 /* La duracion la decide el helper compartido (shared/motion.js), tambien en
    el arrastre de esta vista (§7: nada espera 500ms con movimiento reducido). */
 
+/* Dar la vuelta en aleatorio: el motor baraja al llegar, asi que no hay
+   portada que ensenar sin arriesgarse a que suene otra. */
+const UNKNOWN = {};
+
 /* Portada de un vecino en el carrusel de deslizar: decorativa (aria-hidden),
    con la misma receta de imagen/inicial que la portada principal pero sin el
    seguimiento de "ya fallo" por cancion (si falla, se queda en la inicial). */
@@ -67,6 +71,7 @@ function PeekCover({ track }) {
   const [failed, setFailed] = useState(false);
   useEffect(() => setFailed(false), [track?.artwork]);
   if (!track) return null;
+  if (track === UNKNOWN) return <div className="np__art np__art--ph" aria-hidden="true" />;
   const art = track.artwork && !failed ? track.artwork : null;
   if (art) return <img className="np__art" src={art} alt="" onError={() => setFailed(true)} />;
   const { artist } = splitMeta(track.meta || "");
@@ -129,6 +134,8 @@ export default function NowPlaying({ mode, onClose, onReveal, onWide, onGo }) {
   const queue = useEngine((s) => s.queue);
   const index = useEngine((s) => s.index);
   const repeat = useEngine((s) => s.repeat);
+  const shuffle = useEngine((s) => s.shuffle);
+  const endless = useEngine((s) => s.endless);
   const tab = usePanel((s) => s.tab);
   /* Solo se anima el cambio de pestana, no la primera pintura. */
   const [seen, setSeen] = useState({ tab, wide, moved: false });
@@ -165,6 +172,8 @@ export default function NowPlaying({ mode, onClose, onReveal, onWide, onGo }) {
   const coverTrackRef = useRef(null);
   /* Gesto de la portada en curso: { id, x, y, t, started }. */
   const coverGesture = useRef(null);
+  /* El salto ya confirmado que espera a que termine su animacion. */
+  const coverCommit = useRef(null);
   /* Flechas fantasma que siguen al dedo durante el deslizamiento. */
   const chevLRef = useRef(null);
   const chevRRef = useRef(null);
@@ -206,25 +215,29 @@ export default function NowPlaying({ mode, onClose, onReveal, onWide, onGo }) {
   }, [tab]);
 
   /* Vecinos de la cola para el carrusel de deslizar (asoman, no suenan hasta
-     que el gesto se confirma). "Anterior" no da la vuelta (como el boton);
-     "Siguiente" sí, con repeat "all". */
+     que el gesto se confirma). Tienen que ser lo que el motor va a poner:
+     "Anterior" no da la vuelta; "Siguiente" si, con repeat "all" o una cola
+     sin fin, como engine.next(). */
   const prevNeighbor = index > 0 ? queue[index - 1] : null;
   const nextNeighbor =
     index >= 0 && index + 1 < queue.length
       ? queue[index + 1]
-      : repeat === "all" && queue.length
-        ? queue[0]
+      : (repeat === "all" || endless) && queue.length
+        ? shuffle && queue.length > 1
+          ? UNKNOWN
+          : queue[0]
         : null;
 
   /* Cada cancion nueva recentra el carrusel: sin esto, el ultimo transform del
      arrastre anterior se quedaria pegado sobre la portada que acaba de entrar. */
-  useLayoutEffect(() => {
+  const recenterCover = () => {
     const el = coverTrackRef.current;
     if (el) {
       el.style.transition = "none";
       el.style.transform = "translateX(0px)";
     }
-  }, [track?.key]);
+  };
+  useLayoutEffect(recenterCover, [track?.key]);
 
   /* Los fallos de escritura de las listas (que ya deshizo el almacen) se dicen
      en el aviso de aqui; en escritorio ya los dice el de la biblioteca. */
@@ -320,6 +333,9 @@ export default function NowPlaying({ mode, onClose, onReveal, onWide, onGo }) {
 
   const onCoverDown = (e) => {
     if (e.pointerType === "mouse" || !e.isPrimary) return;
+    /* Otro dedo antes de que acabe la animacion: ese salto ya estaba hecho. */
+    coverTimer.current?.();
+    coverCommit.current?.();
     coverGesture.current = { id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp, started: false };
   };
 
@@ -373,8 +389,19 @@ export default function NowPlaying({ mode, onClose, onReveal, onWide, onGo }) {
     trackEl.style.transition = dur ? `transform ${dur}ms var(--drawer)` : "none";
     if (commit) {
       trackEl.style.transform = `translateX(${-dir * g.width}px)`;
-      const go = () => (dir > 0 ? engine.next() : engine.prev());
+      const from = engine.getState().track?.key;
+      /* Atras va a la portada que entro: engine.prev() reiniciaria la actual
+         pasados 3 s. Delante no salta dos si la cancion ya cambio sola. */
+      const go = () => {
+        coverCommit.current = null;
+        const { queue: q, index: i, track: t } = engine.getState();
+        if (dir < 0) engine.playAt(q.lastIndexOf(neighbor, i - 1));
+        else if (t?.key === from) engine.next();
+        /* La misma cancion (cola de una) no dispara el recentrado de arriba. */
+        if (engine.getState().track?.key === from) recenterCover();
+      };
       coverTimer.current?.();
+      coverCommit.current = go;
       coverTimer.current = motionAfter(go, dur);
     } else {
       trackEl.style.transform = "translateX(0px)";
@@ -534,9 +561,9 @@ export default function NowPlaying({ mode, onClose, onReveal, onWide, onGo }) {
 
   /* La portada, o la inicial sobre el color de fondo. */
   const cover = art ? (
-    <img key={art} className="np__art" src={art} alt="" onError={() => setBadArt(art)} />
+    <img key={art} className="np__art np__art--now" src={art} alt="" onError={() => setBadArt(art)} />
   ) : (
-    <div className="np__art np__art--ph" aria-hidden="true">
+    <div className="np__art np__art--now np__art--ph" aria-hidden="true">
       {initial(artist)}
     </div>
   );
