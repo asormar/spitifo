@@ -11,16 +11,19 @@ workers (asyncio.create_task) se ejecuten; los tests de comandos puros parchean
 from __future__ import annotations
 
 import asyncio
+import json
 import sys
 import threading
 import time
 import types
+from concurrent.futures import wait
 from pathlib import Path
 
 import pytest
 
 from backend.app import downloads as d
 from backend.app import ytdlp_source as ys
+from backend.app.executors import STORAGE_EXECUTOR, STORAGE_WORKERS
 from backend.app.models import Track
 
 
@@ -537,3 +540,219 @@ def test_tick_despues_de_5s_guarda(monkeypatch):
     ahora[0] = 1000.0 + d.PROGRESS_SAVE_S + 0.1
     cb()
     assert len(guardados) == 2, "pasados 5s el tick vuelve a persistir"
+
+
+# ------------------------------------------- red desconocida tras un reinicio
+@pytest.fixture
+def bajadas(monkeypatch):
+    """Doble de la descarga: anota que items llegaron a pedir bytes."""
+    llamadas: list[str] = []
+
+    async def falso(self, track, fmt, **kw):
+        llamadas.append(kw["job_id"])
+        return {"key": None, "filename": "x.mp3"}
+
+    monkeypatch.setattr(ys.YtDlpSource, "download", falso)
+    monkeypatch.setattr(d, "NETWORK_CHECK_S", 0.01)
+    return llamadas
+
+
+def _vaciar_pool_de_storage() -> None:
+    """Espera los guardados que dejo el test anterior: si corren tarde, pisan
+    el archivo de este con la cola ya vacia."""
+    barrera = threading.Barrier(STORAGE_WORKERS)
+    wait([STORAGE_EXECUTOR.submit(barrera.wait, 5)
+          for _ in range(STORAGE_WORKERS)])
+
+
+def _cola_guardada(monkeypatch) -> str:
+    """Deja un item en cola en disco y borra la memoria: un reinicio."""
+    _vaciar_pool_de_storage()
+    with monkeypatch.context() as m:
+        m.setattr(d, "_schedule", lambda jid: None)
+        jid = d.enqueue([spec("Pendiente")])[0]["id"]
+    d.reset_for_tests()
+    return jid
+
+
+async def _hasta_fase(jid: str, fase: str, bajadas: list[str]) -> None:
+    """Espera a que el item espere en `fase`; si en cambio baja, falla."""
+    async def mirar():
+        while d.get_item(jid)["phase"] != fase:
+            assert bajadas == [], "arranco sin esperar la red"
+            await asyncio.sleep(0.005)
+
+    await asyncio.wait_for(mirar(), 5)
+
+
+def test_android_no_reanuda_hasta_conocer_la_red(monkeypatch, bajadas):
+    """«Solo Wi-Fi» y datos moviles: la cola recuperada no baja un byte."""
+    monkeypatch.setenv("SPITIFO_PLATFORM", "android")
+    jid = _cola_guardada(monkeypatch)
+
+    async def correr():
+        await d.load_async()
+        await _hasta_fase(jid, "waiting_report", bajadas)
+        d.set_network(type="cellular", online=True, wifi_only=True,
+                      roaming_allowed=True)
+        await _hasta_fase(jid, "waiting_wifi", bajadas)
+        assert bajadas == []
+        d.set_network(type="wifi")
+        assert await d.wait_item(jid, timeout=5)
+
+    asyncio.run(correr())
+    assert bajadas == [jid]
+
+
+def test_android_una_descarga_nueva_tambien_espera_el_informe(monkeypatch,
+                                                             bajadas):
+    """La UI puede encolar antes de informar; sin tipo de red no cuenta."""
+    monkeypatch.setenv("SPITIFO_PLATFORM", "android")
+
+    async def correr():
+        jid = d.enqueue([spec("Nueva")])[0]["id"]
+        await _hasta_fase(jid, "waiting_report", bajadas)
+        d.set_network(wifi_only=False)
+        assert d._network_wait() == "waiting_report"
+        assert bajadas == []
+        d.set_network(type="cellular", wifi_only=False)
+        assert await d.wait_item(jid, timeout=5)
+        return jid
+
+    jid = asyncio.run(correr())
+    assert bajadas == [jid]
+
+
+def test_pc_reanuda_sin_esperar_ningun_informe(monkeypatch, bajadas):
+    monkeypatch.delenv("SPITIFO_PLATFORM", raising=False)
+    jid = _cola_guardada(monkeypatch)
+
+    async def correr():
+        await d.load_async()
+        assert await d.wait_item(jid, timeout=5)
+
+    asyncio.run(correr())
+    assert bajadas == [jid]
+
+
+def test_android_la_cola_retenida_no_cuenta_como_actividad(monkeypatch):
+    """Proceso sin WebView: nadie informa, asi que no hay que levantar el
+    servicio de descargas ni su wake lock, aunque haya mas items que huecos."""
+    import backend.app.activity as act
+
+    monkeypatch.setenv("SPITIFO_PLATFORM", "android")
+    monkeypatch.setattr(d, "NETWORK_CHECK_S", 0.01)
+    _vaciar_pool_de_storage()
+    with monkeypatch.context() as m:
+        m.setattr(d, "_schedule", lambda jid: None)
+        ids = [x["id"] for x in d.enqueue(
+            [spec(f"Retenida {n}") for n in range(d.MAX_NETWORK + 2)])]
+    d.reset_for_tests()
+    avisos: list[bool] = []
+    act.add_listener(avisos.append)
+
+    async def correr():
+        soltar = asyncio.Event()
+
+        async def falso(self, track, fmt, **kw):
+            await soltar.wait()
+            ys.get_job(kw["job_id"])["status"] = "done"
+            return {"key": None, "filename": "x.mp3"}
+
+        monkeypatch.setattr(ys.YtDlpSource, "download", falso)
+
+        async def hasta(condicion):
+            while not condicion():
+                await asyncio.sleep(0.005)
+
+        await d.load_async()
+        await asyncio.wait_for(hasta(lambda: sum(
+            it["phase"] == "waiting_report" for it in d.get_items())
+            == d.MAX_NETWORK), 5)
+        d.enqueue([spec("Otra")])
+        assert avisos == []
+        assert act._count == 0
+        d.set_network(type="wifi")
+        await asyncio.wait_for(hasta(lambda: act._count == 1), 5)
+        soltar.set()
+        for jid in ids:
+            assert await d.wait_item(jid, timeout=5)
+        await asyncio.wait_for(hasta(lambda: act._count == 0), 5)
+
+    asyncio.run(correr())
+    assert avisos == [True, False]
+
+
+# ------------------------------------- el primer GET espera la recuperacion
+def _con_lifespan(monkeypatch, load_async, prueba) -> None:
+    """Corre `prueba(app, pedir)` dentro del lifespan, con `load_async` doble;
+    `pedir()` lanza GET /api/downloads como tarea."""
+    from backend.app import main
+
+    monkeypatch.setenv("YTDLP_ENABLED", "0")
+    monkeypatch.setattr(d, "load_async", load_async)
+
+    async def correr():
+        app = main.create_app()
+        async with main.lifespan(app):
+            peticion = types.SimpleNamespace(app=app)
+            await prueba(app, lambda: asyncio.create_task(
+                main.downloads_list(peticion)))
+
+    asyncio.run(correr())
+
+
+def _ids(respuesta) -> list[str]:
+    return [it["id"] for it in json.loads(respuesta.body)["items"]]
+
+
+def test_el_get_de_la_cola_espera_a_que_se_recupere(monkeypatch, bajadas):
+    jid = _cola_guardada(monkeypatch)
+    real = d.load_async
+    puerta = asyncio.Event()
+
+    async def lenta():
+        await puerta.wait()
+        await real()
+
+    async def prueba(app, pedir):
+        get = pedir()
+        for _ in range(20):
+            await asyncio.sleep(0)
+        assert not get.done(), "contesto antes de recuperar la cola"
+        puerta.set()
+        assert _ids(await asyncio.wait_for(get, 30)) == [jid]
+        assert await d.wait_item(jid, timeout=5)
+
+    _con_lifespan(monkeypatch, lenta, prueba)
+
+
+def test_una_recuperacion_fallida_no_retiene_el_get(monkeypatch):
+    async def rota():
+        raise RuntimeError("disco roto")
+
+    async def prueba(app, pedir):
+        await asyncio.wait_for(app.state.queue_recovered.wait(), 5)
+        assert _ids(await pedir()) == []
+
+    _con_lifespan(monkeypatch, rota, prueba)
+
+
+def test_el_get_de_la_cola_no_espera_mas_que_el_tope(monkeypatch):
+    from backend.app import main
+
+    monkeypatch.setattr(main, "QUEUE_RECOVERY_WAIT_S", 0.01)
+    nunca = asyncio.Event()
+
+    async def colgada():
+        await nunca.wait()
+
+    async def prueba(app, pedir):
+        assert _ids(await asyncio.wait_for(pedir(), 30)) == []
+        assert not app.state.queue_recovered.is_set()
+        # Agotado el tope una vez, los siguientes GET no vuelven a esperar.
+        monkeypatch.setattr(main, "QUEUE_RECOVERY_WAIT_S", 30)
+        assert _ids(await asyncio.wait_for(pedir(), 5)) == []
+        nunca.set()
+
+    _con_lifespan(monkeypatch, colgada, prueba)

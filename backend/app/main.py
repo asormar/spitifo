@@ -402,7 +402,7 @@ async def _warm_after_first_library() -> None:
         tarea.add_done_callback(BG_TASKS.discard)
 
 
-async def _recover_queue_and_cleanup() -> None:
+async def _recover_queue_and_cleanup(recovered: asyncio.Event) -> None:
     """Recupera la cola y limpia temporales viejos, SIN demorar `SPITIFO_READY`.
 
     Las dos cosas son disco (leer+parsear el JSON de la cola, recorrer
@@ -417,6 +417,8 @@ async def _recover_queue_and_cleanup() -> None:
         await downloads.load_async()
     except Exception as e:
         log.warning("no se pudo recuperar la cola de descargas: %s", e)
+    finally:
+        recovered.set()
     from .ytdlp_source import cleanup_partials
     try:
         await asyncio.to_thread(cleanup_partials)
@@ -521,7 +523,9 @@ async def lifespan(app: Starlette):
     else:
         await _start_library(app, get_storage())
     _register_ytdlp()  # registrar al arrancar para que /api/download la encuentre
-    tarea = asyncio.create_task(_recover_queue_and_cleanup())
+    app.state.queue_recovered = asyncio.Event()
+    tarea = asyncio.create_task(
+        _recover_queue_and_cleanup(app.state.queue_recovered))
     BG_TASKS.add(tarea)
     tarea.add_done_callback(BG_TASKS.discard)
     # Chequeo de yt-dlp en segundo plano: si hay una version mas nueva en GitHub
@@ -2046,8 +2050,24 @@ async def progress(request: Request):
 
 
 # --------------------------------------------------------------------- cola
+#: Tope del primer GET de la cola mientras el arranque la recupera de disco.
+QUEUE_RECOVERY_WAIT_S = 5.0
+
+
 async def downloads_list(request: Request):
-    """GET /api/downloads: items vigentes (grupo nuevo primero) y contadores."""
+    """GET /api/downloads: items vigentes (grupo nuevo primero) y contadores.
+
+    Al arrancar espera a la recuperacion: la UI solo informa la red si este GET
+    le muestra trabajo pendiente. Sin lifespan no hay nada que esperar. El tope
+    se espera una sola vez: si la recuperacion se cuelga, los siguientes GET no
+    pagan otros 5 s cada uno."""
+    state = request.app.state
+    recovered = getattr(state, "queue_recovered", None)
+    if recovered is not None and not recovered.is_set() and not getattr(state, "queue_wait_spent", False):
+        try:
+            await asyncio.wait_for(recovered.wait(), QUEUE_RECOVERY_WAIT_S)
+        except asyncio.TimeoutError:
+            state.queue_wait_spent = True
     return JSONResponse(downloads.list_payload())
 
 
