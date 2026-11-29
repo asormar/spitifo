@@ -5,6 +5,7 @@ import { afterIdle } from "../shared/raf.js";
 import { cachedLibrary } from "./libraryCompact.js";
 import { createLibraryLoader } from "./loadLib.js";
 import LibraryStrip from "./LibraryStrip.jsx";
+import { useLibReady } from "./useLibReady.js";
 import MiniPlayer from "../player/MiniPlayer.jsx";
 import { onQueueReady, probeQueue } from "../download/queueBoot.js";
 import { useShow } from "../listen/Notice.jsx";
@@ -994,11 +995,8 @@ export default function App() {
     [leaveNp, nav.open, nav.goTo, nav.goTab]
   );
 
-  /* null = la consulta sigue en vuelo. Sin esta distincion Inicio mostraria
-     "vacia" mientras todavia pregunta. Rendido el reintento sin nada que
-     ensenar, tampoco esta vacia: LibraryGate ofrece reintentar. */
   const libFiles = useMemo(() => lib || [], [lib]);
-  const libReady = lib !== null && !(libStalled && !lib.length && !saved.getState().byId.size);
+  const libReady = useLibReady(lib, libStalled);
   const storage = /^Google Drive/.test(health?.library) ? "Google Drive" : "este dispositivo";
 
   const searchPage = nav.pageOf("search");
