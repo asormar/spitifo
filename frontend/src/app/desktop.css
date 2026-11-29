@@ -376,10 +376,13 @@ body.np-resizing .np-divider__grip {
   bottom: calc(var(--nav-h) + var(--sp-5));
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: var(--sp-2);
-  max-width: calc(100% - var(--sp-8));
+  /* Ancho definido para que la propia barra sepa si le caben los textos. */
+  width: min(30rem, calc(100% - var(--sp-8)));
+  container: selbar / inline-size;
   height: var(--selbar-h);
-  padding: 0 var(--sp-2) 0 var(--sp-5);
+  padding: 0 var(--sp-2) 0 var(--sp-3);
   border-radius: var(--r-pill);
   background: var(--ink);
   color: var(--on);
@@ -415,16 +418,17 @@ body.has-queue.has-mini .selbar {
   bottom: calc(max(var(--sp-6), env(safe-area-inset-bottom)) + var(--nav-h) + var(--mini-h) + var(--queue-h) + var(--sp-5));
 }
 
-/* Con "Ahora suena" acoplada la barra se centra en el hueco de las paginas,
-   como los avisos (shell.css), y no pisa la columna. El ancho es definido para
-   que la propia barra sepa si le caben los textos. */
+/* La barra se centra en el hueco de las paginas, entre el riel y el borde o la
+   columna "Ahora suena", como los avisos (shell.css, streamErrors.css). */
 @media (--pc) {
+  .selbar {
+    --sel-end: var(--sp-3);
+    left: calc((100% + var(--dock-l) - var(--sel-end)) / 2);
+    width: min(30rem, calc(100% - var(--dock-l) - var(--sel-end) - var(--sp-2)));
+  }
+
   html[data-rp="docked"] .selbar {
-    left: calc((100% + var(--dock-l) - var(--np-fit) - var(--sp-6)) / 2);
-    justify-content: center;
-    width: min(30rem, calc(100% - var(--dock-l) - var(--np-fit) - var(--sp-6) - var(--sp-2)));
-    padding-left: var(--sp-3);
-    container: selbar / inline-size;
+    --sel-end: calc(var(--np-fit) + var(--sp-6));
   }
 }
 
@@ -482,12 +486,19 @@ body.has-sel.has-queue .stream-note {
 }
 
 /* Estrecha: las dos acciones quedan en su icono; el texto sigue siendo su
-   nombre para el lector y `title` lo dice al raton. */
-@container selbar (max-width: 27.5rem) {
+   nombre para el lector y `title` lo dice al raton. Los tres botones miden 44px
+   y se juntan para que la cuenta siga entera en el hueco minimo. */
+@container selbar (max-width: 28.5rem) {
   .selbar__btn {
     justify-content: center;
-    width: var(--sp-10);
+    width: calc(var(--sp-10) + var(--sp-1));
+    height: calc(var(--sp-10) + var(--sp-1));
+    margin-left: calc(-1 * var(--sp-1));
     padding: 0;
+  }
+
+  .selbar__btn--close {
+    margin-right: calc(-1 * var(--sp-1));
   }
 
   .selbar__txt {

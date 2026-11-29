@@ -2,17 +2,19 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 /*
- * LA BARRA DE SELECCION CON LA COLUMNA "AHORA SUENA" ACOPLADA
+ * LA BARRA DE SELECCION ENTRE EL RIEL Y LA COLUMNA "AHORA SUENA"
  *
- * Sin navegador: se leen desktop.css, shell.css y tokens.css y se calculan las
- * cajas horizontales de la barra, la columna y los avisos para cada ancho de
- * ventana. Los porcentajes son sobre la ventana menos la barra de scroll.
+ * Sin navegador: se leen las hojas de estilo y se calculan las cajas
+ * horizontales de la barra, el hueco de las paginas y los avisos para cada
+ * ancho de ventana, con y sin columna. Los porcentajes son sobre la ventana
+ * menos la barra de scroll.
  */
 
 const read = (path) =>
   readFileSync(new URL(path, import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
 const desktop = read("./desktop.css");
 const shell = read("./shell.css");
+const stream = read("../player/streamErrors.css");
 const tokens = read("../shared/tokens.css");
 
 const token = (name) => parseFloat(tokens.match(new RegExp(String.raw`${name}:\s*([\d.]+)px`))[1]);
@@ -46,8 +48,17 @@ function px(value, vars, percent) {
 const SCROLLBAR = 16;
 const DOCKED = 'html[data-rp="docked"]';
 
+/* Sin columna (panel 0) no hay data-rp: manda la regla base. */
 function boxes({ vw, nav, panel }) {
   const width = vw - SCROLLBAR;
+  /* Lo que declara la regla acoplada (shell.css o la propia hoja) o, si no, la
+     de siempre. */
+  const rule = (css, cls, name) => {
+    const docked = panel
+      ? decl(shell, `${DOCKED} .${cls}`, name) ?? decl(css, `${DOCKED} .${cls}`, name)
+      : null;
+    return docked ?? decl(css, `.${cls}`, name);
+  };
   const vars = {
     viewport: vw,
     "--nav-w": `${nav}px`,
@@ -56,28 +67,26 @@ function boxes({ vw, nav, panel }) {
     "--gutter": `${Math.min(56, Math.max(16, vw * 0.044))}px`,
     "--np-fit": decl(shell, DOCKED, "--np-fit"),
   };
+  vars["--sel-end"] = rule(desktop, "selbar", "--sel-end");
   const get = (value) => px(value, vars, width);
-  const size = get(decl(desktop, `${DOCKED} .selbar`, "width") ?? "NaNpx");
-  const center = get(decl(desktop, `${DOCKED} .selbar`, "left") ?? "50%");
-  const centerOf = (cls) => {
-    const left = get(decl(shell, `${DOCKED} .${cls}`, "left") ?? "var(--dock-l)");
-    const right = decl(shell, `${DOCKED} .${cls}`, "right");
-    return right ? (left + width - get(right)) / 2 : NaN;
-  };
+  const size = get(rule(desktop, "selbar", "width"));
+  const center = get(rule(desktop, "selbar", "left"));
+  const centerOf = (css, cls) => (get(rule(css, cls, "left")) + width - get(rule(css, cls, "right"))) / 2;
+  /* La columna va a sp-3 del borde derecho. */
+  const column = panel ? get("var(--np-fit)") + token("--sp-3") : 0;
   return {
     bar: { width: size, center, left: center - size / 2, right: center + size / 2 },
-    /* La columna va a sp-3 del borde derecho. */
-    area: { left: nav, right: width - get("var(--np-fit)") - token("--sp-3") },
-    toast: centerOf("lnotice"),
-    stream: centerOf("stream-note"),
+    area: { left: nav, right: width - column },
+    toast: centerOf(shell, "lnotice"),
+    stream: centerOf(stream, "stream-note"),
   };
 }
 
-describe("barra de seleccion con la columna acoplada", () => {
+describe("barra de seleccion en el hueco de las paginas", () => {
   for (const vw of [960, 1024, 1100, 1280, 1920]) {
-    for (const panel of [280, 340, 520]) {
-      for (const nav of [64, 232, 320]) {
-        it(`cabe entre el riel y la columna a ${vw}, panel ${panel}, riel ${nav}`, () => {
+    for (const panel of [0, 280, 340, 520]) {
+      for (const nav of [64, 232, 280, 320]) {
+        it(`cabe en su hueco a ${vw}, panel ${panel}, riel ${nav}`, () => {
           const { bar, area, toast, stream } = boxes({ vw, nav, panel });
           expect(bar.left).toBeGreaterThanOrEqual(area.left);
           expect(bar.right).toBeLessThanOrEqual(area.right);
@@ -88,14 +97,21 @@ describe("barra de seleccion con la columna acoplada", () => {
     }
   }
 
-  /* Medido en Chromium (Onest 13px, "999 seleccionadas"): con los textos la
-     barra pide 460px; solo con iconos, 274. */
+  /* Medido en Chromium (Onest 13px): con los textos la barra pide 470px con
+     "999 seleccionadas" y 475 con cuatro cifras; solo con iconos, 277 y 282. */
   it("con textos solo si caben; si no, iconos, que caben en el hueco minimo", () => {
     const inner = token("--sp-3") + token("--sp-2");
     const threshold = 16 * parseFloat(desktop.match(/@container selbar \(max-width:\s*([\d.]+)rem\)/)?.[1]);
-    expect(threshold + inner).toBeGreaterThanOrEqual(460);
-    expect(boxes({ vw: 960, nav: 320, panel: 520 }).bar.width).toBeGreaterThanOrEqual(274);
+    expect(threshold + inner).toBeGreaterThanOrEqual(475);
+    expect(boxes({ vw: 960, nav: 320, panel: 520 }).bar.width).toBeGreaterThanOrEqual(282);
     expect(boxes({ vw: 1920, nav: 232, panel: 340 }).bar.width - inner).toBeGreaterThan(threshold);
+  });
+
+  it("en modo iconos los tres botones miden 44px", () => {
+    const block = desktop.slice(desktop.indexOf("@container selbar"));
+    for (const name of ["width", "height"]) {
+      expect(px(decl(block, ".selbar__btn", name), {}, 0)).toBe(44);
+    }
   });
 
   it("en modo iconos el texto sigue siendo el nombre del boton", () => {
@@ -110,8 +126,12 @@ describe("barra de seleccion con la columna acoplada", () => {
     }
   });
 
-  it("sin columna acoplada la barra sigue centrada en la ventana", () => {
-    expect(decl(desktop, ".selbar", "left")).toBe("50%");
-    expect(decl(desktop, ".selbar", "width")).toBeNull();
+  /* La ventana minima de Tauri es de 380px. */
+  it("por debajo de 960 va centrada en la ventana y tambien sabe si le caben los textos", () => {
+    const base = desktop.match(/\n\.selbar\s*\{([^}]*)\}/)[1];
+    expect(base).toMatch(/left:\s*50%;/);
+    expect(base).toMatch(/container:\s*selbar \/ inline-size;/);
+    const width = px(base.match(/(?<![\w-])width:\s*([^;]+);/)[1], {}, 380 - SCROLLBAR);
+    expect(width).toBeGreaterThanOrEqual(282);
   });
 });
