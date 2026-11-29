@@ -866,6 +866,8 @@ def reset_for_tests() -> None:
     """Deja el modulo como al arrancar (lo usan los tests de la cola)."""
     global _activity_on, _reported, _COMPACTOR, _COMPACT_WAKE
     _COMPACTOR = _COMPACT_WAKE = None
+    # Una tarea de otro event loop rompe a quien espere a las pendientes.
+    _BG_TASKS.clear()
     with _LOCK:
         _QUEUE.clear()
         _CANCELS.clear()
