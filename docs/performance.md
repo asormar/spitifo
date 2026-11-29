@@ -152,6 +152,8 @@ open to DevTools); everything else comes from the published files.
     and CSS +236 B.
   - R25, the library strip's retry cycle and the shared `nudge`: JS 546,974 →
     548,005 B (+1,031 B) and CSS 189,165 → 189,881 B (+716 B).
+  - R18, the «Escucha algo ya» sample card on the empty Inicio: JS 548,005 →
+    549,826 B (+1,821 B) and CSS 189,881 → 192,232 B (+2,351 B).
 - The speed numbers are medians of several runs (see each section). The PC
   figures were taken with nothing else running: a compile in the background
   made every start-up number about 20% worse.
