@@ -1,106 +1,135 @@
-import { describe, expect, it, vi } from "vitest";
-import { bindStreamPrefetch, nextStreamUrl, nextStreamUrls, shouldPrepare, shouldPrepareAhead } from "./streamPrefetch.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { streamTrack } from "../download/streamTrack.js";
+import { autoSaver, quality } from "../settings/playbackSettings.js";
+import { PREPARE_DELAY_MS, bindStreamPrefetch, nextPrepares, shouldPrepareAhead } from "./streamPrefetch.js";
 
-const URL1 = "https://www.youtube.com/watch?v=abcdefghijk";
-const URL2 = "https://www.youtube.com/watch?v=abcdefghijl";
-const stream = (url) => ({ key: `stream:${url}`, kind: "stream", result: { extra: { webpage_url: url } } });
+const url = (n) => `https://www.youtube.com/watch?v=track00000${n}`;
+const stream = (n) => ({ key: `stream:${url(n)}`, kind: "stream", result: { extra: { webpage_url: url(n) } } });
+const lib = { key: "lib/x", kind: "library" };
+const urls = (bodies) => bodies.map((b) => JSON.parse(b).url);
 
-const state = (playing = true, next = stream(URL2)) => ({
-  track: stream(URL1),
-  queue: [stream(URL1), next],
-  index: 0,
-  playing,
-});
+describe("nextPrepares (P-time-to-audio-5)", () => {
+  const at = (queue, extra = {}) => ({ track: queue[0], queue, index: 0, playing: true, ...extra });
 
-describe("nextStreamUrl", () => {
-  it("reads the next stream from the queue", () => {
-    expect(nextStreamUrl(state())).toBe(URL2);
-  });
-
-  it("ignores a library next or an empty queue", () => {
-    expect(nextStreamUrl(state(true, { key: "lib/x", kind: "library" }))).toBeNull();
-    expect(nextStreamUrl({ track: stream(URL1), queue: [], index: -1 })).toBeNull();
-  });
-});
-
-const URL3 = "https://www.youtube.com/watch?v=abcdefghijm";
-
-describe("nextStreamUrls (P-time-to-audio-5)", () => {
   it("prepares up to two upcoming streams, not just the next one", () => {
-    const s = {
-      ...state(),
-      queue: [stream(URL1), stream(URL2), stream(URL3)],
-    };
-    expect(nextStreamUrls(s)).toEqual([URL2, URL3]);
+    expect(urls(nextPrepares(at([1, 2, 3, 4].map(stream))))).toEqual([url(2), url(3)]);
   });
 
-  it("skip streams already prepared and non-stream tracks", () => {
-    const s = {
-      ...state(),
-      queue: [stream(URL1), stream(URL2), { key: "lib/x", kind: "library" }, stream(URL3)],
-    };
-    expect(nextStreamUrls(s, new Set([URL2]))).toEqual([URL3]);
+  it("skips non-stream tracks and repeated urls", () => {
+    const queue = [stream(1), stream(2), stream(2), lib, stream(3)];
+    expect(urls(nextPrepares(at(queue)))).toEqual([url(2), url(3)]);
   });
 
-  it("warms a stream after a library track too", () => {
-    const s = {
-      track: { key: "lib/x", kind: "library" },
-      queue: [{ key: "lib/x", kind: "library" }, stream(URL2)],
-      index: 0,
-      playing: true,
-    };
-    expect(shouldPrepareAhead(s)).toEqual([URL2]);
-    expect(shouldPrepareAhead({ ...s, playing: false, buffering: false })).toEqual([]);
-  });
-});
-
-describe("shouldPrepare", () => {
-  it("prepares the next one as soon as the current one plays", () => {
-    expect(shouldPrepare(state(false))).toBe(false);
-    expect(shouldPrepare(state(true))).toBe(true);
+  it("reads the url from a stream key without a result", () => {
+    const queue = [stream(1), { key: `stream:${url(2)}`, kind: "stream" }];
+    expect(urls(nextPrepares(at(queue)))).toEqual([url(2)]);
   });
 
-  it("never prepares a library track or a repeated url", () => {
-    expect(shouldPrepare({ ...state(), track: { kind: "library", key: "lib/x" } })).toBe(false);
-    expect(shouldPrepare(state(), URL2)).toBe(false);
+  it("warms a stream after a library track too, only while playing or buffering", () => {
+    expect(urls(shouldPrepareAhead(at([lib, stream(2)])))).toEqual([url(2)]);
+    expect(shouldPrepareAhead(at([lib, stream(2)], { playing: false }))).toEqual([]);
   });
 });
 
 describe("bindStreamPrefetch", () => {
-  it("posts once and re-arms when the track changes", () => {
+  const result = (n) => ({ source: "ytdlp", title: `t${n}`, extra: { webpage_url: url(n) } });
+  const queueOf = () => [1, 2, 3, 4, 5, 6, 7, 8].map((n) => streamTrack(result(n)));
+
+  function setup(queue = queueOf(), fetchFn = vi.fn(() => Promise.resolve())) {
     let listener = null;
-    let s = state();
-    const engine = {
-      subscribe(fn) {
-        listener = fn;
-        return () => { listener = null; };
-      },
-      getState: () => s,
+    let s = { track: queue[0], queue, index: 0, playing: true };
+    const off = bindStreamPrefetch(
+      { subscribe(fn) { listener = fn; return () => { listener = null; }; }, getState: () => s },
+      { fetchFn }
+    );
+    const go = (index, extra = {}) => {
+      const lista = extra.queue || s.queue;
+      s = { ...s, track: lista[index], index, playing: true, ...extra };
+      listener?.();
     };
-    const fetchFn = vi.fn(() => Promise.resolve());
-    const off = bindStreamPrefetch(engine, { fetchFn });
+    const sent = () => fetchFn.mock.calls.map(([, o]) => JSON.parse(o.body));
+    return { fetchFn, off, go, sent, settle: () => vi.advanceTimersByTimeAsync(PREPARE_DELAY_MS) };
+  }
 
-    listener();
-    listener();
-    expect(fetchFn).toHaveBeenCalledTimes(1);
-    expect(fetchFn).toHaveBeenCalledWith("/api/stream/prepare", {
-      method: "POST",
-      body: JSON.stringify({ url: URL2 }),
-    });
-
-    s = { ...state(), track: stream(URL2), queue: [stream(URL2)], index: 0 };
-    listener();
-    expect(fetchFn).toHaveBeenCalledTimes(1);
-    off();
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => {
+    vi.useRealTimers();
+    quality.set("auto");
+    autoSaver.set(true);
   });
 
-  it("survives a failing fetch", () => {
-    let listener = null;
-    const s = state();
-    const engine = { subscribe(fn) { listener = fn; return () => {}; }, getState: () => s };
+  it("on track 5 prepares 6 and 7, and never repeats one", async () => {
+    const p = setup();
+    for (let i = 0; i < 5; i += 1) {
+      p.go(i);
+      await p.settle();
+    }
+    expect(p.sent().map((b) => b.url)).toEqual([2, 3, 4, 5, 6, 7].map(url));
+    expect(p.fetchFn).toHaveBeenLastCalledWith("/api/stream/prepare", {
+      method: "POST",
+      body: JSON.stringify({ url: url(7) }),
+    });
+    p.go(4, { playing: false, buffering: true });
+    await p.settle();
+    expect(p.fetchFn).toHaveBeenCalledTimes(6);
+  });
+
+  it("skipping fast only prepares what follows the track you land on", async () => {
+    const p = setup();
+    for (let i = 0; i < 5; i += 1) {
+      p.go(i);
+      await vi.advanceTimersByTimeAsync(PREPARE_DELAY_MS / 5);
+    }
+    expect(p.fetchFn).not.toHaveBeenCalled();
+    await p.settle();
+    expect(p.sent().map((b) => b.url)).toEqual([url(6), url(7)]);
+  });
+
+  it("sends the quality the stream request will use", async () => {
+    autoSaver.set(false);
+    quality.set("saver");
+    const queue = queueOf();
+    const p = setup(queue);
+    /* La pista de la cola conserva su calidad aunque el ajuste cambie despues. */
+    quality.set("high");
+    p.go(0);
+    await p.settle();
+    expect(p.sent()).toEqual([{ url: url(2), quality: "saver" }, { url: url(3), quality: "saver" }]);
+    expect(queue[1].src).toContain("&quality=saver");
+  });
+
+  it("a new quality prepares the same track again", async () => {
+    autoSaver.set(false);
+    const p = setup(queueOf().slice(0, 2));
+    p.go(0);
+    await p.settle();
+    quality.set("high");
+    p.go(0, { queue: queueOf().slice(0, 2) });
+    await p.settle();
+    expect(p.sent()).toEqual([{ url: url(2) }, { url: url(2), quality: "high" }]);
+  });
+
+  it("pausing or unbinding before the delay sends nothing", async () => {
+    const p = setup();
+    p.go(0);
+    p.go(0, { playing: false });
+    await p.settle();
+    p.go(0);
+    p.off();
+    await p.settle();
+    expect(p.fetchFn).not.toHaveBeenCalled();
+  });
+
+  it("survives a failing fetch and retries it on the next change", async () => {
     const fetchFn = vi.fn(() => Promise.reject(new Error("sin red")));
-    bindStreamPrefetch(engine, { fetchFn });
-    expect(() => listener()).not.toThrow();
-    expect(fetchFn).toHaveBeenCalledOnce();
+    const p = setup(queueOf(), fetchFn);
+    p.go(0);
+    await p.settle();
+    p.go(0, { playing: false, buffering: true });
+    await p.settle();
+    expect(fetchFn).toHaveBeenCalledTimes(2);
+    p.go(1);
+    await p.settle();
+    expect(p.sent().map((b) => b.url)).toEqual([2, 3, 3, 4].map(url));
   });
 });
