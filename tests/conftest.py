@@ -110,18 +110,24 @@ def _sin_cache_de_letras():
 
 @pytest.fixture(autouse=True)
 def _sin_cache_de_match_de_pista():
-    """El match suelto, los candidatos de YouTube y el circuito no filtran
-    entre tests."""
+    """El match suelto, los candidatos de YouTube, las pistas por consulta,
+    los adelantos pendientes y el circuito no filtran entre tests."""
     from backend.app import main
     main._TRACK_MATCH_CACHE.clear()
     main._TRACK_RAW_CACHE.clear()
     main._YT_CANDIDATES_CACHE.clear()
+    main._QUERY_TRACKS.clear()
     main._breaker_reset()
+    with main._prefetch_lock:
+        main._prefetch_pendientes.clear()
     yield
     main._TRACK_MATCH_CACHE.clear()
     main._TRACK_RAW_CACHE.clear()
     main._YT_CANDIDATES_CACHE.clear()
+    main._QUERY_TRACKS.clear()
     main._breaker_reset()
+    with main._prefetch_lock:
+        main._prefetch_pendientes.clear()
 
 @pytest.fixture(scope="session", autouse=True)
 def _sin_hilo_de_autoupdate():
