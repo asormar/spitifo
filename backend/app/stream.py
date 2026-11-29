@@ -223,13 +223,17 @@ async def fast_raw(url: str) -> dict | None:
 
 
 def invalidate() -> None:
-    """Descarta el visitor_data y los YoutubeDL construidos con el."""
-    global _visitor, _visitor_at, _visitor_failed_at, _visitor_stale
+    """Descarta el visitor_data y los YoutubeDL construidos con el.
+
+    El ultimo bueno (`_visitor_stale`) se queda: aqui se llega por el fallo de
+    UN video, y si ademas la home no contesta es lo unico que evita que todos
+    los siguientes vayan por el camino completo.
+    """
+    global _visitor, _visitor_at, _visitor_failed_at
     with _visitor_lock:
         _visitor = None
         _visitor_at = 0.0
         _visitor_failed_at = 0.0
-        _visitor_stale = None
     _reset_pool()
 
 
@@ -469,12 +473,13 @@ def drop(video_key: str, quality: str | None = None) -> None:
 
 def clear() -> None:
     """Solo para tests: limpia entradas y tareas en vuelo."""
-    global _client
+    global _client, _visitor_stale
     with _lock:
         _cache.clear()
         _pending.clear()
         _refreshing.clear()
     _client = None
+    _visitor_stale = None
     invalidate()
 
 
