@@ -170,6 +170,8 @@ export default memo(function HomeFeed({ index, byKey, lists, listsReady, ctx, ac
   const albums = useMemo(() => recentAlbums(index.albums, cap.albums), [index, cap]);
 
   const topEntries = useMemo(() => top.map((i) => i.entry), [top]);
+  /* Las filas que ensena la tabla: el rango de Mayus+clic no sale de ellas. */
+  const topShown = useMemo(() => topEntries.slice(0, cap.top), [topEntries, cap]);
 
   const open = (what) => () => ctx.open({ type: "all", what });
 
@@ -209,6 +211,7 @@ export default memo(function HomeFeed({ index, byKey, lists, listsReady, ctx, ac
               {top.slice(0, cap.top).map(({ entry, plays }, i) =>
                 ctx.song(entry, topEntries, {
                   rank: i + 1,
+                  visible: topShown,
                   table: true,
                   from: "library:Lo que más escuchas",
                   sub: `${entry.artist} · ${plural(plays, "reproducción", "reproducciones")}`,

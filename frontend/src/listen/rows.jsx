@@ -63,7 +63,9 @@ const BAD_ART = new Set();
    Las listas pasan ademas `drag` ({ transform, dragging, handleRef, handleProps },
    las del arrastre de useDragSort: esas filas no son memo, son pocas) y
    `onRemove(entry)`. `from` es el origen de la cola ("album:X", "library:"...):
-   una cadena, para que la fila siga siendo memo. */
+   una cadena, para que la fila siga siendo memo. `visible` lo pasa una seccion
+   que solo ensena las primeras filas de `list` (la cola): Mayus+clic no sale de
+   ellas. Ambos identifican ademas la lista de la seleccion. */
 export const SongRow = memo(function SongRow({
   entry,
   list,
@@ -80,6 +82,7 @@ export const SongRow = memo(function SongRow({
   drag,
   from,
   select,
+  visible,
 }) {
   const { key, title, artist, album } = entry;
   const selected = useSelected(key);
@@ -193,7 +196,6 @@ export const SongRow = memo(function SongRow({
       style={enter != null || drag?.transform ? { "--i": enter, transform: drag?.transform } : undefined}
       data-song-key={key}
       data-song-title={title}
-      aria-selected={selected ? "true" : undefined}
       draggable={pc && !drag}
       onDragStart={(e) => {
         e.dataTransfer?.setData(
@@ -231,22 +233,22 @@ export const SongRow = memo(function SongRow({
       <button
         type="button"
         className="srow__main"
-        aria-label={
+        /* La eleccion va en el nombre: la fila no es option ni row (lleva
+           botones y enlaces dentro), asi que aria-selected no se anunciaria. */
+        aria-label={`${
           state.blocked ? state.label
             : video
               ? `Abrir el vídeo ${title}`
               : `${playing ? "Pausar" : "Reproducir"} ${title}, ${artist}${entry.downloaded ? ", descargada" : ""}`
-        }
+        }${selected ? ", seleccionada" : ""}`}
         aria-disabled={state.blocked ? "true" : undefined}
         onClick={(e) => {
-          if (e.ctrlKey || e.metaKey) {
+          const mod = e.ctrlKey || e.metaKey;
+          if (mod || e.shiftKey) {
             e.preventDefault();
-            selection.toggle(entry);
-            return;
-          }
-          if (e.shiftKey) {
-            e.preventDefault();
-            selection.range(list, key);
+            const id = from ?? visible ?? list;
+            if (e.shiftKey) selection.range(visible ?? list, key, { id, add: mod });
+            else selection.toggle(entry, id);
             return;
           }
           /* El segundo clic de un doble clic no debe pausar lo que el primero

@@ -357,10 +357,10 @@ body.np-resizing .np-divider__grip {
 /* --- Seleccion multiple: filas elegidas y barra ----------------------------- */
 
 /* Tinte de cobalto, mas fuerte que el 6 % de la fila que suena. Las cuatro
-   clases y atributos ganan a los :hover de listen.css y home.css sin depender
-   del orden en que carguen. El texto terciario sube a secundario: sobre el
-   tinte, --dim no llega a 4.5:1. */
-.srow.is-selected[data-song-key][aria-selected="true"] {
+   clases y atributos (is-selected va repetida a proposito) ganan a los :hover de
+   listen.css y home.css sin depender del orden en que carguen. El texto
+   terciario sube a secundario: sobre el tinte, --dim no llega a 4.5:1. */
+.srow.is-selected.is-selected[data-song-key] {
   --dim: var(--mut);
   background: color-mix(in srgb, var(--action) 14%, transparent);
 }
@@ -369,8 +369,7 @@ body.np-resizing .np-divider__grip {
   position: fixed;
   z-index: 55;
   left: 50%;
-  bottom: var(--sp-5);
-  translate: -50% var(--sp-3);
+  bottom: calc(var(--nav-h) + var(--sp-5));
   display: flex;
   align-items: center;
   gap: var(--sp-2);
@@ -381,8 +380,35 @@ body.np-resizing .np-divider__grip {
   background: var(--ink);
   color: var(--on);
   box-shadow: var(--shadow);
+  /* Cerrada: la visibilidad espera a que termine la salida. */
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  translate: -50% var(--sp-3);
+  transition: opacity var(--t-quick) var(--ease), translate var(--t-quick) var(--ease),
+    visibility 0s var(--ease-linear) var(--t-quick);
+}
+
+.selbar[data-state="open"] {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
   translate: -50% 0;
   transition: opacity var(--t-quick) var(--ease), translate var(--t-quick) var(--ease);
+}
+
+/* Nunca encima del reproductor ni de la pildora de descargas: mismas alturas
+   que los avisos (queuePill.css). */
+body.has-mini .selbar {
+  bottom: calc(var(--nav-h) + var(--mini-h) + var(--sp-2));
+}
+
+body.has-queue .selbar {
+  bottom: calc(max(var(--sp-6), env(safe-area-inset-bottom)) + var(--nav-h) + var(--queue-h) + var(--sp-2));
+}
+
+body.has-queue.has-mini .selbar {
+  bottom: calc(max(var(--sp-6), env(safe-area-inset-bottom)) + var(--nav-h) + var(--mini-h) + var(--queue-h) + var(--sp-5));
 }
 
 .selbar b {
@@ -445,6 +471,7 @@ body.np-resizing .np-divider__grip {
 @media (prefers-reduced-motion: reduce) {
   .leftnav,
   .selbar,
+  .selbar[data-state="open"],
   .rail-divider__grip,
   .np-divider__grip {
     transition: none;

@@ -119,7 +119,7 @@ export default function SearchResults({ r, query, byKey, ctx }) {
       {r.songs.length > 0 && (
         <section aria-label="Canciones">
           <SectionHead title="Canciones" onAll={open("r-songs")} label="Ver todas las canciones" />
-          {shownSongs.map((e) => ctx.song(e, r.songs, { from }))}
+          {shownSongs.map((e) => ctx.song(e, r.songs, { from, visible: shownSongs }))}
         </section>
       )}
 

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { keyUrl } from "../shared/api.js";
 import { Icon } from "../shared/icons.jsx";
 import Sheet, { SheetBar } from "../shared/Sheet.jsx";
@@ -11,9 +11,10 @@ import { selection, useSelection } from "./selection.js";
 /* ---------------------------------------------------------------------------
    BARRA DE ACCIONES MASIVA
 
-   Aparece cuando hay filas seleccionadas con Ctrl/Shift+clic. Las tres acciones
-   son las del menu de una cancion pero sobre toda la seleccion: encolar, meter
-   en una lista y quitar de la biblioteca.
+   Aparece cuando hay filas seleccionadas con Ctrl/Shift+clic. Sus dos acciones
+   son las del menu de una cancion pero sobre toda la seleccion: encolar y meter
+   en una lista. Esta siempre montada (data-state decide si se ve), asi la salida
+   se anima y el lector tiene desde el principio donde oir cuantas hay.
    ------------------------------------------------------------------------- */
 
 function PlaylistPicker({ onClose, onPick }) {
@@ -36,14 +37,45 @@ function PlaylistPicker({ onClose, onPick }) {
   );
 }
 
-export default function BulkBar() {
+/* `view` es la vista a la vista (viewKey): otra pestana, otra pagina o volver
+   atras borran la seleccion. */
+export default function BulkBar({ view }) {
   const picked = useSelection();
   const { ctx, model } = useListen();
   const [picking, setPicking] = useState(false);
-  if (!picked.length) return null;
+  /* La cuenta se conserva mientras la barra sale. */
+  const count = useRef(0);
+  if (picked.length) count.current = picked.length;
+  const open = picked.length > 0;
+
+  const seen = useRef(view);
+  useLayoutEffect(() => {
+    if (seen.current === view) return;
+    seen.current = view;
+    selection.clear();
+  }, [view]);
+
+  /* El selector de listas no vive en la pila de navegacion: Escape lo cierra
+     aqui, antes de que App lo lea como "limpiar" o "atras". */
+  useLayoutEffect(() => {
+    if (!picking) return undefined;
+    if (!open) {
+      setPicking(false);
+      return undefined;
+    }
+    const onKey = (e) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      setPicking(false);
+    };
+    document.addEventListener("keydown", onKey, true);
+    return () => document.removeEventListener("keydown", onKey, true);
+  }, [picking, open]);
 
   const keys = picked.map((e) => e.key);
-  const note = `${picked.length} ${picked.length === 1 ? "seleccionada" : "seleccionadas"}`;
+  const n = count.current;
+  const note = n ? `${n} ${n === 1 ? "seleccionada" : "seleccionadas"}` : "";
   const done = (msg) => {
     ctx.show?.(msg);
     selection.clear();
@@ -51,7 +83,10 @@ export default function BulkBar() {
 
   return (
     <>
-      <div className="selbar" role="toolbar" aria-label="Acciones sobre la selección">
+      <span className="sr-only" role="status">
+        {open ? note : ""}
+      </span>
+      <div className="selbar" role="toolbar" aria-label="Acciones sobre la selección" data-state={open ? "open" : "closed"}>
         <b>{note}</b>
         <button
           type="button"
@@ -68,12 +103,12 @@ export default function BulkBar() {
           <Icon name="Plus" size="sm" /> Añadir a playlist
         </button>
         {/* Sin «Quitar»: hideKeys solo oculta hasta reiniciar y no borra.
-            Vuelve cuando use el borrado diferido con confirmacion y Deshacer. */}
+            Vuelve cuando use el borrado diferido con confirmación y Deshacer. */}
         <button type="button" className="selbar__btn selbar__btn--close" aria-label="Limpiar selección" onClick={selection.clear}>
           <Icon name="X" size="sm" />
         </button>
       </div>
-      {picking && (
+      {picking && open && (
         <PlaylistPicker
           onClose={() => setPicking(false)}
           onPick={(p) => {

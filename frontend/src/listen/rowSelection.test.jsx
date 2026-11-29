@@ -6,9 +6,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SongRow } from "./rows.jsx";
 import { normalizeLibrary } from "./library.js";
 import BulkBar from "../app/BulkBar.jsx";
-import { selection } from "../app/selection.js";
+import { escapeSelection, selection } from "../app/selection.js";
+import HomeFeed from "./HomeFeed.jsx";
+import SearchResults from "./SearchResults.jsx";
+import LibraryHits from "../download/LibraryHits.jsx";
 
-vi.mock("./ListenProvider.jsx", () => ({ useListen: () => ({ ctx: {}, model: {} }) }));
+const fake = vi.hoisted(() => ({ ctx: {}, hits: null, top: [] }));
+vi.mock("./ListenProvider.jsx", () => ({ useListen: () => ({ ctx: fake.ctx, model: {} }) }));
+vi.mock("../download/useLibraryHits.js", () => ({ default: () => fake.hits }));
+vi.mock("../shared/viewport.js", async (original) => ({ ...(await original()), usePc: () => true }));
+vi.mock("./home.js", async (original) => ({ ...(await original()), topItems: () => fake.top }));
 
 /* Sin jsdom: lo minimo que Preact toca para montar de verdad. */
 class Node {
@@ -88,7 +95,9 @@ const click = (i, mods = {}) => {
 };
 const picked = () => selection.get().map((e) => e.title);
 const marked = () => rows().map((r) => r.cls.split(" ").includes("is-selected"));
-const ariaMarked = () => rows().map((r) => r.attrs["aria-selected"] === "true");
+/* El nombre del boton de la fila es lo que lee el lector. */
+const announced = () =>
+  rows().map((r) => r.all("srow__main")[0].attrs["aria-label"].endsWith(", seleccionada"));
 
 beforeEach(() => {
   vi.stubGlobal("document", {
@@ -138,10 +147,10 @@ describe("seleccion con filas reales", () => {
     click(0, { ctrlKey: true });
     click(2, { ctrlKey: true });
     expect(marked()).toEqual([true, false, true, false, false]);
-    expect(ariaMarked()).toEqual([true, false, true, false, false]);
+    expect(announced()).toEqual([true, false, true, false, false]);
     act(() => selection.clear());
     expect(marked()).toEqual(Array(5).fill(false));
-    expect(ariaMarked()).toEqual(Array(5).fill(false));
+    expect(announced()).toEqual(Array(5).fill(false));
   });
 
   it("una fila que se monta despues sale ya marcada", () => {
@@ -173,7 +182,263 @@ describe("estilos de la seleccion", () => {
   it("la fila elegida tiene un fondo propio en cobalto", () => {
     const desktop = sheets.find(([f]) => f === "app/desktop.css")[1];
     expect(desktop).toMatch(
-      /\.srow\.is-selected\[data-song-key\]\[aria-selected="true"\]\s*\{[^}]*background:\s*color-mix\(in srgb, var\(--action\)/
+      /\.srow\.is-selected\.is-selected\[data-song-key\]\s*\{[^}]*background:\s*color-mix\(in srgb, var\(--action\)/
     );
+  });
+});
+
+const srcDir = new URL("../", import.meta.url);
+const read = (file) => readFileSync(new URL(file, srcDir), "utf8").replace(/\r\n/g, "\n");
+const plain = (file) => read(file).replace(/\/\*[\s\S]*?\*\//g, "");
+/* Declaraciones de la primera regla cuyo selector es exactamente `selector`. */
+const rule = (css, selector) =>
+  [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find((m) => m[1].trim() === selector)?.[2] ?? "";
+const prop = (body, name) => body.match(new RegExp(`(?:^|[;\\s])${name}:\\s*([^;]+);`))?.[1].trim();
+
+describe("la barra de seleccion no tapa lo que flota abajo", () => {
+  const desktop = plain("app/desktop.css");
+  const tokens = plain("shared/tokens.css");
+  const token = (name) => parseFloat(tokens.match(new RegExp(`${name}:\\s*(\\d+)px`))[1]);
+  /* Escritorio: sin barra inferior ni safe-area; --mini-h es el de shell.css. */
+  const names = { "--nav-h": () => 0, "--mini-h": () => token("--app-mini-h"), "--queue-h": () => token("--row-h-pc") };
+  const px = (value) => {
+    const expr = value
+      .replace(/env\([^)]*\)/g, "0px")
+      .replace(/var\((--[\w-]+)\)/g, (_, v) => `${(names[v] ?? (() => token(v)))()}px`)
+      .replace(/calc/g, "")
+      .replace(/max/g, "Math.max")
+      .replace(/px/g, "");
+    return Function(`return ${expr}`)();
+  };
+  const bottom = (selector) => {
+    const value = prop(rule(desktop, selector), "bottom");
+    return value ? px(value) : null;
+  };
+
+  it("queda por encima del reproductor", () => {
+    const dock = [...plain("player/player.css").matchAll(/\n\.dock \{([^}]*)\}/g)]
+      .map((m) => m[1])
+      .find((body) => /height:/.test(body));
+    const top = px(prop(dock, "bottom")) + parseFloat(prop(dock, "height"));
+    expect(top).toBe(100);
+    expect(bottom("body.has-mini .selbar")).toBeGreaterThanOrEqual(top + 8);
+  });
+
+  it("queda por encima de la pildora de descargas, con y sin reproductor", () => {
+    const pill = (selector) => px(prop(rule(plain("download/queuePill.css"), selector), "bottom"));
+    const tall = 44; /* min-height de .qpike */
+    expect(bottom("body.has-queue .selbar")).toBeGreaterThanOrEqual(
+      pill(".qpike") + tall);
+    expect(bottom("body.has-queue.has-mini .selbar")).toBeGreaterThanOrEqual(pill("body.has-mini .qpike") + tall);
+  });
+});
+
+describe("la seleccion se borra al navegar y con Escape", () => {
+  const bar = (view) => act(() => render(<BulkBar view={view} />, root));
+
+  it.each([
+    ["otra pestana", "library", "home"],
+    ["otra pagina", "library", "library/album:1"],
+    ["atras", "home/album:1", "home"],
+  ])("%s", (_, from, to) => {
+    bar(from);
+    act(() => selection.toggle(entries[0]));
+    bar(from);
+    expect(picked()).toEqual(["Aire"]);
+    bar(to);
+    expect(picked()).toEqual([]);
+  });
+
+  const esc = (more = {}) => ({ key: "Escape", defaultPrevented: false, ...more });
+
+  it("Escape limpia la seleccion y se queda la tecla", () => {
+    selection.toggle(entries[0]);
+    expect(escapeSelection(esc(), [{ type: "album", id: "1" }])).toBe(true);
+    expect(picked()).toEqual([]);
+    expect(escapeSelection(esc(), [])).toBe(false);
+  });
+
+  it("tambien en la busqueda de la biblioteca", () => {
+    selection.toggle(entries[0]);
+    expect(escapeSelection(esc(), [{ type: "search" }])).toBe(true);
+  });
+
+  it("un menu abierto o una tecla ya usada van primero", () => {
+    selection.toggle(entries[0]);
+    expect(escapeSelection(esc(), [{ type: "menu" }])).toBe(false);
+    expect(escapeSelection(esc({ defaultPrevented: true }), [])).toBe(false);
+    expect(picked()).toEqual(["Aire"]);
+  });
+
+  it("App pasa la vista a la barra y consulta Escape antes de volver atras", () => {
+    const app = read("app/App.jsx");
+    expect(app).toContain("<BulkBar view={viewId} />");
+    expect(app).toMatch(/if \(escapeNp\(\)\) return;\s*if \(escapeSelection\(e, nav\.getStack\(\)\)\) return;/);
+  });
+});
+
+describe("el rango solo cuenta las filas visibles de su lista", () => {
+  const mountLists = (lists) =>
+    act(() =>
+      render(
+        <div>
+          {lists.flatMap(({ from, list, visible }) =>
+            (visible || list).map((e) => (
+              <SongRow key={`${from}:${e.key}`} entry={e} list={list} visible={visible} from={from} onPlay={() => {}} />
+            ))
+          )}
+        </div>,
+        root
+      )
+    );
+
+  it("una fila oculta no sirve de inicio ni entra en el rango", () => {
+    selection.toggle(entries[4]);
+    mountLists([{ from: "a", list: entries, visible: entries.slice(0, 3) }]);
+    click(1, { shiftKey: true });
+    expect(picked()).toEqual(["Brisa"]);
+  });
+
+  it("un inicio fijado en otra lista no sirve", () => {
+    mountLists([{ from: "a", list: entries.slice(0, 2) }, { from: "b", list: entries }]);
+    click(0, { ctrlKey: true });
+    click(5, { shiftKey: true });
+    expect(picked()).toEqual(["Duna"]);
+    click(6, { shiftKey: true });
+    expect(picked()).toEqual(["Duna", "Eco"]);
+  });
+
+  const many = normalizeLibrary(
+    Array.from({ length: 12 }, (_, i) => ({ key: `B/${i}.mp3`, kind: "audio", title: `T${i}`, artist: "B", album: "D" }))
+  );
+  const songCalls = () => {
+    const calls = [];
+    fake.ctx = { song: (entry, list, extra) => (calls.push({ entry, list, extra }), null) };
+    return calls;
+  };
+  const trimmed = (calls, shown) => {
+    expect(calls).toHaveLength(shown);
+    for (const c of calls) {
+      expect(c.extra.visible?.map((e) => e.key)).toEqual(calls.map((x) => x.entry.key));
+      expect(c.extra.visible).toBe(calls[0].extra.visible);
+      /* La cola sigue recibiendo la lista entera. */
+      expect(c.list).toHaveLength(12);
+    }
+  };
+
+  it("En tu biblioteca (4)", () => {
+    const calls = songCalls();
+    fake.hits = { q: "t", songs: many };
+    renderToString(<LibraryHits active />);
+    trimmed(calls, 4);
+  });
+
+  it("resultados de la biblioteca (5)", () => {
+    const calls = songCalls();
+    const r = { songs: many, artists: [], albums: [], lists: [] };
+    renderToString(<SearchResults r={r} query="t" byKey={new Map()} ctx={fake.ctx} />);
+    trimmed(calls, 5);
+  });
+
+  it("Lo que mas escuchas (5)", () => {
+    const calls = songCalls();
+    fake.top = many.map((entry) => ({ entry, plays: 2 }));
+    const index = { entries: [], artists: [], albums: [] };
+    renderToString(<HomeFeed index={index} byKey={new Map()} lists={[]} ctx={fake.ctx} />);
+    fake.top = [];
+    trimmed(calls, 5);
+  });
+});
+
+describe("inicio del rango y teclas", () => {
+  it("limpiar sin nada elegido tambien olvida el inicio", () => {
+    mount();
+    click(0, { ctrlKey: true });
+    click(0, { ctrlKey: true });
+    act(() => selection.clear());
+    click(4, { shiftKey: true });
+    expect(picked()).toEqual(["Eco"]);
+  });
+
+  it("Ctrl+Mayus+clic suma el rango a lo elegido", () => {
+    mount();
+    click(0, { ctrlKey: true });
+    click(2, { ctrlKey: true });
+    click(4, { ctrlKey: true, shiftKey: true });
+    expect(picked()).toEqual(["Aire", "Calma", "Duna", "Eco"]);
+    click(3, { metaKey: true, shiftKey: true });
+    expect(picked()).toEqual(["Aire", "Calma", "Duna", "Eco"]);
+  });
+
+  it("10.000 filas: el rango entero cuesta una pasada", () => {
+    let reads = 0;
+    const list = Array.from({ length: 10000 }, (_, i) => ({
+      get key() {
+        reads++;
+        return `k${i}`;
+      },
+    }));
+    selection.toggle(list[0]);
+    reads = 0;
+    const t = performance.now();
+    selection.range(list, "k9999");
+    const ms = performance.now() - t;
+    process.stdout.write(`rango de 10.000 filas: ${ms.toFixed(1)} ms, ${reads} lecturas de clave\n`);
+    expect(selection.get()).toHaveLength(10000);
+    expect(reads).toBeLessThanOrEqual(5 * list.length);
+    expect(ms).toBeLessThan(150);
+  });
+});
+
+describe("la barra: lector, comentario y animacion", () => {
+  const bar = () => act(() => render(<BulkBar view="library" />, root));
+
+  it("no usa aria-selected en una fila sin rol", () => {
+    mount();
+    click(0, { ctrlKey: true });
+    expect(rows()[0].attrs["aria-selected"]).toBeUndefined();
+  });
+
+  it("anuncia cuantas hay en una region que no se desmonta", () => {
+    const status = () => root.childNodes.find((n) => n.attrs.role === "status");
+    const text = (n) => n.data || n.childNodes.map(text).join("");
+    bar();
+    const region = status();
+    expect(region).toBeDefined();
+    expect(text(region)).toBe("");
+    act(() => selection.toggle(entries[0]));
+    expect(status()).toBe(region);
+    expect(text(region)).toBe("1 seleccionada");
+  });
+
+  it("sigue montada al cerrarse, para que la salida se anime", () => {
+    bar();
+    const el = root.all("selbar")[0];
+    expect(el?.attrs["data-state"]).toBe("closed");
+    act(() => selection.toggle(entries[0]));
+    expect(el.attrs["data-state"]).toBe("open");
+    act(() => selection.clear());
+    expect(root.all("selbar")[0]).toBe(el);
+    expect(el.attrs["data-state"]).toBe("closed");
+  });
+
+  it("entra y sale con transicion, y sin ella con movimiento reducido", () => {
+    const css = plain("app/desktop.css");
+    const closed = rule(css, ".selbar");
+    const open = rule(css, '.selbar[data-state="open"]');
+    expect(closed.match(/translate:\s*-50%/g)).toHaveLength(1);
+    expect(prop(closed, "opacity")).toBe("0");
+    expect(prop(closed, "visibility")).toBe("hidden");
+    expect(prop(closed, "translate")).toBe("-50% var(--sp-3)");
+    expect(prop(open, "opacity")).toBe("1");
+    expect(prop(open, "translate")).toBe("-50% 0");
+    const reduced = css.slice(css.indexOf("prefers-reduced-motion"));
+    expect(reduced).toMatch(/\.selbar,\s*\.selbar\[data-state="open"\],[^{]*\{\s*transition:\s*none/);
+  });
+
+  it("la cabecera describe las acciones que hay", () => {
+    const code = read("app/BulkBar.jsx");
+    expect(code).not.toMatch(/quitar\s+de\s+la\s+biblioteca/i);
+    expect(code).not.toContain("confirmacion");
   });
 });
