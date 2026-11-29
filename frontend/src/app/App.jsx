@@ -484,7 +484,7 @@ export default function App() {
   useEffect(() => {
     const save = () => {
       const s = engine.getState();
-      writeSnapshot(s.track, s.queue, s.time, s);
+      writeSnapshot(s.track, s.queue, s.time, s, engine.getOriginal());
     };
     const id = setInterval(save, 5000);
     const onHidden = () => {

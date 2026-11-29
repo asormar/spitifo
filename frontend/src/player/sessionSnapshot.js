@@ -31,7 +31,7 @@ export function readSnapshot() {
 
 /* `null` en vez de pista borra el snapshot: nada que retomar. El indice se
    recalcula por clave: no depende de que el llamador lo lleve bien contado. */
-export function writeSnapshot(track, queue, time, { shuffle, repeat } = {}) {
+export function writeSnapshot(track, queue, time, { shuffle, repeat } = {}, original) {
   try {
     if (!track) {
       localStorage.removeItem(KEY);
@@ -41,6 +41,19 @@ export function writeSnapshot(track, queue, time, { shuffle, repeat } = {}) {
     const capped = queue.length <= QUEUE_CAP
       ? queue
       : queue.slice(Math.max(0, (at < 0 ? 0 : at) - QUEUE_CAP / 2), undefined).slice(0, QUEUE_CAP);
+    /* Con aleatorio, el orden de usuario va como posiciones de la cola guardada.
+       Cada posicion se usa una vez: una pista repetida conserva sus dos sitios. */
+    let order;
+    if (shuffle && original) {
+      const left = capped.map((t) => t.key);
+      order = original
+        .map((t) => {
+          const i = left.indexOf(t.key);
+          if (i >= 0) left[i] = null;
+          return i;
+        })
+        .filter((i) => i >= 0);
+    }
     localStorage.setItem(
       KEY,
       JSON.stringify({
@@ -51,6 +64,7 @@ export function writeSnapshot(track, queue, time, { shuffle, repeat } = {}) {
         time: Number(time) || 0,
         shuffle,
         repeat,
+        order,
         savedAt: Date.now(),
       })
     );

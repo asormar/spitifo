@@ -608,7 +608,15 @@ export function createEngine({
     dropPreload();
     const a = ensureAudio();
     baseArt.set(track.key, track.artwork || null);
-    original = q.slice();
+    /* `order` (posiciones de la cola en su orden de usuario) solo vale si las
+       trae todas una vez; si no, la cola guardada es el unico orden. */
+    const { order } = modes;
+    original =
+      Array.isArray(order) &&
+      order.length === q.length &&
+      q.every((_, n) => order.includes(n))
+        ? order.map((n) => q[n])
+        : q.slice();
     emit({
       /* La cola guardada ya viene barajada: solo se marca el modo. */
       shuffle: modes.shuffle === true,
@@ -936,6 +944,7 @@ export function createEngine({
     onTrackEvent,
     onSeek,
     getState: () => state,
+    getOriginal: () => original,
     play,
     resume,
     restore,

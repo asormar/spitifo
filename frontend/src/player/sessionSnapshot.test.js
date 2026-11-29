@@ -85,6 +85,96 @@ describe("sessionSnapshot", () => {
     expect(state.track.key).toBe("a");
   });
 
+  /* Motor real, guardado y vuelta a abrir: lo que queda tras apagar el
+     aleatorio en el motor restaurado. */
+  const reopen = (engine) => {
+    const s = engine.getState();
+    writeSnapshot(s.track, s.queue, 0, s, engine.getOriginal?.());
+    const snap = readSnapshot();
+    const next = createEngine({ createAudio: fakeAudio });
+    next.restore(snap.track, snap.queue, snap.index, snap.time, snap);
+    return next;
+  };
+  const player = () =>
+    createEngine({
+      createAudio: () => ({ addEventListener() {}, pause() {}, load() {}, play() {} }),
+      fetchFn: () => Promise.resolve(),
+      random: () => 0.5,
+    });
+  const keys = (engine) => engine.getState().queue.map((t) => t.key).join("");
+
+  it("apagar aleatorio tras restaurar devuelve el orden de usuario", () => {
+    vi.stubGlobal("localStorage", fakeStorage());
+    const queue = ["a", "b", "c", "d"].map(track);
+    const engine = player();
+    engine.setShuffle(true);
+    engine.play(queue[0], { queue });
+    expect(keys(engine)).not.toBe("abcd");
+    const shuffled = keys(engine);
+
+    /* Dos reaperturas seguidas: el orden no se pierde al volver a guardar. */
+    const again = reopen(reopen(engine));
+    expect(keys(again)).toBe(shuffled);
+    /* Solo posiciones, no las pistas repetidas. */
+    const { order } = readSnapshot();
+    again.setShuffle(false);
+    expect(keys(again)).toBe("abcd");
+    expect(again.getState().index).toBe(0);
+    expect(order.map((i) => shuffled[i]).join("")).toBe("abcd");
+  });
+
+  it("con la cola recortada, el orden de usuario es el de las pistas guardadas", () => {
+    vi.stubGlobal("localStorage", fakeStorage());
+    const many = Array.from({ length: 500 }, (_, i) => track(`t${i}`));
+    const engine = player();
+    engine.setShuffle(true);
+    engine.play(many[300], { queue: many });
+    const again = reopen(engine);
+    const kept = new Set(again.getState().queue.map((t) => t.key));
+    again.setShuffle(false);
+    expect(again.getState().queue.map((t) => t.key)).toEqual(
+      many.map((t) => t.key).filter((k) => kept.has(k))
+    );
+    expect(kept.size).toBe(200);
+  });
+
+  it("una pista repetida en la cola no se pierde al restaurar", () => {
+    vi.stubGlobal("localStorage", fakeStorage());
+    const queue = ["a", "b", "c", "b"].map(track);
+    const engine = player();
+    engine.setShuffle(true);
+    engine.play(queue[0], { queue });
+    const again = reopen(engine);
+    again.setShuffle(false);
+    expect(keys(again)).toBe("abcb");
+  });
+
+  it("sin aleatorio no se guarda ningun orden", () => {
+    vi.stubGlobal("localStorage", fakeStorage());
+    const engine = player();
+    engine.play(track("a"), { queue: [track("a"), track("b")] });
+    reopen(engine);
+    expect(readSnapshot()).not.toHaveProperty("order");
+  });
+
+  it.each([
+    ["no es una lista", "3210"],
+    ["es un objeto", { length: 4 }],
+    ["le faltan posiciones", [1, 0]],
+    ["le sobran posiciones", [3, 2, 1, 0, 0]],
+    ["repite una posicion", [0, 0, 1, 2]],
+    ["se sale de la cola", [0, 1, 2, 9]],
+    ["trae texto", ["length", 1, 2, 3]],
+    ["trae nulos", [null, 1, 2, 3]],
+  ])("un orden guardado que %s se ignora", (_, order) => {
+    const queue = ["c", "a", "d", "b"].map(track);
+    const engine = player();
+    engine.restore(queue[0], queue, 0, 0, { shuffle: true, order });
+    expect(engine.getState().shuffle).toBe(true);
+    engine.setShuffle(false);
+    expect(keys(engine)).toBe("cadb");
+  });
+
   it("una sesion antigua sin esos campos carga con los valores por defecto", () => {
     const old = { v: 1, track: track("a"), queue: [track("a")], index: 0, time: 3 };
     vi.stubGlobal("localStorage", fakeStorage({ "spitifo:session": JSON.stringify(old) }));
