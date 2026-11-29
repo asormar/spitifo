@@ -36,7 +36,7 @@ export default function StarterStep() {
 
   const search = (query) => () => {
     requestSearch(query);
-    nav.goTab("search");
+    nav.goTab("search", { root: true });
   };
 
   return (

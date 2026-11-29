@@ -582,7 +582,7 @@ describe("sin popstate tras go(-n): el temporizador de rescate", () => {
   /* Antes de rescatar, el historial falso descarta (o retiene) lo pedido. */
   const rescue = (s) => {
     s.web.flush();
-    vi.advanceTimersByTime(400);
+    vi.advanceTimersByTime(1000);
     s.web.flush();
   };
   /* El recorrido numero `nth` se pierde: no se mueve ni avisa. */
@@ -667,6 +667,106 @@ describe("sin popstate tras go(-n): el temporizador de rescate", () => {
     s.run((nav) => nav.open(album));
     s.run((nav) => nav.back());
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  describe("con la pantalla nueva tardando en pintarse", () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    const list = { type: "list", id: "3" };
+    /* Inicio con una pagina a la vista y Biblioteca con otra guardada; los
+       popstate quedan retenidos. */
+    const withSavedPages = () => {
+      const s = start("?view=library");
+      s.run((nav) => nav.open(artist));
+      s.run((nav) => nav.goTab("home"));
+      s.run((nav) => nav.open(album));
+      s.web.hold();
+      return s;
+    };
+    /* El reloj se adelanta sin correr temporizadores: el hilo ocupado hace
+       que salten con retraso. */
+    const clock = () => {
+      const now = performance.now.bind(performance);
+      let lag = 0;
+      vi.spyOn(performance, "now").mockImplementation(() => now() + lag);
+      return { block: (ms) => (lag += ms) };
+    };
+
+    it("el popstate de los 600 ms no cierra las paginas de la pestana restaurada", () => {
+      const s = withSavedPages();
+      s.run((nav) => nav.goTab("library"));
+      vi.advanceTimersByTime(600);
+      s.web.release();
+      expect(s.nav.tab).toBe("library");
+      expectAligned(s, [artist]);
+    });
+
+    it("cruzado con otro retroceso, cada uno cierra solo su pagina", () => {
+      const s = start("?view=library");
+      for (const page of [album, artist, list]) s.run((nav) => nav.open(page));
+      s.web.hold();
+      s.run((nav) => nav.back());
+      vi.advanceTimersByTime(600);
+      s.run((nav) => nav.back());
+      s.web.release();
+      expectAligned(s, [album]);
+      stays(s);
+    });
+
+    it("si el temporizador salta con retraso, espera una vez mas al popstate", () => {
+      const s = withSavedPages();
+      const time = clock();
+      s.run((nav) => nav.goTab("library"));
+      time.block(1500);
+      vi.advanceTimersByTime(1000);
+      expect(vi.getTimerCount()).toBe(1);
+      s.web.release();
+      expect(vi.getTimerCount()).toBe(0);
+      expectAligned(s, [artist]);
+    });
+
+    it("solo una vez: si vuelve a saltar tarde, rescata", () => {
+      const s = start("?view=library");
+      s.run((nav) => nav.open(album));
+      lose(s);
+      const time = clock();
+      s.run((nav) => nav.back());
+      s.run((nav) => nav.open(artist));
+      time.block(1500);
+      vi.advanceTimersByTime(1000);
+      expect(s.nav.stack).toEqual([]);
+      time.block(1500);
+      vi.advanceTimersByTime(1000);
+      expect(s.nav.stack).toEqual([artist]);
+      expect(vi.getTimerCount()).toBe(0);
+      stays(s);
+    });
+
+    it("a su hora, el que no llega se rescata al cumplir el plazo", () => {
+      const s = start("?view=library");
+      s.run((nav) => nav.open(album));
+      lose(s);
+      s.run((nav) => nav.back());
+      s.run((nav) => nav.open(artist));
+      vi.advanceTimersByTime(999);
+      expect(s.nav.stack).toEqual([]);
+      vi.advanceTimersByTime(1);
+      expect(s.nav.stack).toEqual([artist]);
+    });
+  });
+
+  it("tras un rescate, el primer popstate sin pedir consume la marca", () => {
+    const s = start("?view=library");
+    s.run((nav) => nav.open(album));
+    lose(s);
+    s.run((nav) => nav.back());
+    rescue(s);
+    s.web.window.history.pushState(null, "", "?view=home");
+    /* Cae en la raiz de la propia pestana: no hay nada que hacer. */
+    s.systemBack();
+    expect(s.nav.tab).toBe("library");
+    s.forward();
+    expect(s.nav.tab).toBe("home");
   });
 
   describe("y el popstate llega tarde", () => {

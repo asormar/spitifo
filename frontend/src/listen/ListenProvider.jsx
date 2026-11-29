@@ -211,7 +211,7 @@ export default function ListenProvider({ files, nav, leaveNp, locationToken, sto
       if (view) crossGo(nav, view, { tab: nav.tab, label: name });
       else {
         requestSearch(name);
-        nav.goTab("search");
+        nav.goTab("search", { root: true });
       }
     };
 

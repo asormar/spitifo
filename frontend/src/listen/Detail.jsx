@@ -645,7 +645,7 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
     if (view) crossGo(nav, view, origin);
     else {
       requestSearch(name);
-      nav.goTab("search");
+      nav.goTab("search", { root: true });
     }
   };
 
@@ -729,7 +729,7 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
                         if (view) crossGo(nav, view, { tab: nav.tab, label: name });
                         else {
                           requestSearch(a.name);
-                          nav.goTab("search");
+                          nav.goTab("search", { root: true });
                         }
                       }}
                     >
@@ -850,7 +850,7 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
           entries={index.entries}
           onFind={(track) => {
             requestSearch(`${track.artist} ${track.title}`.trim());
-            nav.goTab("search");
+            nav.goTab("search", { root: true });
           }} />
       )}
       {isList && sheet === "cover" && (

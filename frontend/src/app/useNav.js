@@ -48,10 +48,12 @@ import { swapScreens } from "./screenSwap.js";
    La pantalla manda y el historial la sigue: primero se pinta, despues se
    deshacen las entradas con history.go(-n). Mientras ese retroceso esta en
    vuelo (`flight`), las demas acciones esperan en `deferred`: dos go()
-   seguidos saldrian de la app. Si el popstate no llega en RESCUE_MS, se da por
-   perdido: se corre lo pendiente sin pedir mas retrocesos y se vacia la cola.
-   Uno que llegue despues se trata como cualquier atras, salvo que no
-   devuelve a la pestana que se dejo (`strayed`).
+   seguidos saldrian de la app. Si el popstate no llega en RESCUE_MS (con una
+   segunda espera si el temporizador salta tarde: el hilo estaba ocupado y
+   puede estar ya en cola), se da por perdido: se corre lo pendiente sin pedir
+   mas retrocesos y se vacia la cola. Uno que llegue despues se trata como
+   cualquier atras, salvo que no devuelve a la pestana que se dejo (`strayed`,
+   que dura hasta el primer popstate sin pedir).
 
    "Ahora suena" tiene su propia entrada ({ spitifo: "np" }) y la lleva App: el
    oyente de popstate de aqui va ANTES que el suyo. Esa entrada lleva la
@@ -65,7 +67,11 @@ export const useNav = () => useContext(NavContext);
 
 const TAB_SET = new Set(TABS);
 
-const RESCUE_MS = 400;
+/* El plazo se arma antes de pintar la pantalla nueva: tiene que sobrar para
+   un pintado lento. */
+const RESCUE_MS = 1000;
+/* Con mas retraso que este, el temporizador no salto a su hora. */
+const LATE_MS = 50;
 
 const settingsPage = (focus = null) => ({ type: "settings", focus });
 const top = (stack) => stack[stack.length - 1];
@@ -173,6 +179,16 @@ export default function useNavController({ leaveNp, warm, onNavigate } = {}) {
       queued.forEach(act);
     };
 
+    /* El temporizador de rescate del retroceso en vuelo. Si salta tarde y le
+       queda un reintento, espera otro plazo. */
+    const rescueTimer = (retry) => {
+      const due = performance.now() + RESCUE_MS;
+      return setTimeout(() => {
+        if (retry && performance.now() - due > LATE_MS) flight.current.timer = rescueTimer(false);
+        else land(true);
+      }, RESCUE_MS);
+    };
+
     /* Baja `n` entradas del historial y corre `then` cuando ya estan abajo, o
        con `lost` si el popstate no llega. */
     const unwind = (n, then) => {
@@ -180,7 +196,7 @@ export default function useNavController({ leaveNp, warm, onNavigate } = {}) {
         then?.();
         return;
       }
-      flight.current = { then, timer: setTimeout(() => land(true), RESCUE_MS) };
+      flight.current = { then, timer: rescueTimer(true) };
       window.history.go(-n);
     };
 
@@ -343,6 +359,9 @@ export default function useNavController({ leaveNp, warm, onNavigate } = {}) {
         land(false);
         return;
       }
+      /* El tardio de un rescate, si llega, es el primero que nadie pidio. */
+      const late = strayed.current;
+      strayed.current = false;
       const cur = ref.current;
       const depth = depthOf(window.history.state);
       /* Cuantas entradas sobran por encima de la que corresponde a la pila. */
@@ -361,9 +380,8 @@ export default function useNavController({ leaveNp, warm, onNavigate } = {}) {
         unwind(dead, settle);
       } else if (!cur.stack.length) {
         const view = readView(window.location.search);
-        if (view.tab !== cur.tab && strayed.current) {
+        if (view.tab !== cur.tab && late) {
           /* El tardio de un cambio de pestana cae en la raiz de la vieja. */
-          strayed.current = false;
           mirror(cur);
         } else if (view.tab !== cur.tab) {
           if (view.tab === "discover") hooks.current.warm?.(view.tab);
