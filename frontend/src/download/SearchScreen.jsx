@@ -26,6 +26,8 @@ import { offlineText, shelfErrorText, typoBody, typoHead } from "./searchNotices
 import { rememberRecent } from "./recentSearches.js";
 import useLibraryHits from "./useLibraryHits.js";
 import { searchTyped } from "./searchDraft.js";
+import { notePaste } from "./pasteLink.js";
+import PasteNote from "./PasteNote.jsx";
 import useSuggestions from "./useSuggestions.js";
 import Choice from "./Choice.jsx";
 import Ficha from "./Ficha.jsx";
@@ -269,7 +271,6 @@ export default function SearchScreen({
   /* Un fallo de busqueda y uno de descarga son el mismo aviso: el ultimo. El
      de busqueda lleva salida y reintento, como los demas avisos de la app. */
   const notice = dl.notice || (err ? noticeFromError(err) : null);
-  const searchRetry = useCallback(() => run.submit(), [run.submit]);
 
   /* Un fallo/exito de descarga desde una tarjeta lejana pintaba el aviso bajo
      el hero, fuera de vista. Solo se hace scroll si de verdad esta fuera. */
@@ -321,20 +322,6 @@ export default function SearchScreen({
   const pickSuggestion = useCallback(
     (item) => runExample(item.title, mode),
     [runExample, mode]
-  );
-
-  /* Pegar un enlace pasa por onPaste y por el estado de React, nunca por el DOM
-     directo: antes se escribia el placeholder a mano y se añadia un listener. */
-  const onPaste = useCallback(
-    (e) => {
-      const text = e.clipboardData?.getData("text") || "";
-      if (!/youtube\.com|youtu\.be/i.test(text)) return;
-      e.preventDefault();
-      setQ(text.trim());
-      setLinkHint(true);
-      inputRef.current?.focus({ preventScroll: true });
-    },
-    [setQ]
   );
 
   /* "Pegar un enlace": deja el campo vacio y abierto con la pista hasta que
@@ -451,6 +438,21 @@ export default function SearchScreen({
     : catalogFallback({ mode, catalog, count: results.length, full: fullCount, done: streamDone });
   const small = fallback === "weak" || fallback === "nofull";
 
+  /* Un solo juego de correcciones: va en el bloque vacio que toque, el del
+     catalogo (Música) o el de los demas modos. */
+  const didYouMeanChips = maybe.length > 0 && (
+    <div className="maybe">
+      <span>¿Quizás querías…?</span>
+      <div className="maybe__chips">
+        {maybe.map((name) => (
+          <button type="button" key={name} className="maybe__chip" onClick={() => runExample(name)}>
+            {name}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+
   /* Mensaje para lectores de pantalla: los resultados cambian sin mover el foco.
      resultsHead ya cuenta los descargables, asi que se reutiliza. */
   const srMsg = loading
@@ -488,7 +490,9 @@ export default function SearchScreen({
           onChange={(text) => { setQ(text); setLinkHint(false); }}
           onTyping={searchTyped.set}
           onSubmit={onSubmit}
-          onPaste={onPaste}
+          /* Pegar un enlace reemplaza lo escrito: seleccionar y dejar que
+             pegue el campo mantiene el deshacer. */
+          onPaste={(e) => notePaste(e) && e.currentTarget.select()}
           go="Buscar"
           ghost
           busy={loading}
@@ -505,6 +509,7 @@ export default function SearchScreen({
           label="Qué quieres escuchar"
         />
       )}
+      <PasteNote q={q} away={!active || Boolean(nav.pageOf("search"))} />
 
       <div className="tbar" role="group" aria-label="Cómo buscar">
         <Choice options={modeOptions} value={mode} onChange={setMode} ariaLabel="Modo de búsqueda" />
@@ -521,13 +526,10 @@ export default function SearchScreen({
             </button>
           ) : (
             !dl.notice && (
-              <button type="button" className="vf vf--retry" onClick={() => run.submit()}>
+              <button type="button" className="vf vf--retry" onClick={run.retry}>
                 Reintentar
               </button>
             )
-          )}
-          {!dl.notice && (
-            <button type="button" className="vf vf--retry" onClick={searchRetry}>Reintentar</button>
           )}
         </Strip>
       )}
@@ -602,6 +604,7 @@ export default function SearchScreen({
           </h3>
           {!small && <p>iTunes no tiene «{query}». Prueba en otra fuente:</p>}
           {exits(EXITS.filter(([id]) => !(id === "ytdlp" && ytDead) && !(id === "link" && small)), small)}
+          {didYouMeanChips}
         </div>
       )}
 
@@ -736,18 +739,7 @@ export default function SearchScreen({
         <div className="empty" ref={resultsRef} tabIndex={-1}>
           <h3>{typoHead(query)}</h3>
           <p>{typoBody()}</p>
-          {maybe.length > 0 && (
-            <div className="maybe">
-              <span>¿Quizás querías…?</span>
-              <div className="maybe__chips">
-                {maybe.map((name) => (
-                  <button type="button" key={name} className="maybe__chip" onClick={() => runExample(name)}>
-                    {name}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
+          {didYouMeanChips}
         </div>
       )}
 

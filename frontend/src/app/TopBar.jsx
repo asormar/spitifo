@@ -2,6 +2,7 @@ import { Icon } from "../shared/icons.jsx";
 import SearchField from "../shared/SearchField.jsx";
 import { useTheme } from "../shared/theme.js";
 import { PLACEHOLDER } from "../download/constants.js";
+import { notePaste } from "../download/pasteLink.js";
 import { searchTyped, useSearchBusy, useSearchDraft, useSearchSuggestions } from "../download/searchDraft.js";
 import { requestSearch } from "../download/searchRequest.js";
 import { useNav } from "./useNav.js";
@@ -77,6 +78,7 @@ export default function TopBar({ onHelp }) {
         onChange={type}
         onTyping={searchTyped.set}
         onSubmit={submit}
+        onPaste={notePaste}
         go="Buscar"
         ghost
         busy={busy}
