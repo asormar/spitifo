@@ -350,7 +350,8 @@ def _cancelled_instance() -> BaseException:
 
 def _es_cancel(error: BaseException) -> bool:
     """True si `error` es un aborto por cancelacion, no un fallo de descarga."""
-    if isinstance(error, DownloadCancelledLocal):
+    from .cloud.base import UploadCancelled
+    if isinstance(error, (DownloadCancelledLocal, UploadCancelled)):
         return True
     try:
         from yt_dlp.utils import DownloadCancelled
@@ -1325,6 +1326,7 @@ class YtDlpSource(Source):
         """
         import yt_dlp
         # import perezoso: downloader importa sources, que importa ytdlp_source
+        from .cloud.base import UploadCancelled
         from .covers import fetch_itunes_covers
         from .downloader import (TEMP_DIR, _write_tags, build_download_record,
                                  thumb_small_sidecar)
@@ -1637,6 +1639,11 @@ class YtDlpSource(Source):
                     or (not query and not track.extra.get("from_itunes")))
 
                 def _on_upload_bytes(done: int, total: int) -> None:
+                    # El storage la llama antes y despues de cada archivo: en
+                    # la nube corta la subida y borra lo nuevo. En local los
+                    # movimientos son inmediatos y la excepcion se ignora.
+                    if cancel.is_set():
+                        raise UploadCancelled()
                     with _JOBS_LOCK:
                         JOBS[job_id]["phase"] = "uploading"
                         JOBS[job_id]["progress"] = (
@@ -1651,13 +1658,15 @@ class YtDlpSource(Source):
                     JOBS[job_id]["progress"] = 0.0
                 if on_progress is not None:
                     on_progress()
+                # Cancelado con la bajada ya terminada (tags, portadas).
+                _check_cancel()
                 try:
                     stored = (await run_storage(
                         get_storage().put_files, items, journal=True,
                         fileinfo=(key, record) if record else None,
                         on_bytes=_on_upload_bytes))[0]
                 except Exception as e:
-                    if not covers:
+                    if _es_cancel(e) or not covers:
                         raise
                     # Si fallo una portada, el audio (el primero) ya quedo.
                     log.warning("ytdlp: fallaron las portadas de %s: %s", key, e)

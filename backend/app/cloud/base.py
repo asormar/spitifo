@@ -88,6 +88,10 @@ MAX_RETRIES = 3
 MISSING_TTL = 10.0
 
 
+class UploadCancelled(Exception):
+    """`on_bytes` la levanta para cortar un `put_files` en curso."""
+
+
 class QuotaExceeded(RuntimeError):
     """La cuenta de la nube esta llena: la UI avisa y la pista se queda local."""
 
@@ -1446,7 +1450,13 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
           paralelo con el audio y las portadas, en vez de ser una segunda
           request serial justo despues.
         - `on_bytes(done, total)`: progreso de la fase de subida, para que la
-          barra no se congele en 100 % durante el PUT mas largo.
+          barra no se congele en 100 % durante el PUT mas largo. Se llama
+          antes y despues de cada archivo; si levanta `UploadCancelled`, no se
+          empieza ninguna subida mas, lo nuevo que ya subio va a la papelera
+          sin indexarse y se levanta `UploadCancelled`. Lo que piso un archivo
+          que ya estaba (o no se pudo borrar) si se indexa: la nube ya lo
+          tiene. El ultimo aviso, justo antes de indexar, es el punto de no
+          retorno. Una subida ya empezada no se interrumpe.
         """
         for key, _src in items:
             validate_key(key)
@@ -1459,17 +1469,20 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
                 pass
         progreso = [0]
         progreso_lock = threading.Lock()
+        cortada = threading.Event()
 
         def _notify(done: int) -> None:
-            if on_bytes is None:
+            if on_bytes is None or cortada.is_set():
                 return
             try:
                 on_bytes(done, total)
+            except UploadCancelled:
+                cortada.set()
             except Exception as exc:  # el progreso nunca tumba la subida
                 log.debug("on_bytes fallo: %s", exc)
 
         def _save_info() -> None:
-            if fileinfo is None:
+            if fileinfo is None or cortada.is_set():
                 return
             try:
                 self.save_fileinfo(*fileinfo)
@@ -1498,6 +1511,10 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
                      track_no, disc_no, album_id) = _read_tags(src)
                 existing = self._entry(key, allow_force=False)
                 existing_id = existing.remote_id if existing is not None else None
+                with progreso_lock:
+                    _notify(progreso[0])
+                if cortada.is_set():
+                    return UploadCancelled()
                 remote_id, revision = self._upload(
                     key, src, size, _mime_of(key), existing_id)
                 with progreso_lock:
@@ -1539,6 +1556,23 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
                     failure = result
                 continue
             prepared.append(result)
+
+        if cortada.is_set():
+            # La cancelacion gana a cualquier fallo de subida.
+            failure = UploadCancelled()
+            quedan: list[tuple[IndexEntry, IndexEntry | None, Path]] = []
+            for entry, existing, src in prepared:
+                if existing is None:
+                    try:
+                        self._trash(entry.remote_id)
+                        continue
+                    except Exception as exc:
+                        # Mejor en la biblioteca, donde se puede borrar, que
+                        # huerfano en la nube.
+                        log.warning("no se pudo borrar %s al cancelar: %s",
+                                    entry.key, exc)
+                quedan.append((entry, existing, src))
+            prepared = quedan
 
         mtimes: dict[str, float] = {}
         if prepared:
