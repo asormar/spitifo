@@ -312,6 +312,8 @@ describe("toQueue", () => {
       key: "a",
       src: "/api/media/a",
       title: "Song",
+      artist: "Artista",
+      album: "Disco",
       meta: "Artista · Disco",
       duration: 120,
       artwork: null,

@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "../listen/icons.jsx";
+import { splitMeta } from "../player/nowInfo.js";
+import { useEngineTime } from "../player/useEngine.js";
 import { activeLine, formatTime, lyricsState, lyricsUrl, previewLine, STATES } from "./lyrics.js";
 import "./lyrics.css";
 
@@ -50,10 +52,22 @@ function Skeleton() {
   );
 }
 
+/* Artista y álbum salen de la pista o de su resultado (previews, muestras).
+   Una sesión guardada de una versión anterior solo los trae en `meta`. */
+function credits(track) {
+  if (!track) return track;
+  const old = track.kind === "library" ? splitMeta(track.meta) : {};
+  return {
+    ...track,
+    artist: track.artist || track.result?.artist || old.artist,
+    album: track.album || track.result?.album || old.album,
+  };
+}
+
 /** Una sola consulta por pista, compartida por la tarjeta y la vista. */
 export function useLyrics(track) {
   const [data, setData] = useState(null);
-  const url = lyricsUrl(track);
+  const url = lyricsUrl(credits(track));
   useEffect(() => {
     if (!url) return undefined;
     const controller = new AbortController();
@@ -68,8 +82,11 @@ export function useLyrics(track) {
 }
 
 /** La tarjeta de «Ahora suena»: el primer vistazo, sin abrir nada todavía. */
-export function LyricsCard({ track, time, onOpen }) {
+export function LyricsCard({ track, onOpen }) {
   const data = useLyrics(track);
+  /* El reloj se oye aquí y no en «Ahora suena»: el selector devuelve el texto,
+     así la tarjeta solo se repinta cuando cambia la línea. */
+  const line = useEngineTime((s) => previewLine(data, s.time));
   if (!track) return null;
   const state = lyricsState(data);
   const fallback = state === STATES.PLAIN ? "Ver la letra completa"
@@ -83,18 +100,19 @@ export function LyricsCard({ track, time, onOpen }) {
         <Icon name="Quotes" size="md" /> Letra
         <Icon name="CaretRight" size="md" className="lyr__card-go" />
       </span>
-      <span className="lyr__card-line">{previewLine(data, time) || fallback}</span>
+      <span className="lyr__card-line">{line || fallback}</span>
     </button>
   );
 }
 
-export default function LyricsView({ track, time, duration, onClose, onSeek, pc = false, data: givenData }) {
+export default function LyricsView({ track, duration, onClose, onSeek, pc = false, data: givenData }) {
   const fetched = useLyrics(track);
   const data = givenData === undefined ? fetched : givenData;
   const lineRefs = useRef([]);
   const state = lyricsState(data);
 
-  const active = state === STATES.SYNCED ? activeLine(data.synced, time) : -1;
+  const active = useEngineTime((s) => (state === STATES.SYNCED ? activeLine(data.synced, s.time) : -1));
+  const clock = useEngineTime((s) => formatTime(s.time));
 
   /* Autoscroll solo cuando cambia la línea, no en cada timeupdate. */
   useEffect(() => {
@@ -104,7 +122,7 @@ export default function LyricsView({ track, time, duration, onClose, onSeek, pc 
   }, [active]);
 
   const title = track?.title || "sin título";
-  const artist = track?.artist || "artista desconocido";
+  const artist = credits(track)?.artist || "artista desconocido";
 
   return (
     <div className="lyr">
@@ -156,7 +174,7 @@ export default function LyricsView({ track, time, duration, onClose, onSeek, pc 
       )}
 
       <div className="lyr__foot">
-        <span className="lyr__time">{formatTime(time)}</span>
+        <span className="lyr__time">{clock}</span>
         {state === STATES.SYNCED && active >= 0 && (
           <span className="lyr__now" aria-live="polite">{data.synced[active].line}</span>
         )}
