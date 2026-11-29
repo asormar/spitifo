@@ -100,7 +100,7 @@
   }
 }
 
-@keyframes sh-pop {
+@keyframes sh-in {
   from {
     opacity: 0;
     transform: scale(0.96);
@@ -120,7 +120,7 @@
     max-height: 88%;
     padding: 0;
     overflow: hidden;
-    animation: sh-pop var(--t-swipe-back) var(--ease) both;
+    animation: sh-in var(--t-swipe-back) var(--ease) both;
   }
 
   .sh__box--sm {
