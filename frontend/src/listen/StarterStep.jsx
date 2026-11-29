@@ -88,7 +88,7 @@ export default function StarterStep() {
               <Icon name="SkipForward" weight="fill" size="md" />
             </button>
             <Suspense fallback={<span className="smp-r" aria-hidden="true" />}>
-              <SaveHeart track={current} className="smp-r" force />
+              <SaveHeart t={current.result} className="smp-r" />
             </Suspense>
             <span className="smp-time">{clock(time)} / {clock(duration)}</span>
           </>
