@@ -49,6 +49,18 @@ function Candidate({ c, on, onPick }) {
   );
 }
 
+function RetryError({ text, onRetry }) {
+  return (
+    <p className="settings__err" role="alert">
+      {text}
+      <br />
+      <button type="button" className="settings__act" onClick={onRetry}>
+        Reintentar
+      </button>
+    </p>
+  );
+}
+
 function Summary({ st, onClose }) {
   const left = st.items.length - st.saved - st.taken;
   return (
@@ -90,7 +102,14 @@ function Summary({ st, onClose }) {
   );
 }
 
-export default function CoverFinder({ onClose, onSaved }) {
+/* Reintentar la carga de la cola es montarlo de nuevo: arranca igual que la
+   primera vez, con su esqueleto y el foco en el titulo. */
+export default function CoverFinder(props) {
+  const [attempt, setAttempt] = useState(0);
+  return <Finder key={attempt} {...props} onReload={() => setAttempt(attempt + 1)} />;
+}
+
+function Finder({ onClose, onSaved, onReload }) {
   const [st, dispatch] = useReducer(finderReducer, initialFinder);
   const [query, setQuery] = useState("");
   const [cands, setCands] = useState(null); // null: buscando
@@ -160,6 +179,12 @@ export default function CoverFinder({ onClose, onSaved }) {
     if (item && q) search(item.key, q);
   };
 
+  /* El boton desaparece al buscar: el foco pasa al titulo, no a `body`. */
+  const retrySearch = () => {
+    headRef.current?.focus({ preventScroll: true });
+    search(item.key, query.trim() || item.query);
+  };
+
   const save = async () => {
     if (!item || !picked || saving) return;
     setSaving(true);
@@ -216,11 +241,7 @@ export default function CoverFinder({ onClose, onSaved }) {
 
       {st.status === "loading" && <SettingsSkeleton label="Buscando temas sin portada…" />}
 
-      {st.status === "error" && (
-        <p className="settings__err" role="alert">
-          {st.error}
-        </p>
-      )}
+      {st.status === "error" && <RetryError text={st.error} onRetry={onReload} />}
 
       {st.status === "empty" && (
         <div className="cf__end">
@@ -297,19 +318,7 @@ export default function CoverFinder({ onClose, onSaved }) {
             )
           )}
 
-          {err && (
-            <p className="settings__err" role="alert">
-              {err}
-              <br />
-              <button
-                type="button"
-                className="settings__act"
-                onClick={() => search(item.key, query.trim() || item.query)}
-              >
-                Reintentar
-              </button>
-            </p>
-          )}
+          {err && <RetryError text={err} onRetry={retrySearch} />}
 
           <div className="cf__acts cf__acts--sticky">
             <button
