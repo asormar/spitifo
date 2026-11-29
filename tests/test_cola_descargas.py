@@ -750,6 +750,9 @@ def test_el_get_de_la_cola_no_espera_mas_que_el_tope(monkeypatch):
     async def prueba(app, pedir):
         assert _ids(await asyncio.wait_for(pedir(), 30)) == []
         assert not app.state.queue_recovered.is_set()
+        # Agotado el tope una vez, los siguientes GET no vuelven a esperar.
+        monkeypatch.setattr(main, "QUEUE_RECOVERY_WAIT_S", 30)
+        assert _ids(await asyncio.wait_for(pedir(), 5)) == []
         nunca.set()
 
     _con_lifespan(monkeypatch, colgada, prueba)

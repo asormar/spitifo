@@ -2058,13 +2058,16 @@ async def downloads_list(request: Request):
     """GET /api/downloads: items vigentes (grupo nuevo primero) y contadores.
 
     Al arrancar espera a la recuperacion: la UI solo informa la red si este GET
-    le muestra trabajo pendiente. Sin lifespan no hay nada que esperar."""
-    recovered = getattr(request.app.state, "queue_recovered", None)
-    if recovered is not None and not recovered.is_set():
+    le muestra trabajo pendiente. Sin lifespan no hay nada que esperar. El tope
+    se espera una sola vez: si la recuperacion se cuelga, los siguientes GET no
+    pagan otros 5 s cada uno."""
+    state = request.app.state
+    recovered = getattr(state, "queue_recovered", None)
+    if recovered is not None and not recovered.is_set() and not getattr(state, "queue_wait_spent", False):
         try:
             await asyncio.wait_for(recovered.wait(), QUEUE_RECOVERY_WAIT_S)
         except asyncio.TimeoutError:
-            pass
+            state.queue_wait_spent = True
     return JSONResponse(downloads.list_payload())
 
 
