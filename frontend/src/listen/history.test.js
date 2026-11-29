@@ -505,37 +505,86 @@ describe("tracks dropped by the cap", () => {
     expect(unheard(store)).toEqual(["soloOmitida", "vieja", "nunca"]);
   });
 
-  /* Cuota llena: el registro falla y la foto recortada no debe pisar la que
-     aun tiene esas pistas. */
-  const quota = () => {
+  /* Una cuota como la de localStorage: cuenta claves y valores de todo. */
+  const quota = (limit = Infinity) => {
     const disk = storage();
-    const state = { full: true };
+    const state = { limit };
     const { setItem } = localStorage;
     localStorage.setItem = (k, text) => {
-      if (state.full && k === DROPPED_KEY) throw new Error("QuotaExceededError");
+      let used = k.length + text.length;
+      for (const [key, value] of disk.items) {
+        if (key !== k) used += key.length + value.length;
+      }
+      if (used > state.limit) throw new Error("QuotaExceededError");
       setItem(k, text);
     };
-    return { ...disk, state };
+    const photo = () => JSON.parse(disk.items.get("spitifo:history"));
+    return { ...disk, state, photo };
+  };
+  /* Lo que ocupan en disco la foto recortada y el registro entero. */
+  const sizes = async () => {
+    const disk = storage();
+    const store = open(summaryOf());
+    await store.load();
+    store.flush();
+    return {
+      photo: disk.items.get("spitifo:history").length,
+      record: disk.items.get(DROPPED_KEY).length,
+    };
   };
 
-  it("keeps dropped tracks across a restart when the side record cannot be written", async () => {
-    const { items } = quota();
-    items.set("spitifo:history", JSON.stringify({ tracks: summaryOf(), recent: [] }));
+  it("migrates an oversized snapshot with the storage nearly full, losing nothing", () => {
+    const disk = quota();
+    const old = JSON.stringify({ tracks: summaryOf(), recent: [] });
+    disk.items.set("spitifo:history", old);
+    disk.state.limit = old.length + 1_000;
     open(null).flush();
+    expect(Object.keys(disk.photo().tracks).length).toBeLessThanOrEqual(2000);
     expect(unheard(open(null))).toEqual(["nunca"]);
     expect(open(null).getState().plays.get("vieja")).toBe(1);
   });
 
-  it("retries the side record on the next write after a failure", async () => {
-    const disk = quota();
+  it("keeps saving the snapshot when the side record only fits in part", async () => {
+    const { photo, record } = await sizes();
+    const disk = quota(photo + Math.round(record * 0.7));
     const store = open(summaryOf());
     await store.load();
     store.flush();
-    expect(disk.items.has("spitifo:history")).toBe(false);
-    disk.state.full = false;
+    /* La foto crece escucha a escucha: el registro le va cediendo sitio. */
+    for (let i = 0; i < 90; i++) {
+      store.record(event({ t: 2_000_000 + i, k: `nueva${i}` }));
+      store.flush();
+      expect(disk.photo().recent[0].key).toBe(`nueva${i}`);
+    }
+    const rows = disk.dropped();
+    expect(rows.length).toBeGreaterThan(0);
+    const [key] = rows[0];
+    const next = open(null);
+    expect(next.getState().tracks).not.toHaveProperty(key);
+    expect(next.getState().heard.has(key)).toBe(true);
+    expect(mixEntries("new", [{ key, kind: "audio" }], next.getState(), new Map())).toEqual([]);
+  });
+
+  it("saves the snapshot even when not one dropped row fits", async () => {
+    const { photo } = await sizes();
+    const disk = quota(photo + 45);
+    const store = open(summaryOf());
+    await store.load();
+    store.flush();
+    expect(Object.keys(disk.photo().tracks)).toHaveLength(1900);
+    expect(disk.dropped()).toEqual([]);
+  });
+
+  it("writes the whole side record again once there is room", async () => {
+    const { photo, record } = await sizes();
+    const disk = quota(photo + Math.round(record * 0.7));
+    const store = open(summaryOf());
+    await store.load();
+    store.flush();
+    expect(disk.dropped().map(([key]) => key)).not.toContain("vieja");
+    disk.state.limit = Infinity;
     store.record(event({ t: 2_000_000, k: "k2999" }));
     store.flush();
-    expect(disk.dropped().map(([key]) => key)).toContain("vieja");
     expect(unheard(open(null))).toEqual(["nunca"]);
     expect(open(null).getState().tracks.k2999.plays).toBe(2);
   });

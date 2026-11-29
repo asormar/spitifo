@@ -99,11 +99,13 @@ const localCache = {
       return null;
     }
   },
+  /* Las dos escrituras devuelven `false` si no caben. */
   write: (snapshot) => {
     try {
       localStorage.setItem(CACHE_KEY, serialize(snapshot));
+      return true;
     } catch {
-      /* Sin almacenamiento se sigue sin foto. */
+      return false;
     }
   },
   readDropped: () => {
@@ -113,7 +115,6 @@ const localCache = {
       return null;
     }
   },
-  /* `false` si no cupo: quien llama lo reintenta. */
   writeDropped: (rows) => {
     try {
       localStorage.setItem(DROPPED_KEY, JSON.stringify(rows));
@@ -179,15 +180,30 @@ export function createHistory({
   let loading = null;
   let writeTimer = null;
 
-  /* El registro va primero, y sin el no se guarda la foto recortada: la que
-     queda en disco aun sabe de esas pistas. Sigue pendiente hasta que quepa. */
-  const write = () => {
-    if (droppedDirty) {
-      const rows = [...dropped].slice(0, DROPPED_CAP).map(([key, stats]) => [key, ...stats]);
-      if (cache?.writeDropped?.(rows) === false) return;
-      droppedDirty = false;
+  /* Si el registro no cabe, se reintenta soltando su mitad mas antigua, hasta
+     dejarlo vacio. `true` si entro entero. */
+  const saveDropped = () => {
+    const rows = [...dropped].slice(0, DROPPED_CAP).map(([key, stats]) => [key, ...stats]);
+    for (let n = rows.length; ; n >>= 1) {
+      if (cache?.writeDropped?.(rows.slice(0, n)) !== false) return n === rows.length;
+      if (!n) return false;
     }
-    cache?.write({ tracks: state.tracks, recent: state.recent });
+  };
+  const savePhoto = () => cache?.write({ tracks: state.tracks, recent: state.recent }) !== false;
+
+  /* El registro va primero, para que la foto recortada no deje sin rastro a
+     esas pistas, pero la foto se guarda en todo caso: la anterior, mas grande,
+     puede ser lo que no le deja sitio al registro. */
+  const write = () => {
+    let pending = droppedDirty && !saveDropped();
+    if (!savePhoto()) {
+      /* El registro le cede su sitio. */
+      cache.writeDropped?.([]);
+      savePhoto();
+      pending = true;
+    }
+    /* Con la foto ya encogida puede que entre entero; si no, sigue pendiente. */
+    droppedDirty = pending && !saveDropped();
   };
 
   /* Escribe ya mismo y cancela el aviso pendiente, si lo habia. Se usa al
