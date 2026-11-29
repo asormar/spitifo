@@ -738,8 +738,8 @@
 
 /* Pastilla del formato de descarga en la fila «Descargar». */
 .rm__pill {
-  min-width: 58px;
-  padding: 0 var(--sp-1);
+  align-self: center;
+  padding: 0 var(--sp-2);
   border-radius: var(--r-pill);
   background: color-mix(in oklab, var(--acc) 14%, transparent);
   color: var(--acc);
