@@ -7,6 +7,7 @@ cambio posterior. Todo OFFLINE: `FakeDrive` y reloj falso.
 """
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import httpx
@@ -14,7 +15,8 @@ import pytest
 
 from backend.app.cloud.base import INDEX_TTL
 from backend.app.cloud.drive import DriveStorage
-from backend.app.cloud.library_index import LibraryIndex
+from backend.app.cloud.index_journal import IndexJournal
+from backend.app.cloud.library_index import IndexEntry, LibraryIndex
 from fake_drive import FakeDrive
 
 
@@ -50,9 +52,13 @@ def _storage(fake: FakeDrive, tmp_path: Path, reloj: _Reloj,
 
 def _put(storage: DriveStorage, tmp_path: Path, key: str,
          data: bytes = b"audio", journal: bool = True) -> None:
+    storage.put_files([(key, _origen(tmp_path, key, data))], journal=journal)
+
+
+def _origen(tmp_path: Path, key: str, data: bytes) -> Path:
     src = tmp_path / f"origen-{key.replace('/', '_')}"
     src.write_bytes(data)
-    storage.put_files([(key, src)], journal=journal)
+    return src
 
 
 def _keys(storage: DriveStorage) -> list[str]:
@@ -300,3 +306,247 @@ def test_reintento_de_lectura_no_se_bloquea_con_una_subida(fake, reloj, tmp_path
     d.start()
     d.join(5)
     assert not d.is_alive(), "bloqueo mutuo entre _write_own y flush_index"
+
+
+# ------------------------------------------------ reloj atrasado (N133-reloj)
+def _sin_red(storage: DriveStorage, accion) -> None:
+    """Corre `accion` con la subida de archivos chicos cortada."""
+    original = storage._store_small
+
+    def falla(name, data, ref=None):
+        raise httpx.ConnectError("sin red")
+
+    storage._store_small = falla
+    try:
+        with pytest.raises(httpx.ConnectError):
+            accion()
+    finally:
+        storage._store_small = original
+
+
+def _sigue_borrado(fake, reloj, tmp_path, key: str = "A/x.mp3") -> None:
+    """Proceso nuevo: la clave no vuelve ni al leer ni al compactar."""
+    reiniciado = _storage(fake, tmp_path, reloj)
+    assert key not in _keys(reiniciado)
+    reiniciado.compact_index_journal()
+    assert key not in _vivas(_subido(fake))
+    reloj.now += INDEX_TTL + 1
+    assert key not in _keys(reiniciado)
+    assert key not in _keys(_storage(fake, tmp_path, reloj))
+
+
+@pytest.mark.parametrize("en_diario", [True, False],
+                         ids=["pendiente-en-diario", "ya-compactado"])
+@pytest.mark.parametrize("avance", [1.0, 0.0, -500.0],
+                         ids=["despues", "mismo-instante", "reloj-atrasado"])
+def test_un_borrado_sin_subir_gana_a_la_copia_de_la_nube(
+        fake, reloj, tmp_path, avance, en_diario):
+    storage = _storage(fake, tmp_path, reloj)
+    _put(storage, tmp_path, "A/x.mp3", b"v1", journal=False)
+    if en_diario:
+        reloj.now += 1
+        _put(storage, tmp_path, "A/x.mp3", b"version 2")
+    reloj.now += avance
+    _sin_red(storage, lambda: storage.delete("A/x.mp3"))
+
+    _sigue_borrado(fake, reloj, tmp_path)
+
+
+def test_bajar_de_nuevo_con_el_reloj_atrasado_gana_al_borrado(
+        fake, reloj, tmp_path):
+    storage = _storage(fake, tmp_path, reloj)
+    _put(storage, tmp_path, "A/x.mp3", b"v1", journal=False)
+    reloj.now += 1
+    storage.delete("A/x.mp3")
+    reloj.now -= 500
+    _put(storage, tmp_path, "A/x.mp3", b"version 2")
+    assert _keys(storage) == ["A/x.mp3"]
+
+    reiniciado = _storage(fake, tmp_path, reloj)
+    assert reiniciado.stat("A/x.mp3").size == 9
+    reiniciado.compact_index_journal()
+    assert _vivas(_subido(fake)) == ["A/x.mp3"]
+    assert _subido(fake).entries["A/x.mp3"].size == 9
+
+
+def test_borrar_bajar_y_borrar_con_el_reloj_cada_vez_mas_atrasado(
+        fake, reloj, tmp_path):
+    storage = _storage(fake, tmp_path, reloj)
+    _put(storage, tmp_path, "A/x.mp3", b"v1", journal=False)
+    for _ in range(2):
+        reloj.now -= 100
+        storage.delete("A/x.mp3")
+        reloj.now -= 100
+        src = _origen(tmp_path, "A/x.mp3", b"v2")
+        mtime = storage.put_files([("A/x.mp3", src)], journal=True)[0].mtime
+        assert storage.stat("A/x.mp3").mtime == mtime
+    reloj.now -= 100
+    _sin_red(storage, lambda: storage.delete("A/x.mp3"))
+
+    _sigue_borrado(fake, reloj, tmp_path)
+
+
+def test_borrar_lo_de_otro_dispositivo_con_el_reloj_atrasado(
+        fake, reloj, tmp_path):
+    b = _storage(fake, tmp_path, reloj, "B")
+    _put(b, tmp_path, "B/x.mp3", journal=False)
+    reloj.now -= 500
+    a = _storage(fake, tmp_path, reloj, "A")
+    _sin_red(a, lambda: a.delete("B/x.mp3"))
+    assert _keys(a) == []
+
+    reiniciado = _storage(fake, tmp_path, reloj, "A")
+    assert _keys(reiniciado) == []
+    reiniciado.compact_index_journal()
+    assert _keys(_storage(fake, tmp_path, reloj, "C")) == []
+
+
+def test_una_subida_saca_del_diario_solo_lo_que_incluye(
+        fake, reloj, tmp_path):
+    """El borrado subido no deja nada pendiente (ni una segunda subida); lo que
+    entra mientras sube se queda en el diario."""
+    storage = _storage(fake, tmp_path, reloj)
+    _put(storage, tmp_path, "A/x.mp3")
+    reloj.now += 1
+    storage.delete("A/x.mp3")
+    assert storage.journal_stats()["pending"] == 0
+
+    _put(storage, tmp_path, "A/y.mp3", journal=False)
+    original = storage._store_small
+
+    def con_descarga_en_medio(name, data, ref=None):
+        if name.startswith("index-"):
+            _put(storage, tmp_path, "A/z.mp3")
+        return original(name, data, ref)
+
+    storage._store_small = con_descarga_en_medio
+    reloj.now += 1
+    storage.delete("A/y.mp3")
+    storage._store_small = original
+
+    assert storage.journal_stats()["pending"] == 1
+    assert _keys(_storage(fake, tmp_path, reloj)) == ["A/z.mp3"]
+
+
+@pytest.mark.parametrize("borrado_al_final", [True, False],
+                         ids=["borrado", "descarga"])
+def test_en_el_diario_manda_la_ultima_linea_aunque_su_hora_sea_menor(
+        fake, reloj, tmp_path, borrado_al_final):
+    """Un diario escrito con el reloj atrasado: la nube tiene la primera linea y
+    la segunda, posterior en secuencia, lleva una hora menor."""
+    storage = _storage(fake, tmp_path, reloj)
+    _put(storage, tmp_path, "A/x.mp3", b"v1", journal=False)
+    if not borrado_al_final:
+        reloj.now += 1
+        storage.delete("A/x.mp3")
+        storage.compact_index_journal()
+    nube = _subido(fake).entries["A/x.mp3"]
+    diario = IndexJournal(storage._journal.path, clock=reloj)
+    if borrado_al_final:
+        diario.append([nube])
+        diario.append_delete("A/x.mp3", nube.updated_at - 500)
+    else:
+        diario.append_delete("A/x.mp3", nube.updated_at)
+        diario.append([replace(nube, deleted=False,
+                               updated_at=nube.updated_at - 500)])
+
+    reiniciado = _storage(fake, tmp_path, reloj)
+    esperado = [] if borrado_al_final else ["A/x.mp3"]
+    assert _keys(reiniciado) == esperado
+    reiniciado.compact_index_journal()
+    assert _vivas(_subido(fake)) == esperado
+
+
+# ------------------------------------------------ linea cortada (N133-linea)
+def _entrada(key: str, updated_at: float = 1.0) -> IndexEntry:
+    return IndexEntry(key=key, remote_id="r", revision="1", title="t",
+                      artist="a", album="b", duration=1.0, size=1,
+                      format="mp3", updated_at=updated_at)
+
+
+def _cortar(path: Path, resto: bytes = b'{"v":1,"n":9,"k":"A/cort') -> None:
+    with open(path, "ab") as f:
+        f.write(resto)
+
+
+@pytest.mark.parametrize("resto", [
+    b'{"v":1,"n":9,"k":"A/cort', b'{"v":1,"k":"A/\xc3', b"\x00" * 16, b"{",
+], ids=["a-medias", "utf8-partido", "ceros", "solo-llave"])
+@pytest.mark.parametrize("operacion", ["upsert", "borrado"])
+def test_tras_una_linea_cortada_la_siguiente_se_lee(tmp_path, resto, operacion):
+    diario = IndexJournal(tmp_path / "d.jsonl")
+    diario.append([_entrada("A/a.mp3")])
+    _cortar(diario.path, resto)
+
+    otro = IndexJournal(diario.path)
+    otro.load()
+    if operacion == "upsert":
+        otro.append([_entrada("A/b.mp3")])
+    else:
+        otro.append_delete("A/b.mp3", 2.0)
+
+    assert set(otro.snapshot()[0]) == {"A/a.mp3", "A/b.mp3"}
+
+
+def test_varios_cortes_seguidos_no_se_comen_nada(tmp_path):
+    diario = IndexJournal(tmp_path / "d.jsonl")
+    _cortar(diario.path)  # el archivo entero es una linea a medias
+    for i in range(3):
+        diario = IndexJournal(diario.path)
+        diario.load()
+        diario.append([_entrada(f"A/{i}.mp3")])
+        _cortar(diario.path)
+        _cortar(diario.path)
+
+    cambios, seq = diario.snapshot()
+    assert sorted(cambios) == ["A/0.mp3", "A/1.mp3", "A/2.mp3"]
+    assert seq == 3
+
+
+def test_un_diario_sano_no_gana_lineas_vacias(tmp_path):
+    diario = IndexJournal(tmp_path / "d.jsonl")
+    diario.append([_entrada("A/a.mp3")])
+    diario.append_delete("A/a.mp3", 2.0)
+    diario.append([_entrada("A/b.mp3")])
+    assert [bool(x) for x in diario.path.read_bytes().split(b"\n")] == [
+        True, True, True, False]
+
+
+def test_una_linea_completa_sin_salto_se_conserva(tmp_path):
+    diario = IndexJournal(tmp_path / "d.jsonl")
+    diario.append([_entrada("A/a.mp3")])
+    diario.path.write_bytes(diario.path.read_bytes().rstrip(b"\r\n"))
+    diario.append([_entrada("A/b.mp3")])
+    assert sorted(diario.snapshot()[0]) == ["A/a.mp3", "A/b.mp3"]
+
+
+def test_compactar_con_lineas_cortadas_no_pierde_cambios(
+        fake, reloj, tmp_path):
+    storage = _storage(fake, tmp_path, reloj)
+    _put(storage, tmp_path, "A/new1.mp3")
+    _cortar(storage._journal.path)
+
+    reiniciado = _storage(fake, tmp_path, reloj)
+    _put(reiniciado, tmp_path, "A/new2.mp3")
+    original = reiniciado._store_small
+
+    def con_corte_y_descarga(name, data, ref=None):
+        if name.startswith("index-"):
+            _cortar(reiniciado._journal.path)
+            reloj.now += 1
+            _put(reiniciado, tmp_path, "A/new3.mp3")
+        return original(name, data, ref)
+
+    reiniciado._store_small = con_corte_y_descarga
+    reiniciado.compact_index_journal()
+    reiniciado._store_small = original
+    assert reiniciado.journal_stats()["pending"] == 1
+    _cortar(reiniciado._journal.path)
+    reloj.now -= 500
+    _sin_red(reiniciado, lambda: reiniciado.delete("A/new2.mp3"))
+
+    ultimo = _storage(fake, tmp_path, reloj)
+    assert _keys(ultimo) == ["A/new1.mp3", "A/new3.mp3"]
+    ultimo.compact_index_journal()
+    assert _vivas(_subido(fake)) == ["A/new1.mp3", "A/new3.mp3"]
+    assert ultimo.journal_stats()["pending"] == 0

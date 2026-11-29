@@ -13,7 +13,11 @@ Formato (NDJSON, una linea por cambio)::
 - `v` version del formato, `n` numero de secuencia (creciente), `k` la clave.
 - `e` la entrada completa en un upsert; `d` + `t` un tombstone (borrado).
 - Cada linea se escribe con UN `os.write` y un `fsync`, bajo un lock: o entra
-  entera o no entra. Una linea a medias (corte de energia) se descarta al leer.
+  entera o no entra. Una linea a medias (corte de energia) se descarta al leer,
+  y se cierra con un salto antes de escribir la siguiente.
+- Manda el orden de las lineas, no el reloj: la ultima de cada clave es el
+  estado vigente. Como la nube no guarda la secuencia, cada cambio lleva un
+  `updated_at` posterior al que reemplaza (`newer_than`).
 
 Una version antigua de la app solo lee `index-<device>.json`, asi que el journal
 se compacta (se mergea en el indice y se borra) cada `COMPACT_ENTRIES` cambios,
@@ -27,10 +31,11 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import threading
 import time
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Callable, Iterator
 
@@ -107,20 +112,52 @@ def _lines(path: Path) -> Iterator[tuple[int, tuple[str, IndexEntry | float]]]:
         yield seq, (key, value)
 
 
+def _time(value: IndexEntry | float) -> float:
+    return value.updated_at if isinstance(value, IndexEntry) else value
+
+
+def newer_than(entry: IndexEntry, floor: float) -> IndexEntry:
+    """`entry`, que reemplaza a algo con hora `floor`, con una hora posterior:
+    con el reloj atrasado perderia contra lo que reemplaza."""
+    if entry.updated_at > floor:
+        return entry
+    return replace(entry, updated_at=math.nextafter(floor, math.inf))
+
+
+def _latest(path: Path) -> tuple[dict[str, IndexEntry | float], int, int]:
+    """`(cambios, ultimo_seq, lineas)`: la ultima linea de cada clave.
+
+    Si una linea anterior de la clave tiene una hora mayor (reloj atrasado), la
+    ultima la supera: la nube puede tener esa linea anterior ya subida.
+    """
+    changes: dict[str, IndexEntry | float] = {}
+    max_seq = count = 0
+    for seq, (key, value) in _lines(path):
+        previous = changes.get(key)
+        if previous is not None and _time(value) < _time(previous):
+            floor = _time(previous)
+            value = (newer_than(value, floor) if isinstance(value, IndexEntry)
+                     else math.nextafter(floor, math.inf))
+        changes[key] = value
+        max_seq = max(max_seq, seq)
+        count += 1
+    return changes, max_seq, count
+
+
 def apply_changes(index: LibraryIndex,
                   changes: dict[str, IndexEntry | float]) -> LibraryIndex:
     """`index` con los cambios de `IndexJournal.snapshot` encima.
 
-    Gana el journal salvo que `index` tenga algo mas nuevo para la clave: una
-    linea ya compactada (o anterior a un borrado) no revive datos viejos. No
-    muta `index`; si no cambia nada devuelve el mismo objeto, para que
-    `flush_index` siga reconociendo la version que esta subiendo.
+    Gana el journal salvo que `index` tenga algo mas nuevo para la clave que
+    toda su historia en el journal: una linea ya compactada (o anterior a un
+    borrado) no revive datos viejos. No muta `index`; si no cambia nada devuelve
+    el mismo objeto, para que `flush_index` siga reconociendo la version que
+    esta subiendo.
     """
     out = LibraryIndex(entries=dict(index.entries))
     for key, value in changes.items():
-        updated_at = value.updated_at if isinstance(value, IndexEntry) else value
         current = out.entries.get(key)
-        if current is not None and current.updated_at > updated_at:
+        if current is not None and current.updated_at > _time(value):
             continue
         if isinstance(value, IndexEntry):
             out.upsert(value)
@@ -153,14 +190,10 @@ class IndexJournal:
         indice de la nube.
         """
         try:
-            changes: dict[str, IndexEntry | float] = {}
-            max_seq = 0
-            for seq, (key, value) in _lines(self.path):
-                changes[key] = value
-                max_seq = max(max_seq, seq)
             with self._lock:
+                changes, max_seq, count = _latest(self.path)
                 self._seq = max(self._seq, max_seq)
-                self._pending = sum(1 for _ in _lines(self.path))
+                self._pending = count
                 self._last_compact = self._clock()
             return {k: v for k, v in changes.items() if isinstance(v, IndexEntry)}
         except OSError as exc:
@@ -177,33 +210,38 @@ class IndexJournal:
         if not entries:
             return
         with self._lock:
-            lines = [encode(e, self._seq + i + 1)
-                     for i, e in enumerate(entries)]
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-            try:
-                for line in lines:
-                    # Un solo write por registro: el kernel no entrecorta una
-                    # llamada pequena en un archivo local en dos escrituras.
-                    os.write(fd, line)
-                os.fsync(fd)
-            finally:
-                os.close(fd)
-            self._seq += len(lines)
-            self._pending += len(lines)
+            self._write([encode(e, self._seq + i + 1)
+                         for i, e in enumerate(entries)])
 
     def append_delete(self, key: str, updated_at: float) -> None:
         """Agrega un tombstone (la contraparte de `LibraryIndex.remove`)."""
         with self._lock:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-            try:
-                os.write(fd, encode_delete(key, updated_at, self._seq + 1))
-                os.fsync(fd)
-            finally:
-                os.close(fd)
-            self._seq += 1
-            self._pending += 1
+            self._write([encode_delete(key, updated_at, self._seq + 1)])
+
+    def _write(self, lines: list[bytes]) -> None:
+        """Escribe `lines` al final, con `_lock` tomado.
+
+        Si un corte dejo la ultima linea sin salto, se cierra antes: si no, la
+        primera linea nueva se pegaria a ella y se perderia.
+        """
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        # O_BINARY (solo Windows): sin el, leer el ultimo byte va en modo texto.
+        fd = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_APPEND
+                     | getattr(os, "O_BINARY", 0), 0o600)
+        try:
+            if os.fstat(fd).st_size:
+                os.lseek(fd, -1, os.SEEK_END)
+                if os.read(fd, 1) != b"\n":
+                    os.write(fd, b"\n")
+            for line in lines:
+                # Un solo write por registro: el kernel no entrecorta una
+                # llamada pequena en un archivo local en dos escrituras.
+                os.write(fd, line)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        self._seq += len(lines)
+        self._pending += len(lines)
 
     def snapshot(self) -> tuple[dict[str, IndexEntry | float], int]:
         """`(cambios, ultimo_seq)` del journal, sin borrar nada.
@@ -217,9 +255,10 @@ class IndexJournal:
             # Con el lock: en Windows, leer mientras `drop_applied` reemplaza
             # el archivo hace fallar a uno de los dos.
             with self._lock:
-                for seq, (key, value) in _lines(self.path):
-                    changes[key] = value
-                    max_seq = max(max_seq, seq)
+                changes, max_seq, _count = _latest(self.path)
+                # Un `_write` que fallo a medias deja lineas sin contar: lo que
+                # se anote desde ahora va despues de lo que se va a descartar.
+                self._seq = max(self._seq, max_seq)
         except OSError as exc:
             log.warning("no se pudo leer el journal %s: %s", self.path, exc)
         return changes, max_seq
