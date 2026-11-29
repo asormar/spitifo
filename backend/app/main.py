@@ -28,7 +28,7 @@ from dataclasses import asdict, dataclass, field, replace
 from functools import partial
 from pathlib import Path
 from typing import Any
-from urllib.parse import urljoin
+from urllib.parse import quote, urljoin
 
 from starlette.applications import Starlette
 from starlette.exceptions import HTTPException
@@ -73,8 +73,9 @@ from .downloader import (
 )
 from .fileinfo import with_checks
 from .listens import validate_events
-from .models import Track
-from .playlists import Playlist, validate_playlist, validate_playlist_meta
+from .models import Track, safe_name
+from .playlists import (MAX_NAME_LEN, Playlist, m3u_text, validate_playlist,
+                        validate_playlist_meta)
 from .saved import (MAX_SONGS, SavedBook, SavedSong, song_id_for_track,
                     validate_saved_payload, validate_song_id)
 from .security import TokenAuthMiddleware
@@ -3140,6 +3141,63 @@ async def playlist_delete(request: Request):
     return Response(status_code=204)
 
 
+async def playlist_export(request: Request):
+    """GET /api/playlists/{id}/export: M3U8 para abrir en VLC o Poweramp.
+
+    Lo contrario de la importacion: una clave de archivo se escribe como ruta
+    absoluta en la biblioteca local y como clave relativa con Drive (VLC no
+    puede abrir Drive, pero la importacion la reconoce por artista y titulo).
+    """
+    storage = get_storage()
+    playlist_id = request.path_params["id"]
+
+    def _build() -> tuple[str, str, int] | None:
+        book = storage.load_playlists()
+        playlist = book.playlists.get(playlist_id)
+        if playlist is None or playlist.deleted:
+            return None
+        files = {f.key: f for f in storage.list()}
+        saved = storage.load_saved().songs
+        root = getattr(storage, "root", None)
+        tracks = []
+        for key in playlist.keys:
+            found = files.get(key)
+            if found is not None:
+                title = found.title or Path(key).name.rsplit(".", 1)[0]
+                artist = found.artist or ""
+                duration = found.duration
+                file_key = key
+            else:
+                song = saved.get(key)
+                if song is None or not song.file_key:
+                    tracks.append({"location": ""})
+                    continue
+                title, artist = song.title, song.artist or ""
+                duration = song.duration
+                file_key = song.file_key
+            tracks.append({
+                "title": title, "artist": artist, "duration": duration,
+                "location": str(Path(root) / file_key) if root else file_key,
+            })
+        text, skipped = m3u_text(tracks)
+        return playlist.name, text, skipped
+
+    built = await asyncio.to_thread(_build)
+    if built is None:
+        raise HTTPException(404, "lista no encontrada")
+    name, text, skipped = built
+    filename = safe_name(name, maxlen=MAX_NAME_LEN) + ".m3u8"
+    ascii_name = filename.encode("ascii", "ignore").decode() or "lista.m3u8"
+    disposition = (
+        f"attachment; filename=\"{ascii_name}\"; "
+        f"filename*=UTF-8''{quote(filename)}")
+    return Response(
+        content=text.encode("utf-8"),
+        media_type="audio/x-mpegurl; charset=utf-8",
+        headers={"Content-Disposition": disposition,
+                 "X-Export-Skipped": str(skipped)})
+
+
 # ------------------------------------------------------------ canciones guardadas
 def _saved_payload(song: SavedSong) -> dict:
     """Forma JSON de una cancion guardada (la que consume el frontend)."""
@@ -4537,6 +4595,7 @@ routes = [
     Route("/api/playlists", playlists),
     Route("/api/playlists/{id}", playlist_save, methods=["PUT"]),
     Route("/api/playlists/{id}", playlist_delete, methods=["DELETE"]),
+    Route("/api/playlists/{id}/export", playlist_export),
     Route("/api/saved", saved_list),
     Route("/api/saved", saved_save, methods=["PUT"]),
     Route("/api/saved/remove", saved_remove, methods=["POST"]),

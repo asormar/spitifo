@@ -32,6 +32,7 @@ import PlaylistSongs from "./PlaylistSongs.jsx";
 import MissingRow from "./MissingRow.jsx";
 import VirtualList from "./VirtualList.jsx";
 import { playlists, usePlaylists } from "./playlists.js";
+import { downloadPlaylist } from "./playlistExport.js";
 import { queueStore } from "../download/queueStore.js";
 import { trackSpec } from "../download/albumText.js";
 import { resultOf } from "../player/savedTrack.js";
@@ -563,6 +564,10 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
       onPick={(kindPicked) => {
         if (kindPicked === "rename") { nav.back(); setNaming(true); }
         else if (kindPicked === "delete") deleteList();
+        else if (kindPicked === "export") {
+          nav.back();
+          downloadPlaylist(pl.id, ctx.show);
+        }
         else {
           nav.back();
           if (kindPicked === "description") setDescEdit(true);
