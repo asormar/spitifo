@@ -103,6 +103,15 @@ export default function ListenProvider({ files, nav, leaveNp, locationToken, sto
       return playableEntries(list, online);
     };
 
+    /* La cola ya esta construida: adelantar la pista que se va a tocar (y no
+       solo la siguiente) quita el viaje en frio a Drive del primer toque. El
+       backend junta ese adelanto y el audio en una sola bajada. Al retomar a
+       mitad no: el archivo entero competiria con el rango que se espera. */
+    const start = (track, opts) => {
+      if (track?.kind === "library" && !opts.at) prefetchKey(track.key);
+      engine.play(track, opts);
+    };
+
     /* `from` es el origen ("album:X", "library:", ...): lo que dice "Sonando
        desde" en Ahora suena. Una cadena estable, no un objeto: SongRow es memo. */
     const play = (entry, el, list, from) => {
@@ -122,10 +131,7 @@ export default function ListenProvider({ files, nav, leaveNp, locationToken, sto
       const queue = tracksFor(usable(list), model.byKey, model.savedById, keyUrl);
       const at = queue.findIndex((t) => t.key === entry.key || (entry.sid && t.sid === entry.sid));
       const track = at >= 0 ? queue[at] : tracksFor([entry], model.byKey, model.savedById, keyUrl)[0];
-      /* La cola ya esta construida: adelantar la pista que se va a tocar (y no
-         solo la siguiente) quita el viaje en frio a Drive del primer toque. */
-      if (track?.kind === "library") prefetchKey(track.key);
-      engine.play(track, { queue, index: at, source: from });
+      start(track, { queue, index: at, source: from });
     };
 
     /* Pulsar la que suena la pausa o la reanuda; otra, la pone. */
@@ -142,7 +148,7 @@ export default function ListenProvider({ files, nav, leaveNp, locationToken, sto
       if (!queue.length) return;
       if (shuffle) engine.setShuffle(true);
       const i = engine.getState().shuffle ? Math.floor(Math.random() * queue.length) : 0;
-      engine.play(queue[i], { queue, index: i, restart: true, source: from });
+      start(queue[i], { queue, index: i, restart: true, source: from });
     };
 
     /* La Mezcla de Inicio: una cola barajada y sin fin con las canciones de
@@ -155,7 +161,7 @@ export default function ListenProvider({ files, nav, leaveNp, locationToken, sto
       if (!queue.length) return;
       engine.setShuffle(true);
       const i = Math.floor(Math.random() * queue.length);
-      engine.play(queue[i], {
+      start(queue[i], {
         queue,
         index: i,
         restart: true,
@@ -173,7 +179,7 @@ export default function ListenProvider({ files, nav, leaveNp, locationToken, sto
       );
       const at = queue.findIndex((t) => t.key === item.entry.key);
       if (at < 0) return;
-      engine.play(queue[at], { queue, index: at, at: item.at, source: from });
+      start(queue[at], { queue, index: at, at: item.at, source: from });
     };
 
     /* Espera al chunk que hace falta (la pantalla actual sigue a la vista en vez

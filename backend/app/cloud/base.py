@@ -73,6 +73,18 @@ SMALL_FILE_WORKERS = 4
 #: Tamano de cada lectura de `open_range`, igual que el adapter local.
 CHUNK = 64 * 1024
 
+#: Hasta cuanto por delante de lo ya bajado puede empezar un rango y esperar a
+#: la bajada en curso. Mas lejos (retomar a mitad, el indice al final de un MP4)
+#: se pide ese rango a la nube para no tardar todo lo que falta.
+WAIT_AHEAD = 1024 * 1024
+#: Segundos sin ningun lector antes de cortar una bajada que abrio un stream y
+#: que ningun prefetch espera. Un seek cierra una peticion y abre otra: dentro
+#: de este margen no se pierde lo bajado.
+ABANDON_GRACE = 2.0
+#: Segundos sin que ningun lector pida bytes antes de cortarla aunque quede uno:
+#: un cuerpo que no se cierra no la retiene. Si vuelve, pide a la nube el resto.
+ABANDON_STALL = 60.0
+
 #: Cuanto vale el indice en memoria antes de releerlo de la nube.
 INDEX_TTL = 30.0
 #: Cuanto vale la cuota en memoria: la pantalla de conexion la pide al abrirse
@@ -186,6 +198,14 @@ def _read_path(path: Path, start: int, n: int) -> Iterator[bytes]:
             yield chunk
 
 
+def _unlink_temp(path: Path | None) -> None:
+    if path is not None:
+        try:
+            path.unlink()
+        except OSError:
+            pass
+
+
 class _RemoteBody:
     """Cuerpo de una descarga ya abierta: exactamente `n` bytes y despues cierra.
 
@@ -224,6 +244,100 @@ class _RemoteBody:
         if not self._closed:
             self._closed = True
             self._stream.__exit__(None, None, None)
+
+    def __del__(self) -> None:
+        self.close()
+
+
+class _Download:
+    """Una descarga ENTERA en curso, que se escribe en un temporal de la cache.
+
+    La comparten el prefetch y los streams del mismo `(remote_id, revision)`.
+    Con un prefetch esperando baja sin parar; si no, solo avanza cuando un
+    lector pide bytes que faltan (un cliente que corto no gasta red aunque su
+    cuerpo tarde en cerrarse), y si pasa mucho sin pedidos se abandona. Todo lo
+    que cambia se toca bajo `CloudStorage._downloads_cond`.
+    """
+
+    def __init__(self, entry: IndexEntry, held: bool) -> None:
+        self.entry = entry
+        self.held = held          # un prefetch la espera: no se corta
+        self.want = 0             # el byte mas lejano que pidio un lector
+        self.path: Path | None = None
+        self.size = 0             # bytes ya legibles en `path`
+        self.opened = False       # la nube contesto, o la descarga ya termino
+        self.done = False
+        self.error: BaseException | None = None
+        self.readers = 0
+        self.files: set = set()   # el temporal abierto por cada lector
+        self.asked = 0.0          # el ultimo pedido de un lector
+        self.idle_since = 0.0     # cuando se fue el ultimo lector
+        self.abandoned = False
+
+
+class _SharedBody:
+    """`[start, start+n)` leido del temporal de una `_Download`, a su ritmo.
+
+    Si la descarga termina sin haber llegado, pide por su cuenta SOLO lo que
+    falta. Es una clase por lo mismo que `_RemoteBody`: tiene que soltar su
+    lugar aunque nunca se haya iterado. Quien lo crea ya reservo ese lugar.
+    """
+
+    def __init__(self, storage: CloudStorage, download: _Download,
+                 start: int, n: int) -> None:
+        self._closed = True  # si `open` falla no hay nada que soltar
+        self._rest: Iterator[bytes] | None = None
+        self._file = open(download.path, "rb")
+        self._closed = False
+        self._storage = storage
+        self._download = download
+        self._pos = start
+        self._left = n
+
+    def __iter__(self) -> _SharedBody:
+        return self
+
+    def __next__(self) -> bytes:
+        if self._rest is not None:
+            return next(self._rest)
+        if not self._closed and self._left > 0:
+            download, cond = self._download, self._storage._downloads_cond
+            with cond:
+                download.asked = time.monotonic()
+                while download.size <= self._pos and not download.done:
+                    if download.want < self._pos:
+                        download.want = self._pos
+                        cond.notify_all()
+                    cond.wait()
+                # Abandonada, su temporal ya no se toca.
+                ready = (0 if download.abandoned
+                         else download.size - self._pos)
+            if ready > 0:
+                self._file.seek(self._pos)
+                chunk = self._file.read(min(CHUNK, self._left, ready))
+                self._pos += len(chunk)
+                self._left -= len(chunk)
+                if not self._left:
+                    self._release()
+                return chunk
+            self._release()
+            self._rest = self._storage._cached_or_remote(
+                download.entry, self._pos, self._left)
+            return next(self._rest)
+        self.close()
+        raise StopIteration
+
+    def _release(self) -> None:
+        if not self._closed:
+            self._closed = True
+            self._file.close()
+            self._storage._detach(self._download, self._file)
+
+    def close(self) -> None:
+        self._release()
+        close = getattr(self._rest, "close", None)
+        if close is not None:
+            close()
 
     def __del__(self) -> None:
         self.close()
@@ -396,10 +510,13 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         self._own_art_unreadable = False
         self._quota_cache: dict | None = None
         self._quota_cache_at = float("-inf")
-        # Prefetch del proximo tema: el par (remote_id, revision) que YA se esta
-        # bajando, para que dos avisos seguidos de la UI no lo bajen dos veces.
-        self._prefetch_lock = threading.Lock()
-        self._prefetching: set[tuple[str, str]] = set()
+        # Descargas enteras en curso por (remote_id, revision): el prefetch y
+        # los streams de un mismo archivo comparten una sola. Es un lock hoja:
+        # bajo el no se toma ningun otro ni se sale a la red.
+        self._downloads_cond = threading.Condition()
+        self._downloads: dict[tuple[str, str], _Download] = {}
+        self.abandon_grace = ABANDON_GRACE
+        self.abandon_stall = ABANDON_STALL
 
     # --------------------------------------------------------- HTTP con reintentos
     def _auth(self) -> dict[str, str]:
@@ -1422,7 +1539,216 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
             cached = self.cache.get(entry.remote_id, entry.revision)
             if cached is not None:
                 return _read_path(cached, start, n)
+            return self._open_shared(entry, start, n)
         return self._open_stream(entry, start, n)
+
+    # ------------------------------------------------- descargas compartidas
+    def _cached_or_remote(self, entry: IndexEntry, start: int,
+                          n: int) -> Iterator[bytes]:
+        cached = self.cache.get(entry.remote_id, entry.revision)
+        if cached is not None:
+            return _read_path(cached, start, n)
+        return self._open_stream(entry, start, n)
+
+    def _open_shared(self, entry: IndexEntry, start: int,
+                     n: int) -> Iterator[bytes]:
+        """Un rango que no esta en cache, sumandose a la descarga en curso.
+
+        Sin descarga en curso, un pedido del audio ENTERO abre una (queda en la
+        cache); un rango suelto o un video van directo a la nube. Igual que
+        `_open_stream`, los errores salen ANTES de devolver el cuerpo.
+        """
+        token = (entry.remote_id, entry.revision)
+        cond = self._downloads_cond
+        mine = joined = None
+        with cond:
+            running = self._downloads.get(token)
+            if running is None:
+                if (start == 0 and n == entry.size
+                        and Path(entry.key).suffix.lower() in AUDIO_EXTS):
+                    mine = self._downloads[token] = _Download(entry, held=False)
+            elif start <= running.size + WAIT_AHEAD:
+                while not running.opened:
+                    cond.wait()
+                if not running.done:
+                    joined = running
+                    self._reserve(joined)
+        if joined is not None:
+            body = self._attach(joined, start, n)
+            if body is not None:
+                return body
+        if mine is None:
+            return self._cached_or_remote(entry, start, n)
+        return self._start_shared(token, mine, start, n)
+
+    def _start_shared(self, token: tuple[str, str], download: _Download,
+                      start: int, n: int) -> Iterator[bytes]:
+        """Arranca la bajada recien registrada y devuelve su primer lector.
+
+        Pase lo que pase, no queda registrada sin nadie que la termine: colgaria
+        todos los plays siguientes de ese archivo.
+        """
+        entry = download.entry
+        opened = body = None
+        try:
+            # Pudo terminar otra entre el vistazo a la cache y el registro.
+            cached = self.cache.has(*token)
+            if not cached:
+                opened = self._open_download(token, download)
+                with self._downloads_cond:
+                    self._reserve(download)
+                body = self._attach(download, start, n)
+                threading.Thread(target=self._pump,
+                                 args=(token, download, *opened),
+                                 name="drive-download", daemon=True).start()
+        except BaseException as exc:
+            try:
+                if body is not None:
+                    body.close()
+                if opened is not None:
+                    out, stream, _resp = opened
+                    out.close()
+                    stream.__exit__(None, None, None)
+            finally:
+                self._finish_download(token, download, exc)
+            if opened is None and isinstance(exc, OSError):
+                # No se pudo escribir el temporal: se sirve sin guardar.
+                return self._open_stream(entry, start, n)
+            raise
+        if cached:
+            self._finish_download(token, download)
+            return self._cached_or_remote(entry, start, n)
+        return body if body is not None else self._open_stream(entry, start, n)
+
+    def _reserve(self, download: _Download) -> None:
+        """Cuenta un lector mas, que impide borrar el temporal antes de que lo
+        abra. Con `_downloads_cond` tomado."""
+        download.readers += 1
+        download.asked = time.monotonic()
+
+    def _attach(self, download: _Download, start: int,
+                n: int) -> _SharedBody | None:
+        """El cuerpo de un lugar ya reservado; si no abre, lo suelta. Sin el
+        lock: abrir el temporal puede tardar."""
+        try:
+            body = _SharedBody(self, download, start, n)
+        except BaseException as exc:
+            self._detach(download)
+            if isinstance(exc, OSError):
+                return None
+            raise
+        with self._downloads_cond:
+            download.files.add(body._file)
+        return body
+
+    def _detach(self, download: _Download, file=None) -> None:
+        with self._downloads_cond:
+            download.files.discard(file)
+            download.readers -= 1
+            if not download.readers:
+                download.idle_since = time.monotonic()
+                self._downloads_cond.notify_all()
+            temp = self._unused_temp(download)
+        _unlink_temp(temp)
+
+    def _unused_temp(self, download: _Download) -> Path | None:
+        """El temporal, si ya nadie lo escribe ni lo va a leer. Con
+        `_downloads_cond` tomado; se borra despues de soltarlo."""
+        if download.done and (download.abandoned or not download.readers):
+            return download.path
+        return None
+
+    def _open_download(self, token: tuple[str, str], download: _Download):
+        """Crea el temporal y pide el archivo entero. Devuelve lo que `_pump`
+        necesita; si falla, la descarga queda cerrada y nadie la espera."""
+        out = None
+        try:
+            fd, tmp = tempfile.mkstemp(dir=self.cache.root,
+                                       prefix=".prefetch-", suffix=".tmp")
+            download.path = Path(tmp)
+            out = os.fdopen(fd, "wb")
+            stream = self._stream_whole(download.entry)
+            resp = stream.__enter__()
+        except BaseException as exc:
+            if out is not None:
+                out.close()
+            self._finish_download(token, download, exc)
+            raise
+        with self._downloads_cond:
+            download.opened = True
+            self._downloads_cond.notify_all()
+        return out, stream, resp
+
+    def _pump(self, token: tuple[str, str], download: _Download, out,
+              stream, resp: httpx.Response) -> None:
+        """Baja al temporal avisando cada trozo y guarda el archivo en la cache.
+
+        No levanta: el resultado queda en `download.error`.
+        """
+        entry = download.entry
+        cond = self._downloads_cond
+        error: BaseException | None = None
+        try:
+            try:
+                # El cuerpo se escribe a disco a medida que llega: nada de
+                # juntar el archivo entero en memoria.
+                with out:
+                    for chunk in resp.iter_bytes():
+                        out.write(chunk)
+                        out.flush()
+                        with cond:
+                            download.size += len(chunk)
+                            cond.notify_all()
+                            if not self._wait_demand(token, download):
+                                error = RuntimeError("descarga abandonada")
+                                break
+            finally:
+                stream.__exit__(None, None, None)
+            if error is None:
+                if download.size < entry.size:
+                    raise httpx.ReadError("la descarga llego incompleta")
+                self.cache.put(entry.remote_id, entry.revision, download.path,
+                               _ext_of(entry.key))
+        except BaseException as exc:
+            error = exc
+            log.warning("descarga de %s fallo: %s: %s", entry.key,
+                        type(exc).__name__, exc)
+        self._finish_download(token, download, error)
+
+    def _wait_demand(self, token: tuple[str, str],
+                     download: _Download) -> bool:
+        """Frena la bajada hasta que haga falta mas. Con `_downloads_cond`
+        tomado; False si quedo abandonada."""
+        parked = time.monotonic()
+        while (not download.held and download.want < download.size
+                and download.size < download.entry.size):
+            now = time.monotonic()
+            wait = max(parked, download.asked) + self.abandon_stall - now
+            if not download.readers:
+                wait = min(wait,
+                           download.idle_since + self.abandon_grace - now)
+            if wait <= 0:
+                # Se saca bajo el mismo lock: nadie mas entra.
+                del self._downloads[token]
+                download.abandoned = True
+                return False
+            self._downloads_cond.wait(wait)
+        return True
+
+    def _finish_download(self, token: tuple[str, str], download: _Download,
+                         error: BaseException | None = None) -> None:
+        with self._downloads_cond:
+            download.error = error
+            download.done = download.opened = True
+            if self._downloads.get(token) is download:
+                del self._downloads[token]
+            # Los lectores quietos de una abandonada no van a cerrar el suyo.
+            idle = download.files.copy() if download.abandoned else ()
+            temp = self._unused_temp(download)
+            self._downloads_cond.notify_all()
+        for file in idle:
+            file.close()
+        _unlink_temp(temp)
 
     def prefetch(self, key: str) -> bool:
         """Baja `key` ENTERO a la cache, SIN pinnearlo: adelanto del proximo tema.
@@ -1433,8 +1759,10 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
 
         Devuelve False si no hay cache, la clave no esta en el indice o la
         entrada no tiene `remote_id`; True si ya estaba en cache o si termino de
-        bajarlo. Un prefetch del mismo `(remote_id, revision)` ya en curso no
-        arranca otro. Las excepciones salen al llamador: la ruta las loguea.
+        bajarlo. Si un stream ya lo esta bajando, espera a esa descarga (y evita
+        que se corte), y si falla lo intenta una vez por su cuenta; si ya la
+        espera otro prefetch, devuelve False enseguida. Las excepciones salen al
+        llamador: la ruta las loguea.
         """
         validate_key(key)
         cache = self.cache
@@ -1447,42 +1775,36 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         if cache.has(remote_id, revision):
             return True
         token = (remote_id, revision)
-        with self._prefetch_lock:
-            if token in self._prefetching:
-                return False
-            self._prefetching.add(token)
-        try:
-            self._download_to_cache(entry)
-        finally:
-            with self._prefetch_lock:
-                self._prefetching.discard(token)
-        return True
-
-    def _download_to_cache(self, entry: IndexEntry) -> None:
-        """Streaming a un temporal y despues `cache.put` (unpinned).
-
-        El temporal vive en la misma raiz de la cache (mismo volumen), asi que
-        `put` es una copia local. Se borra SIEMPRE, haya salido bien o mal.
-        """
-        cache = self.cache
-        assert cache is not None  # `prefetch` ya lo chequeo
-        fd, tmp = tempfile.mkstemp(dir=cache.root, prefix=".prefetch-",
-                                   suffix=".tmp")
-        tmp_path = Path(tmp)
-        try:
-            # El cuerpo se escribe a disco a medida que llega: nada de juntar el
-            # archivo entero en memoria (eso es `_read_file`, solo para el indice).
-            with os.fdopen(fd, "wb") as out:
-                with self._stream_whole(entry) as resp:
-                    for chunk in resp.iter_bytes():
-                        out.write(chunk)
-            cache.put(entry.remote_id, entry.revision, tmp_path,
-                      _ext_of(entry.key))
-        finally:
-            try:
-                tmp_path.unlink()
-            except OSError:
-                pass
+        cond = self._downloads_cond
+        for retried in (False, True):
+            with cond:
+                download = self._downloads.get(token)
+                mine = download is None
+                if mine:
+                    download = self._downloads[token] = _Download(entry,
+                                                                  held=True)
+                elif download.held:
+                    return False
+                else:
+                    download.held = True
+                    cond.notify_all()
+                    while not download.done:
+                        cond.wait()
+            if mine:
+                try:
+                    if cache.has(*token):
+                        self._finish_download(token, download)
+                        return True
+                    opened = self._open_download(token, download)
+                except BaseException as exc:
+                    self._finish_download(token, download, exc)
+                    raise
+                self._pump(token, download, *opened)
+            if download.error is None:
+                return True
+            if mine or retried:
+                break
+        raise download.error
 
     def put_file(self, key: str, src: Path) -> StoredFile:
         """Sube `src` a `key` y lo BORRA (el puerto MUEVE)."""
@@ -1862,7 +2184,7 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         raise NotImplementedError
 
     def _stream_whole(self, entry: IndexEntry) -> ContextManager[httpx.Response]:
-        """Context manager con la descarga ENTERA de `entry` (para el prefetch).
+        """Context manager con la descarga ENTERA de `entry` (va a la cache).
 
         El proveedor lo arma con `contextlib.contextmanager`.
         """

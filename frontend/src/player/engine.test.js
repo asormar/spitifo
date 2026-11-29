@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createEngine, prefetchKey } from "./engine.js";
+import { createEngine, engine as shared, prefetchKey } from "./engine.js";
 import { setCrossfade } from "./playbackSettings.js";
 
 /* <audio> falso: solo lo que el motor usa (EventTarget + campos y metodos del
@@ -292,6 +292,29 @@ describe("prefetch", () => {
     expect(fetches).toHaveLength(1);
   });
 
+  /* El backend descarta claves cuando tiene la cola llena: solo se recuerdan
+     las dos siguientes de la actual, para poder pedirlas otra vez. */
+  it("asks again for a key once it is among the next two again", () => {
+    const { engine, fetches } = setup();
+    engine.play(A, { queue: [A, B, C, D] });
+    engine.playAt(3);
+    fetches.length = 0;
+    engine.playAt(0);
+    expect(fetches.map((f) => JSON.parse(f.init.body).key)).toEqual([B.key, C.key]);
+  });
+
+  it("only asks for the new key while the window slides", () => {
+    const { engine, fetches } = setup();
+    engine.play(A, { queue: [A, B, C, D] });
+    fetches.length = 0;
+    engine.next();
+    expect(fetches.map((f) => JSON.parse(f.init.body).key)).toEqual([D.key]);
+    /* B paso a ser la actual: al volver atras es otra vez la siguiente. */
+    fetches.length = 0;
+    engine.playAt(0);
+    expect(fetches.map((f) => JSON.parse(f.init.body).key)).toEqual([B.key]);
+  });
+
   it("never prefetches previews", () => {
     const { engine, fetches } = setup();
     engine.play(A, { queue: [A, PREVIEW] });
@@ -454,6 +477,17 @@ describe("purge", () => {
     expect(s.queue.map((t) => t.key)).toEqual(["a", "b"]);
     expect(audio().currentTime).toBe(0);
     expect(events.at(-1).type).toBe("end");
+  });
+
+  /* Borrada y vuelta a bajar con la misma clave: es otro archivo. */
+  it("pide otra vez el adelanto de una clave borrada que vuelve", () => {
+    const { engine, audio, fetches } = setup();
+    engine.play(A, { queue: [A, B, C] });
+    engine.purge([B.key]);
+    engine.playNext(B);
+    fetches.length = 0;
+    audio().dispatchEvent(new Event("playing"));
+    expect(fetches.map((f) => JSON.parse(f.init.body).key)).toEqual([B.key]);
   });
 
   it("no hace nada si ninguna clave esta en la cola", () => {
@@ -784,15 +818,35 @@ describe("stream colgado: aviso y reintento automatico (R2-robustez)", () => {
 });
 
 describe("adelanto de la pista actual (P-time-to-audio-4)", () => {
-  it("posts the current key once and ignores empty keys", () => {
+  /* El backend puede descartar la clave: no se guarda memoria de las pedidas,
+     solo se salta la que ya es la actual. */
+  it("asks every time for a key that is not the current one, and ignores empty keys", () => {
     const fetchFn = vi.fn(() => Promise.resolve());
     vi.stubGlobal("fetch", fetchFn);
     try {
       expect(prefetchKey("uedades/Tema.mp3")).toBe(true);
-      expect(prefetchKey("uedades/Tema.mp3")).toBe(false);
+      expect(prefetchKey("uedades/Tema.mp3")).toBe(true);
       expect(prefetchKey("")).toBe(false);
-      expect(fetchFn).toHaveBeenCalledOnce();
+      expect(fetchFn).toHaveBeenCalledTimes(2);
       expect(JSON.parse(fetchFn.mock.calls[0][1].body)).toEqual({ key: "uedades/Tema.mp3" });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("adelanto de la que ya es la actual", () => {
+  it("does not post it again", () => {
+    const fetchFn = vi.fn(() => Promise.resolve());
+    vi.stubGlobal("fetch", fetchFn);
+    vi.stubGlobal("Audio", class extends EventTarget {
+      load() {}
+      pause() {}
+    });
+    try {
+      shared.restore(A, [A], 0);
+      expect(prefetchKey(A.key)).toBe(false);
+      expect(fetchFn).not.toHaveBeenCalled();
     } finally {
       vi.unstubAllGlobals();
     }
