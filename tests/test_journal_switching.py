@@ -358,7 +358,7 @@ def test_en_android_un_consentimiento_sin_connect_pendiente_cambia_la_cuenta(
     empujar("a")
     viejo = get_storage()
     viejo.list()
-    _post(c, "use", "local")
+    viejo.retire(wait=0)
     _pedir(c)
     android.connect_failed("fallo el refresco silencioso")
 
@@ -368,7 +368,11 @@ def test_en_android_un_consentimiento_sin_connect_pendiente_cambia_la_cuenta(
         _bajar(viejo, tmp_path, "A/tarde.mp3")
     assert type(error.value).__name__ == "AccountChanged"
     assert cuentas.drives["b"].files == {}
-    assert c.get("/api/storage").json()["connect"]["state"] == "error"
+    body = c.get("/api/storage").json()
+    assert body["connect"] == {"state": "connected", "provider": "google",
+                               "error": None}
+    assert body["active"] == "google"
+    assert get_storage() is not viejo
 
 
 # --------------------------------------------------- un diario por archivo

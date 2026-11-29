@@ -164,6 +164,22 @@ def test_connect_failed_cancelado_no_es_error():
                              "error": None}
 
 
+@pytest.mark.parametrize("antes", ["error", "cancelado", "idle"])
+def test_un_consentimiento_sin_connect_pendiente_queda_conectado(antes):
+    """El usuario acepto: la UI tiene que ver `connected` para recargar."""
+    conectados: list[str] = []
+    flow = AndroidConnectFlow(on_connected=conectados.append)
+    if antes != "idle":
+        flow.start("google")
+        connect_failed("fallo el refresco", cancelled=antes == "cancelado")
+
+    set_token("tok", time.time() + 3600, interactive=True)
+
+    assert flow.status() == {"state": "connected", "provider": "google",
+                             "error": None}
+    assert conectados == ["google"]
+
+
 def test_lo_que_llega_sin_flujo_pendiente_no_cambia_el_estado():
     flow = AndroidConnectFlow()
     connect_failed("tarde", cancelled=False)

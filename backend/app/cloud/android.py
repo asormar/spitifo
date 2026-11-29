@@ -145,14 +145,15 @@ class AndroidConnectFlow:
                         interactive: bool = False) -> None:
         """Token nuevo, que `store` guarda: si habia un connect pendiente, queda
         conectado. El de un consentimiento puede ser de otra cuenta aunque ya
-        no haya connect pendiente: tambien entra como un cambio de cuenta."""
+        no haya connect pendiente: tambien entra como un cambio de cuenta y
+        queda conectado."""
         if self.status()["state"] != "pending" and not interactive:
             store()
             return
         with self._switching():
             store()
             with self._lock:
-                if self._state != "pending":
+                if self._state != "pending" and not interactive:
                     return
                 provider = self._provider or "google"
             if self._on_connected is not None:
@@ -162,8 +163,9 @@ class AndroidConnectFlow:
                     # El flujo ya esta conectado: un fallo de la UI no lo tumba.
                     log.exception("on_connected fallo")
         with self._lock:
-            if self._state == "pending":
+            if self._state == "pending" or interactive:
                 self._state = "connected"
+                self._provider = provider
                 self._error = None
 
     def _failed(self, message: str, cancelled: bool) -> None:
