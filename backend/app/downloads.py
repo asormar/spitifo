@@ -608,7 +608,8 @@ def _compact_if_due(leftover: bool = False) -> bool:
         return False  # storage local: no hay indice remoto
     if storage.journal_due(leftover=leftover):
         with _BATCH_LOCK:
-            en_tanda = bool(_BATCHES)
+            # Las tandas de un adapter retirado no frenan al activo.
+            en_tanda = any(k[1] == id(storage) for k in _BATCHES)
         stats = storage.journal_stats()
         tope = stats["compact_after_entries"] * BATCH_BACKLOG_FACTOR
         if not en_tanda or stats["pending"] >= tope:
@@ -730,10 +731,17 @@ async def _worker(item_id: str) -> None:
         cb = _progress_cb(item_id)
         grupo = (item.get("group") or {}).get("id") if isinstance(
             item.get("group"), dict) else None
-        tanda = (await run_storage(_group_batch_enter, grupo)
-                 if grupo else None)
+        tanda = None
         cortado = False
         try:
+            if grupo:
+                try:
+                    tanda = await run_storage(_group_batch_enter, grupo)
+                except Exception as e:
+                    # La descarga no llego a empezar: su job no se entero.
+                    ys._finish(item_id, status="error", error=str(e))
+                    raise
+
             async def _download():
                 return await ys.YtDlpSource().download(
                     _to_track(item), fmt, job_id=item_id,

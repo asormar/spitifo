@@ -1126,6 +1126,28 @@ def test_si_falla_la_subida_el_item_queda_en_error(drive, monkeypatch):
     assert downloads.get_item(item_id)["status"] == "error"
 
 
+def test_si_no_se_puede_abrir_la_tanda_la_descarga_queda_en_error(
+        drive, monkeypatch):
+    from backend.app import ytdlp_source as ys
+
+    def sin_tanda(group_id):
+        raise RuntimeError("sin almacenamiento")
+
+    monkeypatch.setattr(downloads, "_group_batch_enter", sin_tanda)
+    (item_id,) = _encolar_pistas([0], group={"id": "g1"})
+
+    async def correr():
+        await downloads._worker(item_id)
+
+    asyncio.run(correr())
+
+    item = downloads.get_item(item_id)
+    assert (item["status"], item["error"]) == ("error", "sin almacenamiento")
+    assert ys.get_job(item_id)["status"] == "error"
+    assert item_id not in downloads._CANCELS
+    assert downloads._DONE[item_id].is_set()
+
+
 def test_una_racha_larga_compacta_sin_esperar_a_la_cola_libre(
         drive, monkeypatch):
     drive.storage.list()  # ya con el diario de su biblioteca

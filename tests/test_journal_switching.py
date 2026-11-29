@@ -584,3 +584,24 @@ def test_un_cambio_de_cuenta_a_mitad_de_peticion_pide_reintentar():
     for path in ("/x/cuenta", "/x/carpeta"):
         r = c.get(path)
         assert (r.status_code, r.json()["code"]) == (503, "account_changed")
+
+
+def test_la_tanda_del_adapter_retirado_no_frena_al_activo(
+        cuentas, tmp_path, monkeypatch):
+    downloads.reset_for_tests()
+    a = _storage(cuentas, tmp_path, Token("a"))
+    set_storage(a)
+    a.list()
+    vieja = downloads._group_batch_enter("g")  # album a medias en A
+    a.retire(wait=0)
+    b = _storage(cuentas, tmp_path, Token("b"))
+    set_storage(b)
+    b.list()
+    monkeypatch.setattr(b._journal, "_compact_entries", 1)
+    _bajar(b, tmp_path, "B/suelta.mp3")
+
+    downloads._compact_if_due()
+
+    assert cuentas.indice("b") == {"B/suelta.mp3"}
+    downloads._group_batch_exit(vieja)
+    set_storage(None)
