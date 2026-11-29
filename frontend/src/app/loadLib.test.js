@@ -1,0 +1,258 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createPendingDeletes } from "../listen/pending.js";
+import { RETRY_LIMIT as RETRIES, createLibraryLoader } from "./loadLib.js";
+
+const FIELDS = ["key", "bytes"];
+const A = [["A/a.mp3", 1], ["A/b.mp3", 2]];
+const B = [["A/c.mp3", 3]];
+
+/* Una respuesta de /api/library tal como la ve fetch(): con un 304 revalidado
+   el navegador entrega un 200 con el cuerpo y el ETag de su cache. */
+const reply = ({ rows = A, etag = 'W/"a"', pending = false, status = 200, body } = {}) => {
+  const json = vi.fn(async () => body ?? { fields: FIELDS, rows });
+  const arrayBuffer = vi.fn(async () => new ArrayBuffer(0));
+  const headers = new Headers();
+  if (etag) headers.set("etag", etag);
+  if (pending) headers.set("x-spitifo-library-pending", "1");
+  return { ok: status < 400, status, headers, json, arrayBuffer };
+};
+
+/* El anfitrion hace de App.jsx: guarda la lista a la vista y el estado. */
+const setup = (cached = null) => {
+  const host = { shown: cached, status: [false, null, false, false], next: reply(), requests: [] };
+  host.deletes = createPendingDeletes();
+  host.apply = vi.fn((list) => {
+    host.shown = list;
+  });
+  host.cache = vi.fn();
+  host.after = vi.fn();
+  host.loader = createLibraryLoader({
+    url: "/api/library?shape=compact",
+    fetchFn: async (url, init) => {
+      host.requests.push(init);
+      const n = typeof host.next === "function" ? host.next(init) : host.next;
+      if (n instanceof Error) throw n;
+      return n;
+    },
+    deletes: host.deletes,
+    current: () => host.shown,
+    apply: host.apply,
+    cache: host.cache,
+    after: host.after,
+    status: (...s) => {
+      host.status = s;
+    },
+  });
+  return host;
+};
+
+const keys = (list) => list.map((f) => f.key);
+
+beforeEach(() => vi.useFakeTimers());
+afterEach(() => vi.useRealTimers());
+
+describe("recargar sin cambios", () => {
+  it("dos cargas con el mismo ETag conservan la identidad de files y no expanden", async () => {
+    const h = setup();
+    const first = await h.loader.load();
+    const shown = h.shown;
+    h.next = reply();
+    const second = await h.loader.load();
+
+    expect(h.shown).toBe(shown);
+    expect(second).toBe(first);
+    expect(h.apply).toHaveBeenCalledTimes(1);
+    expect(h.cache).toHaveBeenCalledTimes(1);
+    expect(h.next.json).not.toHaveBeenCalled();
+    /* El cuerpo se consume igual: la cache HTTP no se queda a medias. */
+    expect(h.next.arrayBuffer).toHaveBeenCalled();
+    /* Guardadas y portadas se siguen pidiendo en cada recarga. */
+    expect(h.after).toHaveBeenCalledTimes(2);
+  });
+
+  it("la lista del espejo local se reemplaza en la primera carga", async () => {
+    const h = setup([{ key: "vieja" }]);
+    await h.loader.load();
+    expect(keys(h.shown)).toEqual(["A/a.mp3", "A/b.mp3"]);
+  });
+
+  it.each([
+    ["otro ETag", 'W/"b"'],
+    ["sin ETag", null],
+  ])("con %s se aplica la lista nueva", async (_, etag) => {
+    const h = setup();
+    await h.loader.load();
+    h.next = reply({ rows: B, etag });
+    await h.loader.load();
+    expect(keys(h.shown)).toEqual(["A/c.mp3"]);
+  });
+
+  it("dos respuestas sin ETag nunca se dan por iguales", async () => {
+    const h = setup();
+    h.next = reply({ etag: null });
+    await h.loader.load();
+    h.next = reply({ rows: B, etag: null });
+    await h.loader.load();
+    expect(keys(h.shown)).toEqual(["A/c.mp3"]);
+  });
+
+  /* hideKeys, restoreFiles o un cambio de storage que vacie la lista: lo que
+     hay a la vista ya no es lo que dejo la carga. */
+  it.each([
+    ["se oculto una fila", (h) => (h.shown = h.shown.slice(1))],
+    ["se vacio la lista", (h) => (h.shown = null)],
+  ])("si %s, el mismo ETag se vuelve a aplicar", async (_, change) => {
+    const h = setup();
+    await h.loader.load();
+    change(h);
+    await h.loader.load();
+    expect(keys(h.shown)).toEqual(["A/a.mp3", "A/b.mp3"]);
+  });
+
+  it("con un borrado pendiente se aplica filtrada aunque el ETag coincida", async () => {
+    const h = setup();
+    await h.loader.load();
+    h.deletes.hide(["A/a.mp3"]);
+    const raw = await h.loader.load();
+    expect(keys(h.shown)).toEqual(["A/b.mp3"]);
+    expect(keys(raw)).toEqual(["A/a.mp3", "A/b.mp3"]);
+  });
+
+  it("al soltar las claves (borrado que no ocurrio) la fila vuelve con el mismo ETag", async () => {
+    const h = setup();
+    await h.loader.load();
+    h.deletes.hide(["A/a.mp3"]);
+    await h.loader.load();
+    const raw = await h.loader.load({ release: ["A/a.mp3"] });
+    expect(keys(h.shown)).toEqual(["A/a.mp3", "A/b.mp3"]);
+    expect(keys(raw)).toEqual(["A/a.mp3", "A/b.mp3"]);
+  });
+
+  it("deshacer y recargar vuelve al orden del servidor", async () => {
+    const h = setup();
+    await h.loader.load();
+    h.deletes.hide(["A/a.mp3"]);
+    const [gone, ...rest] = h.shown;
+    h.deletes.release([gone.key]);
+    h.shown = [...rest, gone];
+    await h.loader.load();
+    expect(keys(h.shown)).toEqual(["A/a.mp3", "A/b.mp3"]);
+  });
+
+  it("tras forget (cambio de storage) se aplica aunque el ETag coincida", async () => {
+    const h = setup();
+    await h.loader.load();
+    h.loader.forget();
+    await h.loader.load();
+    expect(h.apply).toHaveBeenCalledTimes(2);
+    expect(h.cache).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("reintento de una respuesta pendiente", () => {
+  const forever = () => reply({ pending: true });
+  const runAll = async () => {
+    for (let i = 0; i < 100; i += 1) await vi.advanceTimersToNextTimerAsync();
+  };
+
+  it("un pending eterno para tras N intentos y acaba en error", async () => {
+    const h = setup();
+    h.next = forever;
+    await h.loader.load();
+    expect(h.status).toEqual([false, null, true, false]);
+    await runAll();
+    expect(h.requests).toHaveLength(1 + RETRIES);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(h.status).toEqual([true, null, false, true]);
+    expect(h.apply).toHaveBeenCalledTimes(1);
+  });
+
+  it("la espera crece desde 1,2 s hasta un maximo de 15 s", async () => {
+    const h = setup();
+    h.next = forever;
+    await h.loader.load();
+    const waits = [];
+    for (let i = 0; i < 6; i += 1) {
+      const t = Date.now();
+      await vi.advanceTimersToNextTimerAsync();
+      waits.push(Date.now() - t);
+    }
+    expect(waits).toEqual([1200, 2400, 4800, 9600, 15000, 15000]);
+  });
+
+  /* Un 304 sin la cabecera no la borra de la cache del navegador: el
+     reintento tiene que saltarsela para ver el estado real. */
+  it("el reintento no revalida: pide la respuesta entera", async () => {
+    const h = setup();
+    h.next = forever;
+    await h.loader.load();
+    await vi.advanceTimersToNextTimerAsync();
+    expect(h.requests).toEqual([undefined, { cache: "reload" }]);
+  });
+
+  it("cuando deja de estar pendiente no reintenta mas", async () => {
+    const h = setup();
+    h.next = forever;
+    await h.loader.load();
+    h.next = reply({ rows: B, etag: 'W/"b"' });
+    await runAll();
+    expect(h.requests).toHaveLength(2);
+    expect(keys(h.shown)).toEqual(["A/c.mp3"]);
+    expect(h.status).toEqual([false, null, false, false]);
+  });
+
+  it("una carga pedida desde fuera reinicia la cuenta y no duplica el temporizador", async () => {
+    const h = setup();
+    h.next = forever;
+    await h.loader.load();
+    for (let i = 0; i < 5; i += 1) await vi.advanceTimersToNextTimerAsync();
+    await h.loader.load();
+    expect(vi.getTimerCount()).toBe(1);
+    h.requests.length = 0;
+    await runAll();
+    expect(h.requests).toHaveLength(RETRIES);
+  });
+
+  it.each([
+    ["se corta la red", () => new TypeError("Failed to fetch"), null],
+    ["responde 500", () => reply({ status: 500, body: {} }), null],
+    ["caduco Drive", () => reply({ status: 503, body: { code: "reconnect_required" } }), "reconnect_required"],
+  ])("si un reintento falla porque %s, acaba en error visible", async (_, fail, code) => {
+    const h = setup();
+    h.next = forever;
+    await h.loader.load();
+    h.next = fail();
+    await runAll();
+    expect(h.requests).toHaveLength(2);
+    expect(h.status).toEqual([true, code, false, true]);
+  });
+
+  it("un Reintentar que vuelve a fallar sigue en error; uno que responde lo quita", async () => {
+    const h = setup();
+    h.next = forever;
+    await h.loader.load();
+    await runAll();
+    h.next = new TypeError("Failed to fetch");
+    await h.loader.load();
+    expect(h.status).toEqual([true, null, false, true]);
+    h.next = reply();
+    await h.loader.load();
+    expect(h.status).toEqual([false, null, false, false]);
+  });
+
+  it("un fallo de la carga normal no es el error del reintento", async () => {
+    const h = setup();
+    h.next = new TypeError("Failed to fetch");
+    await h.loader.load();
+    expect(h.status).toEqual([true, null, false, false]);
+    expect(h.shown).toBe(null);
+  });
+
+  it("stop() cancela el reintento", async () => {
+    const h = setup();
+    h.next = forever;
+    await h.loader.load();
+    h.loader.stop();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});

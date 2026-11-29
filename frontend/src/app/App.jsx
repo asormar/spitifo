@@ -2,7 +2,8 @@ import React, { Suspense, memo, useCallback, useEffect, useLayoutEffect, useMemo
 import { flushSync } from "react-dom";
 import { API, keyUrl } from "../shared/api.js";
 import { afterIdle } from "../shared/raf.js";
-import { COMPACT_FIELDS, cachedLibrary, compactLibraryRows, expandCompactLibrary } from "./libraryCompact.js";
+import { cachedLibrary } from "./libraryCompact.js";
+import { createLibraryLoader } from "./loadLib.js";
 import MiniPlayer from "../player/MiniPlayer.jsx";
 import { onQueueReady, probeQueue } from "../download/queueBoot.js";
 import { useShow } from "../listen/Notice.jsx";
@@ -311,6 +312,16 @@ function QueueHooks({ onLibrary, onReady }) {
   return null;
 }
 
+/* El reintento se rindio con la biblioteca a la vista: LibraryGate solo habla
+   cuando no hay lista que mostrar. */
+function StalledNotice({ stalled, onRetry }) {
+  const show = useShow();
+  useEffect(() => {
+    if (stalled) show("No se pudo cargar la biblioteca.", { label: "Reintentar", run: onRetry });
+  }, [stalled, show, onRetry]);
+  return null;
+}
+
 export default function App() {
   /* Preferencias del escritorio (riel, panel, barra propia): se leen una vez y
      escriben las variables que consumen las hojas del shell. */
@@ -331,8 +342,8 @@ export default function App() {
   /* El servidor sirvio la biblioteca de la instantanea mientras el escaneo
      sigue corriendo: se avisa y se pide de nuevo en cuanto hay hueco. */
   const [libPending, setLibPending] = useState(false);
-  const retryTimer = useRef(null);
-  const loadLibRef = useRef(null);
+  /* El reintento de una respuesta pendiente acabo sin biblioteca al dia. */
+  const [libStalled, setLibStalled] = useState(false);
   const pendingCache = useRef(null);
   const cancelCacheIdle = useRef(null);
   const flushLibCache = useCallback(() => {
@@ -496,77 +507,49 @@ export default function App() {
 
   /* Si el server no responde, el contador queda en null (consultando) en vez
      de romperse: el panel se abre vacio y el error se ve en la consola. */
-  const loadLib = useCallback(async (opts) => {
-    /* El borrado confirmado suelta sus claves antes de recargar: lo que no se
-       pudo borrar tiene que volver a verse. `opts` puede ser un evento (onRetry). */
-    if (Array.isArray(opts?.release)) pendingDeletes.current.release(opts.release);
-    try {
-      /* `shape=compact` pide las filas en columnas (libraryCompact.js): un
-         backend viejo ignora el parametro desconocido y sigue mandando
-         `files` como siempre (P-large-library-scale-1, -8). */
-      const r = await fetch(`${API}/library?shape=compact`);
-      if (!r.ok) {
-        /* El 503 del token de la nube se distingue del resto: ahi lo que hay
-           que hacer es reconectar, no reintentar (ADR 0002, seccion 8). */
-        const d = await r.json().catch(() => ({}));
-        setLibPending(false);
-        setLibErr(true); // un 500 no puede pisar el contador
-        setLibErrCode(d.code || null);
-        return;
-      }
-      const pending = r.headers.get("x-spitifo-library-pending") === "1";
-      const d = await r.json();
-      const fields = Array.isArray(d.fields) && d.fields.length ? d.fields : COMPACT_FIELDS;
-      const files = Array.isArray(d.rows) ? expandCompactLibrary(fields, d.rows) : d.files || [];
-      setLib(pendingDeletes.current.filter(files));
+  const [loader] = useState(() =>
+    createLibraryLoader({
+      /* Un backend viejo ignora `shape=compact` y sigue mandando `files`. */
+      url: `${API}/library?shape=compact`,
+      deletes: pendingDeletes.current,
+      current: () => libRef.current,
+      apply: (list) => {
+        libRef.current = list;
+        setLib(list);
+      },
+      /* El espejo se escribe al ocio: un JSON.stringify de miles de filas
+         justo cuando Inicio pinta es un bloqueo de decenas de ms en el telefono
+         (P-cold-start-7). pagehide lo adelanta si la app se cierra antes. */
+      cache: (fields, rows) => {
+        pendingCache.current = { fields, rows };
+        cancelCacheIdle.current?.();
+        cancelCacheIdle.current = afterIdle(flushLibCache);
+      },
       /* Guardadas y portadas despues de la biblioteca: son las que hacen
          competencia en el primer pintado, no la lista que necesita Inicio
          (P-cold-start-3). Se piden en cada recarga: una descarga terminada
          enlaza su archivo con la guardada en el servidor. */
-      saved.load(true, (songs) => pendingDeletes.current.filterSaved(songs));
-      art.load(true);
-      setLibPending(pending);
-      clearTimeout(retryTimer.current);
-      if (pending) {
-        retryTimer.current = setTimeout(() => {
-          retryTimer.current = null;
-          loadLibRef.current?.();
-        }, 1200);
-      }
-      /* Siempre se guarda compacto, aunque el backend haya mandado `files`
-         (uno viejo que no entiende `shape=compact`): el espejo de
-         localStorage no depende de la version del servidor. */
-      /* El espejo se escribe al ocio: un JSON.stringify de miles de filas
-         justo cuando Inicio pinta es un bloqueo de decenas de ms en el telefono
-         (P-cold-start-7). pagehide lo adelanta si la app se cierra antes. */
-      pendingCache.current = {
-        fields,
-        rows: Array.isArray(d.rows) ? d.rows : compactLibraryRows(files, fields),
-      };
-      cancelCacheIdle.current?.();
-      cancelCacheIdle.current = afterIdle(flushLibCache);
-      setLibErr(false);
-      setLibErrCode(null);
-      /* El borrado mira esta lista, sin filtrar, para saber que se fue de verdad. */
-      return files;
-    } catch (e) {
-      setLibPending(false);
-      setLibErr(true);
-      setLibErrCode(null);
-      /* ACA NO se toca `lib`. Setearlo a [] convierte "no se pudo consultar"
-         en "biblioteca vacia", que es justo lo que `lib === null` servia para
-         distinguir. Un 500 con 22 archivos en disco llegaba como "vacia". */
-    }
-  }, [flushLibCache]);
-  loadLibRef.current = loadLib;
+      after: () => {
+        saved.load(true, (songs) => pendingDeletes.current.filterSaved(songs));
+        art.load(true);
+      },
+      status: (error, code, pending, stalled) => {
+        setLibErr(error);
+        setLibErrCode(code);
+        setLibPending(pending);
+        setLibStalled(stalled);
+      },
+    })
+  );
+  const loadLib = loader.load;
   useEffect(() => {
     window.addEventListener("pagehide", flushLibCache);
     return () => {
       window.removeEventListener("pagehide", flushLibCache);
-      clearTimeout(retryTimer.current);
+      loader.stop();
       flushLibCache();
     };
-  }, [flushLibCache]);
+  }, [flushLibCache, loader]);
 
   /* La biblioteca es la PRIMERA peticion del arranque: los efectos de los
      hijos corren antes que los del padre, asi que pedirla aqui (y no en un
@@ -637,6 +620,8 @@ export default function App() {
      `sameStorage` (portadas guardadas) la lista sigue a la vista. */
   const onStorageChanged = useCallback((opts) => {
     if (!opts?.sameStorage) {
+      /* Otro storage: su lista se aplica aunque el ETag coincida. */
+      loader.forget();
       libRef.current = null;
       setLib(null);
       setLibErr(false);
@@ -644,7 +629,7 @@ export default function App() {
     }
     loadHealth();
     loadLib();
-  }, [loadHealth, loadLib]);
+  }, [loader, loadHealth, loadLib]);
 
   /* --- "Ahora suena" -------------------------------------------------------- */
 
@@ -1019,9 +1004,10 @@ export default function App() {
   );
 
   /* null = la consulta sigue en vuelo. Sin esta distincion Inicio mostraria
-     "vacia" mientras todavia pregunta. */
+     "vacia" mientras todavia pregunta. Rendido el reintento sin nada que
+     ensenar, tampoco esta vacia: LibraryGate ofrece reintentar. */
   const libFiles = useMemo(() => lib || [], [lib]);
-  const libReady = lib !== null;
+  const libReady = lib !== null && !(libStalled && !lib.length && !saved.getState().byId.size);
   const storage = /^Google Drive/.test(health?.library) ? "Google Drive" : "este dispositivo";
 
   const searchPage = nav.pageOf("search");
@@ -1048,6 +1034,7 @@ export default function App() {
         restoreFiles={restoreFiles}
       >
         <QueueHooks onLibrary={loadLib} onReady={onQueueReadyPill} />
+        <StalledNotice stalled={libStalled && libReady} onRetry={loadLib} />
         <StreamErrors />
         <TitleBar />
         <PanelDivider active={pc && mode === "docked"} />
