@@ -4170,31 +4170,36 @@ def _prefetch_bg(fn, key: str) -> None:
         log.warning("prefetch de %s fallo: %s: %s", key, type(exc).__name__, exc)
 
 
-#: Un adelanto corriendo y UN solo hueco pendiente: `Storage.prefetch` no tiene
-#: cancelacion (la descarga que ya arranco en Drive sigue), asi que mientras
-#: corre, cada pedido nuevo sustituye al que esperaba y una racha de saltos no
-#: baja todas las pistas. Nadie espera el resultado de un adelanto: la pista
-#: descartada se baja por `/api/audio` como si no se hubiera pedido. Corre en
-#: `PREFETCH_EXECUTOR` (ver executors.py), que nunca compite por hilos con
-#: `/api/audio`, la biblioteca o el guardado de la cola.
+#: Un adelanto corriendo y como mucho dos claves pendientes, las mas recientes:
+#: `Storage.prefetch` no tiene cancelacion (la descarga que ya arranco en Drive
+#: sigue), asi que mientras corre, un pedido nuevo con las dos plazas tomadas
+#: descarta la mas vieja y una racha de saltos no baja todas las pistas. Son dos
+#: porque la UI adelanta las dos siguientes de la cola. Nadie espera el resultado
+#: de un adelanto: la pista descartada se baja por `/api/audio` como si no se
+#: hubiera pedido. Corre en `PREFETCH_EXECUTOR` (ver executors.py), que nunca
+#: compite por hilos con `/api/audio`, la biblioteca o el guardado de la cola.
+_PREFETCH_PENDIENTES_MAX = 2
 _prefetch_lock = threading.Lock()
-_prefetch_pendiente: tuple | None = None
+#: {clave: funcion que la baja}; la primera es la pedida hace mas tiempo.
+_prefetch_pendientes: dict = {}
 _prefetch_activo = False
 
 
 def _prefetch_drenar() -> None:
-    """Atiende el hueco hasta que quede vacio."""
-    global _prefetch_activo, _prefetch_pendiente
+    """Atiende los pendientes, en orden de pedido, hasta que no quede ninguno."""
+    global _prefetch_activo
     vaciado = False
     try:
         while not vaciado:
             with _prefetch_lock:
-                siguiente, _prefetch_pendiente = _prefetch_pendiente, None
-                if siguiente is None:
+                key = next(iter(_prefetch_pendientes), None)
+                if key is None:
                     _prefetch_activo = False
                     vaciado = True
-            if siguiente is not None:
-                _prefetch_bg(*siguiente)
+                else:
+                    fn = _prefetch_pendientes.pop(key)
+            if not vaciado:
+                _prefetch_bg(fn, key)
     finally:
         # Algo que no es `Exception` corto el bucle: sin soltar la marca, no se
         # volveria a adelantar nada hasta reiniciar.
@@ -4204,9 +4209,13 @@ def _prefetch_drenar() -> None:
 
 
 def _prefetch_submit(fn, key: str) -> None:
-    global _prefetch_activo, _prefetch_pendiente
+    global _prefetch_activo
     with _prefetch_lock:
-        _prefetch_pendiente = (fn, key)
+        # Una clave repetida no ocupa dos plazas: vuelve a ser la mas reciente.
+        _prefetch_pendientes.pop(key, None)
+        _prefetch_pendientes[key] = fn
+        if len(_prefetch_pendientes) > _PREFETCH_PENDIENTES_MAX:
+            _prefetch_pendientes.pop(next(iter(_prefetch_pendientes)))
         if _prefetch_activo:
             return
         _prefetch_activo = True

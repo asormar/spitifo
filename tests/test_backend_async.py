@@ -435,32 +435,108 @@ def _esperar(condicion, plazo=5.0):
         time.sleep(0.005)
 
 
-def test_diez_prefetch_con_uno_lento_corren_solo_el_primero_y_el_ultimo():
-    """P-backend-async-5: la cola del pool no tenia tope y 10 saltos seguidos
-    bajaban las 10 pistas. Ahora hay un solo hueco pendiente: mientras corre
-    uno, cada pedido nuevo sustituye al que esperaba."""
-    import backend.app.main as main
-
-    fn = _PrefetchLento()
+def _pedir_con_el_primero_colgado(main, fn, primera, resto, total):
+    """Cuelga `primera`, pide `resto`, suelta y espera a que corran `total`.
+    Devuelve lo que habia arrancado mientras la primera seguia colgada."""
 
     async def correr():
-        main._prefetch_submit(fn, "clave-0")
+        main._prefetch_submit(fn, primera)
         assert await asyncio.to_thread(fn.empezo.wait, 5)
-        for i in range(1, 10):
-            main._prefetch_submit(fn, f"clave-{i}")
+        for clave in resto:
+            main._prefetch_submit(fn, clave)
         # Con el primero colgado, nada mas arranca.
         await asyncio.sleep(0.05)
         antes = list(fn.corridas)
         fn.soltar.set()
-        await asyncio.to_thread(_esperar, lambda: len(fn.corridas) >= 2)
-        await asyncio.sleep(0.1)
+        await asyncio.to_thread(_esperar, lambda: not main._prefetch_activo)
+        assert len(fn.corridas) == total, fn.corridas
         return antes
 
-    assert asyncio.run(correr()) == ["clave-0"]
-    assert fn.corridas == ["clave-0", "clave-9"]
+    try:
+        return asyncio.run(correr())
+    finally:
+        fn.soltar.set()
+
+
+def test_la_siguiente_y_la_subsiguiente_esperan_y_corren_en_orden():
+    """Con la actual aun bajando, la subsiguiente no le quita el sitio a la
+    siguiente: se bajan las dos, en el orden en que se pidieron."""
+    import backend.app.main as main
+
+    fn = _PrefetchLento()
+
+    antes = _pedir_con_el_primero_colgado(
+        main, fn, "actual", ["siguiente", "subsiguiente"], 3)
+
+    assert antes == ["actual"]
+    assert fn.corridas == ["actual", "siguiente", "subsiguiente"]
+    assert fn.maximo == 1
+
+
+def test_diez_prefetch_con_uno_lento_corren_el_primero_y_los_dos_ultimos():
+    """P-backend-async-5: la cola del pool no tenia tope y 10 saltos seguidos
+    bajaban las 10 pistas. Ahora esperan como mucho las dos claves mas recientes:
+    cada pedido de mas descarta la mas vieja."""
+    import backend.app.main as main
+
+    fn = _PrefetchLento()
+
+    antes = _pedir_con_el_primero_colgado(
+        main, fn, "clave-0", [f"clave-{i}" for i in range(1, 10)], 3)
+
+    assert antes == ["clave-0"]
+    assert fn.corridas == ["clave-0", "clave-8", "clave-9"]
     assert fn.maximo == 1
     # Sigue en su propio pool: nunca le quita hilos a storage.
     assert all(n.startswith("prefetch") for n in fn.hilos)
+
+
+@pytest.mark.parametrize("pedidos, corren", [
+    # Repetir una pendiente no le quita el sitio a la otra.
+    (["b", "c", "c"], ["a", "b", "c"]),
+    # La repetida pasa a ser la mas reciente: la descartada es la otra.
+    (["b", "c", "b", "d"], ["a", "b", "d"]),
+])
+def test_una_clave_repetida_no_ocupa_dos_plazas(pedidos, corren):
+    import backend.app.main as main
+
+    fn = _PrefetchLento()
+
+    _pedir_con_el_primero_colgado(main, fn, "a", pedidos, len(corren))
+
+    assert fn.corridas == corren
+
+
+def test_nunca_hay_mas_de_un_prefetch_en_ejecucion():
+    """Pedidos que llegan mientras otros terminan (los pendientes se vacian y se
+    vuelven a llenar muchas veces) no abren una segunda descarga en paralelo."""
+    import backend.app.main as main
+
+    lock = threading.Lock()
+    a_la_vez = maximo = 0
+    corridas: list[str] = []
+
+    def fn(key):
+        nonlocal a_la_vez, maximo
+        with lock:
+            a_la_vez += 1
+            maximo = max(maximo, a_la_vez)
+        time.sleep(0.001)
+        with lock:
+            a_la_vez -= 1
+            corridas.append(key)
+
+    async def correr():
+        for i in range(200):
+            main._prefetch_submit(fn, f"clave-{i}")
+            await asyncio.sleep(0 if i % 3 else 0.002)
+        await asyncio.to_thread(_esperar, lambda: not main._prefetch_activo)
+
+    asyncio.run(correr())
+
+    assert maximo == 1
+    # La ultima pedida nunca se descarta.
+    assert corridas[-1] == "clave-199"
 
 
 @pytest.mark.parametrize("error", [RuntimeError("red"), SystemExit(1)])
@@ -484,7 +560,7 @@ def test_un_prefetch_que_falla_no_deja_el_hueco_tomado(error):
 
 
 def test_un_prefetch_descartado_no_deja_colgado_al_audio(tmp_path):
-    """El adelanto que pierde su hueco no tiene a nadie esperandolo: su
+    """El adelanto que pierde su plaza no tiene a nadie esperandolo: su
     `/api/audio` baja por el camino normal, aun con el otro todavia colgado."""
     import httpx
     from starlette.testclient import TestClient
@@ -506,7 +582,7 @@ def test_un_prefetch_descartado_no_deja_colgado_al_audio(tmp_path):
         _Tokens(), httpx.Client(transport=httpx.MockTransport(FakeDrive())),
         "dev", cache=AudioCache(tmp_path / "cache", 1 << 20),
         sleep=lambda _s: None)
-    claves = [f"A/A - {i}.mp3" for i in range(3)]
+    claves = [f"A/A - {i}.mp3" for i in range(4)]
     for i, clave in enumerate(claves):
         src = tmp_path / f"src{i}.mp3"
         src.write_bytes(bytes([i]) * 1024)
@@ -536,9 +612,9 @@ def test_un_prefetch_descartado_no_deja_colgado_al_audio(tmp_path):
                     assert r.content == bytes([i]) * 1024
             finally:
                 fn.soltar.set()
-            _esperar(lambda: len(fn.corridas) >= 2)
+            _esperar(lambda: len(fn.corridas) >= 3)
             time.sleep(0.1)
     finally:
         set_storage(None)
 
-    assert fn.corridas == [claves[0], claves[2]]
+    assert fn.corridas == [claves[0], claves[2], claves[3]]
