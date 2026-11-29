@@ -1,3 +1,4 @@
+import { useLayoutEffect } from "react";
 import Sheet, { SheetBar } from "../shared/Sheet.jsx";
 
 /* ---------------------------------------------------------------------------
@@ -24,6 +25,19 @@ const ROWS = [
 ];
 
 export default function ShortcutsSheet({ onClose }) {
+  /* Fuera de la pila: Escape la cierra aqui, antes de que App lo lea como
+     "limpiar la seleccion" o "atras". `defaultPrevented`: una tecla, un cierre. */
+  useLayoutEffect(() => {
+    const onKey = (e) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      e.preventDefault();
+      e.stopPropagation();
+      onClose();
+    };
+    document.addEventListener("keydown", onKey, true);
+    return () => document.removeEventListener("keydown", onKey, true);
+  }, [onClose]);
+
   return (
     <Sheet title="Atajos de teclado" onClose={onClose}>
       <SheetBar title="Atajos de teclado" onClose={onClose} />
