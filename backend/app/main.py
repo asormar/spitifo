@@ -1962,6 +1962,17 @@ def _group_shows(tracks: list[Track]) -> list[Track]:
     return out
 
 
+def _stream_quality_opts(calidad) -> dict:
+    """La calidad de Ajustes como argumento de `stream.resolve`.
+
+    La usan resolve, stream y prepare: la misma entrada da la misma clave de
+    cache. Un valor desconocido (un cliente viejo, una URL escrita a mano) cae
+    a `auto`: nunca un error HTTP.
+    """
+    from .stream import QUALITIES
+    return {"quality": calidad} if calidad in QUALITIES else {}
+
+
 async def resolve(request: Request):
     """Completa audio_url y VERIFICA la identidad real del archivo.
 
@@ -1969,6 +1980,7 @@ async def resolve(request: Request):
     decir si lo que vas a bajar es realmente lo que buscabas.
     """
     query = _query_str(request, "query", default=None)
+    calidad = _query_str(request, "quality", default=None, max_length=16)
     payload = TrackPayload.from_dict(await _json_body(request), ["body"])
     src = BY_NAME.get(payload.source)
     if not src:
@@ -1986,7 +1998,7 @@ async def resolve(request: Request):
             from . import stream as stream_mod
             from .ytdlp_source import ensure_yt_dlp_imported
             await ensure_yt_dlp_imported()
-            info = await stream_mod.resolve(url)
+            info = await stream_mod.resolve(url, **_stream_quality_opts(calidad))
             t.audio_url = info.url
             t.license = "ToS de la plataforma (uso personal)"
             from .identify import similarity, verdict
@@ -2236,12 +2248,9 @@ async def stream_audio(request: Request):
     ysrc = BY_NAME.get("ytdlp")
     if not ysrc or not ysrc.available():
         return Response(status_code=204)
-    # La calidad elegida en Ajustes llega como query. Un valor desconocido (un
-    # cliente viejo, una URL escrita a mano) cae a `auto`: nunca un error HTTP.
-    calidad = _query_str(request, "quality", default=None, max_length=16)
-    if calidad not in stream_mod.QUALITIES:
-        calidad = None
-    opciones = {"quality": calidad} if calidad else {}
+    # La calidad elegida en Ajustes llega como query.
+    opciones = _stream_quality_opts(
+        _query_str(request, "quality", default=None, max_length=16))
     vid = stream_mod.video_id(canon) or canon
     try:
         info = await stream_mod.resolve(canon, **opciones)
@@ -2316,14 +2325,15 @@ async def stream_prepare(request: Request):
     ysrc = BY_NAME.get("ytdlp")
     if not ysrc or not ysrc.available():
         return Response(status_code=204)
+    opciones = _stream_quality_opts(body.get("quality"))
 
     async def _bg():
         from . import stream as stream_mod
         try:
-            await stream_mod.resolve(canon)
+            await stream_mod.resolve(canon, **opciones)
             # Preparar también programa la renovación: una URL resuelta ahora
             # debe seguir sirviendo cuando venza dentro de unos minutos.
-            stream_mod.maybe_refresh(canon)
+            stream_mod.maybe_refresh(canon, **opciones)
         except Exception as e:
             log.info("stream prepare fallo: %s", e)
 
