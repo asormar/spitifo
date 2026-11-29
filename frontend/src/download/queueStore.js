@@ -325,6 +325,17 @@ export function createQueueStore(fetchImpl = defaultFetch) {
       if (g.single) continue;
       if (s.ended && wasEnded.get(g.id) === false) hooks.onToast?.(groupToast(g.title, s));
     }
+    /* Un grupo que sale de la cola sin verse cerrar (el servidor limpia lo
+       terminado) tambien refresca, una sola vez para todos. */
+    const present = new Set(groups.map((g) => g.id));
+    let gone = false;
+    for (const id of unrefreshed) {
+      if (!present.has(id)) {
+        unrefreshed.delete(id);
+        gone = true;
+      }
+    }
+    if (gone) hooks.onLibrary?.();
 
     firstPayload = false;
     const running = Number.isFinite(d?.running) ? d.running : incoming.filter((i) => ACTIVE_STATES.has(i.status)).length;

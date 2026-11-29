@@ -273,12 +273,15 @@ def test_la_cola_ve_la_subida_aunque_llegue_antes_de_un_segundo(ytdlp, monkeypat
     ys.JOBS[job_id].update(status="processing", phase="converting",
                            progress=100.0)
     cb()  # ultimo aviso de yt-dlp, justo antes de subir
-    asyncio.run(ys.YtDlpSource().download(
-        _numb(), "original", job_id=job_id, on_progress=cb))
-    downloads.reset_for_tests()
-
-    assert (visto["status"], visto["phase"], visto["progress"]) == (
-        "processing", "uploading", 0.0)
+    try:
+        asyncio.run(ys.YtDlpSource().download(
+            _numb(), "original", job_id=job_id, on_progress=cb))
+        assert visto, "no llego a subir"
+        assert (visto["status"], visto["phase"], visto["progress"]) == (
+            "processing", "uploading", 0.0)
+    finally:
+        downloads.reset_for_tests()
+        ys.JOBS.pop(job_id, None)
 
 
 def test_el_veredicto_entra_en_el_mismo_lote_que_el_audio(ytdlp, monkeypatch):

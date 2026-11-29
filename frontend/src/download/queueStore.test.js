@@ -202,6 +202,19 @@ describe("cola: espejo de GET /api/downloads", () => {
     s.dispose();
   });
 
+  it("un grupo que sale de la cola sin verse cerrar refresca una vez", () => {
+    const s = createQueueStore();
+    const onLibrary = vi.fn();
+    s.setHooks({ onLibrary });
+    const group = { id: "album:gone", title: "Dynamo" };
+    s.applyPayload({ items: [item(65, "queued", { group }), item(66, "queued", { group })] });
+    s.applyPayload({ items: [item(65, "done", { group }), item(66, "downloading", { group })] });
+    s.applyPayload({ items: [] });
+    s.applyPayload({ items: [] });
+    expect(onLibrary).toHaveBeenCalledTimes(1);
+    s.dispose();
+  });
+
   it("un grupo sin ninguna pista bajada no refresca", () => {
     const s = createQueueStore();
     const onLibrary = vi.fn();
