@@ -148,6 +148,8 @@ open to DevTools); everything else comes from the published files.
   left. Each later task still records its own measured growth here.
   - T54, export a playlist as M3U8 (`listen/playlistExport.js` and the list
     menu item): JS 546,318 → 546,805 B (+487 B). CSS does not move.
+  - R19, the chosen format next to «Descargar» in the result menu: JS +169 B
+    and CSS +236 B.
 - The speed numbers are medians of several runs (see each section). The PC
   figures were taken with nothing else running: a compile in the background
   made every start-up number about 20% worse.

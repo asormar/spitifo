@@ -279,7 +279,7 @@ export default function SettingsView({ active, focus, onClose, onChanged, phoneN
             <p className="settings__label">Formato</p>
             <ChipRadio label="Formato de descarga" options={FMT_OPTIONS} value={fmt} onPick={setFmt} />
             <p className="settings__note">
-              Cómo se guarda el audio al bajar una canción. También puedes cambiarlo al descargar desde el menú ⋯.
+              Cómo se guarda el audio al bajar una canción. Vale para las próximas descargas.
             </p>
             {fmt === "mp3" && (
               <p className="settings__note" role="note">

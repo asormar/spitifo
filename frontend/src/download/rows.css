@@ -736,6 +736,19 @@
   color: inherit;
 }
 
+/* Pastilla del formato de descarga en la fila «Descargar». */
+.rm__pill {
+  align-self: center;
+  padding: 0 var(--sp-2);
+  border-radius: var(--r-pill);
+  background: color-mix(in oklab, var(--acc) 14%, transparent);
+  color: var(--acc);
+  font-size: var(--fs-micro);
+  font-weight: 700;
+  line-height: var(--sp-4);
+  text-align: center;
+}
+
 /* 50 fps o mas: el dato que distingue dos filas casi iguales. */
 .rm__fps {
   color: var(--ok-t);

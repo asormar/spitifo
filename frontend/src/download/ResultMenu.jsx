@@ -36,6 +36,7 @@ export function MenuBody({ groups, title, onPick }) {
               type="button"
               role="menuitem"
               className={it.danger ? "rm__i rm__i--bad" : "rm__i"}
+              aria-label={it.pill ? `${it.text} · ${it.sub}` : undefined}
               data-autofocus={it.kind === first ? "" : undefined}
               disabled={it.disabled || undefined}
               onClick={() => onPick(it.kind)}
@@ -44,7 +45,7 @@ export function MenuBody({ groups, title, onPick }) {
                 <Icon name={it.icon} size="md" />
                 {it.text}
               </span>
-              {it.sub && <span className="rm__d num">{it.sub}</span>}
+              {it.sub && <span className={it.pill ? "rm__pill num" : "rm__d num"}>{it.sub}</span>}
             </button>
           ))}
         </div>
