@@ -1,7 +1,8 @@
+import { useEffect } from "react";
 import { Icon } from "../shared/icons.jsx";
 import { engine } from "./engine.js";
 import { useEngine } from "./useEngine.js";
-import { useOnline } from "../shared/online.js";
+import { isOnline, useOnline } from "../shared/online.js";
 import { offlineNotice } from "../listen/offline.js";
 import "./streamErrors.css";
 
@@ -16,7 +17,38 @@ import "./streamErrors.css";
    de la biblioteca tiene su propio camino de error.
    ------------------------------------------------------------------------- */
 
+let pending; /* pista con el reintento en cola: su fallo aun no se anuncia */
+
+/* Un reintento automatico por pista que falla sonando (o cargando): en pausa no
+   arranca solo. Sin red no se pide nada: la recarga que hace el motor al volver
+   (`online`) es ese unico intento. Volver a cambiar de pista lo devuelve. */
+function bindAutoRetry() {
+  let last = engine.getState();
+  let spent;
+  return engine.subscribeState(() => {
+    const was = last;
+    last = engine.getState();
+    const { track, failed, time } = last;
+    if (track?.key !== spent) spent = undefined;
+    if (!failed || was.failed || spent || track?.kind !== "stream") return;
+    const offline = !isOnline();
+    if (!offline && !was.playing && !was.buffering) return;
+    spent = track.key;
+    if (offline) return;
+    /* En otra tarea: el rechazo de play() de este mismo fallo llega antes y no
+       se confunde con el del reintento. Si para entonces ya hay otra pista (o
+       el motor se recupero solo), no se toca. */
+    pending = track.key;
+    setTimeout(() => {
+      pending = undefined;
+      const now = engine.getState();
+      if (now.failed && now.track?.key === spent) engine.reloadAt(time);
+    });
+  });
+}
+
 export default function StreamErrors() {
+  useEffect(bindAutoRetry, []);
   const track = useEngine((s) => s.track);
   const stalled = useEngine((s) => s.stalled);
   const failed = useEngine((s) => s.failed);
@@ -30,6 +62,8 @@ export default function StreamErrors() {
   const title = track.title || "esta canción";
 
   if (failed) {
+    /* Un `alert` que entra en la pagina ya se lee, aunque dure un instante. */
+    if (pending === track.key) return null;
     const offline = !online;
     return (
       <div className="stream-note">

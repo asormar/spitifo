@@ -600,7 +600,7 @@ export function createEngine({
   /* Retomar al reabrir la app: carga la pista, la cola y la posicion SIN
      arrancar el audio (sin autoplay). El mini-reproductor la ve como
      cualquier otra pista cargada, en pausa, lista para un toque. */
-  const restore = (track, queue, index, at = 0) => {
+  const restore = (track, queue, index, at = 0, modes = {}) => {
     if (!track) return;
     const q = queue && queue.length ? queue : [track];
     const i = index >= 0 && index < q.length ? index : 0;
@@ -608,8 +608,19 @@ export function createEngine({
     dropPreload();
     const a = ensureAudio();
     baseArt.set(track.key, track.artwork || null);
-    original = q.slice();
+    /* `order` (posiciones de la cola en su orden de usuario) solo vale si las
+       trae todas una vez; si no, la cola guardada es el unico orden. */
+    const { order } = modes;
+    original =
+      Array.isArray(order) &&
+      order.length === q.length &&
+      q.every((_, n) => order.includes(n))
+        ? order.map((n) => q[n])
+        : q.slice();
     emit({
+      /* La cola guardada ya viene barajada: solo se marca el modo. */
+      shuffle: modes.shuffle === true,
+      repeat: REPEAT_MODES.includes(modes.repeat) ? modes.repeat : "off",
       track,
       queue: q,
       index: i,
@@ -933,6 +944,7 @@ export function createEngine({
     onTrackEvent,
     onSeek,
     getState: () => state,
+    getOriginal: () => original,
     play,
     resume,
     restore,
