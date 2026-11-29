@@ -40,6 +40,11 @@ describe("mixEntries", () => {
     tracks: { a: rec(2, 5), b: rec(5, 1), c: rec(2, 9), v: rec(9, 1), gone: rec(7, 1), d: rec(0, 2, 3) },
   };
 
+  it("new leaves out songs played before even when the history cap dropped them", () => {
+    const capped = { tracks: {}, plays: new Map([["a", 3]]) };
+    expect(keys(mixEntries("new", LIB, capped))).not.toContain("a");
+  });
+
   it("all is every playable entry and drops videos", () => {
     expect(keys(mixEntries("all", LIB, hist))).toEqual(["a", "b", "c", "d"]);
   });

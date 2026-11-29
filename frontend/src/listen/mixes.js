@@ -32,7 +32,10 @@ export function mixEntries(key, entries, hist, byKey) {
   if (key === "top") return topItems(hist, byKey, TOP_MIX).map((t) => t.entry);
   const songs = entries.filter((e) => e.kind !== "video");
   /* Una guardada con archivo puede tener escuchas bajo las dos claves. */
-  const listened = (e) => heard(hist?.tracks?.[e.key]) || (e.sid && heard(hist?.tracks?.[e.sid]));
+  /* `plays` guarda la cuenta de toda pista, tambien de las que el tope del
+     historial ya saco de `tracks`. */
+  const played = (k) => heard(hist?.tracks?.[k]) || hist?.plays?.get?.(k) > 0;
+  const listened = (e) => played(e.key) || (e.sid && played(e.sid));
   return key === "new" ? songs.filter((e) => !listened(e)) : songs;
 }
 
