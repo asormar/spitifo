@@ -514,3 +514,30 @@ describe("cola: sondeo con plazo", () => {
     s.dispose();
   });
 });
+
+describe("cola: informe de red perdido", () => {
+  it("lo repite una vez por consulta mientras algo espere el informe", async () => {
+    let items = [
+      item(80, "queued", { phase: "waiting_report" }),
+      item(81, "queued", { phase: "waiting_report" }),
+    ];
+    let reports = 0;
+    vi.stubGlobal("fetch", vi.fn(async (url) => {
+      if (url.endsWith("/downloads/network")) {
+        reports += 1;
+        throw new Error("sin red");
+      }
+      return ok(items);
+    }));
+    /* El store real: los de transporte inyectado no informan. */
+    const s = createQueueStore();
+    await s.pollNow();
+    expect(reports).toBe(1);
+    await s.pollNow();
+    expect(reports).toBe(2);
+    items = [item(80, "downloading")];
+    await s.pollNow();
+    expect(reports).toBe(2);
+    s.dispose();
+  });
+});

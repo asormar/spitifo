@@ -183,9 +183,9 @@ export function networkPayload() {
   };
 }
 
-function reportNetwork(fetchImpl) {
+async function reportNetwork(fetchImpl) {
   try {
-    fetchImpl(`${API}/downloads/network`, {
+    await fetchImpl(`${API}/downloads/network`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(networkPayload()),
@@ -404,6 +404,11 @@ export function createQueueStore(fetchImpl = defaultFetch) {
       const d = await r.json();
       markResumed();
       applyPayload(d);
+      /* El backend sigue sin el informe de red (se perdio): este sondeo lo
+         repite. */
+      if (fetchImpl === defaultFetch && state.items.some((i) => i.phase === "waiting_report")) {
+        reportNetwork(fetchImpl);
+      }
       failures = 0;
       retryDelay = backoffDelay(0);
       capHits = 0;
