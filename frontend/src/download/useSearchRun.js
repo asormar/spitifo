@@ -9,6 +9,7 @@ import { parseUrl, planSubmit, searchSig, shouldResync, uniqueResults, urlFor } 
 import { subscribeSearch, takeSearch } from "./searchRequest.js";
 import { consumeWaves, createWaveQueue, fetchTrackMatch, matchState } from "./searchWaves.js";
 import { searchErrorText } from "./searchNotices.js";
+import { rememberRecent } from "./recentSearches.js";
 
 /* Los adelantos dedupean por URL: llamarlos por lote no cuesta red de mas. */
 const paint = (list) => { warmTopResults(list); prepareTopStreams(list); };
@@ -328,6 +329,7 @@ export default function useSearchRun({ onRequest } = {}) {
       const plan = planSubmit({ q: text, mode: modeRef.current });
       if (plan.mode !== modeRef.current) setMode(plan.mode);
       run(plan.text, plan.mode);
+      rememberRecent(undefined, plan.text, plan.mode);
     };
     take();
     return subscribeSearch(take);

@@ -12,18 +12,23 @@ import { backToLabel } from "./crossMode.js";
 
    "Volver" mientras hay una pagina abierta o Ajustes (en escritorio no pintan
    el suyo; una hoja o un menu no son paginas), EL buscador de la app y el tema. El buscador comparte el
-   texto con Buscar (searchDraft): enfocarlo lleva a Buscar, escribir muestra lo
-   de tu biblioteca y Enter lanza la busqueda de descargas.
+   texto con Buscar (searchDraft): escribir lleva a Buscar y sugiere, y Enter
+   lanza la busqueda de descargas. Enfocarlo no cambia de vista.
    ------------------------------------------------------------------------- */
 
 export default function TopBar({ onHelp }) {
   const nav = useNav();
   const [q, setQ] = useSearchDraft();
   const busy = useSearchBusy();
-  const suggestions = useSearchSuggestions();
+  const [suggestions] = useSearchSuggestions();
   const [theme, chooseTheme] = useTheme();
   const dark = theme === "dark";
   const toggle = `Cambiar al tema ${dark ? "claro" : "oscuro"}`;
+
+  const type = (text) => {
+    setQ(text);
+    if (text) nav.goTab("search");
+  };
 
   const submit = () => {
     requestSearch(q);
@@ -40,7 +45,10 @@ export default function TopBar({ onHelp }) {
   /* En PC el campo esta aqui: bajar con la lista cerrada lleva el foco a la
      primera fila de resultados en vez de no hacer nada. */
   const arrowDown = (e) => {
-    const row = document.querySelector('.rlist .res__main, .rlist [role="button"]');
+    /* Las pantallas ocultas siguen montadas y tambien tienen filas. */
+    const row = [
+      ...document.querySelectorAll(".rlist .res__main, .rlist .typerow__main, .rlist .disc"),
+    ].find((el) => el.getClientRects().length);
     if (!row) return;
     e.preventDefault();
     row.focus({ preventScroll: true });
@@ -63,9 +71,8 @@ export default function TopBar({ onHelp }) {
       <SearchField
         className="topbar__field"
         value={q}
-        onChange={setQ}
+        onChange={type}
         onSubmit={submit}
-        onFocus={() => nav.goTab("search")}
         go="Buscar"
         ghost
         busy={busy}
