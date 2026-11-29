@@ -149,9 +149,11 @@ export default function StorageSettings({ active, onChanged }) {
   };
 
   const disconnect = async () => {
+    // Con el disco local activo, desconectar Drive no cambia de almacenamiento.
+    const sameStorage = activeProvider !== "google";
     if (await post("disconnect", { provider: "google" })) {
       await load();
-      onChanged();
+      onChanged({ sameStorage });
     }
   };
 

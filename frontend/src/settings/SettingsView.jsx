@@ -139,7 +139,7 @@ export default function SettingsView({ active, focus, onClose, onChanged, phoneN
     setFinder(false);
     if (coversSaved.current) {
       coversSaved.current = false;
-      onChanged?.();
+      onChanged?.({ sameStorage: true });
     }
   }, [onChanged]);
 
