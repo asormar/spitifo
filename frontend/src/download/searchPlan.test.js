@@ -227,14 +227,22 @@ describe("avisos de la descarga", () => {
     expect(gone).toEqual({ tone: "warn", text: "el servidor ya no tiene esta descarga" });
   });
 
-  it("el muro de YouTube es un error con salida a las cookies", () => {
+  it("el muro de YouTube ofrece importar cookies con el texto aprobado", () => {
     expect(noticeFromJob({ status: "error", error: "bot", error_code: "youtube_bot_check" })).toEqual({
       tone: "err",
-      text: "bot",
+      text: "YouTube pide comprobar que no eres un robot. Importa tus cookies.",
       cookies: true,
     });
-    expect(noticeFromJob({ status: "error" })).toEqual({ tone: "err", text: "la descarga falló", cookies: false });
     expect(noticeFromError("x")).toEqual({ tone: "err", text: "x", cookies: false });
+  });
+
+  it("sin código conocido, el aviso es el genérico aprobado y nunca el texto de yt-dlp", () => {
+    expect(noticeFromJob({ status: "error" })).toEqual({
+      tone: "err", text: "No se pudo descargar esta canción. Vuelve a intentarlo.", cookies: false,
+    });
+    expect(noticeFromJob({ status: "error", error: "HTTPError 429: too many requests" })).toEqual({
+      tone: "err", text: "No se pudo descargar esta canción. Vuelve a intentarlo.", cookies: false,
+    });
   });
 
   it("nunca muestra el texto crudo de yt-dlp: usa la frase fija de su error_code", () => {
@@ -245,7 +253,7 @@ describe("avisos de la descarga", () => {
     });
     expect(noticeFromJob({ status: "error", error: "ERROR: [youtube] abc: Video unavailable", error_code: "permanent" })).toEqual({
       tone: "err",
-      text: "Este archivo no está disponible.",
+      text: "Este vídeo ya no está disponible.",
       cookies: false,
     });
   });

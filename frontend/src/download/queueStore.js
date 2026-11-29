@@ -5,6 +5,7 @@ import { verdictStore } from "./verdict.js";
 import { groupToast, reattachText } from "./albumText.js";
 import { markQueueReady } from "./queueBoot.js";
 import { isScreenOff } from "../shared/screenState.js";
+import { noticeFromJob } from "./dlState.js";
 
 /* ---------------------------------------------------------------------------
    COLA DE DESCARGAS (espejo del servidor)
@@ -167,8 +168,9 @@ export function networkPayload() {
     type = win?.SpitifoAndroid?.connectionType?.() || type;
   } catch { /* bridge anterior sin este metodo */ }
   const c = win?.navigator?.connection;
+  /* effectiveType es la calidad estimada del enlace, no el tipo de red: en un
+     PC con "Solo Wi-Fi" activado no puede convertir `unknown` en móvil. */
   if (type === "unknown" && c?.type) type = c.type;
-  if (type === "unknown" && c?.effectiveType) type = "cellular";
   const pref = (k, d) => {
     try {
       const v = win?.localStorage?.getItem(k);
@@ -251,7 +253,12 @@ export function createQueueStore(fetchImpl = defaultFetch) {
       e.cancelled = true;
       return { error: e };
     }
+    /* El inglés de yt-dlp queda como dato en `finished`; la interfaz no lo
+       pinta: noticeFromJob traduce el aviso con el error_code del backend. */
     const e = new Error(it.error || "falló la descarga");
+    e.notice = noticeFromJob({ status: it.status, error: it.error, error_code: it.error_code });
+    e.error_code = it.error_code;
+    e.finished = { status: it.status, error: it.error, error_code: it.error_code };
     e.cookies = it.error_code === "youtube_bot_check";
     return { error: e };
   };

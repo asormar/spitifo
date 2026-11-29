@@ -52,6 +52,25 @@ export const dlWaiting = ({ id }) => WAITING.has(id);
 
 /* El texto del boton de la ficha y, salvo en reposo y listo, el nombre accesible
    de la fila. */
+/* R05: el aviso del job vive aqui, en el chunk que ya lee el shell, para que
+   la cola pueda traducir el fallo sin arrastrar searchPlan al arranque. */
+const STILL_RUNNING =
+  "Esta descarga sigue corriendo en el servidor y va a aparecer en tu biblioteca cuando termine.";
+const FAIL_TEXT = {
+  transient: "Problema de red. Puede resolverse solo.",
+  permanent: "Este vídeo ya no está disponible.",
+  youtube_bot_check: "YouTube pide comprobar que no eres un robot. Importa tus cookies.",
+};
+const GENERIC_FAIL_TEXT = "No se pudo descargar esta canción. Vuelve a intentarlo.";
+
+export function noticeFromJob(finished) {
+  if (finished.status === "timeout" || finished.status === "gone") {
+    return { tone: "warn", text: finished.error || STILL_RUNNING };
+  }
+  const cookies = finished.error_code === "youtube_bot_check";
+  return { tone: "err", text: FAIL_TEXT[finished.error_code] || GENERIC_FAIL_TEXT, cookies };
+}
+
 export function dlText({ id, pct, reason }) {
   if (id === "err") return `Falló: ${reason || "no se pudo completar"}`;
   return {

@@ -1,0 +1,64 @@
+/* R05 · el fallo en su sitio: tinte con opacidad, barra que se apaga, botón
+   que entra con muelle. Movimiento reducido lo baja todo shared/motion.css. */
+.ql li {
+  position: relative;
+  isolation: isolate;
+  border-radius: var(--r-sm);
+}
+
+.ql li::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: var(--bad-bg);
+  opacity: 0;
+  transition: opacity var(--t-enter) var(--ease);
+}
+
+.ql li.err::before { opacity: 1; }
+.ql li.ok::before { background: var(--ok-bg); opacity: 1; }
+.ql li.err .ql__tt span { color: var(--bad-t); }
+.ql li.ok .ql__tt span { color: var(--ok-t); }
+
+.ql__bar {
+  display: block;
+  height: var(--sp-1);
+  border-radius: var(--r-pill);
+  background: var(--s2);
+  overflow: hidden;
+  transition: opacity var(--t-quick);
+}
+
+.ql__bar i {
+  display: block;
+  height: 100%;
+  background: var(--acc);
+  transform-origin: left;
+}
+
+.ql li.err .ql__bar,
+.ql li.ok .ql__bar { opacity: 0; }
+
+.ql__trail { display: flex; flex: none; align-items: center; }
+
+.ql__ibtn,
+.ql__cbtn,
+.ql__ok {
+  --pop: 0.6;
+  animation: pop var(--t-move) var(--ease-spring) both;
+}
+
+.ql__ibtn { background: var(--s2); color: var(--ink); }
+.ql__cbtn { margin-top: 0; align-self: center; color: var(--acc); }
+
+.ql__ok {
+  display: grid;
+  place-items: center;
+  width: var(--icon-lg);
+  height: var(--icon-lg);
+  border-radius: var(--r-pill);
+  background: var(--ok);
+  color: var(--bg);
+}

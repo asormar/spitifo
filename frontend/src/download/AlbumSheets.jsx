@@ -25,8 +25,9 @@ import { songFromResult } from "../shared/songId.js";
 import { saved, useSaved } from "../listen/saved.js";
 import { maybeAutoDownloadMany } from "../listen/saveSong.js";
 import { albumSaveSelection, saveNotice } from "../listen/saveLogic.js";
-import { missingSentence, OFFLINE_BANNER, ownedEntries, ownedSlots, pausedText, resumingText, trackSlot, trackSpec } from "./albumText.js";
+import { missingSentence, OFFLINE_BANNER, ownedEntries, ownedSlots, trackSlot, trackSpec } from "./albumText.js";
 import { BUSY_STATES, groupSummary as serverSummary, queueStore, useQueueState } from "./queueStore.js";
+import QueueRow from "./QueueRow.jsx";
 import "./album.css";
 
 /* ---------------------------------------------------------------------------
@@ -442,19 +443,10 @@ export function AlbumSheet({ album, query, anchor, onClose }) {
   );
 }
 
-function itemText(i, offline) {
-  if (i.status === "done") return i.match === "partial" ? "Parecido: otra versión" : "Descargada";
-  if (i.status === "cancelled") return "Cancelada";
-  if (i.status === "error") return "Falló";
-  if (i.status === "queued") return "En cola";
-  if (i.resumedFrom != null) return resumingText(i.resumedFrom);
-  if (offline) return pausedText(i.progress);
-  return `Descargando · ${Math.round(i.progress || 0)} %`;
-}
-
 /* La hoja que abre la pildora: grupos, sus pistas y cancelar lo que falta. */
 export function QueueSheet({ anchor, onClose }) {
   const queue = useQueueState();
+  const nav = useNav();
   const groups = queue.groups.filter((g) => g.items.length);
 
   useEffect(() => {
@@ -507,32 +499,14 @@ export function QueueSheet({ anchor, onClose }) {
                 </div>
                 <ol className="ql">
                   {g.items.map((i) => (
-                    <li key={i.id}>
-                      <span className="ql__tt">
-                        <b>{i.title}</b>
-                        <span>{itemText(i, queue.offline)}</span>
-                      </span>
-                      {BUSY_STATES.has(i.status) && (
-                        <button
-                          type="button"
-                          className="ql__x"
-                          aria-label={`Cancelar ${i.title}`}
-                          onClick={() => queueStore.cancel(i.id)}
-                        >
-                          <Icon name="X" size="md" />
-                        </button>
-                      )}
-                      {(i.status === "failed" || i.status === "error" || i.status === "cancelled") && (
-                        <button
-                          type="button"
-                          className="ql__retry"
-                          aria-label={`Reintentar ${i.title}`}
-                          onClick={() => queueStore.retry(i.id)}
-                        >
-                          Reintentar
-                        </button>
-                      )}
-                    </li>
+                    <QueueRow
+                      key={i.id}
+                      item={i}
+                      offline={queue.offline}
+                      onRetry={queueStore.retry}
+                      onCancel={queueStore.cancel}
+                      onImportCookies={() => nav.openSettings("cookies")}
+                    />
                   ))}
                 </ol>
                 {!s.ended && (
