@@ -292,6 +292,29 @@ describe("prefetch", () => {
     expect(fetches).toHaveLength(1);
   });
 
+  /* El backend descarta claves cuando tiene la cola llena: solo se recuerdan
+     las dos siguientes de la actual, para poder pedirlas otra vez. */
+  it("asks again for a key once it is among the next two again", () => {
+    const { engine, fetches } = setup();
+    engine.play(A, { queue: [A, B, C, D] });
+    engine.playAt(3);
+    fetches.length = 0;
+    engine.playAt(0);
+    expect(fetches.map((f) => JSON.parse(f.init.body).key)).toEqual([B.key, C.key]);
+  });
+
+  it("only asks for the new key while the window slides", () => {
+    const { engine, fetches } = setup();
+    engine.play(A, { queue: [A, B, C, D] });
+    fetches.length = 0;
+    engine.next();
+    expect(fetches.map((f) => JSON.parse(f.init.body).key)).toEqual([D.key]);
+    /* B paso a ser la actual: al volver atras es otra vez la siguiente. */
+    fetches.length = 0;
+    engine.playAt(0);
+    expect(fetches.map((f) => JSON.parse(f.init.body).key)).toEqual([B.key]);
+  });
+
   it("never prefetches previews", () => {
     const { engine, fetches } = setup();
     engine.play(A, { queue: [A, PREVIEW] });

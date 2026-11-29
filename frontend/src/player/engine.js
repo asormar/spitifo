@@ -105,8 +105,8 @@ export function createEngine({
   const ready = new WeakSet();
   /* Crossfade en curso: `from` es el elemento que sale, ya como `preload`. */
   let fade = null;
-  /* Claves ya adelantadas. Evita repetir el POST al reanudar una pausa, pero
-     deja adelantar varias pistas de la cola. */
+  /* Claves ya pedidas de las siguientes a la actual. Evita repetir el POST al
+     reanudar una pausa. */
   const prefetched = new Set();
   /* Cola en su orden de usuario, sin barajar. No entra en el estado porque la
      vista solo necesita la cola efectiva; se guarda para poder deshacer el
@@ -197,7 +197,9 @@ export function createEngine({
      respuesta: si falla, al final se bajara igual. Antias se hacia solo la
      inmediata y solo al emitir `playing`, asi que la primera pista y los
      saltos llegaban frios. Ahora se arma tambien al cargar. Los previews (30 s
-     remotos) no se tocan; el guardia evita repetir una clave ya pedida. */
+     remotos) no se tocan; el guardia evita repetir una clave ya pedida, y la
+     olvida al dejar de ser de las siguientes: el backend descarta claves con la
+     cola llena y hay que poder pedirlas otra vez. */
   const PREFETCH_AHEAD = 2;
   const prefetchNext = () => {
     const candidates = state.queue.slice(
@@ -214,6 +216,9 @@ export function createEngine({
     ) {
       candidates.push(state.queue[0]);
     }
+    for (const key of prefetched) {
+      if (!candidates.some((t) => t.key === key)) prefetched.delete(key);
+    }
     for (const candidate of candidates) {
       if (
         !candidate ||
@@ -224,8 +229,6 @@ export function createEngine({
         continue;
       }
       prefetched.add(candidate.key);
-      /* Cola acotada: no crece sin limite en una sesion larga. */
-      if (prefetched.size > 64) prefetched.delete(prefetched.values().next().value);
       try {
         Promise.resolve(
           fetchFn(`${API}/prefetch`, {
@@ -779,8 +782,6 @@ export function createEngine({
     const before = state.queue;
     const had = before.reduce((n, t) => n + (gone.has(t.key) ? 1 : 0), 0);
     if (!had) return 0;
-    for (const key of gone) prefetched.delete(key);
-
     const queue = before.filter((t) => !gone.has(t.key));
     original = original.filter((t) => !gone.has(t.key));
     if (!gone.has(state.track?.key)) {
