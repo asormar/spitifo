@@ -733,6 +733,7 @@ async def _worker(item_id: str) -> None:
             item.get("group"), dict) else None
         tanda = None
         cortado = False
+        destino: list = []  # el storage donde quedo el archivo
         try:
             if grupo:
                 try:
@@ -746,7 +747,8 @@ async def _worker(item_id: str) -> None:
                 return await ys.YtDlpSource().download(
                     _to_track(item), fmt, job_id=item_id,
                     query=item.get("query"), media=media,
-                    height=item.get("height"), cancel=cancel, on_progress=cb)
+                    height=item.get("height"), cancel=cancel, on_progress=cb,
+                    on_destination=destino.append)
 
             resultado = (await (_download() if cpu is None else _con_cpu(
                 cpu, _download)))
@@ -758,7 +760,8 @@ async def _worker(item_id: str) -> None:
                 try:
                     from .main import link_saved_download
                     await asyncio.to_thread(
-                        link_saved_download, item.get("track") or {}, key)
+                        link_saved_download, item.get("track") or {}, key,
+                        destino[-1] if destino else None)
                 except Exception as exc:
                     log.warning("no se pudo enlazar la descarga con guardadas: %s", exc)
         except BaseException as e:

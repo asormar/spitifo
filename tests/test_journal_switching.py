@@ -14,15 +14,18 @@ import httpx
 import pytest
 from starlette.testclient import TestClient
 
-from backend.app import downloads
+from backend.app import covers, downloader, downloads
+from backend.app import ytdlp_source as ys
 from backend.app.cloud import android, drive
 from backend.app.cloud.drive import DriveStorage
 from backend.app.cloud.snapshot import SmallFileSnapshot
 from backend.app.cloud.tokens import (AccountChanged, PlainProtector,
-                                      StaticTokenSource, TokenStore)
+                                      StaticTokenSource, TokenStore,
+                                      account_epoch, new_account_epoch)
 from backend.app.storage import get_storage, set_storage
 from test_journal_accounts import (Cuentas, Token, _bajar, _post, _storage,
                                    api, cuentas)  # noqa: F401
+from test_downloads_pipeline import _encolar_pistas, _numb, ytdlp  # noqa: F401
 
 
 def _esperar(condicion, limite: float = 10.0) -> bool:
@@ -40,6 +43,10 @@ def _pendientes(tmp_path) -> list[str]:
         claves += [json.loads(line)["k"]
                    for line in path.read_bytes().splitlines()]
     return sorted(claves)
+
+
+def _nombres(cuentas, cuenta: str) -> set[str]:
+    return {f["name"] for f in cuentas.drives[cuenta].files.values()}
 
 
 # ------------------------------------------------ escritorio: tokens guardados
@@ -187,7 +194,8 @@ def test_lo_ya_subido_por_el_retirado_se_anota_en_su_diario_sin_releer(
         return out
 
     monkeypatch.setattr(viejo, "_upload", subir_y_cambiar)
-    _bajar(viejo, tmp_path, "A/justo.mp3")
+    with pytest.raises(AccountChanged):  # no cuenta como hecho
+        _bajar(viejo, tmp_path, "A/justo.mp3")
 
     assert _pendientes(tmp_path) == ["A/justo.mp3"]
     assert cuentas.drives["b"].files == {}
@@ -295,17 +303,20 @@ def test_en_android_un_refresco_de_la_misma_cuenta_no_tumba_al_retirado(
     assert _pendientes(tmp_path) == ["A/en-curso.mp3"]
 
 
-@pytest.mark.parametrize("ruta,destino", [
-    ("disconnect", "google"), ("use", "local"), ("use", "google"),
-], ids=["desconectar", "pasar-a-local", "rearmar-drive"])
-def test_en_android_dejar_la_cuenta_tumba_al_retirado_aunque_haya_refresco(
-        movil, cuentas, tmp_path, ruta, destino):
+@pytest.mark.parametrize("antes_a_local", [False, True],
+                         ids=["con-drive-activo", "con-local-activa"])
+def test_en_android_desconectar_tumba_al_retirado_aunque_haya_refresco(
+        movil, cuentas, tmp_path, antes_a_local):
     c, empujar = movil
     _pedir(c)
     empujar("a")
     viejo = get_storage()
     viejo.list()
-    _post(c, ruta, destino)
+    if antes_a_local:
+        _post(c, "use", "local")
+    epoca = account_epoch()
+    _post(c, "disconnect")
+    assert account_epoch() > epoca
     antes = set(cuentas.drives["a"].files)
 
     android.set_token("tok2-a", time.time() + 3000)  # refresco silencioso
@@ -313,8 +324,328 @@ def test_en_android_dejar_la_cuenta_tumba_al_retirado_aunque_haya_refresco(
     with pytest.raises(RuntimeError) as error:
         _bajar(viejo, tmp_path, "A/tarde.mp3")
     assert type(error.value).__name__ == "AccountChanged"
+    with pytest.raises(AccountChanged):
+        viejo.tokens.access_token()
     assert set(cuentas.drives["a"].files) == antes
     assert _pendientes(tmp_path) == []
+
+
+@pytest.mark.parametrize("destinos", [("local",), ("google",),
+                                      ("local", "google")],
+                         ids=["pasar-a-local", "rearmar-drive", "ir-y-volver"])
+def test_en_android_cambiar_de_almacenamiento_no_corta_al_retirado(
+        movil, cuentas, tmp_path, destinos):
+    c, empujar = movil
+    _pedir(c)
+    empujar("a")
+    viejo = get_storage()
+    viejo.list()
+    epoca = account_epoch(), android.android_tokens()._epoch
+    for destino in destinos:
+        _post(c, "use", destino)
+
+    android.set_token("tok2-a", time.time() + 3000)  # refresco silencioso
+    _bajar(viejo, tmp_path, "A/en-curso.mp3")
+
+    assert (account_epoch(), android.android_tokens()._epoch) == epoca
+    assert "en-curso.mp3" in _nombres(cuentas, "a")
+
+
+@pytest.mark.parametrize("con_local", [False, True],
+                         ids=["con-drive-activo", "con-local-activa"])
+def test_en_escritorio_desconectar_deja_al_retirado_sin_token(
+        api, cuentas, tmp_path, con_local):
+    c, conectar = api
+    conectar(c, "a")
+    viejo = get_storage()
+    viejo.list()
+    if con_local:
+        _post(c, "use", "local")
+        assert viejo.tokens.access_token() == "at-a"
+    else:
+        viejo.retire(wait=0)
+    epoca = account_epoch()
+    antes = set(cuentas.drives["a"].files)
+
+    _post(c, "disconnect")
+
+    assert account_epoch() > epoca
+    with pytest.raises(AccountChanged):
+        viejo.tokens.access_token()
+    with pytest.raises(AccountChanged):
+        _bajar(viejo, tmp_path, "A/tarde.mp3")
+    assert set(cuentas.drives["a"].files) == antes
+
+
+@pytest.mark.parametrize("cuenta", ["a", "b"], ids=["la-misma", "otra"])
+def test_en_escritorio_iniciar_sesion_sube_la_epoca(
+        api, cuentas, tmp_path, cuenta):
+    c, conectar = api
+    conectar(c, "a")
+    viejo = get_storage()
+    viejo.list()
+    _post(c, "use", "local")
+    epoca = account_epoch()
+
+    conectar(c, cuenta)
+
+    assert account_epoch() > epoca
+    with pytest.raises(AccountChanged):
+        viejo.tokens.access_token()
+
+
+def test_en_android_iniciar_sesion_sube_la_epoca(movil):
+    c, empujar = movil
+    _pedir(c)
+    empujar("a")
+    pinchado = android.android_tokens().pinned()
+    epoca = account_epoch()
+    _pedir(c)
+    assert account_epoch() == epoca, "pedir el enlace aun no cambia nada"
+
+    empujar("a")
+
+    assert account_epoch() > epoca
+    with pytest.raises(AccountChanged):
+        pinchado.access_token()
+
+
+def test_cambiar_de_cuenta_aborta_la_subida_en_el_bloque_siguiente(
+        cuentas, tmp_path, monkeypatch):
+    monkeypatch.setattr(drive, "UPLOAD_BLOCK", 4)
+    storage = _storage(cuentas, tmp_path, Token("a"))
+    storage.list()
+    src = tmp_path / "largo"
+    src.write_bytes(b"x" * 40)
+    avisos: list[int] = []
+
+    def on_bytes(done: int, total: int) -> None:
+        avisos.append(done)
+        if done:
+            new_account_epoch()
+
+    with pytest.raises(AccountChanged):
+        storage.put_files([("A/largo.mp3", src)], journal=True,
+                          on_bytes=on_bytes)
+
+    assert "largo.mp3" not in _nombres(cuentas, "a")
+    assert _pendientes(tmp_path) == []
+    assert max(avisos[:-1]) < 40
+
+
+# ------------------------------------------- la cola durante un cambio
+def _descargar_en_la_cola(durante=None) -> dict:
+    """Encola una pista y corre sus workers (y el reencolado) hasta el final."""
+    downloads.reset_for_tests()
+    # En Android la cola espera a que la UI informe la conexion.
+    downloads.set_network(type="wifi", online=True)
+    estado: dict = {}
+
+    async def correr() -> None:
+        (item_id,) = _encolar_pistas([0])
+        loop = asyncio.get_running_loop()
+        while True:
+            workers = [t for t in downloads._BG_TASKS
+                       if t.get_loop() is loop and not t.done()
+                       and t.get_coro().__name__ == "_worker"]
+            if not workers:
+                break
+            await asyncio.gather(*workers)
+        estado.update(downloads.get_item(item_id))
+
+    asyncio.run(correr())
+    return estado
+
+
+@pytest.fixture
+def enlaces(monkeypatch) -> list:
+    """El storage en cuyo registro se enlazo cada descarga terminada."""
+    from backend.app import main as main_mod
+    vistos: list = []
+    monkeypatch.setattr(main_mod, "link_saved_download",
+                        lambda track, key, storage=None: vistos.append(storage))
+    return vistos
+
+
+def _una_vez(monkeypatch, objeto, nombre, antes=None, despues=None) -> list:
+    """La primera llamada a `objeto.nombre` va rodeada por `antes`/`despues`."""
+    real = getattr(objeto, nombre)
+    hecho: list = []
+
+    def envuelta(*args, **kw):
+        primera = not hecho
+        hecho.append(True)
+        if primera and antes is not None:
+            antes()
+        out = real(*args, **kw)
+        if primera and despues is not None:
+            despues()
+        return out
+
+    monkeypatch.setattr(objeto, nombre, envuelta)
+    return hecho
+
+
+@pytest.mark.parametrize("momento", [
+    "antes-de-subir", "al-empezar-a-enviar", "ya-enviada",
+    "durante-la-subida-previa"])
+def test_cambiar_de_cuenta_durante_la_descarga_la_reencola_en_la_nueva(
+        ytdlp, api, cuentas, monkeypatch, enlaces, momento):
+    c, conectar = api
+    conectar(c, "a")
+    viejo = get_storage()
+    viejo.list()
+    en_flush, seguir = threading.Event(), threading.Event()
+    sign_in = threading.Thread(target=conectar, args=(c, "b"), daemon=True)
+
+    def cambiar() -> None:
+        conectar(c, "b")
+
+    def empezar_a_cambiar() -> None:
+        sign_in.start()
+        assert en_flush.wait(10)  # B ya firmo; el adapter aun no se retiro
+
+    if momento == "antes-de-subir":
+        _una_vez(monkeypatch, viejo, "put_files", antes=cambiar)
+    elif momento == "al-empezar-a-enviar":
+        _una_vez(monkeypatch, viejo, "_upload", antes=cambiar)
+    elif momento == "ya-enviada":
+        _una_vez(monkeypatch, viejo, "_upload", despues=cambiar)
+    else:
+        _una_vez(monkeypatch, viejo, "flush_all",
+                 antes=lambda: (en_flush.set(), seguir.wait(10)))
+        real = viejo.put_files
+
+        def durante(*args, **kw):
+            empezar_a_cambiar()
+            try:
+                return real(*args, **kw)
+            finally:
+                seguir.set()
+                sign_in.join(10)
+
+        monkeypatch.setattr(viejo, "put_files", durante)
+
+    item = _descargar_en_la_cola()
+
+    audio = "Linkin Park - suelta0.m4a"
+    nuevo = get_storage()
+    assert nuevo is not viejo
+    assert item["status"] == "done"
+    assert audio.replace("Linkin Park", "A") in _nombres(cuentas, "b")
+    assert enlaces == [nuevo], "solo termino la de B"
+    if momento != "ya-enviada":
+        assert not any(n.endswith(".m4a") for n in _nombres(cuentas, "a"))
+        assert not any(k.endswith(".m4a") for k in cuentas.indice("a"))
+
+
+def _pasar_a_local(monkeypatch, c, viejo, momento, extra=lambda: None) -> None:
+    def cambiar() -> None:
+        _post(c, "use", "local")
+        extra()
+
+    if momento == "bajando":
+        _una_vez(monkeypatch, downloader, "_write_tags", antes=cambiar)
+    else:
+        _una_vez(monkeypatch, viejo, "_upload", antes=cambiar)
+
+
+@pytest.mark.parametrize("momento", ["bajando", "subiendo"])
+def test_pasar_a_local_durante_una_descarga_la_termina_en_drive(
+        ytdlp, api, cuentas, tmp_path, monkeypatch, enlaces, momento):
+    c, conectar = api
+    conectar(c, "a")
+    viejo = get_storage()
+    viejo.list()
+    epoca = account_epoch()
+    _pasar_a_local(monkeypatch, c, viejo, momento)
+
+    item = _descargar_en_la_cola()
+
+    assert account_epoch() == epoca
+    assert item["status"] == "done"
+    assert "A - suelta0.m4a" in _nombres(cuentas, "a")
+    assert list(get_storage().list()) == [], "nada en la biblioteca local"
+    assert item["id"] not in downloads._REQUEUED
+    assert enlaces == [viejo]
+
+
+@pytest.mark.parametrize("momento", ["bajando", "subiendo"])
+def test_en_android_pasar_a_local_durante_una_descarga_la_termina_en_drive(
+        ytdlp, movil, cuentas, monkeypatch, enlaces, momento):
+    c, empujar = movil
+    _pedir(c)
+    empujar("a")
+    viejo = get_storage()
+    viejo.list()
+    epoca = account_epoch()
+    _pasar_a_local(monkeypatch, c, viejo, momento, extra=lambda: android.set_token(
+        "tok2-a", time.time() + 3000))
+
+    item = _descargar_en_la_cola()
+
+    assert account_epoch() == epoca
+    assert item["status"] == "done"
+    assert "A - suelta0.m4a" in _nombres(cuentas, "a")
+    assert list(get_storage().list()) == []
+
+
+def test_desconectar_con_la_descarga_aun_bajando_la_deja_en_local(
+        ytdlp, api, cuentas, monkeypatch, enlaces):
+    c, conectar = api
+    conectar(c, "a")
+    get_storage().list()
+    _una_vez(monkeypatch, downloader, "_write_tags",
+             antes=lambda: (_post(c, "use", "local"), _post(c, "disconnect")))
+
+    item = _descargar_en_la_cola()
+
+    assert item["status"] == "done"
+    assert [f.key for f in get_storage().list()] == ["A/A - suelta0.m4a"]
+    assert not any(n.endswith(".m4a") for n in _nombres(cuentas, "a"))
+
+
+def test_un_cambio_de_cuenta_no_pasa_por_un_fallo_de_portadas(
+        ytdlp, cuentas, tmp_path, monkeypatch):
+    """Con portadas, un `put_files` fallido se mira con `stat`: el adapter
+    viejo ve el audio en memoria y daria la descarga por hecha."""
+    storage = _storage(cuentas, tmp_path, Token("a"))
+    set_storage(storage)
+    storage.list()
+
+    async def portadas(url, work):
+        out = work / "g.jpg", work / "c.jpg"
+        for path in out:
+            path.write_bytes(b"\xff\xd8")
+        return out
+
+    monkeypatch.setattr(covers, "fetch_itunes_covers", portadas)
+    _una_vez(monkeypatch, storage, "_upload", despues=new_account_epoch)
+    track = _numb()
+    track.artwork_url = "https://is1-ssl.mzstatic.com/a/100x100bb.jpg"
+    track.extra["from_itunes"] = True
+
+    with pytest.raises(AccountChanged):
+        asyncio.run(ys.YtDlpSource().download(track, "original"))
+    set_storage(None)
+
+
+def test_un_cambio_de_cuenta_durante_la_miniatura_no_da_el_video_por_hecho(
+        ytdlp, cuentas, tmp_path, monkeypatch):
+    storage = _storage(cuentas, tmp_path, Token("a"))
+    set_storage(storage)
+    storage.list()
+
+    async def miniatura(*args):
+        new_account_epoch()
+        return None
+
+    monkeypatch.setattr(ys, "fetch_thumb", miniatura)
+
+    with pytest.raises(AccountChanged):
+        asyncio.run(ys.YtDlpSource().download(
+            _numb(), "original", media="video"))
+    set_storage(None)
 
 
 def test_en_android_desconectar_tumba_a_un_adapter_retirado_antes(movil):
