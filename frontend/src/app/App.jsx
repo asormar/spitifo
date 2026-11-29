@@ -618,6 +618,8 @@ export default function App() {
       setLib(null);
       setLibErr(false);
       setLibErrCode(null);
+      setLibPending(false);
+      setLibStalled(false);
     }
     loadHealth();
     loadLib();
