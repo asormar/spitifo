@@ -32,6 +32,7 @@ ese numero de cambios / ese tiempo.
 """
 from __future__ import annotations
 
+import heapq
 import json
 import logging
 import math
@@ -39,6 +40,7 @@ import os
 import re
 import threading
 import time
+import weakref
 from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Callable, Iterator
@@ -78,19 +80,6 @@ def has_journal_lines(data_dir: Path, device_id: str) -> bool:
             except OSError:
                 continue
     return False
-
-
-def adopt(legacy: Path, path: Path) -> None:
-    """Pasa el journal sin biblioteca (version anterior) a `path`, si ahi no hay
-    nada que pisar. Si falla, queda donde estaba para la proxima vez."""
-    try:
-        if not legacy.is_file() or not legacy.stat().st_size:
-            return
-        if path.is_file() and path.stat().st_size:
-            return
-        os.replace(legacy, path)
-    except OSError as exc:
-        log.warning("no se pudo retomar el journal %s: %s", legacy, exc)
 
 
 def encode(entry: IndexEntry, seq: int) -> bytes:
@@ -180,6 +169,28 @@ def _latest(path: Path) -> tuple[dict[str, IndexEntry | float], int, int]:
     return changes, max_seq, count
 
 
+def _records(path: Path) -> list[tuple[float, dict]]:
+    """Las lineas validas de `path` con la hora hasta la que llega cada una (la
+    mayor vista: asi el orden del archivo se conserva al intercalar)."""
+    out: list[tuple[float, dict]] = []
+    if not path.is_file():
+        return out
+    reached = -math.inf
+    for line in path.read_bytes().splitlines():
+        parsed = decode(line)
+        if parsed is None:
+            continue
+        reached = max(reached, _time(parsed[1]))
+        out.append((reached, json.loads(line.decode("utf-8"))))
+    return out
+
+
+def _same_change(raw: dict) -> str:
+    """Una linea sin su numero de secuencia, para reconocerla repetida."""
+    return json.dumps({k: v for k, v in raw.items() if k != "n"},
+                      sort_keys=True)
+
+
 def apply_changes(index: LibraryIndex,
                   changes: dict[str, IndexEntry | float]) -> LibraryIndex:
     """`index` con los cambios de `IndexJournal.snapshot` encima.
@@ -216,15 +227,8 @@ class IndexJournal:
         self._lock = threading.Lock()
         self._seq = 0
         self._pending = 0
-        self._last_compact = clock()
-
-    def switch(self, path: Path) -> None:
-        """Desde ahora lee y escribe `path` (el journal de otra biblioteca)."""
-        with self._lock:
-            self.path = Path(path)
-            self._seq = 0
-            self._pending = 0
-            self._last_compact = self._clock()
+        #: Desde cuando hay cambios sin subir: de ahi cuenta `compact_age_s`.
+        self._pending_since = clock()
 
     def load(self) -> dict[str, IndexEntry]:
         """Estado vigente del journal: la ultima entrada por clave.
@@ -237,8 +241,9 @@ class IndexJournal:
             with self._lock:
                 changes, max_seq, count = _latest(self.path)
                 self._seq = max(self._seq, max_seq)
+                if not self._pending:
+                    self._pending_since = self._clock()
                 self._pending = count
-                self._last_compact = self._clock()
             return {k: v for k, v in changes.items() if isinstance(v, IndexEntry)}
         except OSError as exc:
             log.warning("no se pudo leer el journal %s: %s", self.path, exc)
@@ -285,6 +290,8 @@ class IndexJournal:
         finally:
             os.close(fd)
         self._seq += len(lines)
+        if not self._pending:
+            self._pending_since = self._clock()
         self._pending += len(lines)
 
     def snapshot(self) -> tuple[dict[str, IndexEntry | float] | None, int]:
@@ -331,18 +338,59 @@ class IndexJournal:
                     log.warning("no se pudo compactar el journal %s: %s",
                                 self.path, exc)
                     return
-            tmp = self.path.with_name(f".{self.path.name}.{os.getpid()}.tmp")
             try:
-                self.path.parent.mkdir(parents=True, exist_ok=True)
-                tmp.write_bytes(b"".join(keep))
-                os.replace(tmp, self.path)
+                self._replace(b"".join(keep))
             except OSError as exc:
                 log.warning("no se pudo reescribir el journal %s: %s",
                             self.path, exc)
                 return
             self._seq = max(self._seq, upto_seq)
             self._pending = len(keep)
-            self._last_compact = self._clock()
+            # Lo que queda llego mientras subia: su plazo empieza ahora.
+            self._pending_since = self._clock()
+
+    def absorb(self, legacy: "IndexJournal") -> None:
+        """Suma las lineas de `legacy` a este journal y borra aquel.
+
+        Se intercalan por hora sin alterar el orden de cada archivo: para una
+        clave que esta en los dos gana el cambio mas nuevo. Las que entran
+        llevan una secuencia posterior a las de aqui, asi que una subida en
+        curso no las descarta. Una linea que ya esta (un corte antes de borrar
+        `legacy`) no se repite. Levanta OSError sin perder nada.
+        """
+        with legacy._lock, self._lock:
+            incoming = _records(legacy.path)
+            if incoming:
+                mine = _records(self.path)
+                seen = {_same_change(raw) for _at, raw in mine}
+                _changes, max_seq, _count = _latest(self.path)
+                seq = max(self._seq, max_seq)
+                added: list[tuple[float, dict]] = []
+                for at, raw in incoming:
+                    if _same_change(raw) not in seen:
+                        seq += 1
+                        added.append((at, {**raw, "n": seq}))
+                lines = [json.dumps(raw, sort_keys=True,
+                                    ensure_ascii=False).encode("utf-8") + b"\n"
+                         for _at, raw in heapq.merge(mine, added,
+                                                     key=lambda item: item[0])]
+                self._replace(b"".join(lines))
+                self._seq = seq
+                if not self._pending:
+                    self._pending_since = self._clock()
+                self._pending = len(lines)
+            legacy.path.unlink(missing_ok=True)
+            legacy._pending = 0
+
+    def _replace(self, data: bytes) -> None:
+        """Reescribe el archivo con replace atomico. Con `_lock` tomado."""
+        tmp = self.path.with_name(f".{self.path.name}.{os.getpid()}.tmp")
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with open(tmp, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, self.path)
 
     def should_compact(self) -> bool:
         """True si ya toca fundir el journal en el indice de la nube."""
@@ -350,7 +398,8 @@ class IndexJournal:
             if not self._pending:
                 return False
             return (self._pending >= self._compact_entries
-                    or (self._clock() - self._last_compact) >= self._compact_age_s)
+                    or self._clock() - self._pending_since
+                    >= self._compact_age_s)
 
     def clear(self) -> None:
         """Vacia el journal con replace atomico (nunca queda un archivo a medias).
@@ -361,17 +410,13 @@ class IndexJournal:
         pierde ni se duplica nada.
         """
         with self._lock:
-            tmp = self.path.with_name(f".{self.path.name}.{os.getpid()}.tmp")
             try:
-                self.path.parent.mkdir(parents=True, exist_ok=True)
-                tmp.write_bytes(b"")
-                os.replace(tmp, self.path)
+                self._replace(b"")
             except OSError as exc:
                 log.warning("no se pudo vaciar el journal %s: %s", self.path, exc)
                 return
             self._seq = 0
             self._pending = 0
-            self._last_compact = self._clock()
 
     def stats(self) -> dict:
         """Para `/api/storage`: cuantos cambios tiene y que tan atrasada puede
@@ -383,3 +428,32 @@ class IndexJournal:
                 "compact_after_seconds": self._compact_age_s,
                 "old_client_max_pending": max(self._pending, self._compact_entries),
             }
+
+
+#: Un solo `IndexJournal` por archivo mientras alguien lo use: dos adapters de la
+#: misma biblioteca comparten lock y secuencia.
+_SHARED: "weakref.WeakValueDictionary[str, IndexJournal]" = (
+    weakref.WeakValueDictionary())
+_SHARED_LOCK = threading.Lock()
+
+
+def shared_journal(path: Path, *,
+                   clock: Callable[[], float] = time.time) -> IndexJournal:
+    """El `IndexJournal` de `path`; el reloj es el de quien lo crea."""
+    key = os.path.normcase(os.path.abspath(path))
+    with _SHARED_LOCK:
+        journal = _SHARED.get(key)
+        if journal is None:
+            journal = _SHARED[key] = IndexJournal(path, clock=clock)
+        return journal
+
+
+def adopt(legacy: Path, path: Path) -> None:
+    """Pasa lo del journal sin biblioteca (version anterior) a `path`. Si falla,
+    queda donde estaba para la proxima vez."""
+    try:
+        if not legacy.is_file() or not legacy.stat().st_size:
+            return
+        shared_journal(path).absorb(shared_journal(legacy))
+    except OSError as exc:
+        log.warning("no se pudo retomar el journal %s: %s", legacy, exc)

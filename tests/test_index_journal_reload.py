@@ -778,20 +778,16 @@ def test_un_borrado_gana_a_la_linea_que_no_se_pudo_leer(
     _sigue_borrado(fake, reloj, tmp_path, "A/k.m4a")
 
 
-def test_sin_leer_ni_escribir_el_diario_una_descarga_no_toca_nada(
+def test_sin_leer_ni_escribir_el_diario_una_descarga_sube_el_indice(
         fake, reloj, tmp_path, monkeypatch):
     storage = _con_una_linea_sin_aplicar(fake, reloj, tmp_path, monkeypatch, 2)
     _falla_escritura_diario(monkeypatch)
-    propio, vista = storage._own, storage._index
-    subido = _subido(fake)
 
-    with pytest.raises(PermissionError):
-        storage._write_own(
-            lambda own: own.remove("A/base.m4a", reloj.now), journal=True)
+    storage._write_own(
+        lambda own: own.remove("A/base.m4a", reloj.now), journal=True)
 
-    assert storage._own is propio and storage._index is vista
+    assert "A/base.m4a" not in _vivas(_subido(fake))
     assert not storage._own_dirty
-    assert _subido(fake) == subido
 
 
 def test_leer_un_diario_vacio_no_es_lo_mismo_que_no_poder_leerlo(

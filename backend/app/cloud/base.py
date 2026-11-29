@@ -41,8 +41,8 @@ from ..saved import SavedBook, SavedFormatError
 from ..runtime import MEDIA_MIME_TYPES
 from ..storage import StoredFile, validate_key
 from .cache import AudioCache
-from .index_journal import (IndexJournal, adopt, apply_changes,
-                            has_journal_lines, journal_path, newer_than)
+from .index_journal import (adopt, apply_changes, has_journal_lines,
+                            journal_path, newer_than, shared_journal)
 from .library_index import IndexEntry, IndexFormatError, LibraryIndex
 from .snapshot import RemoteFile, SmallFileSnapshot
 from .tokens import TokenSource, default_data_dir
@@ -471,7 +471,7 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         # al cerrar un grupo, antes de cambiar de cuenta y al apagar (ver
         # `compact_index_journal`).
         self._journal_dir = Path(journal_dir or default_data_dir())
-        self._journal = IndexJournal(
+        self._journal = shared_journal(
             journal_path(self._journal_dir, device_id), clock=clock)
         self._journal_loaded = False
         # De que biblioteca es el journal en uso; None hasta la primera lectura.
@@ -911,7 +911,11 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         sin compactar (descargas y borrados): eso todavia no esta en la nube.
         """
         if force and flush:
-            self.flush_index()
+            try:
+                self.flush_index()
+            except LibraryChanged as exc:
+                # Se sigue: este listado pone en uso la biblioteca nueva.
+                log.warning("lo pendiente era de otra biblioteca: %s", exc)
         with self._index_lock:
             if (not force and self._index is not None
                     and (self._clock() - self._index_at) < INDEX_TTL):
@@ -994,7 +998,7 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
             self._missing.clear()
         path = journal_path(self._journal_dir, self.device_id, library)
         adopt(journal_path(self._journal_dir, self.device_id), path)
-        self._journal.switch(path)
+        self._journal = shared_journal(path, clock=self._clock)
         self._journal_library = library
         self._journal_loaded = False
 
@@ -1028,8 +1032,9 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         resultante.
 
         Si el journal no se puede leer, se anota TODO lo que cambia antes de
-        tocar la memoria; si tampoco se puede escribir, levanta OSError y no
-        cambia nada.
+        tocar la memoria. Si no se puede escribir (disco lleno), el cambio se
+        publica subiendo el indice en el acto: el archivo ya esta en la nube y
+        no puede quedar sin indexar. Retirado no sube, asi que levanta OSError.
         """
         with self._index_lock:
             self._load_index()
@@ -1067,17 +1072,9 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
             sin_anotar = False
             if pendientes is None:
                 # No se sabe que lineas hay: la ultima de cada clave que cambia
-                # tiene que ser la nueva. Si falla en una descarga, se sale sin
-                # tocar nada; sin diario (un borrado ya en la papelera), la
-                # subida inmediata es lo unico que guarda el cambio: se sigue.
-                try:
-                    self._journal.append(cambiados)
-                except OSError as exc:
-                    if journal:
-                        raise
-                    sin_anotar = True
-                    log.warning("no se pudo anotar en el journal %s: %s",
-                                self._journal.path, exc)
+                # tiene que ser la nueva. Si falla, la subida inmediata es lo
+                # unico que guarda el cambio.
+                sin_anotar = not self._try_append(cambiados)
             self._own = own
             # El indice recien escrito es el mas fresco para SUS claves: en un
             # empate de `updated_at` (el reloj de Windows tiene resolucion
@@ -1086,33 +1083,37 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
             self._index = own.merge(self._index or LibraryIndex())
             self._index_at = self._clock()
             batching = self._index_batch_depth > 0
-            if journal:
-                # `_own_dirty` se deja como estaba: si una subida anterior
-                # fallo, esa si hay que terminarla al compactar.
-                if pendientes is not None:
-                    self._journal.append(cambiados)
-            else:
+            if journal and pendientes is not None:
+                sin_anotar = not self._try_append(cambiados)
+            # Con journal, `_own_dirty` se deja como estaba: si una subida
+            # anterior fallo, esa si hay que terminarla al compactar.
+            if not journal or sin_anotar:
                 self._own_dirty = True
                 # Un borrado se anota siempre: si la subida no llega y el
                 # proceso se cierra, solo el journal lo recuerda. Y si este aun
                 # tiene una linea de una clave que cambia aqui, se anota el
                 # estado nuevo: la linea vieja no puede volver a aplicarse.
                 # Retirado no sube nada: el journal es lo unico que queda.
-                if pendientes is not None:
-                    try:
-                        self._journal.append(
-                            [e for e in cambiados
-                             if e.deleted or e.key in pendientes
-                             or self._retired])
-                    except OSError as exc:
-                        # La subida es lo principal (un borrado ya esta en la
-                        # papelera): se sigue, y sin esperar a la tanda.
-                        sin_anotar = True
-                        log.warning("no se pudo anotar en el journal %s: %s",
-                                    self._journal.path, exc)
-        if not journal and (sin_anotar or not batching):
+                if not journal and pendientes is not None:
+                    sin_anotar = not self._try_append(
+                        [e for e in cambiados
+                         if e.deleted or e.key in pendientes or self._retired])
+            if sin_anotar and self._retired:
+                raise OSError("no se pudo anotar el cambio en el journal")
+        if sin_anotar or not (journal or batching):
+            # Si no quedo anotado, no se espera a la tanda.
             self.flush_index()
         return own
+
+    def _try_append(self, entries: list[IndexEntry]) -> bool:
+        """Anota `entries` en el journal. False (y un aviso) si no se puede."""
+        try:
+            self._journal.append(entries)
+        except OSError as exc:
+            log.warning("no se pudo anotar en el journal %s: %s",
+                        self._journal.path, exc)
+            return False
+        return True
 
     def flush_index(self) -> None:
         """Sube el indice propio YA si tiene cambios sin subir. Bloqueante.
@@ -1145,6 +1146,12 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
             try:
                 remote_id = self._store_small(self._own_name(), own.to_bytes(),
                                               own_id)
+            except LibraryChanged:
+                # La biblioteca en memoria ya no es la de la nube: la proxima
+                # lectura la relee y cambia de diario.
+                with self._index_lock:
+                    self._index = None
+                raise
             finally:
                 self._index_target = None
             with self._index_lock:

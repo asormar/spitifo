@@ -964,25 +964,26 @@ def test_tres_descargas_sueltas_suben_el_indice_una_vez_como_mucho(
     assert _en_otro_dispositivo(drive.fake, tmp_path) == _SUELTAS
 
 
-def test_con_el_plazo_vencido_se_compacta_en_el_primer_hueco(drive):
-    drive.storage.list()  # el plazo cuenta desde la primera carga
-    drive.reloj.now += COMPACT_AGE_S
+def test_con_la_app_abierta_rato_tres_sueltas_suben_una_vez_como_mucho(drive):
+    drive.storage.list()
+    drive.reloj.now += COMPACT_AGE_S * 2  # el plazo cuenta desde el pendiente
 
     async def correr():
         await _sueltas([0])
         await drive.pausa.quieto()
-        assert drive.subidas == [_SUELTAS[:1]]
+        assert drive.subidas == []
         await _sueltas([1, 2])
-        await drive.pausa.quieto()
+        drive.reloj.now += COMPACT_AGE_S
+        await drive.pausa.seguir_una_vez()
 
     asyncio.run(correr())
 
-    assert len(drive.subidas) == 1
-    assert drive.storage.journal_stats()["pending"] == 2
+    assert drive.subidas == [_SUELTAS]
 
 
 def test_una_racha_larga_compacta_sin_esperar_a_la_cola_libre(
         drive, monkeypatch):
+    drive.storage.list()  # ya con el diario de su biblioteca
     monkeypatch.setattr(drive.storage._journal, "_compact_entries", 2)
     ids = _encolar_pistas(range(3))
 
@@ -998,6 +999,7 @@ def test_una_racha_larga_compacta_sin_esperar_a_la_cola_libre(
                          ids=["una-al-cerrar", "atraso-grande"])
 def test_un_grupo_sube_al_cerrar_salvo_que_el_diario_crezca_demasiado(
         tope, subidas, drive, monkeypatch):
+    drive.storage.list()
     monkeypatch.setattr(drive.storage._journal, "_compact_entries", 2)
     monkeypatch.setattr(downloads, "BATCH_BACKLOG_FACTOR", tope,
                         raising=False)
