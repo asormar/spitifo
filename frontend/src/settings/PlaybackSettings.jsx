@@ -10,8 +10,8 @@ import "./playback.css";
 
    La calidad y el ahorro son decisiones (cobalto), nunca sonido: el único rosa
    de esta pantalla no aparece, porque aquí no se reproduce nada. El crossfade
-   también es cobalto por la misma razón. El motor leerá el paso guardado en su
-   propia fase; esta vista solo lo elige y lo conserva.
+   también es cobalto por la misma razón. El motor lee el paso guardado; esta
+   vista solo lo elige y lo conserva.
    ------------------------------------------------------------------------- */
 
 export default function PlaybackSettings() {
@@ -94,7 +94,7 @@ export default function PlaybackSettings() {
           <div className="pb__tx">
             <p className="settings__label">Reproducción sin cortes</p>
             <p className="settings__note">
-              Siempre activa: no hay silencio entre canciones del mismo álbum o lista.
+              Siempre activa: la siguiente canción se prepara antes para acortar la pausa entre ambas.
             </p>
           </div>
         </div>

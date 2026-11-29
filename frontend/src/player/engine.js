@@ -1,14 +1,15 @@
 /* ---------------------------------------------------------------------------
    MOTOR DE REPRODUCCION
 
-   UN solo <audio> para toda la app. Antes cada fila de la biblioteca y cada
-   preview de una tarjeta tenian el suyo: con 300 filas habia 300 elementos y
-   podian sonar varios a la vez. Ahora el motor es el dueno del elemento, de la
+   UN solo motor de audio para toda la app. Antes cada fila de la biblioteca y
+   cada preview de una tarjeta tenian el suyo: con 300 filas habia 300 elementos
+   y podian sonar varios a la vez. Ahora el motor es el dueno del audio (dos
+   <audio> intercambiables: el que suena y el que precarga la siguiente), de la
    cancion actual y de la cola; las filas, los previews y el mini-reproductor
    solo pintan su estado y le mandan ordenes.
 
    El estado es una foto inmutable que se reemplaza entera en cada cambio y se
-   avisa a los suscriptores. Nada fuera de aqui toca el <audio>: si dos vistas
+   avisa a los suscriptores. Nada fuera de aqui toca los <audio>: si dos vistas
    guardaran su copia, volveriamos a tener estados desincronizados.
 
    El elemento se crea en el PRIMER uso (play, seek o volumen), no al importar:
@@ -94,12 +95,16 @@ export function createEngine({
   const seekEvents = new Set();
   let audio = null;
   /* Segundo elemento: precarga la siguiente pista para cambiar sin silencio.
-     Se crea solo cuando hay siguiente (las pruebas sin cola siguen viendo un
-     unico <audio>). `preloadReady` la pone el evento `canplay` de ese elemento. */
+     En cada cambio los dos intercambian papeles. Se crea solo cuando hay
+     siguiente. `preloadSrc` guarda la URL tal como se pidio: `element.src` la
+     devuelve absoluta y no sirve para comparar. `preloadReady` la ponen
+     `canplay` y `error` de ese elemento. */
   let preload = null;
   let preloadKey = null;
+  let preloadSrc = null;
   let preloadReady = false;
-  let fadeTimer = null;
+  /* Crossfade en curso: `from` es el elemento que sale, ya como `preload`. */
+  let fade = null;
   /* Claves ya adelantadas. Evita repetir el POST al reanudar una pausa, pero
      deja adelantar varias pistas de la cola. */
   const prefetched = new Set();
@@ -167,22 +172,25 @@ export function createEngine({
     trackEvents.forEach((fn) => fn(event));
   };
 
-  const durationNow = () =>
+  const durationNow = (track = state.track) =>
     Number.isFinite(audio?.duration) && audio.duration > 0
       ? audio.duration
-      : state.track?.duration || 0;
+      : track?.duration || 0;
 
-  /* Un fallo real de play() no llega por el evento `error`: AbortError es solo
-     la pausa antes de arrancar y no se pinta como fallo. */
-  const playFailed = (err) => {
-    if (err?.name === "AbortError") return;
+  /* Un fallo real de play() no llega por el evento `error`. */
+  const playFailed = () => {
+    endFade();
     emit({ failed: true, playing: false, buffering: false });
   };
 
-  const start = (element = ensureAudio()) => {
+  /* AbortError es solo la pausa (o el cambio) antes de arrancar y no se pinta
+     como fallo; el rechazo de un elemento que ya no es el activo, tampoco. */
+  const start = (onError = playFailed) => {
+    const element = ensureAudio();
     onPlayStart();
-    const p = element.play();
-    if (p && typeof p.catch === "function") p.catch(playFailed);
+    element.play()?.catch?.((err) => {
+      if (element === audio && err?.name !== "AbortError") onError();
+    });
   };
 
   /* Adelanta hasta las DOS siguientes pistas de biblioteca, sin esperar
@@ -232,35 +240,34 @@ export function createEngine({
     }
   };
 
-  /* Preload: solo escucha `canplay`. Antes de ese evento el elemento todavia
-     no tiene bytes decodificados y cambiar a el no ahorraria nada. */
-  const wirePreload = (a) => {
-    a.addEventListener("canplay", () => {
-      if (a === preload && preloadKey && state.queue[state.index + 1]?.key === preloadKey) {
-        preloadReady = true;
-      }
-    });
-  };
+  /* La que deberia sonar despues: la de abajo, o la primera si la cola da la
+     vuelta en orden (barajada, la vuelta no se conoce hasta llegar). */
+  const upcoming = () =>
+    state.queue[state.index + 1] ||
+    (wraps() && !state.shuffle && state.queue.length > 1
+      ? state.queue[0]
+      : null);
 
-  /* Segundo <audio>: deja la siguiente pista lista para sonar sin pedirla ni
-     decodificarla en el momento del cambio. Solo se crea si hay siguiente, y
-     nunca se engancha a la cola: el motor sigue teniendo UNA pista, UNA cola y
-     UNA Media Session. */
+  const preloaded = (track) =>
+    preloadReady && preloadKey === track?.key && preloadSrc === track.src;
+
+  /* Deja la siguiente pista pedida y decodificada en el segundo <audio>. Es
+     idempotente (se llama tambien desde el reloj, asi sigue los cambios de la
+     cola) y una precarga fallida no se repite: ese cambio sera una carga normal.
+     Durante un crossfade el segundo elemento aun suena: no se toca. */
   const preloadNext = () => {
-    const next = state.queue[state.index + 1];
-    if (!next || !next.src || next.kind === "preview") return;
-    if (preloadKey === next.key && preload?.src === next.src) return;
+    const next = upcoming();
+    if (fade || !next?.src || next.kind === "preview") return;
+    if (preloadKey === next.key && preloadSrc === next.src) return;
     if (!preload) {
       preload = createAudio();
-      preload.preload = "auto";
-      wirePreload(preload);
+      wire(preload);
     }
     preloadKey = next.key;
+    preloadSrc = next.src;
     preloadReady = false;
     preload.preload = "auto";
     preload.src = next.src;
-    preload.muted = state.muted;
-    preload.volume = state.volume;
     try {
       preload.load?.();
     } catch {
@@ -268,44 +275,46 @@ export function createEngine({
     }
   };
 
-  const stopFade = () => {
-    if (fadeTimer === null) return;
-    clearInterval(fadeTimer);
-    fadeTimer = null;
+  /* Corta la rampa: calla al que sale y deja al activo en el volumen elegido.
+     La llaman la propia rampa al terminar y todo lo que la interrumpe (otra
+     pista, pausa, error, volumen). */
+  const endFade = () => {
+    if (!fade) return;
+    clearInterval(fade.timer);
+    const { from } = fade;
+    fade = null;
+    from.pause();
+    audio.volume = state.volume;
   };
 
-  /* Rampa de volumen para el crossfade. El elemento nuevo sube desde 0 y el
-     viejo baja hasta 0 antes de pausarse; al terminar se devuelve el volumen
-     del ajuste. Un cambio de pista o una pausa corta la rampa. */
-  const fadeBetween = (from, to, seconds) => {
-    stopFade();
-    const target = state.volume;
-    const stepMs = 50;
-    let elapsed = 0;
-    try {
-      to.volume = 0;
-    } catch {
-      /* ignorado */
+  /* Rampa de volumen para el crossfade: el activo sube desde 0 y `from` baja.
+     Se mide con el reloj, no contando pasos: en segundo plano el navegador
+     espacia los timers y la rampa duraria mucho mas. */
+  const startFade = (from, seconds) => {
+    const began = Date.now();
+    audio.volume = 0;
+    const timer = setInterval(() => {
+      const k = Math.min(1, Math.max(0, (Date.now() - began) / (seconds * 1000)));
+      if (k < 1) {
+        from.volume = state.volume * (1 - k);
+        audio.volume = state.volume * k;
+        return;
+      }
+      endFade();
+      preloadNext();
+    }, 50);
+    fade = { from, timer };
+  };
+
+  /* El crossfade empieza ANTES del final (al llegar `ended` ya no queda nada que
+     fundir), y solo si la siguiente esta lista. En pistas muy cortas no ocupa
+     mas de la mitad. */
+  const fadeDue = (a) => {
+    if (a.paused || fade || state.repeat === "one" || !preloaded(upcoming())) {
+      return false;
     }
-    fadeTimer = setInterval(() => {
-      elapsed += stepMs / 1000;
-      const k = Math.min(1, elapsed / seconds);
-      try {
-        from.volume = Math.max(0, target * (1 - k));
-        to.volume = Math.min(target, target * k);
-      } catch {
-        /* ignorado */
-      }
-      if (k >= 1) {
-        stopFade();
-        try {
-          from.pause();
-        } catch {
-          /* ignorado */
-        }
-        to.volume = target;
-      }
-    }, stepMs);
+    const left = a.duration - a.currentTime;
+    return left > 0 && left <= Math.min(effectiveCrossfade(), a.duration / 2);
   };
 
   /* Un stream colgado: 8 s en "waiting" sin pasar a "playing" avisa "red
@@ -335,39 +344,51 @@ export function createEngine({
     }, STALL_MS);
   };
 
-  /* Los eventos se enganchan una sola vez, al crear el elemento. */
-  /* Ambos elementos se cablean igual, pero solo el ACTIVO manda eventos al
-     motor: cuando el antiguo pasa a preload (o el preload pasa a activo) no
-     queremos que su `pause`/`timeupdate` pise el estado de la pista que suena. */
-  const on = (a, event, fn) =>
-    a.addEventListener(event, (...args) => {
-      if (a === audio) fn(...args);
-    });
-
+  /* Los eventos se enganchan una sola vez, al crear cada elemento. Los dos se
+     cablean igual, pero solo el ACTIVO manda sobre el estado: el que precarga (o
+     se apaga en un crossfade) no puede pisar a la pista que suena. */
   const wire = (a) => {
-    on(a, "play", () => emit({ playing: true }));
-    on(a, "playing", () => {
+    const on = (event, fn) =>
+      a.addEventListener(event, () => {
+        if (a === audio) fn();
+      });
+    a.addEventListener("canplay", () => {
+      if (a === preload) preloadReady = true;
+    });
+    a.addEventListener("error", () => {
+      if (a === preload) preloadReady = false;
+    });
+    on("play", () => emit({ playing: true }));
+    on("playing", () => {
       clearStall();
       autoRetried = false;
       emit({ playing: true, buffering: false, stalled: false });
       prefetchNext();
+      preloadNext();
     });
-    on(a, "waiting", () => {
+    on("waiting", () => {
       emit({ buffering: true });
       armStall();
     });
-    on(a, "pause", () => {
+    on("pause", () => {
       clearStall();
+      /* Tambien la pausa del sistema (auriculares, otra app) calla al que sale. */
+      endFade();
       emit({ playing: false, buffering: false });
     });
-    on(a, "timeupdate", () => emit({ time: a.currentTime }));
-    on(a, "durationchange", () => emit({ duration: durationNow() }));
-    on(a, "loadedmetadata", () => emit({ duration: durationNow() }));
-    on(a, "error", () => {
+    on("timeupdate", () => {
+      emit({ time: a.currentTime });
+      preloadNext();
+      if (fadeDue(a)) next("end");
+    });
+    on("durationchange", () => emit({ duration: durationNow() }));
+    on("loadedmetadata", () => emit({ duration: durationNow() }));
+    on("error", () => {
       clearStall();
+      endFade();
       emit({ failed: true, playing: false, buffering: false, stalled: false });
     });
-    on(a, "ended", () => {
+    on("ended", () => {
       /* repeat one repite sin recargar el src: asignarlo de nuevo haria un
          viaje al backend y cortaria el buffer ya descargado. */
       if (state.repeat === "one") {
@@ -395,13 +416,26 @@ export function createEngine({
     return audio;
   };
 
-  /* Cargar una pista SIEMPRE pasa por aqui: es el unico sitio que escribe
-     `src`, asi que la cola y el indice no pueden quedar desfasados del audio. */
+  /* El camino normal: el elemento activo pide la pista. */
+  const assign = (src, at) => {
+    const a = ensureAudio();
+    a.preload = "auto";
+    a.src = src;
+    /* Retomar: con el src recien puesto el navegador guarda la posicion y la
+       aplica al cargar los metadatos. */
+    if (at > 0) a.currentTime = at;
+    a.volume = state.volume;
+    a.muted = state.muted;
+    start();
+  };
+
+  /* Cargar una pista SIEMPRE pasa por aqui (salvo `restore`), asi que la cola y
+     el indice no pueden quedar desfasados del audio. */
   const load = (track, queue, index, reason = "change", at = 0, meta = {}) => {
     const q = queue && queue.length ? queue : [track];
     const i = index >= 0 && index < q.length ? index : 0;
-    let a = ensureAudio();
-    stopFade();
+    const old = ensureAudio();
+    endFade();
     /* La cola nunca lleva la foto propia: siempre se guarda la de origen. */
     setBoundedMap(baseArt, track.key, track.artwork || null, BASE_ART_CAP);
     /* Se avisa ANTES de reemplazar la foto: quien escucha (el historial)
@@ -412,9 +446,8 @@ export function createEngine({
 
     /* Cambio sin silencio: si el preload ya tiene ESTA pista decodificada,
        intercambiamos los papeles en vez de asignar `src` y volver a descargar.
-       Si no esta listo (o no hay siguiente), el camino es el de siempre. */
-    const swap = preload && preloadReady && preload !== a &&
-      preloadKey === track.key && preload.src === track.src;
+       Un reintento pide siempre de nuevo. */
+    const swap = reason !== "retry" && preloaded(track);
     const common = {
       track,
       queue: q,
@@ -427,40 +460,45 @@ export function createEngine({
       stalled: false,
       ...meta,
     };
+    clearStall();
 
     if (swap) {
-      const old = a;
       audio = preload;
       preload = old;
       preloadKey = null;
-      preloadReady = false;
-      a = audio;
-      clearStall();
       autoRetried = false;
-      /* Sin spinner: el elemento entrante ya tiene datos, anunciar "buffering"
-         seria un parpadeo justo en el cambio. */
-      emit({ ...common, buffering: false, playing: true });
-      a.currentTime = at;
-      a.muted = state.muted;
-      const seconds = effectiveCrossfade();
+      /* Sus eventos de metadatos ya pasaron mientras precargaba. Sin spinner: el
+         elemento entrante ya tiene datos, anunciar "buffering" seria un parpadeo
+         justo en el cambio. */
+      emit({
+        ...common,
+        duration: durationNow(track),
+        buffering: false,
+        playing: true,
+      });
+      audio.currentTime = at;
+      audio.muted = state.muted;
+      let seconds = effectiveCrossfade();
+      const left = old.duration - old.currentTime;
+      if (left < seconds) seconds = left;
       if (seconds > 0 && !old.paused) {
-        start(a);
-        fadeBetween(old, a, seconds);
+        startFade(old, seconds);
       } else {
-        a.volume = state.volume;
-        start(a);
+        audio.volume = state.volume;
         old.pause();
       }
+      /* Si el elemento precargado no puede sonar (autoplay por elemento, fuente
+         caducada), se vuelve al anterior y se carga como siempre. */
+      start(() => {
+        endFade();
+        [audio, preload] = [preload, audio];
+        preloadKey = null;
+        emit({ buffering: true, playing: false, failed: false });
+        assign(track.src, at);
+      });
     } else {
       emit({ ...common, buffering: true, playing: false });
-      a.preload = "auto";
-      a.src = track.src;
-      /* Retomar: con el src recien puesto el navegador guarda la posicion y la
-         aplica al cargar los metadatos. */
-      if (at > 0) a.currentTime = at;
-      a.volume = state.volume;
-      a.muted = state.muted;
-      start(a);
+      assign(track.src, at);
     }
 
     /* Armar el adelanto de la cola tambien al cargar, no solo al oir `playing`:
@@ -528,9 +566,8 @@ export function createEngine({
     if (!track) return;
     const q = queue && queue.length ? queue : [track];
     const i = index >= 0 && index < q.length ? index : 0;
-    stopFade();
+    endFade();
     preloadKey = null;
-    preloadReady = false;
     const a = ensureAudio();
     baseArt.set(track.key, track.artwork || null);
     original = q.slice();
@@ -558,8 +595,7 @@ export function createEngine({
 
   const pause = () => {
     if (!audio) return;
-    stopFade();
-    audio.volume = state.volume;
+    endFade();
     audio.pause();
   };
 
@@ -723,6 +759,7 @@ export function createEngine({
       load(nextTrack, queue, index, "change");
     } else {
       if (audio) {
+        endFade();
         audio.pause();
         try {
           audio.currentTime = 0;
@@ -782,33 +819,24 @@ export function createEngine({
       REPEAT_MODES[(REPEAT_MODES.indexOf(state.repeat) + 1) % REPEAT_MODES.length]
     );
 
-  const setVolume = (v) => {
-    const volume = Math.min(Math.max(Number(v) || 0, 0), 1);
-    const muted = volume === 0;
-    stopFade();
+  const applyVolume = (volume, muted) => {
+    endFade();
     const a = ensureAudio();
     a.volume = volume;
     a.muted = muted;
-    if (preload) {
-      preload.volume = volume;
-      preload.muted = muted;
-    }
     emit({ volume, muted });
+  };
+
+  const setVolume = (v) => {
+    const volume = Math.min(Math.max(Number(v) || 0, 0), 1);
+    applyVolume(volume, volume === 0);
   };
 
   const toggleMute = () => {
     const muted = !(state.muted || state.volume === 0);
     /* Reactivar desde 0 devolveria el silencio con el icono de sonido. */
     const volume = !muted && state.volume === 0 ? DEFAULT_VOLUME : state.volume;
-    stopFade();
-    const a = ensureAudio();
-    a.volume = volume;
-    a.muted = muted;
-    if (preload) {
-      preload.volume = volume;
-      preload.muted = muted;
-    }
-    emit({ volume, muted });
+    applyVolume(volume, muted);
   };
 
   /* La hoja de foto cambia la portada de la pista que suena sin tocar el audio.
