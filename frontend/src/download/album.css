@@ -336,7 +336,6 @@
   font-size: var(--fs-label);
 }
 
-.ql__retry,
 .ql__cancel {
   min-height: 44px;
   padding: 0 var(--sp-2);
