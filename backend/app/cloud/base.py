@@ -22,7 +22,7 @@ import secrets
 import tempfile
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
@@ -236,6 +236,13 @@ class _Blob(NamedTuple):
     cached: bool
 
 
+class _Listing(NamedTuple):
+    """Un listado de archivos chicos en curso: que pidio y donde deja lo visto."""
+
+    prefixes: frozenset[str]
+    result: Future
+
+
 def default_device_id(data_dir: Path) -> str:
     """Id aleatorio del dispositivo, guardado una vez en `data_dir/device_id`.
 
@@ -351,6 +358,10 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         # Sube cada vez que un archivo chico se crea o se borra: un listado
         # combinado pedido ANTES de ese cambio no se guarda como fresco.
         self._small_gen = 0
+        # Listados en curso que todavia pueden servir a quien llegue (bajo
+        # `_small_lock`). Cualquier escritura propia los saca a todos: se
+        # pidieron antes y pueden no verla.
+        self._listings: list[_Listing] = []
         # True mientras los ids de carpeta vengan del disco y ninguna request
         # los haya confirmado: un listado vacio con ellos se vuelve a verificar.
         self._folders_from_disk = False
@@ -500,20 +511,60 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
 
         Si un listado reciente de TODOS los prefijos (`warm_small_files`, o un
         pedido anterior que ya los cubria) sigue fresco, se reusa filtrado en
-        memoria y no se pide nada a la nube. Si no, es la unica puerta de
-        entrada al hook `_list_small_files`: deja lo que dijo el listado (para
-        decidir despues si la copia local sirve) y saca de la copia local lo
-        que ya no existe en la nube.
+        memoria y no se pide nada a la nube. Si hay uno EN CURSO que cubre los
+        prefijos y no hubo escrituras propias desde que salio, se espera su
+        resultado (o su error). Si no, se pide con `_run_listing`.
 
         `fresh` (una relectura forzada) siempre pregunta a la nube: forzar es
-        justamente querer ver lo que otro dispositivo escribio recien.
+        justamente querer ver lo que otro dispositivo escribio recien, y un
+        listado que salio antes puede no traerlo.
+
+        Quien espera no puede tener `_lock` tomado: el listado en curso lo pide
+        para resolver los ids de carpeta.
         """
+        running: _Listing | None = None
         with self._small_lock:
             warm, warm_at = self._small_warm, self._small_warm_at
             gen = self._small_gen
-        if (not fresh and warm is not None
-                and (self._clock() - warm_at) < INDEX_TTL):
-            return [rf for rf in warm if rf.name.startswith(prefixes)]
+            if (not fresh and warm is not None
+                    and (self._clock() - warm_at) < INDEX_TTL):
+                return [rf for rf in warm if rf.name.startswith(prefixes)]
+            if not fresh:
+                running = next((item for item in reversed(self._listings)
+                                if item.prefixes.issuperset(prefixes)), None)
+            if running is None:
+                mine = _Listing(frozenset(prefixes), Future())
+                self._listings.append(mine)
+        if running is not None:
+            return [rf for rf in self._wait_listing(running)
+                    if rf.name.startswith(prefixes)]
+        try:
+            files = self._run_listing(prefixes, fresh, gen)
+        except BaseException as exc:
+            self._end_listing(mine)
+            mine.result.set_exception(exc)
+            raise
+        self._end_listing(mine)
+        mine.result.set_result(files)
+        return files
+
+    def _wait_listing(self, listing: _Listing) -> list[RemoteFile]:
+        """Lo que traiga un listado en curso; si falla, levanta el mismo error."""
+        return listing.result.result()
+
+    def _end_listing(self, listing: _Listing) -> None:
+        with self._small_lock:
+            if listing in self._listings:
+                self._listings.remove(listing)
+
+    def _run_listing(self, prefixes: tuple[str, ...], fresh: bool,
+                     gen: int) -> list[RemoteFile]:
+        """Pide el listado a la nube: la unica entrada a `_list_small_files`.
+
+        Deja lo que dijo (para decidir despues si la copia local sirve) y saca
+        de la copia local lo que ya no existe en la nube. `gen` es el
+        `_small_gen` de antes de pedirlo.
+        """
         files = list(self._list_small_files(prefixes))
         by_prefix: dict[str, set[str]] = {prefix: set() for prefix in prefixes}
         with self._small_lock:
@@ -654,6 +705,7 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         """Un archivo chico nuevo o borrado deja viejo el listado combinado."""
         self._small_warm = None
         self._small_gen += 1
+        self._listings.clear()
 
     def _forget_small(self, remote_id: str) -> None:
         with self._small_lock:
@@ -669,6 +721,10 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         if ref:
             meta = self._replace_file(ref, data)
             remote_id = ref
+            with self._small_lock:
+                # El listado combinado sigue valiendo (mismos archivos), pero
+                # uno en curso puede traer la version anterior.
+                self._listings.clear()
         else:
             meta = self._create_file(name, data)
             remote_id = str(meta["id"])
