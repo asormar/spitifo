@@ -36,10 +36,11 @@ const TRIM_TO = 1_900;
 const NEWEST_KEPT = 500;
 
 /* De las pistas recortadas se guarda aparte lo justo para saber que se oyeron,
-   su cuenta y recuperarlas si vuelven a sonar: `[clave, plays, skips, ms]`.
-   El tope es solo del disco: en la sesion el registro va entero. Con 55 a 70 caracteres por pista, el tope ronda los 540.000 (un 11 % de una
-   cuota de localStorage de 5 millones) y, con `tracks`, casi 10.000
-   pistas recordadas sin servidor. */
+   su cuenta, recuperarlas si vuelven a sonar y desempatar por la hora:
+   `[clave, plays, skips, ms, last]`. El tope es solo del disco: en la sesion
+   el registro va entero. Con 65 a 80 caracteres por pista, el tope ronda los
+   630.000 (un 13 % de una cuota de localStorage de 5 millones) y, con
+   `tracks`, casi 10.000 pistas recordadas sin servidor. */
 const DROPPED_KEY = "spitifo:history:dropped";
 const DROPPED_CAP = 8_000;
 
@@ -67,7 +68,7 @@ function addDropped(dropped, { tracks, cut }) {
   const next = new Map();
   for (const [key, t] of cut) {
     const stats = [num(t?.plays), num(t?.skips), num(t?.listened_ms)];
-    if (stats.some(Boolean)) next.set(key, stats);
+    if (stats.some(Boolean)) next.set(key, [...stats, num(t?.last)]);
   }
   for (const [key, stats] of dropped) {
     if (!next.has(key) && !Object.hasOwn(tracks, key)) next.set(key, stats);
@@ -129,25 +130,28 @@ const droppedFrom = (rows) =>
   new Map(
     (Array.isArray(rows) ? rows : [])
       .filter((row) => Array.isArray(row) && typeof row[0] === "string")
-      .map(([key, plays, skips, ms]) => [key, [num(plays), num(skips), num(ms)]])
+      .map(([key, ...stats]) => [key, [0, 1, 2, 3].map((i) => num(stats[i]))])
   );
 
 /* `plays` por clave, para desempatar busquedas (model.plays en
-   ListenProvider) y para la ficha, y `heard`, las claves con algun reproducir u
-   omitir, para "Sin escuchar todavia". Llevan TODAS las claves, tambien las que
-   capTracks deja fuera; no se copian y `tracks` manda sobre el registro. Son un
-   Map y un Set MUTABLES que no cambian de identidad entre eventos: actualizarlos
+   ListenProvider) y para la ficha; `lasts`, la hora del ultimo evento, y
+   `heard`, las claves con algun reproducir u omitir, para "Sin escuchar
+   todavia". Llevan TODAS las claves, tambien las que capTracks deja fuera; no
+   se copian y `tracks` manda sobre el registro. Son Map y Set MUTABLES que no cambian de identidad entre eventos: actualizarlos
    en record() es O(1) en vez de reconstruirlos sobre TODO tracks, y al no
    cambiar de referencia no invalidan el memo de ListenProvider que usa `plays`
    (P-large-library-scale-5). */
-const note = ({ plays, heard }, key, count, skips) => {
+const note = ({ plays, lasts, heard }, key, count, skips, last) => {
   plays.set(key, count);
+  lasts.set(key, last);
   if (count > 0 || skips > 0) heard.add(key);
 };
 const indexOf = (dropped, tracks) => {
-  const index = { plays: new Map(), heard: new Set() };
-  for (const [key, [plays, skips]] of dropped) note(index, key, plays, skips);
-  for (const [key, t] of Object.entries(tracks || {})) note(index, key, num(t?.plays), num(t?.skips));
+  const index = { plays: new Map(), lasts: new Map(), heard: new Set() };
+  for (const [key, [plays, skips, , last]] of dropped) note(index, key, plays, skips, last);
+  for (const [key, t] of Object.entries(tracks || {})) {
+    note(index, key, num(t?.plays), num(t?.skips), num(t?.last));
+  }
   return index;
 };
 
@@ -290,12 +294,12 @@ export function createHistory({
     if (!event || typeof event.k !== "string" || !event.k) return false;
     const t = Number(event.t) || Math.floor(now());
     /* Una recortada que vuelve a sonar no empieza de cero. */
-    const [plays = 0, skips = 0, listened = 0] = dropped.get(event.k) || [];
+    const [plays = 0, skips = 0, listened = 0, heardAt = 0] = dropped.get(event.k) || [];
     const previous = state.tracks[event.k] || {
       plays,
       skips,
       listened_ms: listened,
-      last: 0,
+      last: heardAt,
       score: 0,
       pos: 0,
       dur: 0,
@@ -333,7 +337,7 @@ export function createHistory({
       .slice(0, RECENT_LIMIT);
 
     /* Las MISMAS instancias, mutadas: ver indexOf() arriba. */
-    note(state, event.k, track.plays, track.skips);
+    note(state, event.k, track.plays, track.skips, track.last);
     const capped = capTracks({ ...state.tracks, [event.k]: track }, event.k);
     if (capped.cut.length) {
       dropped = addDropped(dropped, capped);

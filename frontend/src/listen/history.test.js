@@ -5,6 +5,7 @@ import {
   createHistory,
   mostPlayed,
 } from "./history.js";
+import { topItems } from "./home.js";
 
 const json = (status, data) => ({
   ok: status < 400,
@@ -613,6 +614,28 @@ describe("tracks dropped by the cap", () => {
     store.flush();
     expect(disk.dropped().map(([key]) => key)).not.toContain("vieja");
     expect(unheard(open(null))).toEqual(["nunca"]);
+  });
+
+  it("breaks a tie in the most played by the latest event, dropped or not", async () => {
+    storage();
+    const tracks = { ...summaryOf(1998), vieja: stat(1, 2, 90_000, 900) };
+    tracks.soloOmitida = stat(0, 3, 4_000, 5);
+    tracks.k0 = stat(1, 0, 1, 7);
+    const dropped = (state) => {
+      const byKey = new Map(["vieja", "k0"].map((key) => [key, { key, kind: "audio" }]));
+      return topItems(state, byKey, 2).map((t) => [t.entry.key, t.last]);
+    };
+    for (let i = 1998; i < 2100; i++) tracks[`k${i}`] = stat(1, 0, 1, 1000 + i);
+    const first = open(tracks);
+    await first.load();
+    first.flush();
+    expect(first.getState().tracks).not.toHaveProperty("vieja");
+    expect(dropped(first.getState())).toEqual([["vieja", 900], ["k0", 7]]);
+    const second = open(null);
+    expect(dropped(second.getState())).toEqual([["vieja", 900], ["k0", 7]]);
+    /* Un evento atrasado no le quita la hora que ya tenia. */
+    second.record(event({ t: 800, k: "vieja", o: "skip" }));
+    expect(second.getState().tracks.vieja.last).toBe(900);
   });
 
   it("keeps skips and time within the session for a row beyond the saved cap", async () => {

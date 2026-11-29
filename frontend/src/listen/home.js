@@ -323,7 +323,7 @@ export function topItems(state, byKey, n) {
     /* Dos claves, una cancion: se juntan sus reproducciones antes de ordenar. */
     const row = summed.get(entry) || { entry, plays: 0, last: 0 };
     row.plays += plays;
-    row.last = Math.max(row.last, Number(tracks[key]?.last) || 0);
+    row.last = Math.max(row.last, Number(tracks[key]?.last ?? state.lasts?.get(key)) || 0);
     summed.set(entry, row);
   }
   return [...summed.values()]
