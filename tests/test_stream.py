@@ -259,9 +259,9 @@ def test_fallo_rapido_cae_al_completo_e_invalida_visitor(monkeypatch):
     invalidados = []
     real = stream.invalidate
 
-    def spy():
+    def spy(failed=None):
         invalidados.append(1)
-        real()
+        real(failed)
 
     monkeypatch.setattr(stream, "invalidate", spy)
     full = []

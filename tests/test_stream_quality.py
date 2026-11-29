@@ -129,6 +129,25 @@ def test_invalidate_conserva_el_ultimo_visitor_bueno(monkeypatch):
     assert asyncio.run(stream.ensure_visitor()) == "bueno"
 
 
+def test_invalidate_suelta_el_respaldo_si_es_el_que_fallo(monkeypatch):
+    monkeypatch.setattr(stream, "_fetch_visitor_sync", lambda: "bueno")
+    asyncio.run(stream.ensure_visitor())
+    stream.invalidate()
+    # La home ya no da uno nuevo: se usa el respaldo, y es ese el que falla.
+    monkeypatch.setattr(stream, "_fetch_visitor_sync", lambda: None)
+    assert asyncio.run(stream.ensure_visitor()) == "bueno"
+    stream.invalidate("bueno")
+    assert stream._visitor_stale is None
+    assert asyncio.run(stream.ensure_visitor()) is None
+
+
+def test_un_video_que_falla_con_el_visitor_fresco_no_suelta_el_respaldo(monkeypatch):
+    monkeypatch.setattr(stream, "_fetch_visitor_sync", lambda: "bueno")
+    asyncio.run(stream.ensure_visitor())
+    stream.invalidate("bueno")
+    assert stream._visitor_stale == "bueno"
+
+
 def test_clear_si_borra_el_ultimo_visitor(monkeypatch):
     monkeypatch.setattr(stream, "_fetch_visitor_sync", lambda: "bueno")
     asyncio.run(stream.ensure_visitor())

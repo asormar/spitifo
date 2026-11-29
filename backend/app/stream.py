@@ -222,15 +222,19 @@ async def fast_raw(url: str) -> dict | None:
     return raw if isinstance(raw, dict) and raw.get("formats") else None
 
 
-def invalidate() -> None:
+def invalidate(failed: str | None = None) -> None:
     """Descarta el visitor_data y los YoutubeDL construidos con el.
 
     El ultimo bueno (`_visitor_stale`) se queda: aqui se llega por el fallo de
     UN video, y si ademas la home no contesta es lo unico que evita que todos
-    los siguientes vayan por el camino completo.
+    los siguientes vayan por el camino completo. Salvo si lo que fallo era ese
+    mismo respaldo (la home ya no daba uno nuevo): seguir probandolo costaria
+    el intento rapido en cada resolve.
     """
-    global _visitor, _visitor_at, _visitor_failed_at
+    global _visitor, _visitor_at, _visitor_failed_at, _visitor_stale
     with _visitor_lock:
+        if failed is not None and failed == _visitor_stale and failed != _visitor:
+            _visitor_stale = None
         _visitor = None
         _visitor_at = 0.0
         _visitor_failed_at = 0.0
@@ -512,6 +516,7 @@ async def _resolve_uncached(url: str, clave: str,
     from .ytdlp_source import BotCheckError
 
     t0 = time.monotonic()
+    visitor = None
     try:
         # Si el pool esta vacio (play antes de que termine el prewarm),
         # `_pooled` construye un YoutubeDL nuevo EN EL LOOP: sin esto, esa
@@ -530,7 +535,7 @@ async def _resolve_uncached(url: str, clave: str,
         # Un visitor_data viejo es la causa mas comun: se descarta y se reintenta
         # con el camino completo, que es mas lento pero aguanta el muro.
         log.info("stream: camino rapido fallo (%s), probando el completo", type(e).__name__)
-        invalidate()
+        invalidate(visitor)
         try:
             formato = _FORMAT_POR_CALIDAD.get(quality, "bestaudio")
             info = await asyncio.wait_for(
