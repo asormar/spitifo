@@ -303,7 +303,7 @@ def test_fold_borra_meses_viejos_pero_conserva_el_historial(tmp_path):
     assert out["tracks"]["A/A - Viejo.mp3"]["plays"] == 1
 
     # Un append posterior no vuelve a sumar lo plegado.
-    storage.append_listens([actual], now=T0)
+    storage.append_listens([_event(T0 + 1)], now=T0)
     assert storage.load_listens_summary(now=T0)["tracks"][
         "A/A - Uno.mp3"]["plays"] == 2
 
