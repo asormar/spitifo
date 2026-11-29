@@ -363,21 +363,23 @@ def _sync_from_job(item_id: str, job: dict, *, save: bool = False) -> None:
 
 
 def _progress_cb(item_id: str):
-    """Aviso del hook de yt-dlp: el item se actualiza 1 vez/s, pero el JSON
-    solo se reescribe si cambio status/phase o pasaron PROGRESS_SAVE_S."""
+    """Aviso de progreso: un cambio de status/phase pasa al item en el acto y
+    el avance suelto 1 vez/s. El JSON solo se reescribe si cambio status/phase
+    o pasaron PROGRESS_SAVE_S."""
     ultimo = [0.0]
     ultimo_save = [0.0]
+    ultima_fase: list[tuple | None] = [None]
 
     def cb() -> None:
+        from .ytdlp_source import get_job
         ahora = time.time()
-        if ahora - ultimo[0] < 1.0:
+        job = get_job(item_id) or {}
+        fase = (job.get("status"), job.get("phase"))
+        cambio = fase != ultima_fase[0]
+        if not cambio and ahora - ultimo[0] < 1.0:
             return
         ultimo[0] = ahora
-        from .ytdlp_source import get_job
-        job = get_job(item_id) or {}
-        item = get_item(item_id) or {}
-        cambio = (job.get("status") != item.get("status")
-                  or job.get("phase") != item.get("phase"))
+        ultima_fase[0] = fase
         guardar = cambio or ahora - ultimo_save[0] >= PROGRESS_SAVE_S
         if guardar:
             ultimo_save[0] = ahora

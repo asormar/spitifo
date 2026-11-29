@@ -251,6 +251,39 @@ def test_la_fase_de_subida_publica_progreso_propio(ytdlp, monkeypatch):
     assert resultado["key"].endswith(".m4a")
 
 
+def test_la_cola_ve_la_subida_aunque_llegue_antes_de_un_segundo(ytdlp, monkeypatch):
+    """Convertir y empezar a subir caben en menos de 1 s: el item de la cola
+    tiene que pasar a `uploading` igual (P-downloads-pipeline-3)."""
+    from backend.app import ytdlp_source as ys
+    downloads.reset_for_tests()
+    monkeypatch.setattr(downloads, "_save", lambda: None)
+    job_id = ys.new_job("Numb")
+    downloads._QUEUE[job_id] = {"id": job_id, "status": "downloading",
+                                "phase": "preparing", "progress": 0.0}
+    cb = downloads._progress_cb(job_id)
+    visto = {}
+    original_files = ytdlp.put_files
+
+    def espia(items, **kw):
+        visto.update(downloads.get_item(job_id))
+        kw["journal"] = False
+        return original_files(items, **kw)
+
+    monkeypatch.setattr(ytdlp, "put_files", espia)
+    ys.JOBS[job_id].update(status="processing", phase="converting",
+                           progress=100.0)
+    cb()  # ultimo aviso de yt-dlp, justo antes de subir
+    try:
+        asyncio.run(ys.YtDlpSource().download(
+            _numb(), "original", job_id=job_id, on_progress=cb))
+        assert visto, "no llego a subir"
+        assert (visto["status"], visto["phase"], visto["progress"]) == (
+            "processing", "uploading", 0.0)
+    finally:
+        downloads.reset_for_tests()
+        ys.JOBS.pop(job_id, None)
+
+
 def test_el_veredicto_entra_en_el_mismo_lote_que_el_audio(ytdlp, monkeypatch):
     """No hay un segundo PUT serial del shard justo despues de subir el audio."""
     from backend.app import ytdlp_source as ys

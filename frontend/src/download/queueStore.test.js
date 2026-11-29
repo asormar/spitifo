@@ -173,6 +173,59 @@ describe("cola: espejo de GET /api/downloads", () => {
     s.dispose();
   });
 
+  it.each(["error", "cancelled"])("un grupo que cierra con la ultima en %s refresca una vez lo ya bajado", (last) => {
+    const s = createQueueStore();
+    const onLibrary = vi.fn();
+    s.setHooks({ onLibrary });
+    const group = { id: `album:${last}`, title: "Dynamo" };
+    const poll = (a, b) => s.applyPayload({ items: [item(60, a, { group }), item(61, b, { group })] });
+    poll("queued", "queued");
+    poll("done", "downloading");
+    expect(onLibrary).not.toHaveBeenCalled();
+    poll("done", last);
+    poll("done", last);
+    expect(onLibrary).toHaveBeenCalledTimes(1);
+    s.dispose();
+  });
+
+  it("reintentar la fallida sin que baje nada nuevo no vuelve a refrescar", () => {
+    const s = createQueueStore();
+    const onLibrary = vi.fn();
+    s.setHooks({ onLibrary });
+    const group = { id: "album:retry", title: "Dynamo" };
+    const poll = (b) => s.applyPayload({ items: [item(62, "done", { group }), item(63, b, { group })] });
+    s.applyPayload({ items: [item(62, "queued", { group }), item(63, "queued", { group })] });
+    poll("error");
+    poll("queued");
+    poll("error");
+    expect(onLibrary).toHaveBeenCalledTimes(1);
+    s.dispose();
+  });
+
+  it("un grupo que sale de la cola sin verse cerrar refresca una vez", () => {
+    const s = createQueueStore();
+    const onLibrary = vi.fn();
+    s.setHooks({ onLibrary });
+    const group = { id: "album:gone", title: "Dynamo" };
+    s.applyPayload({ items: [item(65, "queued", { group }), item(66, "queued", { group })] });
+    s.applyPayload({ items: [item(65, "done", { group }), item(66, "downloading", { group })] });
+    s.applyPayload({ items: [] });
+    s.applyPayload({ items: [] });
+    expect(onLibrary).toHaveBeenCalledTimes(1);
+    s.dispose();
+  });
+
+  it("un grupo sin ninguna pista bajada no refresca", () => {
+    const s = createQueueStore();
+    const onLibrary = vi.fn();
+    s.setHooks({ onLibrary });
+    const group = { id: "album:none", title: "Dynamo" };
+    s.applyPayload({ items: [item(64, "queued", { group })] });
+    s.applyPayload({ items: [item(64, "cancelled", { group })] });
+    expect(onLibrary).not.toHaveBeenCalled();
+    s.dispose();
+  });
+
   it("no avisa al terminar un grupo de una sola pista", () => {
     const s = createQueueStore();
     const onToast = vi.fn();

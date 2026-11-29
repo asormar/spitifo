@@ -1645,6 +1645,8 @@ class YtDlpSource(Source):
                         on_progress()
 
                 with _JOBS_LOCK:
+                    # Sin postproceso el status seguiria en "downloading".
+                    JOBS[job_id]["status"] = "processing"
                     JOBS[job_id]["phase"] = "uploading"
                     JOBS[job_id]["progress"] = 0.0
                 if on_progress is not None:

@@ -16,6 +16,11 @@ describe("estado de una fila", () => {
     expect(dlWaiting(st)).toBe(true);
   });
 
+  it("sin bytes subidos todavia no finge un 0 %", () => {
+    expect(dlText(dlState({ job: { status: "processing", phase: "uploading", progress: 0 } })))
+      .toBe("Subiendo…");
+  });
+
   it("guardar sigue siendo 100 %", () => {
     expect(dlState({ job: { status: "processing", phase: "saving" } }))
       .toEqual({ id: "save", pct: 100 });

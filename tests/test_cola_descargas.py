@@ -490,10 +490,7 @@ def test_cambio_de_status_o_phase_guarda_en_el_acto(monkeypatch):
     assert len(guardados) == 1
     ys.JOBS[jid]["phase"] = "converting"
     ahora[0] = 1000.5
-    cb()  # gate de 1s: ni corre
-    assert len(guardados) == 1
-    ahora[0] = 1001.1
-    cb()
+    cb()  # el cambio de fase no espera ni al gate de 1s
     assert len(guardados) == 2, "el cambio de phase guarda sin esperar 5s"
     assert d.get_item(jid)["phase"] == "converting"
 
