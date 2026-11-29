@@ -296,9 +296,9 @@
   width: var(--s, var(--sp-10));
   height: var(--s, var(--sp-10));
   border-radius: var(--r-md);
-  /* La letra crece con el hueco real, no con --s: una cabecera puede estirar
-     la portada sin arrastrar su tamano de ficha (antes, 340 px en el artista). */
-  font: 800 clamp(11px, 28cqw, 120px) / 1 var(--font-display);
+  /* Techo de la inicial: cada pantalla puede bajarlo con su font-size en .cv.
+     El tamano real lo pone el hijo, que si puede medir esta caja. */
+  font: 800 clamp(11px, 100vmax, 120px) / 1 var(--font-display);
 }
 
 .art {
@@ -309,9 +309,14 @@
 }
 
 /* La inicial va al centro: place-items del contenedor ya la alinea, y asi
-   sigue siendo una portada equilibrada en cualquier tamano o recorte. */
+   sigue siendo una portada equilibrada en cualquier tamano o recorte.
+   Crece con el hueco real, no con --s: una cabecera puede estirar la portada
+   sin arrastrar su tamano de ficha. cqw mide el contenedor ANTECESOR: puesto
+   en el propio .cv mediria la ventana. */
 .cv > span:first-child {
   min-width: 0;
+  font-size: clamp(11px, 28cqw, min(1em, 120px));
+  letter-spacing: -0.05em;
 }
 
 .cv.cv--round {
@@ -352,7 +357,18 @@
 }
 
 .cv--round > span:first-child {
-  font-size: 1.15em;
+  font-size: clamp(11px, 32cqw, min(1.15em, 138px));
+}
+
+/* Inicial de la portada de Ahora suena (player/nowplaying.css). Su caja no pasa
+   de 34dvh: con el movil apaisado, medir solo por el ancho la desbordaba. */
+.np__cover .np__art--ph {
+  font-size: clamp(11px, min(22vw, 17dvh), 140px);
+}
+
+/* La miniatura de la Ficha mide 72 px. Va despues: misma especificidad. */
+.np__cover--s .np__art--ph {
+  font-size: var(--fs-headline);
 }
 
 /* Portada sin imagen: dos tonos del genero y un disco, en vez de una letra que
