@@ -33,4 +33,14 @@ describe("las busquedas abren Buscar en su raiz", () => {
     expect(read("app/TopBar.jsx")).toContain(`const showResults = () => nav.${ROOT};`);
     expect(read("app/App.jsx")).toContain(`onOpenDownload={() => nav.${ROOT}}`);
   });
+
+  /* «Ir a Buscar» promete el buscador: abre el campo, no la ficha que quedo
+     abierta en Buscar (decision del dueño, 2026-11-29). */
+  it("«Ir a Buscar» del Inicio vacio y de la guia abre Buscar limpio", () => {
+    expect(read("listen/HomeScreen.jsx")).toContain(`onClick={() => nav.${ROOT}}`);
+    expect(read("onboarding/FirstRunCard.jsx")).toContain(`run: () => nav.${ROOT},`);
+    for (const file of ["listen/HomeScreen.jsx", "onboarding/FirstRunCard.jsx"]) {
+      expect(read(file)).not.toContain('goTab("search")');
+    }
+  });
 });

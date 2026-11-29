@@ -13,7 +13,7 @@ export default function FirstRunCard({ folder }) {
       title: "Encuentra tu música",
       text: "«Música» busca en el catálogo y encuentra la canción completa. Si no está, te ofrece otras fuentes.",
       action: "Ir a Buscar",
-      run: () => nav.goTab("search"),
+      run: () => nav.goTab("search", { root: true }),
     },
     {
       title: "Toca y suena",
