@@ -555,17 +555,16 @@ def _compact_if_due(leftover: bool = False) -> bool:
     """
     from .storage import get_storage
     storage = get_storage()
-    journal = getattr(storage, "_journal", None)
-    if journal is None:
+    if getattr(storage, "journal_due", None) is None:
         return False  # storage local: no hay indice remoto
-    if (leftover and journal.snapshot()[0]) or journal.should_compact():
+    if storage.journal_due(leftover=leftover):
         with _BATCH_LOCK:
             en_tanda = bool(_BATCHES)
-        stats = journal.stats()
+        stats = storage.journal_stats()
         tope = stats["compact_after_entries"] * BATCH_BACKLOG_FACTOR
         if not en_tanda or stats["pending"] >= tope:
             storage.compact_index_journal()
-    return journal.stats()["pending"] > 0
+    return storage.journal_stats()["pending"] > 0
 
 
 async def _compact_wait(wake: asyncio.Event) -> None:
@@ -599,7 +598,8 @@ def compact_when_due(*, leftover: bool = False) -> None:
 
     No sube nada en el acto de la llamada: un unico vigilante compacta cuando
     toca, para que cada descarga suelta no re-suba el indice entero. El cierre
-    de un grupo y el de la app compactan por su cuenta (`cloud/base.py`).
+    de un grupo, el de la app y el cambio de cuenta compactan por su cuenta
+    (`cloud/base.py`, `main.py`).
     """
     global _COMPACTOR, _COMPACT_WAKE
     loop = asyncio.get_running_loop()

@@ -19,6 +19,9 @@ Formato (NDJSON, una linea por cambio)::
   estado vigente. Como la nube no guarda la secuencia, cada cambio lleva un
   `updated_at` posterior al que reemplaza (`newer_than`).
 
+Hay un journal por biblioteca (`journal_path(..., library)`): lo pendiente de
+una cuenta de la nube nunca se aplica al indice de otra; espera a que vuelva.
+
 Una version antigua de la app solo lee `index-<device>.json`, asi que el journal
 se compacta (se mergea en el indice y se borra) cada `COMPACT_ENTRIES` cambios,
 o despues de `COMPACT_AGE_S` segundos con cambios pendientes, o al cerrar la
@@ -33,6 +36,7 @@ import json
 import logging
 import math
 import os
+import re
 import threading
 import time
 from dataclasses import asdict, replace
@@ -52,9 +56,41 @@ COMPACT_AGE_S = 300.0
 PREFIX = "index-journal-"
 
 
-def journal_path(data_dir: Path, device_id: str) -> Path:
-    """Ruta del journal de un dispositivo, dentro del dir de datos de la app."""
-    return Path(data_dir) / f"{PREFIX}{device_id}.jsonl"
+def journal_path(data_dir: Path, device_id: str, library: str = "") -> Path:
+    """Ruta del journal de un dispositivo, dentro del dir de datos de la app.
+
+    `library` identifica la biblioteca a la que van sus cambios. Sin el, es la
+    ruta de las versiones anteriores, que tenian un solo journal.
+    """
+    suffix = f"-{re.sub(r'[^A-Za-z0-9_-]', '_', library)}" if library else ""
+    return Path(data_dir) / f"{PREFIX}{device_id}{suffix}.jsonl"
+
+
+def has_journal_lines(data_dir: Path, device_id: str) -> bool:
+    """True si ALGUN journal del dispositivo, de cualquier biblioteca, tiene
+    algo escrito."""
+    base = f"{PREFIX}{device_id}"
+    for pattern in (f"{base}.jsonl", f"{base}-*.jsonl"):
+        for path in Path(data_dir).glob(pattern):
+            try:
+                if path.stat().st_size:
+                    return True
+            except OSError:
+                continue
+    return False
+
+
+def adopt(legacy: Path, path: Path) -> None:
+    """Pasa el journal sin biblioteca (version anterior) a `path`, si ahi no hay
+    nada que pisar. Si falla, queda donde estaba para la proxima vez."""
+    try:
+        if not legacy.is_file() or not legacy.stat().st_size:
+            return
+        if path.is_file() and path.stat().st_size:
+            return
+        os.replace(legacy, path)
+    except OSError as exc:
+        log.warning("no se pudo retomar el journal %s: %s", legacy, exc)
 
 
 def encode(entry: IndexEntry, seq: int) -> bytes:
@@ -181,6 +217,14 @@ class IndexJournal:
         self._seq = 0
         self._pending = 0
         self._last_compact = clock()
+
+    def switch(self, path: Path) -> None:
+        """Desde ahora lee y escribe `path` (el journal de otra biblioteca)."""
+        with self._lock:
+            self.path = Path(path)
+            self._seq = 0
+            self._pending = 0
+            self._last_compact = self._clock()
 
     def load(self) -> dict[str, IndexEntry]:
         """Estado vigente del journal: la ultima entrada por clave.

@@ -41,8 +41,8 @@ from ..saved import SavedBook, SavedFormatError
 from ..runtime import MEDIA_MIME_TYPES
 from ..storage import StoredFile, validate_key
 from .cache import AudioCache
-from .index_journal import (IndexJournal, apply_changes, journal_path,
-                            newer_than)
+from .index_journal import (IndexJournal, adopt, apply_changes,
+                            has_journal_lines, journal_path, newer_than)
 from .library_index import IndexEntry, IndexFormatError, LibraryIndex
 from .snapshot import RemoteFile, SmallFileSnapshot
 from .tokens import TokenSource, default_data_dir
@@ -106,6 +106,11 @@ class UploadCancelled(Exception):
 
 class QuotaExceeded(RuntimeError):
     """La cuenta de la nube esta llena: la UI avisa y la pista se queda local."""
+
+
+class LibraryChanged(RuntimeError):
+    """El indice por subir es de otra biblioteca (cambio la cuenta de la nube):
+    no se sube; su diario espera a que vuelva."""
 
 
 # ------------------------------------------------------------------- ayudantes
@@ -462,12 +467,20 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         # vieja pisaria a la nueva) ni crear dos `index-<device>.json`.
         self._index_flush_lock = threading.Lock()
         # Journal local de cambios del indice: una descarga NO re-sube el indice
-        # entero, solo agrega una linea. Se compacta en grupo / al quedar idle /
-        # al cerrar (ver `compact_index_journal`).
+        # entero, solo agrega una linea. Se compacta cuando toca (`journal_due`),
+        # al cerrar un grupo, antes de cambiar de cuenta y al apagar (ver
+        # `compact_index_journal`).
+        self._journal_dir = Path(journal_dir or default_data_dir())
         self._journal = IndexJournal(
-            journal_path(journal_dir or default_data_dir(), device_id),
-            clock=clock)
+            journal_path(self._journal_dir, device_id), clock=clock)
         self._journal_loaded = False
+        # De que biblioteca es el journal en uso; None hasta la primera lectura.
+        self._journal_library: str | None = None
+        # La biblioteca de la que salieron las lineas del journal que se estan
+        # subiendo (solo `flush_index`).
+        self._index_target: str | None = None
+        # Adapter ya reemplazado (`retire`): no vuelve a subir el indice.
+        self._retired = False
         self._journal_compact_lock = threading.Lock()
         # Sube cada vez que un archivo chico se crea o se borra: un listado
         # combinado pedido ANTES de ese cambio no se guarda como fresco.
@@ -925,6 +938,8 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
                 if name == self._own_name():
                     own_id = remote_id
                     own = parsed
+            # Antes de poner nada local encima: de que biblioteca es esto.
+            self._bind_journal()
             if self._own_dirty:
                 # Un cambio propio todavia sin subir (una tanda abierta, o una
                 # subida que fallo): la copia de la nube es VIEJA para
@@ -955,6 +970,42 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
             self._own_unreadable = own_unreadable
             return merged
 
+    def _library_id(self) -> str | None:
+        """Hook: identifica la biblioteca que se acaba de listar (en Drive, el id
+        de su carpeta: distinto en cada cuenta). Sin red. None = sin identidad,
+        un solo journal."""
+        return None
+
+    def _bind_journal(self) -> None:
+        """Pone en uso el journal de la biblioteca leida. Con `_index_lock`.
+
+        Si el adapter ya servia otra (cambio la cuenta sin rearmarlo), lo
+        pendiente en memoria era de aquella y se suelta; su journal queda.
+        """
+        library = self._library_id()
+        if not library or library == self._journal_library:
+            return
+        if self._journal_library is not None:
+            if self._retired:
+                return
+            log.warning("cambio la biblioteca de la nube: lo pendiente de la "
+                        "anterior espera en su diario")
+            self._own_dirty = False
+            self._missing.clear()
+        path = journal_path(self._journal_dir, self.device_id, library)
+        adopt(journal_path(self._journal_dir, self.device_id), path)
+        self._journal.switch(path)
+        self._journal_library = library
+        self._journal_loaded = False
+
+    def _check_index_target(self, name: str, library: str) -> None:
+        """El proveedor lo llama antes de CREAR un archivo en `library`: un
+        indice con cambios del journal solo se crea en la biblioteca de ese
+        journal."""
+        expected = self._index_target
+        if expected and name == self._own_name() and library != expected:
+            raise LibraryChanged(f"{name} es de otra biblioteca")
+
     def _write_own(self, change: Callable[[LibraryIndex], None], *,
                    journal: bool = False) -> LibraryIndex:
         """Aplica `change` al indice PROPIO y lo publica.
@@ -968,8 +1019,8 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
 
         Con `journal=True` (las descargas) la publicacion es una linea corta en
         el journal LOCAL: ni una relectura ni una re-subida del indice por
-        tema. Se compacta al cerrar el grupo, al quedar la cola idle y al
-        apagar la app.
+        tema. Se compacta cuando toca (`journal_due`), al cerrar el grupo, antes
+        de cambiar de cuenta y al apagar la app.
 
         Lo que cambia queda con un `updated_at` posterior al que se veia y al
         de su linea en el journal, aunque el reloj se haya atrasado. Una clave
@@ -1046,11 +1097,13 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
                 # proceso se cierra, solo el journal lo recuerda. Y si este aun
                 # tiene una linea de una clave que cambia aqui, se anota el
                 # estado nuevo: la linea vieja no puede volver a aplicarse.
+                # Retirado no sube nada: el journal es lo unico que queda.
                 if pendientes is not None:
                     try:
                         self._journal.append(
                             [e for e in cambiados
-                             if e.deleted or e.key in pendientes])
+                             if e.deleted or e.key in pendientes
+                             or self._retired])
                     except OSError as exc:
                         # La subida es lo principal (un borrado ya esta en la
                         # papelera): se sigue, y sin esperar a la tanda.
@@ -1076,7 +1129,7 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         """
         with self._index_flush_lock:
             with self._index_lock:
-                if not self._own_dirty:
+                if self._retired or not self._own_dirty:
                     return
                 # Se descarta solo lo de ESTA lectura, y se aplica a lo que se
                 # sube: una relectura anterior pudo fallar y dejar `_own` sin
@@ -1085,9 +1138,19 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
                 self._apply_journal(cambios)
                 own = self._own
                 own_id = self._own_index_id
-            remote_id = self._store_small(self._own_name(), own.to_bytes(),
-                                          own_id)
+                library = self._journal_library
+            # Sin lineas del journal es solo la escritura en curso: se puede
+            # crear aunque la carpeta haya sido reemplazada.
+            self._index_target = library if cambios != {} else None
+            try:
+                remote_id = self._store_small(self._own_name(), own.to_bytes(),
+                                              own_id)
+            finally:
+                self._index_target = None
             with self._index_lock:
+                if library != self._journal_library:
+                    # Cambio mientras subia: `seq` es del otro journal.
+                    return
                 self._own_index_id = remote_id
                 if self._own is own:
                     self._own_dirty = False
@@ -1115,7 +1178,7 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         subida tiene seq mayor y se conserva para la siguiente compactacion.
         """
         with self._journal_compact_lock:
-            if self._index is None and self._journal.snapshot()[0]:
+            if self._index is None and self._journal_leftover():
                 # Sin haber leido nada, el indice propio en memoria esta vacio:
                 # subirlo pisaria el de la nube.
                 self._load_index()
@@ -1136,6 +1199,31 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
     def journal_stats(self) -> dict:
         """Cuantos cambios del indice esperan compactacion (para Ajustes)."""
         return self._journal.stats()
+
+    def journal_due(self, *, leftover: bool = False) -> bool:
+        """True si ya toca compactar, por cantidad o por tiempo.
+
+        Con `leftover`, tambien si hay lineas en disco aun sin contar: lo que
+        dejo el proceso anterior.
+        """
+        return (leftover and self._journal_leftover()
+                or self._journal.should_compact())
+
+    def _journal_leftover(self) -> bool:
+        """True si el disco tiene cambios que podrian faltar en la nube."""
+        if self._journal_library is None:
+            # Sin leer la nube no se sabe cual de los diarios es el suyo.
+            return has_journal_lines(self._journal_dir, self.device_id)
+        return bool(self._journal.snapshot()[0])
+
+    def retire(self) -> None:
+        """El adapter se reemplaza (otra cuenta u otro almacenamiento).
+
+        Espera la subida en curso y desde aqui no sube mas el indice: lo que
+        anote una descarga rezagada queda en el diario de su biblioteca.
+        """
+        with self._index_flush_lock:
+            self._retired = True
 
     @contextmanager
     def batch_index_writes(self) -> Iterator[None]:
@@ -2110,14 +2198,15 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
     def flush_all(self) -> None:
         """Sube YA cualquier cambio del indice que haya quedado sin subir.
 
-        Para el apagado de la app: `batch_index_writes` ya sube solo al salir
-        de su bloque, pero esto es la red de seguridad si algo quedo a medio
-        terminar (p. ej. el proceso no llego a salir del bloque).
+        Para el apagado de la app y antes de cambiar de cuenta o de
+        almacenamiento: `batch_index_writes` ya sube solo al salir de su bloque,
+        pero esto es la red de seguridad si algo quedo a medio terminar (p. ej.
+        el proceso no llego a salir del bloque).
         """
         self.flush_index()
-        # El cierre es el ultimo lugar donde garantizar que un indice viejo no
-        # se quede sin los cambios que ya tenia el journal local.
-        if self._journal.should_compact() or self._journal.stats()["pending"]:
+        # Es el ultimo momento para que el indice de la nube no se quede sin los
+        # cambios que ya tiene el journal local.
+        if self._journal.stats()["pending"]:
             self.compact_index_journal()
 
     # -------------------------------------------------------------------- hooks

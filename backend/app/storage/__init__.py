@@ -282,6 +282,11 @@ def set_storage(s: Storage | None) -> None:
         _storage = s
 
 
+def built_storage() -> Storage | None:
+    """El adapter activo si ya esta armado; None sin armar ninguno."""
+    return _storage
+
+
 def reset_storage() -> None:
     """Olvida el adapter activo: el proximo `get_storage` lo arma de nuevo.
 

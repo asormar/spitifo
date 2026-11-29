@@ -23,7 +23,7 @@ import time
 from collections import deque
 import weakref
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -78,8 +78,8 @@ from .saved import (MAX_SONGS, SavedBook, SavedSong, song_id_for_track,
                     validate_saved_payload, validate_song_id)
 from .security import TokenAuthMiddleware
 from .sources import ALL_SOURCES, BY_NAME, search_all, _register_ytdlp
-from .storage import (InvalidKey, cloud_storage_pending, get_storage,
-                      reset_storage, validate_key)
+from .storage import (InvalidKey, built_storage, cloud_storage_pending,
+                      get_storage, reset_storage, validate_key)
 from .suggest import suggestions_from_raw
 
 logging.basicConfig(level=logging.INFO,
@@ -3912,6 +3912,36 @@ _STORAGE_CHOICES = ("local", "google")
 _connect_flow = None
 
 
+def _flush_storage():
+    """Sube lo pendiente del adapter activo y lo devuelve (None sin armar). Bloquea.
+
+    Se llama mientras la cuenta de ese adapter todavia tiene credenciales. Si la
+    subida falla, el cambio sigue igual: lo pendiente queda en el diario de esa
+    biblioteca y sube cuando vuelva (`cloud/base.py`).
+    """
+    storage = built_storage()
+    flush_all = getattr(storage, "flush_all", None)
+    if flush_all is not None:
+        try:
+            flush_all()
+        except Exception as exc:
+            log.warning("no se pudo subir el indice antes de cambiar: %s", exc)
+    return storage
+
+
+@contextmanager
+def _leaving_storage():
+    """Cambio de cuenta o de almacenamiento: sube lo pendiente, retira el
+    adapter, corre el bloque y deja que el proximo `get_storage` arme otro."""
+    retire = getattr(_flush_storage(), "retire", None)
+    if retire is not None:
+        retire()
+    try:
+        yield
+    finally:
+        reset_storage()
+
+
 def _new_connect_flow():
     """Arma el flujo del proceso: al conectar, deja ese proveedor como activo.
 
@@ -3922,8 +3952,8 @@ def _new_connect_flow():
     from .cloud.settings import set_active_storage
 
     def _on_connected(provider: str) -> None:
-        set_active_storage(provider)
-        reset_storage()
+        with _leaving_storage():
+            set_active_storage(provider)
 
     if is_android():
         return AndroidConnectFlow(on_connected=_on_connected)
@@ -3988,8 +4018,9 @@ def _storage_payload(flow) -> dict:
         # Como se firma el sign-in en este dispositivo: la UI decide con esto si
         # abre un link o si le pide el token al shell nativo.
         # Cuanto pode estar atrasada una version antigua que solo lee el
-        # indice: los cambios del journal se funden en el al cerrar un grupo,
-        # al quedar idle o al apagar. Se muestra en Ajustes.
+        # indice: los cambios del journal se funden en el al llegar a su umbral
+        # de cantidad o tiempo, al cerrar un grupo, antes de cambiar de cuenta o
+        # al apagar. Se muestra en Ajustes.
         "index_journal": (storage.journal_stats()
                           if hasattr(storage, "journal_stats") else None),
         "connect_via": "android" if android else "browser",
@@ -4015,6 +4046,8 @@ async def storage_connect(request: Request):
     body = await _json_body(request)
     provider = _provider_from_body(body, _CONNECT_PROVIDERS)
     flow = _get_connect_flow()
+    # Puede ser otra cuenta: lo pendiente sube ahora, con la actual.
+    await asyncio.to_thread(_flush_storage)
     try:
         url = await asyncio.to_thread(flow.start, provider)
     except OAuthNotConfigured as exc:
@@ -4044,8 +4077,12 @@ async def storage_use(request: Request):
             flow.is_connected, "google"):
         return JSONResponse({"detail": "Google Drive is not connected",
                              "code": "not_connected"}, status_code=409)
-    await asyncio.to_thread(set_active_storage, provider)
-    reset_storage()
+
+    def _do() -> None:
+        with _leaving_storage():
+            set_active_storage(provider)
+
+    await asyncio.to_thread(_do)
     return JSONResponse(await asyncio.to_thread(_storage_payload, flow))
 
 
@@ -4057,11 +4094,14 @@ async def storage_disconnect(request: Request):
     flow = _get_connect_flow()
 
     def _do() -> None:
-        flow.disconnect(provider)
-        if active_storage() == provider:
+        if active_storage() != provider:
+            flow.disconnect(provider)
+            return
+        # La subida va antes de borrar los tokens.
+        with _leaving_storage():
+            flow.disconnect(provider)
             # Sin tokens, dejar `google` activo solo daria errores al leer.
             set_active_storage("local")
-            reset_storage()
 
     await asyncio.to_thread(_do)
     return JSONResponse(await asyncio.to_thread(_storage_payload, flow))
