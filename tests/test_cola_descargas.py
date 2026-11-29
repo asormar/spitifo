@@ -15,12 +15,14 @@ import sys
 import threading
 import time
 import types
+from concurrent.futures import wait
 from pathlib import Path
 
 import pytest
 
 from backend.app import downloads as d
 from backend.app import ytdlp_source as ys
+from backend.app.executors import STORAGE_EXECUTOR, STORAGE_WORKERS
 from backend.app.models import Track
 
 
@@ -554,8 +556,17 @@ def bajadas(monkeypatch):
     return llamadas
 
 
+def _vaciar_pool_de_storage() -> None:
+    """Espera los guardados que dejo el test anterior: si corren tarde, pisan
+    el archivo de este con la cola ya vacia."""
+    barrera = threading.Barrier(STORAGE_WORKERS)
+    wait([STORAGE_EXECUTOR.submit(barrera.wait, 5)
+          for _ in range(STORAGE_WORKERS)])
+
+
 def _cola_guardada(monkeypatch) -> str:
     """Deja un item en cola en disco y borra la memoria: un reinicio."""
+    _vaciar_pool_de_storage()
     with monkeypatch.context() as m:
         m.setattr(d, "_schedule", lambda jid: None)
         jid = d.enqueue([spec("Pendiente")])[0]["id"]
@@ -621,3 +632,51 @@ def test_pc_reanuda_sin_esperar_ningun_informe(monkeypatch, bajadas):
 
     asyncio.run(correr())
     assert bajadas == [jid]
+
+
+def test_android_la_cola_retenida_no_cuenta_como_actividad(monkeypatch):
+    """Proceso sin WebView: nadie informa, asi que no hay que levantar el
+    servicio de descargas ni su wake lock, aunque haya mas items que huecos."""
+    import backend.app.activity as act
+
+    monkeypatch.setenv("SPITIFO_PLATFORM", "android")
+    monkeypatch.setattr(d, "NETWORK_CHECK_S", 0.01)
+    _vaciar_pool_de_storage()
+    with monkeypatch.context() as m:
+        m.setattr(d, "_schedule", lambda jid: None)
+        ids = [x["id"] for x in d.enqueue(
+            [spec(f"Retenida {n}") for n in range(d.MAX_NETWORK + 2)])]
+    d.reset_for_tests()
+    avisos: list[bool] = []
+    act.add_listener(avisos.append)
+
+    async def correr():
+        soltar = asyncio.Event()
+
+        async def falso(self, track, fmt, **kw):
+            await soltar.wait()
+            ys.get_job(kw["job_id"])["status"] = "done"
+            return {"key": None, "filename": "x.mp3"}
+
+        monkeypatch.setattr(ys.YtDlpSource, "download", falso)
+
+        async def hasta(condicion):
+            while not condicion():
+                await asyncio.sleep(0.005)
+
+        await d.load_async()
+        await asyncio.wait_for(hasta(lambda: sum(
+            it["phase"] == "waiting_report" for it in d.get_items())
+            == d.MAX_NETWORK), 5)
+        d.enqueue([spec("Otra")])
+        assert avisos == []
+        assert act._count == 0
+        d.set_network(type="wifi")
+        await asyncio.wait_for(hasta(lambda: act._count == 1), 5)
+        soltar.set()
+        for jid in ids:
+            assert await d.wait_item(jid, timeout=5)
+        await asyncio.wait_for(hasta(lambda: act._count == 0), 5)
+
+    asyncio.run(correr())
+    assert avisos == [True, False]

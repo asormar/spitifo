@@ -179,8 +179,16 @@ _activity_on = False
 
 def _activity_update() -> None:
     global _activity_on
+    from .cloud.android import is_android
+    android = is_android()
     with _LOCK:
-        ocupado = any(it.get("status") in BUSY_STATES for it in _QUEUE.values())
+        # Sin el informe de la UI (proceso de Android sin WebView) lo encolado
+        # no puede avanzar: no justifica el servicio ni el wake lock. Cuentan
+        # todos, tambien los que aun esperan hueco y no llevan la fase.
+        retenida = android and not _reported
+        ocupado = any(it.get("status") in BUSY_STATES
+                      and not (retenida and it.get("status") == QUEUED)
+                      for it in _QUEUE.values())
         accion = None
         if ocupado and not _activity_on:
             _activity_on = True
