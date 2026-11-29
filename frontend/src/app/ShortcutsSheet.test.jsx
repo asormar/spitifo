@@ -7,8 +7,9 @@ import { escapeSelection, selection } from "./selection.js";
 /* La hoja de verdad necesita DOM; aqui solo importan sus teclas. */
 vi.mock("../shared/Sheet.jsx", () => ({ default: () => null, SheetBar: () => null }));
 
-/* Sin jsdom: un `document` que reparte keydown como el navegador, primero los de
-   captura y, si nadie corta la propagacion, los de burbuja. */
+/* Sin jsdom: `window` y `document` reparten keydown como el navegador: captura
+   en window, captura en document y burbuja. Entre pasos se corta si alguien
+   frena la propagacion; los del mismo paso corren todos, en orden de alta. */
 let listeners = [];
 
 const press = (key, more = {}) => {
@@ -24,9 +25,11 @@ const press = (key, more = {}) => {
     },
     ...more,
   };
-  for (const capture of [true, false]) {
+  for (const [target, capture] of [["window", true], ["document", true], ["document", false]]) {
     if (stopped) break;
-    listeners.filter((l) => l.capture === capture).forEach((l) => l.fn(e));
+    listeners
+      .filter((l) => (l.target ?? "document") === target && l.capture === capture)
+      .forEach((l) => l.fn(e));
   }
 };
 
@@ -40,12 +43,14 @@ const open = (onClose) => act(() => render(<ShortcutsSheet onClose={onClose} />,
 
 beforeEach(() => {
   listeners = [{ fn: hotkeys, capture: false }];
-  vi.stubGlobal("document", {
-    addEventListener: (_, fn, capture = false) => listeners.push({ fn, capture }),
-    removeEventListener: (_, fn) => {
-      listeners = listeners.filter((l) => l.fn !== fn);
-    },
-  });
+  for (const target of ["window", "document"]) {
+    vi.stubGlobal(target, {
+      addEventListener: (_, fn, capture = false) => listeners.push({ target, fn, capture }),
+      removeEventListener: (_, fn) => {
+        listeners = listeners.filter((l) => l.fn !== fn);
+      },
+    });
+  }
   root = { nodeType: 1, childNodes: [], insertBefore() {}, appendChild() {}, removeChild() {} };
   selection.clear();
   selection.toggle({ key: "a" });
@@ -66,6 +71,26 @@ describe("Escape con la chuleta de atajos abierta", () => {
     expect(selection.get()).toHaveLength(1);
     act(() => press("Escape"));
     expect(selection.get()).toHaveLength(0);
+  });
+
+  /* El selector de listas (BulkBar) se abre antes y queda debajo. */
+  it("con una hoja ya abierta debajo, cierra primero la chuleta", () => {
+    const closePicker = vi.fn();
+    const picker = (e) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      closePicker();
+    };
+    listeners.push({ target: "document", fn: picker, capture: true });
+    const onClose = vi.fn(() => render(null, root));
+    open(onClose);
+    act(() => press("Escape"));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(closePicker).not.toHaveBeenCalled();
+    act(() => press("Escape"));
+    expect(closePicker).toHaveBeenCalledTimes(1);
+    expect(selection.get()).toHaveLength(1);
   });
 
   it("las demas teclas y un Escape ya usado no la cierran", () => {
