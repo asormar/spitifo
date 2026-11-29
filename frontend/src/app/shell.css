@@ -104,6 +104,12 @@ body.has-mini .vhost[data-mode="mini"] .vhost__card {
   display: none;
 }
 
+/* Recibe el foco al saltar al contenido o al quitarse "Reintentar": sin marco
+   alrededor de toda la pantalla; el siguiente Tab entra en ella. */
+.screen:focus-visible {
+  outline: none;
+}
+
 /* Volver a una pantalla ya vista entra con el deslizamiento de la pantalla: sus
    secciones no repiten el fundido (display:none -> block reinicia las
    animaciones CSS). */
