@@ -31,7 +31,7 @@ export const registerClosePlayer = (fn) => {
    pausa y se queda cerrada hasta la siguiente pista o el siguiente play.
 
    Los selectores devuelven primitivos: el tiempo no se lee aqui (lo pinta
-   Scrub), asi la pastilla no se repinta cuatro veces por segundo.
+   MiniProgress), asi la pastilla no se repinta cuatro veces por segundo.
    ------------------------------------------------------------------------- */
 
 export default function useDock(npOpen) {
