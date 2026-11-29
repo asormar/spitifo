@@ -303,7 +303,7 @@ def test_fold_borra_meses_viejos_pero_conserva_el_historial(tmp_path):
     assert out["tracks"]["A/A - Viejo.mp3"]["plays"] == 1
 
     # Un append posterior no vuelve a sumar lo plegado.
-    storage.append_listens([actual], now=T0)
+    storage.append_listens([_event(T0 + 1)], now=T0)
     assert storage.load_listens_summary(now=T0)["tracks"][
         "A/A - Uno.mp3"]["plays"] == 2
 
@@ -380,3 +380,15 @@ def test_post_vacio_no_rompe(api):
     r = api.post("/api/listens", json={"events": []})
     assert r.status_code == 200
     assert r.json() == {"ok": True, "accepted": 0}
+
+
+def test_agregado_ignora_claves_de_mes_raras_en_recent():
+    """Una clave que no es AAAA-MM no puede tumbar todos los appends."""
+    import json as _json
+    from backend.app.listens import ListenAggregate, is_old_month
+    raw = {"version": 1, "tracks": {}, "artists": {}, "folded_through": None,
+           "recent": {"basura": ["x"], "2026-11": ["y"], "7": ["z"]}}
+    agg = ListenAggregate.from_bytes(_json.dumps(raw).encode())
+    assert list(agg.recent) == ["2026-11"]
+    for month in agg.recent:
+        is_old_month(month, "2026-11")

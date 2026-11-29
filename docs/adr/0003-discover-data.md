@@ -97,8 +97,8 @@ missing; file-key events keep deriving the artist from the key and never carry
 
 | File | Content | Merge |
 | --- | --- | --- |
-| `listens-<device>-YYYY-MM.json` | That month's events. Only the current month is rewritten. | Concatenate. |
-| `listenagg-<device>.json` | Per track `{plays, skips, listened_ms, last, score}` and per artist the same, plus `folded_through`. | Sum counters, max of `last`, recompute `score`. |
+| `listens-<device>-YYYY-MM.json` | That month's events, plus `fresh`: fingerprints of events not yet counted in the aggregate. The months of the batch and the last two are rewritten. | Concatenate. Identical events (all fields equal) count once. |
+| `listenagg-<device>.json` | Per track `{plays, skips, listened_ms, last, score}` and per artist the same, plus `folded_through` and `recent`: per month, fingerprints already counted, so a month and the aggregate uploaded in parallel can be reconciled on the next append. | Sum counters, max of `last`, recompute `score`. |
 | `likes-<device>.json` | `{key, liked, updated_at}` | Newest `updated_at` per key, like playlists. |
 | `library-<device>.json` | Saved songs registry (ADR 0004), next to `playlists-*.json`. | Newest `updated_at` per id, tombstone wins ties. |
 

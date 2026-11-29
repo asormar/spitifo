@@ -23,12 +23,22 @@ se arma mergeando todos:
     listens-<device>-YYYY-MM.json   eventos de ese mes
     listenagg-<device>.json         contadores por pista y artista
 
+El mes y el agregado se suben A LA VEZ, asi que uno puede fallar y el otro no.
+Cada uno lleva las huellas (`event_id`) de lo que quizas el otro no tiene:
+
+    mes["fresh"]            eventos que el agregado no contaba al escribirlo
+    agregado["recent"][m]   eventos contados que el mes quiza no tiene
+
+Esta en `fresh` y no en `recent` = falta contarlo. Esta en `recent`, o en el mes
+sin estar en `fresh` = ya contado. Ver `reconcile_month`.
+
 Este modulo es la parte pura (validacion, serializacion, score y merge) mas un
 mixin con el flujo de lectura-modificacion-escritura. Los adapters de `storage`
 ponen las cuatro operaciones de archivo.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import re
@@ -39,6 +49,9 @@ from dataclasses import dataclass, field
 
 from . import saved
 from .storage import validate_key
+
+#: Clave de un mes en `recent` del agregado.
+_MONTH_KEY = re.compile(r"\d{4}-\d{2}")
 
 log = logging.getLogger(__name__)
 
@@ -231,6 +244,18 @@ def artist_of(key: str, a: str | None = None) -> str:
     return name[:dot] if dot > 0 else name
 
 
+def event_id(event: dict) -> str:
+    """Huella de un evento: el mismo evento reenviado da la misma."""
+    raw = json.dumps(event, sort_keys=True)
+    return hashlib.sha256(raw.encode("ascii")).hexdigest()[:16]
+
+
+def _id_list(raw: object) -> list[str]:
+    if not isinstance(raw, list):
+        return []
+    return [item for item in raw if isinstance(item, str)]
+
+
 # --------------------------------------------------------- serializacion
 @dataclass
 class ListenMonth:
@@ -238,6 +263,7 @@ class ListenMonth:
 
     events: list[dict] = field(default_factory=list)
     version: int = VERSION
+    fresh: list[str] = field(default_factory=list)
 
     def to_bytes(self) -> bytes:
         """JSON UTF-8 estable: los eventos van ordenados por tiempo."""
@@ -246,6 +272,8 @@ class ListenMonth:
                                        e.get("k", ""), e.get("r", ""),
                                        e.get("o", ""), e.get("l", 0)))
         payload = {"version": self.version, "events": events}
+        if self.fresh:
+            payload["fresh"] = sorted(self.fresh)
         return json.dumps(payload, sort_keys=True,
                           ensure_ascii=False).encode("utf-8")
 
@@ -263,7 +291,8 @@ class ListenMonth:
         events = payload.get("events")
         if not isinstance(events, list):
             raise ListenFormatError("los listens no traen events")
-        return cls(events=[e for e in map(_event_from_storage, events) if e])
+        return cls(events=[e for e in map(_event_from_storage, events) if e],
+                   fresh=_id_list(payload.get("fresh")))
 
 
 @dataclass
@@ -314,6 +343,7 @@ class ListenAggregate:
     artists: dict[str, Metric] = field(default_factory=dict)
     folded_through: str | None = None
     version: int = VERSION
+    recent: dict[str, list[str]] = field(default_factory=dict)
 
     def to_bytes(self) -> bytes:
         payload = {
@@ -324,6 +354,8 @@ class ListenAggregate:
                         for k in sorted(self.artists)},
             "folded_through": self.folded_through,
         }
+        if self.recent:
+            payload["recent"] = self.recent
         return json.dumps(payload, sort_keys=True,
                           ensure_ascii=False).encode("utf-8")
 
@@ -345,12 +377,19 @@ class ListenAggregate:
         folded = payload.get("folded_through")
         if folded is not None and not isinstance(folded, str):
             raise ListenFormatError("folded_through invalido")
+        recent = payload.get("recent")
+        if not isinstance(recent, dict):
+            recent = {}
         return cls(
             tracks={k: m for k, m in ((k, Metric.from_dict(v))
                                       for k, v in tracks.items()) if m},
             artists={k: m for k, m in ((k, Metric.from_dict(v))
                                        for k, v in artists.items()) if m},
             folded_through=folded,
+            # Solo meses AAAA-MM: una clave rara (archivo danado o editado a
+            # mano) haria fallar todos los appends al plegar.
+            recent={month: _id_list(ids) for month, ids in recent.items()
+                    if isinstance(month, str) and _MONTH_KEY.fullmatch(month)},
         )
 
 
@@ -401,6 +440,31 @@ def apply_events(aggregate: ListenAggregate, events: list[dict]) -> None:
     """Aplica un lote en orden temporal (el score depende del orden)."""
     for event in sorted(events, key=lambda e: e["t"]):
         apply_event(aggregate, event)
+
+
+def reconcile_month(month: ListenMonth, recent: list[str],
+                    batch: list[dict]) -> tuple[list[dict], list[str], bool]:
+    """Pone de acuerdo UN mes, el agregado y los eventos que llegan.
+
+    `recent` es la lista del agregado para ese mes. Agrega a `month` lo que le
+    falte del lote y devuelve `(por contar, recent nuevo, hay que subir el
+    mes)`. Con las dos listas, cualquiera de las dos subidas puede fallar,
+    varias veces seguidas, sin perder ni repetir un evento.
+    """
+    stored = {event_id(e): e for e in month.events}
+    sent = {event_id(e): e for e in batch}
+    fresh, counted = set(month.fresh), set(recent)
+    uncounted = [i for i in stored if i in fresh and i not in counted]
+    new = [i for i in sent if i not in stored and i not in counted]
+    missing = [i for i in sent if i not in stored]
+    pending = [stored[i] for i in uncounted] + [sent[i] for i in new]
+    # Se conserva lo que el mes que HOY esta subido lista en `fresh` (si su
+    # subida falla, sigue ahi) y lo contado que todavia no llego al mensual.
+    keep = fresh | set(new) | (counted - stored.keys())
+    if missing:
+        month.events.extend(sent[i] for i in missing)
+        month.fresh = uncounted + new
+    return pending, sorted(keep), bool(missing)
 
 
 def merge_aggregates(aggregates: list[ListenAggregate],
@@ -464,7 +528,9 @@ class ListensStorageMixin:
 
     Los adapters solo implementan las cuatro operaciones de archivo. Cada
     dispositivo escribe su propio `listens-*` y `listenagg-*`, asi que no hay
-    escritura condicional: el lock serializa las peticiones del proceso.
+    escritura condicional: el lock serializa las peticiones del proceso. Los
+    meses de mas de 12 meses se pliegan (se borran) cuando el agregado que los
+    cuenta ya esta subido.
     """
 
     # ------------------------------------------------------------- hooks
@@ -526,15 +592,33 @@ class ListensStorageMixin:
             events.extend(month.events)
         return events
 
+    def _listens_write_all(
+            self, writes: list[tuple[str, bytes, str | None]],
+            parallel: bool) -> dict[str, str]:
+        """Sube cada `(name, data, ref)` y devuelve `{name: ref nueva}`.
+
+        En paralelo se espera a TODAS antes de levantar el primer error: el
+        candado no se puede soltar con una subida todavia en vuelo.
+        """
+        if not parallel or len(writes) < 2:
+            return {write[0]: self._listens_write(*write) for write in writes}
+        with ThreadPoolExecutor(max_workers=min(4, len(writes)),
+                                thread_name_prefix="listens-write") as pool:
+            futures = [pool.submit(self._listens_write, *write)
+                       for write in writes]
+        return {write[0]: future.result()
+                for write, future in zip(writes, futures)}
+
     # -------------------------------------------------------------- publico
     def append_listens(self, events: list[dict],
                        now: float | None = None) -> int:
         """Valida, escribe el mes y actualiza el agregado de este dispositivo.
 
-        Lee el mes y el agregado en paralelo (archivos distintos) y, si hay
-        mas de un mes en el lote, sube cada mes en paralelo tambien: en un
-        proveedor remoto esto achica la espera de red de un append de ~5
-        llamadas serie a lectura+escritura en paralelo (P-drive-io-5).
+        Con un proveedor remoto son dos esperas de red en serie: el listado y
+        las subidas del mes y del agregado, a la vez (P-drive-io-5). Se suma
+        una, tambien en paralelo, si hay que bajar archivos. Reenviar un lote
+        (fallo a medias o respuesta perdida) no repite eventos. Ademas pliega
+        los meses de mas de 12 meses: su historial queda en el agregado.
         """
         clean = [validate_event(event) for event in events]
         if not clean:
@@ -551,117 +635,95 @@ class ListensStorageMixin:
                 event = dict(raw)
                 event["dev"] = device
                 grouped.setdefault(month_of(event["t"]), []).append(event)
-            month_names = {month: month_file(device, month)
-                          for month in grouped}
 
-            # El agregado y los meses tocados son archivos distintos: se leen
-            # a la vez en vez de uno despues del otro. Solo vale la pena con
-            # un adapter remoto (`_warm_small` es de `CloudStorage`): en disco
+            own = {parsed[1] for parsed in map(parse_month_file, files)
+                   if parsed and parsed[0] == device}
+            cutoff = cutoff_month(stamp)
+            # Ademas de los meses del lote: los dos ultimos (ahi esta lo que
+            # quedo sin contar si un fallo no se reintento antes de cambiar de
+            # mes) y los que se van a plegar. Sin cambios, salen de la copia
+            # local. Sin agregado (primer uso o archivo perdido) hacen falta
+            # TODOS para reconstruirlo.
+            rebuild = agg_name not in files
+            wanted = set(grouped) | set(sorted(own)[-2:])
+            wanted |= {m for m in own if rebuild or is_old_month(m, cutoff)}
+            names = {m: month_file(device, m) for m in sorted(wanted)}
+
+            # Archivos distintos: se leen a la vez. Solo vale la pena con un
+            # adapter remoto (`_warm_small` es de `CloudStorage`): en disco
             # local un hilo de mas por cada play no suma nada.
             remote = getattr(self, "_warm_small", None) is not None
             if remote:
-                refs = [files[name] for name in (agg_name, *month_names.values())
-                       if name in files]
-                self._warm_small(refs)
+                self._warm_small([files[name]
+                                  for name in (agg_name, *names.values())
+                                  if name in files])
 
             def read_agg() -> tuple[ListenAggregate, bool]:
                 return self._read_aggregate(files.get(agg_name))
 
-            def read_month(month: str) -> tuple[str, ListenMonth, bool]:
-                name = month_names[month]
-                month_data, broken = self._read_month(files.get(name))
-                return name, month_data, broken
+            def read_month(month: str) -> tuple[ListenMonth, bool]:
+                return self._read_month(files.get(names[month]))
 
             if remote:
                 with ThreadPoolExecutor(
-                        max_workers=min(4, len(month_names) + 1),
+                        max_workers=min(4, len(names) + 1),
                         thread_name_prefix="listens-read") as pool:
                     agg_future = pool.submit(read_agg)
-                    month_futures = [pool.submit(read_month, month)
-                                     for month in grouped]
+                    month_futures = {m: pool.submit(read_month, m)
+                                     for m in names}
                     aggregate, unreadable = agg_future.result()
-                    month_results = [f.result() for f in month_futures]
+                    results = {m: f.result() for m, f in month_futures.items()}
             else:
                 aggregate, unreadable = read_agg()
-                month_results = [read_month(month) for month in grouped]
+                results = {m: read_month(m) for m in names}
             if unreadable:
                 raise RuntimeError(
                     f"no se pudo leer {agg_name}: no se sobrescribe")
-            for name, _month_data, broken in month_results:
-                if broken:
+
+            months: dict[str, ListenMonth] = {}
+            for month, (data, broken) in results.items():
+                if not broken:
+                    months[month] = data
+                elif month in grouped:
                     raise RuntimeError(
-                        f"no se pudo leer {name}: no se sobrescribe")
+                        f"no se pudo leer {names[month]}: no se sobrescribe")
 
-            def write_month(args: tuple[str, ListenMonth, bool]) -> tuple[str, str]:
-                name, month_data, _broken = args
-                month = next(m for m, n in month_names.items() if n == name)
-                month_data.events.extend(grouped[month])
-                ref = self._listens_write(name, month_data.to_bytes(),
-                                          files.get(name))
-                return name, ref
-
-            if remote and len(month_results) > 1:
-                with ThreadPoolExecutor(
-                        max_workers=min(4, len(month_results)),
-                        thread_name_prefix="listens-write") as pool:
-                    written = list(pool.map(write_month, month_results))
-            else:
-                written = [write_month(args) for args in month_results]
-            for name, ref in written:
-                files[name] = ref
-
-            if agg_name in files:
-                # El agregado ya tenia todo lo anterior: solo el lote nuevo.
-                apply_events(aggregate, [dict(e, dev=device) for e in clean])
-            else:
-                # Sin agregado (primer uso o archivo perdido): se reconstruye
-                # desde TODOS los meses, incluido el que se acaba de escribir.
-                apply_events(aggregate,
-                             self._all_events_for(device, files))
-
-            # Plegado oportunista en cada append: la comprobacion es barata
-            # porque solo mira los nombres de mes.
-            self.fold_old_months(stamp, files=files, aggregate=aggregate)
-        return len(clean)
-
-    def fold_old_months(self, now: float | None = None, *,
-                        files: dict[str, str] | None = None,
-                        aggregate: ListenAggregate | None = None) -> int:
-        """Borra los meses de mas de 12 meses y marca `folded_through`.
-
-        Los eventos ya estan en el agregado (cada append lo actualiza), asi que
-        plegar es borrar el mensual. Si el agregado no existe se reconstruye
-        antes desde TODOS los meses para no perder el historial.
-        Devuelve cuantos archivos se borraron.
-        """
-        stamp = int(now if now is not None else time.time())
-        with self._listens_lock():
-            device = self._listens_device()
-            if files is None:
-                files = {name: ref for ref, name in self._listens_list()}
-            agg_name = agg_file(device)
-            if aggregate is None:
-                aggregate, unreadable = self._read_aggregate(
-                    files.get(agg_name))
-                if unreadable:
-                    raise RuntimeError(
-                        f"no se pudo leer {agg_name}: no se sobrescribe")
-                if agg_name not in files:
-                    apply_events(aggregate,
-                                 self._all_events_for(device, files))
-            cutoff = cutoff_month(stamp)
-            deleted = 0
-            for name in list(files):
-                parsed = parse_month_file(name)
-                if not parsed or parsed[0] != device:
-                    continue
-                if is_old_month(parsed[1], cutoff):
-                    self._listens_delete(files.pop(name))
-                    deleted += 1
+            pending: list[dict] = []
+            changed: list[str] = []
+            for month, data in months.items():
+                count, recent, dirty = reconcile_month(
+                    data, aggregate.recent.get(month, []),
+                    grouped.get(month, []))
+                pending.extend(count)
+                aggregate.recent.pop(month, None)
+                if recent:
+                    aggregate.recent[month] = recent
+                if dirty:
+                    changed.append(month)
+            if rebuild:
+                pending = [e for data in months.values() for e in data.events]
+            apply_events(aggregate, pending)
             aggregate.folded_through = cutoff
-            self._listens_write(agg_name, aggregate.to_bytes(),
-                                files.get(agg_name))
-            return deleted
+            # Un mes plegado en un append anterior ya no tiene archivo.
+            for month in list(aggregate.recent):
+                if is_old_month(month, cutoff) and month not in wanted:
+                    del aggregate.recent[month]
+
+            writes = [(names[m], months[m].to_bytes(), files.get(names[m]))
+                      for m in changed]
+            writes.append((agg_name, aggregate.to_bytes(),
+                           files.get(agg_name)))
+            files.update(self._listens_write_all(writes, remote))
+
+            # Plegado: solo DESPUES de subir el agregado que cuenta esos meses.
+            for month in months:
+                if is_old_month(month, cutoff):
+                    try:
+                        self._listens_delete(files[names[month]])
+                    except Exception as exc:  # se reintenta en el proximo
+                        log.warning("no se pudo plegar %s: %s",
+                                    names[month], exc)
+        return len(clean)
 
     def load_listens_summary(self, now: float | None = None) -> dict:
         """Merge de los agregados de todos los dispositivos."""
