@@ -65,11 +65,18 @@ describe("adelanto de la pista que se va a tocar", () => {
     warmedThenPlayed();
   });
 
-  it("resume", () => {
-    const items = entries.map((entry) => ({ entry, at: 30 }));
+  it("resume from the start", () => {
+    const items = entries.map((entry) => ({ entry, at: 0 }));
     listen().ctx.resume(items[1], items, "resume:");
     warmedThenPlayed();
     expect(calls[0][1]).toBe(entries[1].key);
+  });
+
+  /* A mitad, el reproductor pide su rango: el archivo entero competiria. */
+  it("does not prefetch the whole file when resuming halfway", () => {
+    const items = entries.map((entry) => ({ entry, at: 30 }));
+    listen().ctx.resume(items[1], items, "resume:");
+    expect(calls).toEqual([["play", entries[1].key]]);
   });
 
   it("does not prefetch a saved song without a file", () => {

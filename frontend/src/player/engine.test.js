@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createEngine, prefetchKey } from "./engine.js";
+import { createEngine, engine as shared, prefetchKey } from "./engine.js";
 import { setCrossfade } from "./playbackSettings.js";
 
 /* <audio> falso: solo lo que el motor usa (EventTarget + campos y metodos del
@@ -479,6 +479,17 @@ describe("purge", () => {
     expect(events.at(-1).type).toBe("end");
   });
 
+  /* Borrada y vuelta a bajar con la misma clave: es otro archivo. */
+  it("pide otra vez el adelanto de una clave borrada que vuelve", () => {
+    const { engine, audio, fetches } = setup();
+    engine.play(A, { queue: [A, B, C] });
+    engine.purge([B.key]);
+    engine.playNext(B);
+    fetches.length = 0;
+    audio().dispatchEvent(new Event("playing"));
+    expect(fetches.map((f) => JSON.parse(f.init.body).key)).toEqual([B.key]);
+  });
+
   it("no hace nada si ninguna clave esta en la cola", () => {
     const { engine } = setup();
     engine.play(A, { queue: [A, B] });
@@ -807,15 +818,35 @@ describe("stream colgado: aviso y reintento automatico (R2-robustez)", () => {
 });
 
 describe("adelanto de la pista actual (P-time-to-audio-4)", () => {
-  it("posts the current key once and ignores empty keys", () => {
+  /* El backend puede descartar la clave: no se guarda memoria de las pedidas,
+     solo se salta la que ya es la actual. */
+  it("asks every time for a key that is not the current one, and ignores empty keys", () => {
     const fetchFn = vi.fn(() => Promise.resolve());
     vi.stubGlobal("fetch", fetchFn);
     try {
       expect(prefetchKey("uedades/Tema.mp3")).toBe(true);
-      expect(prefetchKey("uedades/Tema.mp3")).toBe(false);
+      expect(prefetchKey("uedades/Tema.mp3")).toBe(true);
       expect(prefetchKey("")).toBe(false);
-      expect(fetchFn).toHaveBeenCalledOnce();
+      expect(fetchFn).toHaveBeenCalledTimes(2);
       expect(JSON.parse(fetchFn.mock.calls[0][1].body)).toEqual({ key: "uedades/Tema.mp3" });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("adelanto de la que ya es la actual", () => {
+  it("does not post it again", () => {
+    const fetchFn = vi.fn(() => Promise.resolve());
+    vi.stubGlobal("fetch", fetchFn);
+    vi.stubGlobal("Audio", class extends EventTarget {
+      load() {}
+      pause() {}
+    });
+    try {
+      shared.restore(A, [A], 0);
+      expect(prefetchKey(A.key)).toBe(false);
+      expect(fetchFn).not.toHaveBeenCalled();
     } finally {
       vi.unstubAllGlobals();
     }

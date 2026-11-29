@@ -105,9 +105,10 @@ export default function ListenProvider({ files, nav, leaveNp, locationToken, sto
 
     /* La cola ya esta construida: adelantar la pista que se va a tocar (y no
        solo la siguiente) quita el viaje en frio a Drive del primer toque. El
-       backend junta ese adelanto y el audio en una sola bajada. */
+       backend junta ese adelanto y el audio en una sola bajada. Al retomar a
+       mitad no: el archivo entero competiria con el rango que se espera. */
     const start = (track, opts) => {
-      if (track?.kind === "library") prefetchKey(track.key);
+      if (track?.kind === "library" && !opts.at) prefetchKey(track.key);
       engine.play(track, opts);
     };
 

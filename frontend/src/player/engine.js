@@ -23,10 +23,6 @@ import { pauseVideo } from "./videoStore.js";
 import { effectiveCrossfade } from "./playbackSettings.js";
 
 const DEFAULT_VOLUME = 0.8;
-/* Claves ya adelantadas por la UI (cola construida). Comparten el dedupe con
-   el adelanto del motor, pero viven fuera de la instancia para que sobrevivan
-   a un cambio de cola. */
-const prefetchSeen = new Set();
 /* Sin datos durante esto, se avisa "red lenta" (sin tapar los controles) y se
    reintenta una vez solo, recargando el src (no solo resume()): un stream
    (`/api/stream?url=`) re-resuelve en el backend con cada peticion nueva, asi
@@ -782,6 +778,7 @@ export function createEngine({
     const before = state.queue;
     const had = before.reduce((n, t) => n + (gone.has(t.key) ? 1 : 0), 0);
     if (!had) return 0;
+    for (const key of gone) prefetched.delete(key);
     const queue = before.filter((t) => !gone.has(t.key));
     original = original.filter((t) => !gone.has(t.key));
     if (!gone.has(state.track?.key)) {
@@ -961,11 +958,11 @@ export function createEngine({
 }
 
 /* Adelantar la pista ACTUAL en cuanto se construye la cola: antes solo se
-   adelantaba la siguiente y la primera de un grupo llegaba fria de Drive. */
+   adelantaba la siguiente y la primera de un grupo llegaba fria de Drive. Sin
+   memoria de las pedidas (el backend puede descartarlas): solo se salta la que
+   ya es la actual. */
 export function prefetchKey(key) {
-  if (!key || prefetchSeen.has(key)) return false;
-  prefetchSeen.add(key);
-  if (prefetchSeen.size > 256) prefetchSeen.delete(prefetchSeen.values().next().value);
+  if (!key || engine.getState().track?.key === key) return false;
   try {
     fetch(`${API}/prefetch`, {
       method: "POST",
