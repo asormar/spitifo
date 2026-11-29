@@ -883,10 +883,17 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
             self._snap.set_folders(self._folders)
 
     def _forget_folders(self) -> None:
-        """Olvida TODOS los ids de carpeta (memoria y disco): hay que buscarlos."""
+        """Olvida TODOS los ids de carpeta (memoria y disco): hay que buscarlos.
+
+        La marca de secuencia solo se mueve al perder la carpeta del diario en
+        uso. Un 404 tardio (una subida que salio con el id viejo) llega con la
+        carpeta nueva ya resuelta, o sin ninguna, y no la adelanta: si no, lo
+        ya subido a la nueva quedaria por debajo y no pasaria a su diario.
+        """
         seq = self._journal.snapshot()[1]
         with self._lock:
-            self._folders_reset_seq = seq
+            if self._library_id() == self._journal_library:
+                self._folders_reset_seq = seq
             self._folders.clear()
             self._folders_from_disk = False
             self._persist_folders()

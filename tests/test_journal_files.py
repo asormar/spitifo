@@ -143,6 +143,23 @@ def test_con_la_carpeta_recreada_lo_bajado_despues_llega_al_indice(
     assert list(resto) == ["A/perdida.mp3"]
 
 
+def test_un_404_tardio_no_deja_fuera_lo_bajado_a_la_carpeta_nueva(
+        cuentas, tmp_path):
+    storage = _storage(cuentas, tmp_path, Token())
+    storage.list()
+    _bajar(storage, tmp_path, "A/perdida.mp3")
+    cuentas.drives["a"].files.clear()
+    _bajar(storage, tmp_path, "A/1.mp3")  # 404: olvida y crea la carpeta nueva
+    # Otra subida del album salio con el id viejo y su 404 llega ahora.
+    storage._forget_folders()
+    _bajar(storage, tmp_path, "A/2.mp3")
+
+    storage.compact_index_journal()
+    storage.compact_index_journal()
+
+    assert _indexado(cuentas) == {"A/1.mp3": True, "A/2.mp3": True}
+
+
 # ------------------------------------------------------- otra cuenta en disco
 def test_lo_pendiente_de_otra_cuenta_no_obliga_a_leer_la_nube(
         cuentas, tmp_path):
