@@ -24,7 +24,8 @@ export function progressOf(results = [], total = results.length) {
   };
 }
 
-/* Solo se muestra mientras queda algo por resolver o la respuesta no termino. */
+/* Solo se muestra mientras la respuesta no termino o queda algo buscandose.
+   Las «lazy» no cuentan: esperan a que la fila se vea. */
 export function needsProgress(results = [], streamDone = true) {
-  return !streamDone || progressOf(results).pending > 0;
+  return !streamDone || results.some((t) => matchState(t) === "pending");
 }

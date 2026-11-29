@@ -16,6 +16,11 @@ describe("progressOf", () => {
 });
 
 describe("needsProgress", () => {
+  it("las lazy no cuentan con la respuesta terminada: solo se buscan al verse", () => {
+    expect(needsProgress([row("full"), row("lazy")], true)).toBe(false);
+    expect(needsProgress([row("full"), row("lazy")], false)).toBe(true);
+  });
+
   it("se apaga cuando todo resolvio y la respuesta termino", () => {
     expect(needsProgress([row("full"), row("none")], true)).toBe(false);
     expect(needsProgress([row("full"), row("none")], false)).toBe(true);
