@@ -72,7 +72,161 @@ def _hasta_final(c, segundos: float = 10.0):
         time.sleep(0.05)
 
 
+class _SinFirma:
+    """Un storage sin firma barata, como Drive."""
+
+    def __init__(self, real):
+        self._real = real
+
+    def __getattr__(self, nombre):
+        if nombre == "fast_signature":
+            raise AttributeError(nombre)
+        return getattr(self._real, nombre)
+
+
 # ------------------------------------------------------------- P-cold-start-1
+def test_sin_instantanea_la_respuesta_espera_al_escaneo(library, monkeypatch):
+    """Un `files: []` pendiente se pintaria como biblioteca vacia: sin nada que
+    ensenar, la respuesta llega cuando hay canciones. Tambien la del segundo
+    pedido que llega con ese escaneo en marcha."""
+    escaneos: list = []
+    real = main.library_scan
+
+    def lento(storage):
+        escaneos.append(storage)
+        time.sleep(0.8)  # mas que el plazo de la primera respuesta
+        return real(storage)
+
+    monkeypatch.setattr(main, "library_scan", lento)
+
+    with TestClient(main.create_app()) as c:
+        respuestas: list = []
+        hilos = [threading.Thread(
+            target=lambda: respuestas.append(c.get("/api/library")))
+            for _ in range(2)]
+        for hilo in hilos:
+            hilo.start()
+        for hilo in hilos:
+            hilo.join(10)
+
+    assert [r.json()["count"] for r in respuestas] == [1, 1]
+    for respuesta in respuestas:
+        assert main.LIBRARY_PENDING_HEADER not in respuesta.headers
+    assert len(escaneos) == 1, f"{len(escaneos)} escaneos"
+
+
+def test_sin_instantanea_un_escaneo_roto_no_se_sirve_como_vacia(library,
+                                                                monkeypatch):
+    def roto(storage):
+        time.sleep(0.5)
+        raise OSError("disco roto")
+
+    monkeypatch.setattr(main, "library_scan", roto)
+
+    with TestClient(main.create_app(), raise_server_exceptions=False) as c:
+        assert c.get("/api/library").status_code == 500
+
+
+def test_con_instantanea_responde_sin_esperar_al_escaneo(library, monkeypatch):
+    _guardar_instantanea()
+    (library / "A" / "b.mp3").write_bytes(b"y" * 8)
+    soltar = threading.Event()
+    real = main.library_scan
+
+    def retenido(storage):
+        soltar.wait(10)
+        return real(storage)
+
+    monkeypatch.setattr(main, "library_scan", retenido)
+
+    with TestClient(main.create_app()) as c:
+        try:
+            antes = time.monotonic()
+            primera = c.get("/api/library")
+            tardo = time.monotonic() - antes
+        finally:
+            soltar.set()
+        assert tardo < 0.5, f"{tardo:.2f} s"
+        assert primera.headers.get(main.LIBRARY_PENDING_HEADER) == "1"
+        assert primera.json()["count"] == 1
+
+
+def test_volver_a_la_misma_carpeta_reutiliza_el_estado(tmp_path, library,
+                                                       monkeypatch):
+    """Pasar a Drive y volver no abre otro estado ni escanea en paralelo la
+    carpeta que ya se esta escaneando."""
+    _guardar_instantanea()
+    (library / "A" / "b.mp3").write_bytes(b"y" * 8)
+    monkeypatch.setenv("SPITIFO_LIBRARY", str(library))
+    monkeypatch.setenv("SPITIFO_DATA_DIR", str(tmp_path / "datos"))
+    nube = tmp_path / "nube"
+    nube.mkdir()
+    soltar = threading.Event()
+    escaneos: list = []
+    real = main.library_scan
+
+    def retenido(storage):
+        if storage.root == library:
+            escaneos.append(storage)
+            soltar.wait(10)
+        return real(storage)
+
+    monkeypatch.setattr(main, "library_scan", retenido)
+
+    with TestClient(main.create_app()) as c:
+        try:
+            assert c.get("/api/library").json()["count"] == 1
+            estado = c.app.state.library_state
+            set_storage(_SinFirma(LocalStorage(nube, device_id="d1")))
+            assert c.get("/api/library").json()["count"] == 0
+            reset_storage()
+            de_vuelta = c.get("/api/library")
+            assert de_vuelta.json()["count"] == 1
+            assert de_vuelta.headers.get(main.LIBRARY_PENDING_HEADER) == "1"
+            time.sleep(0.3)  # un segundo escaneo ya habria arrancado
+            assert c.app.state.library_state is estado, "otro estado"
+            assert estado.storage is not escaneos[0], "no cambio el adapter"
+            assert len(escaneos) == 1, f"{len(escaneos)} escaneos a la vez"
+        finally:
+            soltar.set()
+        assert _hasta_final(c).json()["count"] == 2
+        assert len(escaneos) == 1, f"{len(escaneos)} escaneos"
+
+
+def test_quien_esperaba_recibe_el_storage_activo(tmp_path, library,
+                                                 monkeypatch):
+    """Si el storage cambia mientras un pedido espera el primer escaneo, no
+    contesta con la carpeta anterior: llegaria despues que la nueva."""
+    nube = tmp_path / "nube"
+    nube.mkdir()
+    empezo = threading.Event()
+    soltar = threading.Event()
+    real = main.library_scan
+
+    def retenido(storage):
+        if storage.root == library:
+            empezo.set()
+            soltar.wait(10)
+        return real(storage)
+
+    monkeypatch.setattr(main, "library_scan", retenido)
+
+    with TestClient(main.create_app()) as c:
+        respuestas: list = []
+        hilo = threading.Thread(
+            target=lambda: respuestas.append(c.get("/api/library")))
+        hilo.start()
+        try:
+            assert empezo.wait(5)
+            time.sleep(0.4)  # el pedido ya esta esperando
+            set_storage(_SinFirma(LocalStorage(nube, device_id="d1")))
+        finally:
+            soltar.set()
+        hilo.join(10)
+
+    assert respuestas[0].json()["count"] == 0
+
+
 def test_un_recorrido_lento_no_retrasa_la_primera_respuesta(library,
                                                             monkeypatch):
     _guardar_instantanea()
@@ -153,18 +307,9 @@ def test_el_refresco_no_repite_recorridos(library, monkeypatch):
 def test_el_refresco_sigue_al_storage_activo(tmp_path, library):
     """Si la app arranca con un storage sin firma (Drive) y se cambia a la
     carpeta local, el refresco tiene que escanear la local."""
-    class SinFirma:
-        def __init__(self, real):
-            self._real = real
-
-        def __getattr__(self, nombre):
-            if nombre == "fast_signature":
-                raise AttributeError(nombre)
-            return getattr(self._real, nombre)
-
     otra = tmp_path / "otra"
     otra.mkdir()
-    set_storage(SinFirma(LocalStorage(otra, device_id="d1")))
+    set_storage(_SinFirma(LocalStorage(otra, device_id="d1")))
     with TestClient(main.create_app()) as c:
         assert c.get("/api/library").json()["count"] == 0
         set_storage(LocalStorage(library, device_id="d1"))
@@ -273,27 +418,13 @@ def test_al_cambiar_de_storage_no_se_sirve_la_instantanea_anterior(
     (otra / "B").mkdir(parents=True)
     (otra / "B" / "b.mp3").write_bytes(b"y" * 8)
     (otra / "B" / "c.mp3").write_bytes(b"z" * 8)
-    soltar = threading.Event()
-    real = main.library_scan
-
-    def retenido(storage):
-        if storage.root == otra:
-            soltar.wait(10)
-        return real(storage)
-
-    monkeypatch.setattr(main, "library_scan", retenido)
-
     with TestClient(main.create_app()) as c:
         assert _hasta_final(c).json()["count"] == 1
         monkeypatch.setenv("SPITIFO_LIBRARY", str(otra))
         reset_storage()
-        try:
-            primera = c.get("/api/library")
-        finally:
-            soltar.set()
+        primera = c.get("/api/library")
         assert "A/a.mp3" not in primera.text
-        assert primera.headers.get(main.LIBRARY_PENDING_HEADER) == "1"
-        assert _hasta_final(c).json()["count"] == 2
+        assert primera.json()["count"] == 2
 
     # Cada carpeta guarda SU instantanea: la de la anterior queda intacta.
     anterior = main._open_library_state(LocalStorage(library, device_id="d1"))

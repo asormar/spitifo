@@ -414,15 +414,21 @@ def _open_library_state(storage) -> _LibraryState:
 async def _library_state_for(app: Starlette, storage) -> _LibraryState | None:
     """El estado de `/api/library` del adapter ya construido.
 
-    None si no ofrece firma barata (Drive) o si no corrio el lifespan. Se crea
-    una sola vez por adapter: si cambia (fallo de Drive y paso a local, o cambio
-    desde Ajustes) se rehace, asi nunca se sirve la instantanea de otro.
+    None si no ofrece firma barata (Drive) o si no corrio el lifespan. Hay un
+    estado por carpeta: si cambia se rehace, asi nunca se sirve la instantanea
+    de otra. Un adapter nuevo de la MISMA carpeta (pasar por Drive y volver)
+    hereda el estado, con su escaneo en marcha: dos a la vez costarian el doble
+    y el guardado del viejo podria pisar una instantanea mas nueva.
     """
     lock = getattr(app.state, "library_lock", None)
     if lock is None or getattr(storage, "fast_signature", None) is None:
         return None
     async with lock:
         state = app.state.library_state
+        root = getattr(storage, "root", None)
+        if root is not None and getattr(state and state.storage,
+                                        "root", None) == root:
+            state.storage = storage
         if state is None or state.storage is not storage:
             state = await asyncio.to_thread(_open_library_state, storage)
             app.state.library_state = state
@@ -2493,7 +2499,8 @@ _LIBRARY_CACHE = {"Cache-Control": "private, no-cache"}
 #: Cuanto espera la primera request a que termine el escaneo de fondo antes de
 #: servir la instantanea. Un escaneo normal tarda decenas de ms y entra aqui;
 #: un escaneo frenado por el primer analisis del antivirus no: la UI ve la
-#: biblioteca anterior (o el esqueleto) y sigue usable (P-cold-start-1).
+#: biblioteca anterior y sigue usable (P-cold-start-1). Sin instantanea no hay
+#: plazo.
 LIBRARY_SNAPSHOT_WAIT_S = 0.25
 
 #: Header con el que se marca una respuesta servida de la instantanea mientras
@@ -2571,6 +2578,13 @@ class _LibraryState:
             BG_TASKS.add(self._task)
             self._task.add_done_callback(BG_TASKS.discard)
         return self._next
+
+    async def wait_first_snapshot(self, vuelta: _Refresh) -> None:
+        """Sin instantanea: espera a la primera vuelta que deje una, sea la que
+        ya corre o `vuelta`. Vuelve sin ella si ninguna pudo."""
+        for ronda in (self._current, vuelta):
+            if ronda is not None and self.signature is None:
+                await ronda.done.wait()
 
     async def wait_signature(self, vuelta: _Refresh) -> None:
         """Espera la firma de `vuelta`, salvo que antes haya un escaneo en
@@ -2678,9 +2692,20 @@ async def _library_response(request: Request) -> Response:
     pending = False
     vuelta = None
     if state is not None:
+        vuelta = state.refresh()
+        if state.signature is None:
+            # Sin instantanea no hay nada que ensenar: una lista vacia marcada
+            # como pendiente se pintaria como biblioteca vacia. Se espera al
+            # escaneo, sin plazo, y la UI sigue con su esqueleto.
+            await state.wait_first_snapshot(vuelta)
+            if await asyncio.to_thread(get_storage) is not state.storage:
+                # Cambio durante la espera: esta carpeta ya no es la activa.
+                return await _library_response(request)
+        if state.signature is None:
+            vuelta = None  # no se pudo escanear: el camino sincronico lo dice
+    if vuelta is not None:
         loop = asyncio.get_running_loop()
         deadline = loop.time() + LIBRARY_SNAPSHOT_WAIT_S
-        vuelta = state.refresh()
         if state.answered:
             # Con la UI ya pintada se espera la firma: asi el reintento de una
             # respuesta pendiente siempre cierra, aunque recorrer la carpeta
