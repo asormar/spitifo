@@ -836,10 +836,20 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
                         entry = newer_than(entry, previa.updated_at)
                 own.entries[key] = entry
                 cambiados.append(entry)
+            sin_anotar = False
             if pendientes is None:
                 # No se sabe que lineas hay: la ultima de cada clave que cambia
-                # tiene que ser la nueva. Si falla, se sale sin tocar nada.
-                self._journal.append(cambiados)
+                # tiene que ser la nueva. Si falla en una descarga, se sale sin
+                # tocar nada; sin diario (un borrado ya en la papelera), la
+                # subida inmediata es lo unico que guarda el cambio: se sigue.
+                try:
+                    self._journal.append(cambiados)
+                except OSError as exc:
+                    if journal:
+                        raise
+                    sin_anotar = True
+                    log.warning("no se pudo anotar en el journal %s: %s",
+                                self._journal.path, exc)
             self._own = own
             # El indice recien escrito es el mas fresco para SUS claves: en un
             # empate de `updated_at` (el reloj de Windows tiene resolucion
@@ -848,7 +858,6 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
             self._index = own.merge(self._index or LibraryIndex())
             self._index_at = self._clock()
             batching = self._index_batch_depth > 0
-            sin_anotar = False
             if journal:
                 # `_own_dirty` se deja como estaba: si una subida anterior
                 # fallo, esa si hay que terminarla al compactar.

@@ -778,9 +778,8 @@ def test_un_borrado_gana_a_la_linea_que_no_se_pudo_leer(
     _sigue_borrado(fake, reloj, tmp_path, "A/k.m4a")
 
 
-@pytest.mark.parametrize("journal", [False, True], ids=["sin-diario", "diario"])
-def test_sin_leer_ni_escribir_el_diario_no_se_toca_nada(
-        fake, reloj, tmp_path, monkeypatch, journal):
+def test_sin_leer_ni_escribir_el_diario_una_descarga_no_toca_nada(
+        fake, reloj, tmp_path, monkeypatch):
     storage = _con_una_linea_sin_aplicar(fake, reloj, tmp_path, monkeypatch, 2)
     _falla_escritura_diario(monkeypatch)
     propio, vista = storage._own, storage._index
@@ -788,7 +787,7 @@ def test_sin_leer_ni_escribir_el_diario_no_se_toca_nada(
 
     with pytest.raises(PermissionError):
         storage._write_own(
-            lambda own: own.remove("A/base.m4a", reloj.now), journal=journal)
+            lambda own: own.remove("A/base.m4a", reloj.now), journal=True)
 
     assert storage._own is propio and storage._index is vista
     assert not storage._own_dirty
@@ -822,3 +821,29 @@ def test_quitar_una_clave_sin_diario_no_la_revive(fake, reloj, tmp_path, subida)
     else:
         _sin_red(storage, quitar)
     _sigue_borrado(fake, reloj, tmp_path)
+
+
+def test_borrar_con_el_diario_ilegible_y_bloqueado_sube_el_indice(fake, reloj, tmp_path, monkeypatch):
+    """Si el diario no se puede ni leer ni escribir, el borrado (ya en la
+    papelera) se sube igual, como en main."""
+    from backend.app.cloud import index_journal
+    from backend.app.cloud.index_journal import IndexJournal
+
+    s = _storage(fake, tmp_path, reloj)
+    _put(s, tmp_path, "A/x.m4a", journal=False)
+    reloj.now += 1
+
+    def boom(*a, **k):
+        raise PermissionError("bloqueado")
+
+    monkeypatch.setattr(index_journal, "_latest", boom)
+
+    def append(self, entries):
+        if entries:
+            raise PermissionError("bloqueado")
+
+    monkeypatch.setattr(IndexJournal, "append", append)
+    s.delete("A/x.m4a")
+    ids = [fid for fid, f in fake.files.items() if f["name"] == "index-A.json"]
+    subido = LibraryIndex.from_bytes(fake.data_of(ids[0]))
+    assert [e.key for e in subido.live()] == []
