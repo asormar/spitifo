@@ -540,6 +540,24 @@ describe("tracks dropped by the cap", () => {
     expect(open(null).getState().tracks.k2999.plays).toBe(2);
   });
 
+  it("keeps skips and time within the session for a row beyond the saved cap", async () => {
+    storage();
+    const tracks = summaryOf(15_000);
+    const store = open(tracks);
+    await store.load();
+    store.record(event({ t: 2_000_000, k: "vieja", l: 1_000 }));
+    expect(store.getState().tracks.vieja).toMatchObject({ plays: 2, skips: 2, listened_ms: 91_000 });
+  });
+
+  it("does not drop the track that has just been recorded, however old its time", async () => {
+    storage();
+    const store = open(summaryOf(1998));
+    await store.load();
+    store.record(event({ t: 1, k: "atrasada" }));
+    expect(store.getState().tracks).toHaveProperty("atrasada");
+    expect(Object.keys(store.getState().tracks).length).toBeLessThanOrEqual(2000);
+  });
+
   it("ignores a broken side record", () => {
     const { items } = storage();
     for (const text of ["{", '{"a":1}', '[null,3,["a"],[1,2,3,4]]']) {

@@ -37,7 +37,7 @@ const NEWEST_KEPT = 500;
 
 /* De las pistas recortadas se guarda aparte lo justo para saber que se oyeron,
    su cuenta y recuperarlas si vuelven a sonar: `[clave, plays, skips, ms]`.
-   Con 55 a 70 caracteres por pista, el tope ronda los 540.000 (un 11 % de una
+   El tope es solo del disco: en la sesion el registro va entero. Con 55 a 70 caracteres por pista, el tope ronda los 540.000 (un 11 % de una
    cuota de localStorage de 5 millones) y, con `tracks`, casi 10.000
    pistas recordadas sin servidor. */
 const DROPPED_KEY = "spitifo:history:dropped";
@@ -48,10 +48,13 @@ const num = (v) => Number(v) || 0;
 const byLast = ([, a], [, b]) => num(b?.last) - num(a?.last);
 const byPlays = (a, b) => num(b[1]?.plays) - num(a[1]?.plays) || byLast(a, b);
 
-/* Las pistas que quedan y los pares [clave, pista] que se recortan. */
-function capTracks(tracks) {
+/* Las pistas que quedan y los pares [clave, pista] que se recortan. `keep`
+   (la que se acaba de registrar) no se recorta aunque su hora sea antigua. */
+function capTracks(tracks, keep) {
   if (Object.keys(tracks).length <= TRACKS_CAP) return { tracks, cut: [] };
-  const newest = Object.entries(tracks).sort(byLast);
+  const newest = Object.entries(tracks).sort(
+    (a, b) => (b[0] === keep) - (a[0] === keep) || byLast(a, b)
+  );
   const rest = newest.splice(NEWEST_KEPT).sort(byPlays);
   const cut = rest.splice(TRIM_TO - NEWEST_KEPT);
   return { tracks: Object.fromEntries(newest.concat(rest)), cut };
@@ -69,7 +72,7 @@ function addDropped(dropped, { tracks, cut }) {
   for (const [key, stats] of dropped) {
     if (!next.has(key) && !Object.hasOwn(tracks, key)) next.set(key, stats);
   }
-  return new Map([...next].slice(0, DROPPED_CAP));
+  return next;
 }
 
 /* El JSON de cada pista, guardado por objeto: un cambio crea un objeto nuevo,
@@ -180,7 +183,7 @@ export function createHistory({
      queda en disco aun sabe de esas pistas. Sigue pendiente hasta que quepa. */
   const write = () => {
     if (droppedDirty) {
-      const rows = [...dropped].map(([key, stats]) => [key, ...stats]);
+      const rows = [...dropped].slice(0, DROPPED_CAP).map(([key, stats]) => [key, ...stats]);
       if (cache?.writeDropped?.(rows) === false) return;
       droppedDirty = false;
     }
@@ -258,9 +261,9 @@ export function createHistory({
     if (!event || typeof event.k !== "string" || !event.k) return false;
     const t = Number(event.t) || Math.floor(now());
     /* Una recortada que vuelve a sonar no empieza de cero. */
-    const [, skips = 0, listened = 0] = dropped.get(event.k) || [];
+    const [plays = 0, skips = 0, listened = 0] = dropped.get(event.k) || [];
     const previous = state.tracks[event.k] || {
-      plays: state.plays.get(event.k) || 0,
+      plays,
       skips,
       listened_ms: listened,
       last: 0,
@@ -302,7 +305,7 @@ export function createHistory({
 
     /* Las MISMAS instancias, mutadas: ver indexOf() arriba. */
     note(state, event.k, track.plays, track.skips);
-    const capped = capTracks({ ...state.tracks, [event.k]: track });
+    const capped = capTracks({ ...state.tracks, [event.k]: track }, event.k);
     if (capped.cut.length) {
       dropped = addDropped(dropped, capped);
       droppedDirty = true;
