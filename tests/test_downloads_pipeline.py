@@ -986,11 +986,14 @@ def test_con_la_app_abierta_rato_tres_sueltas_suben_una_vez_como_mucho(drive):
     assert drive.subidas == [_SUELTAS]
 
 
+@pytest.mark.parametrize("error", ["cuenta", "biblioteca"])
 def test_una_descarga_cortada_por_cambio_de_cuenta_se_reintenta_sola(
-        drive, monkeypatch):
+        error, drive, monkeypatch):
+    from backend.app.cloud.base import LibraryChanged
     from backend.app.cloud.tokens import AccountChanged
     real = drive.storage.put_files
-    fallos = [AccountChanged("cambio la cuenta")]
+    tipo = AccountChanged if error == "cuenta" else LibraryChanged
+    fallos = [tipo("cambio la cuenta")]
 
     def put_files(items, **kw):
         if fallos:

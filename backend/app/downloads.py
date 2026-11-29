@@ -722,8 +722,9 @@ async def _worker(item_id: str) -> None:
             if _es_cancel_local(e, cancel):
                 _update(item_id, status="cancelled", phase=None, save=False)
             else:
+                from .cloud.base import LibraryChanged
                 from .cloud.tokens import AccountChanged
-                cortado = isinstance(e, AccountChanged)
+                cortado = isinstance(e, (AccountChanged, LibraryChanged))
                 job = ys.get_job(item_id) or {}
                 _update(item_id, status="error",
                         error=job.get("error") or str(e),
@@ -736,7 +737,8 @@ async def _worker(item_id: str) -> None:
             _finish_task(item_id)
             if (cortado and not cancel.is_set()
                     and _REQUEUED.get(item_id, 0) < ACCOUNT_REQUEUES):
-                # Cambio la cuenta a media descarga: va de nuevo, con la actual.
+                # Cambio la cuenta (o su biblioteca) a media descarga: va de
+                # nuevo, con la actual.
                 # Salvo que el usuario lo cancelara o lo quitara mientras.
                 _REQUEUED[item_id] = _REQUEUED.get(item_id, 0) + 1
                 try:
