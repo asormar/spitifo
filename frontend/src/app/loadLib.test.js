@@ -218,7 +218,10 @@ describe("reintento de una respuesta pendiente", () => {
     expect(h.status).toEqual([false, null, false, false]);
   });
 
-  it("una carga pedida desde fuera reinicia la cuenta y no duplica el temporizador", async () => {
+  /* Los reintentos son las peticiones que no revalidan. */
+  const retries = (h) => h.requests.filter((init) => init?.cache === "reload").length;
+
+  it("una carga pedida desde fuera no reinicia la cuenta ni duplica el temporizador", async () => {
     const h = setup();
     h.next = forever;
     await h.loader.load();
@@ -227,7 +230,48 @@ describe("reintento de una respuesta pendiente", () => {
     expect(vi.getTimerCount()).toBe(1);
     h.requests.length = 0;
     await runAll();
-    expect(h.requests).toHaveLength(RETRIES);
+    expect(h.requests).toHaveLength(RETRIES - 5);
+    expect(h.status).toEqual([true, null, false, true]);
+  });
+
+  it("con una tanda de cargas ajenas el tope se alcanza igual", async () => {
+    const h = setup();
+    h.next = forever;
+    await h.loader.load();
+    for (let i = 0; i < 100 && !h.status[3]; i += 1) {
+      await vi.advanceTimersByTimeAsync(5000);
+      if (!h.status[3]) await h.loader.load();
+    }
+    expect(h.status).toEqual([true, null, false, true]);
+    expect(retries(h)).toBe(RETRIES);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("rendido el reintento, otra carga empieza una cuenta nueva", async () => {
+    const h = setup();
+    h.next = forever;
+    await h.loader.load();
+    await runAll();
+    h.requests.length = 0;
+    await h.loader.load();
+    expect(h.status).toEqual([false, null, true, false]);
+    await runAll();
+    expect(retries(h)).toBe(RETRIES);
+  });
+
+  it("una respuesta al dia cierra la cuenta", async () => {
+    const h = setup();
+    h.next = forever;
+    await h.loader.load();
+    for (let i = 0; i < 5; i += 1) await vi.advanceTimersToNextTimerAsync();
+    h.next = reply();
+    await h.loader.load();
+    expect(vi.getTimerCount()).toBe(0);
+    h.next = forever;
+    await h.loader.load();
+    const t = Date.now();
+    await vi.advanceTimersToNextTimerAsync();
+    expect(Date.now() - t).toBe(1200);
   });
 
   it("una carga pedida desde fuera cancela el reintento programado", async () => {
@@ -244,13 +288,55 @@ describe("reintento de una respuesta pendiente", () => {
     h.next = forever;
     outside.send(reply({ pending: true }));
     await load;
+    /* La hora del reintento ya paso: sale en cuanto contesta. */
     const t = Date.now();
     await vi.advanceTimersToNextTimerAsync();
-    expect(Date.now() - t).toBe(1200);
+    expect(Date.now() - t).toBeLessThanOrEqual(1);
+    expect(h.requests.at(-1)).toEqual({ cache: "reload" });
+  });
+
+  const cut = () => new TypeError("Failed to fetch");
+
+  it("un corte de red en un reintento cuenta como intento y la espera sigue creciendo", async () => {
+    const h = setup();
+    h.next = forever;
+    await h.loader.load();
+    h.next = cut();
+    await vi.advanceTimersToNextTimerAsync();
+    expect(h.status).toEqual([false, null, true, false]);
+    h.next = reply({ rows: B, etag: 'W/"b"' });
+    const t = Date.now();
+    await vi.advanceTimersToNextTimerAsync();
+    expect(Date.now() - t).toBe(2400);
+    expect(keys(h.shown)).toEqual(["A/c.mp3"]);
+    expect(h.status).toEqual([false, null, false, false]);
+  });
+
+  it("si la red no vuelve, para al llegar al tope y acaba en error visible", async () => {
+    const h = setup();
+    h.next = forever;
+    await h.loader.load();
+    h.next = cut();
+    await runAll();
+    expect(h.requests).toHaveLength(1 + RETRIES);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(h.status).toEqual([true, null, false, true]);
+  });
+
+  it("un corte en una carga ajena no detiene el reintento en curso", async () => {
+    const h = setup();
+    h.next = forever;
+    await h.loader.load();
+    h.next = cut();
+    await h.loader.load();
+    expect(h.status).toEqual([false, null, true, false]);
+    expect(vi.getTimerCount()).toBe(1);
+    h.next = reply();
+    await runAll();
+    expect(h.status).toEqual([false, null, false, false]);
   });
 
   it.each([
-    ["se corta la red", () => new TypeError("Failed to fetch"), null],
     ["responde 500", () => reply({ status: 500, body: {} }), null],
     ["caduco Drive", () => reply({ status: 503, body: { code: "reconnect_required" } }), "reconnect_required"],
   ])("si un reintento falla porque %s, acaba en error visible", async (_, fail, code) => {
@@ -261,6 +347,16 @@ describe("reintento de una respuesta pendiente", () => {
     await runAll();
     expect(h.requests).toHaveLength(2);
     expect(h.status).toEqual([true, code, false, true]);
+  });
+
+  it("un fallo ajeno del servidor corta la cadena y queda como rendida", async () => {
+    const h = setup();
+    h.next = forever;
+    await h.loader.load();
+    h.next = reply({ status: 500, body: {} });
+    await h.loader.load();
+    expect(vi.getTimerCount()).toBe(0);
+    expect(h.status).toEqual([true, null, false, true]);
   });
 
   it("un Reintentar que vuelve a fallar sigue en error; uno que responde lo quita", async () => {
@@ -284,12 +380,17 @@ describe("reintento de una respuesta pendiente", () => {
     expect(h.shown).toBe(null);
   });
 
-  it("reset() cancela el reintento", async () => {
+  it("reset() cancela el reintento y olvida la cuenta", async () => {
     const h = setup();
     h.next = forever;
     await h.loader.load();
+    for (let i = 0; i < 5; i += 1) await vi.advanceTimersToNextTimerAsync();
     h.loader.reset();
     expect(vi.getTimerCount()).toBe(0);
+    await h.loader.load();
+    const t = Date.now();
+    await vi.advanceTimersToNextTimerAsync();
+    expect(Date.now() - t).toBe(1200);
   });
 });
 
@@ -418,10 +519,11 @@ describe("respuestas viejas", () => {
     const h = setup();
     h.next = reply({ pending: true });
     await h.loader.load();
-    h.next = new TypeError("Failed to fetch");
+    h.next = reply({ status: 500, body: {} });
     await vi.advanceTimersToNextTimerAsync();
     expect(h.status).toEqual([true, null, false, true]);
     switchStorage(h);
+    h.next = new TypeError("Failed to fetch");
     await h.loader.load();
     expect(h.status).toEqual([true, null, false, false]);
   });

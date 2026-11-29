@@ -7,7 +7,9 @@
       expande y no se aplica: `files` conserva su identidad y con ella los
       indices de Escuchar (P-large-library-scale-6).
    2. Una respuesta pendiente (el servidor sigue escaneando) se reintenta con
-      espera creciente y, tras RETRY_LIMIT intentos, acaba en error visible.
+      espera creciente y, tras RETRY_LIMIT intentos, acaba en error visible. Un
+      corte de red gasta un intento; un error del servidor corta la cadena. Las
+      cargas ajenas no reinician la cuenta.
    3. Solo la respuesta de la ultima carga toca algo. Otra mas nueva o un
       cambio de storage (`reset`) dejan viejas a las anteriores.
 
@@ -29,6 +31,10 @@ export function createLibraryLoader({
   status, // (error, codigo, pendiente, atascado)
 }) {
   let timer = null;
+  /* Reintentos ya lanzados de la cadena, y la hora del programado (0: ninguno).
+     Una carga ajena lo vuelve a poner a su hora, sin gastar intento. */
+  let tries = 0;
+  let due = 0;
   /* Sube con cada carga y con `reset`. */
   let turn = 0;
   /* La ultima respuesta aplicada: su ETag y sus filas sin filtrar. */
@@ -36,23 +42,43 @@ export function createLibraryLoader({
   /* Se agoto o se corto el reintento: sigue en error hasta que algo responda. */
   let stalled = false;
 
-  const run = async (opts, attempt) => {
+  /* Acaba la cadena; `stuck`: sin biblioteca al dia. */
+  const settle = (stuck) => {
+    tries = due = 0;
+    stalled = stuck;
+  };
+  const schedule = () => {
+    due ||= Date.now() + Math.min(RETRY_MS * 2 ** tries, RETRY_MAX_MS);
+    timer = setTimeout(() => {
+      due = 0;
+      tries += 1;
+      run(undefined, true);
+    }, due - Date.now());
+  };
+
+  const run = async (opts, retry) => {
     /* El borrado confirmado suelta sus claves antes de recargar: lo que no se
        pudo borrar tiene que volver a verse. `opts` puede ser un evento. */
     if (Array.isArray(opts?.release)) deletes.release(opts.release);
     /* Esta carga sustituye al reintento que estuviera programado. */
     clearTimeout(timer);
     const mine = ++turn;
-    const fail = (code) => {
+    const fail = (code, network) => {
       if (mine !== turn) return;
-      stalled ||= attempt > 0;
+      const chained = tries > 0 || due > 0;
+      if (network && chained && tries < RETRY_LIMIT) {
+        schedule();
+        status(false, null, true, false);
+        return;
+      }
+      settle(stalled || chained);
       status(true, code, false, stalled);
     };
     try {
       /* `shape=compact` en la url pide columnas (libraryCompact.js). El
          reintento no revalida: un 304 sin la cabecera de pendiente deja la
          antigua en la cache del navegador. */
-      const r = await fetch(url, attempt ? { cache: "reload" } : undefined);
+      const r = await fetch(url, retry ? { cache: "reload" } : undefined);
       if (!r.ok) {
         /* El 503 del token de la nube se distingue del resto: ahi hay que
            reconectar, no reintentar (ADR 0002, seccion 8). */
@@ -86,27 +112,27 @@ export function createLibraryLoader({
       if (mine !== turn) return files;
       after();
       const pending = r.headers.get("x-spitifo-library-pending") === "1";
-      stalled = pending && attempt >= RETRY_LIMIT;
-      if (pending && !stalled) {
-        timer = setTimeout(run, Math.min(RETRY_MS * 2 ** attempt, RETRY_MAX_MS), undefined, attempt + 1);
-      }
+      if (pending && tries < RETRY_LIMIT) {
+        stalled = false;
+        schedule();
+      } else settle(pending);
       status(stalled, null, pending && !stalled, stalled);
       /* El borrado mira esta lista, sin filtrar, para saber que se fue. */
       return files;
     } catch {
       /* La lista a la vista no se toca: "no se pudo consultar" no es
          "biblioteca vacia". */
-      fail(null);
+      fail(null, true);
     }
   };
 
   return {
-    load: (opts) => run(opts, 0),
+    load: (opts) => run(opts),
     /* Otro storage, o App se desmonta: nada de lo pedido antes vale ya. */
     reset: () => {
       turn += 1;
       clearTimeout(timer);
-      stalled = false;
+      settle(false);
     },
   };
 }
