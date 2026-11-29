@@ -1,11 +1,11 @@
 import { lazy, Suspense } from "react";
-import { cx } from "../shared/ui.jsx";
+import { cx, clamp } from "../shared/ui.jsx";
+import { clock } from "../shared/format.js";
 import { Icon } from "../shared/icons.jsx";
 import { DockArt, PlayButton } from "./controls.jsx";
 import { engine } from "./engine.js";
-import { useEngine } from "./useEngine.js";
+import { useEngine, useEngineTime } from "./useEngine.js";
 import useDock from "./useDock.js";
-import Scrub from "./Scrub.jsx";
 
 /* El texto de streaming no se carga hasta que suena una pista de ese tipo: no
    pesa en el primer pintado de la app. */
@@ -27,6 +27,31 @@ const SaveHeart = lazy(() => import("../listen/SaveHeart.jsx"));
    Tocar la portada o el titulo abre "Ahora suena" (onOpen); mientras esta
    abierta la pastilla se oculta, porque esa vista ya es el reproductor.
    ------------------------------------------------------------------------- */
+
+/* Hilo de progreso de la pastilla: solo muestra. No se toca ni se enfoca (para
+   mover la cancion esta la barra de "Ahora suena"), y es un progressbar porque
+   la pastilla no dice el tiempo en ningun otro sitio. El reloj se oye aqui
+   dentro, asi la pastilla entera no se repinta con cada `time`. */
+function MiniProgress({ duration, label }) {
+  const time = useEngineTime((s) => s.time);
+  const pct = duration ? clamp(time / duration, 0, 1) : 0;
+  return (
+    <div
+      className="mini__bar"
+      role="progressbar"
+      aria-label={`Progreso de ${label}`}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={Math.round(pct * 100)}
+      aria-valuetext={`${clock(pct * duration)} de ${duration ? clock(Math.round(duration)) : "--:--"}`}
+      data-empty={duration ? undefined : ""}
+    >
+      <span className="scrub__rail">
+        <span className="scrub__fill" style={{ transform: `scaleX(${pct})` }} />
+      </span>
+    </div>
+  );
+}
 
 function MiniPlayer({ onOpen, npOpen }) {
   const d = useDock(npOpen);
@@ -86,10 +111,7 @@ function MiniPlayer({ onOpen, npOpen }) {
         </button>
         <PlayButton icon={d.icon} playing={d.playing} label={d.label} size="md" />
       </div>
-      {/* Hilo de progreso en el borde de abajo; tambien se puede arrastrar. */}
-      <div className="mini__bar">
-        <Scrub key={info?.key} duration={d.dur} label={d.label} />
-      </div>
+      <MiniProgress key={info?.key} duration={d.dur} label={d.label} />
     </section>
   );
 }
