@@ -203,6 +203,7 @@
    38dvh el marcador quedaba a medias bajo el recorte del scroll en ese
    tamano; a 34dvh los dos caben sin raspar el fondo del scroll. */
 .np__cover {
+  container-type: inline-size;
   position: relative;
   width: min(100%, 34dvh);
   max-width: 420px;
@@ -284,8 +285,21 @@
   display: grid;
   place-items: center;
   background: color-mix(in srgb, var(--player-on-dark) 14%, transparent);
-  font: 800 clamp(64px, 22vw, 140px) / 1 var(--font-display);
+  font-family: var(--font-display);
+  font-weight: 800;
+  line-height: 1;
   letter-spacing: -0.05em;
+}
+
+/* La inicial se mide por la portada (.np__cover es su contenedor), sea cual sea
+   la ventana: movil, apaisado o panel de PC. */
+.np__cover .np__art--ph {
+  font-size: clamp(11px, 28cqw, var(--cover-initial-max));
+}
+
+/* La miniatura de la Ficha mide 72 px. Va despues: misma especificidad. */
+.np__cover--s .np__art--ph {
+  font-size: var(--fs-headline);
 }
 
 .np__meta {
