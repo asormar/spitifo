@@ -492,10 +492,24 @@
   gap: var(--sp-2);
 }
 
-.rhead__progress {
+.rhead__progress,
+.pnote {
   margin: 0;
   color: var(--action);
   font: 700 var(--fs-caption) var(--font-body);
+}
+
+/* La confirmacion de enlace pegado (la .confirm-line de la maqueta): su hueco
+   esta reservado y el texto entra con un fundido. */
+.pnote {
+  min-height: var(--sp-5);
+  margin: calc(-1 * var(--sp-2)) 0 var(--sp-1);
+  transition: opacity var(--t-quick) var(--ease), transform var(--t-quick) var(--ease);
+}
+
+.pnote:empty {
+  opacity: 0;
+  transform: translateY(var(--sp-1));
 }
 
 .typerow {

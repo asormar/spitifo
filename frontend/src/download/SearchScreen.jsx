@@ -2,7 +2,6 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { useNav } from "../app/useNav.js";
 import { crossGo } from "../app/crossMode.js";
 import ChromeButtons from "../app/ChromeButtons.jsx";
-import { PasteNote, usePasteNote } from "../app/TopBar.jsx";
 import { rowKey } from "../shared/api.js";
 import SearchField from "../shared/SearchField.jsx";
 import { cx } from "../shared/ui.jsx";
@@ -27,6 +26,8 @@ import { offlineText, shelfErrorText, typoBody, typoHead } from "./searchNotices
 import { rememberRecent } from "./recentSearches.js";
 import useLibraryHits from "./useLibraryHits.js";
 import { searchTyped } from "./searchDraft.js";
+import { notePaste } from "./pasteLink.js";
+import PasteNote from "./PasteNote.jsx";
 import useSuggestions from "./useSuggestions.js";
 import Choice from "./Choice.jsx";
 import Ficha from "./Ficha.jsx";
@@ -286,9 +287,6 @@ export default function SearchScreen({
     el.scrollIntoView({ block: "nearest", behavior: reduce ? "auto" : "smooth" });
   }, [notice]);
 
-  /* Pegar un enlace en el campo del telefono (el de PC es el de la barra). */
-  const pasteNote = usePasteNote(q, setQ, loading);
-
   /* Antes que onSubmit y runExample: sus dependencias leen `record` durante
      el render, y leerlo antes de su const rompia Buscar entero. */
   const record = useCallback((text, m) => {
@@ -298,7 +296,6 @@ export default function SearchScreen({
   const onSubmit = useCallback(
     (e) => {
       e.preventDefault();
-      pasteNote.clear();
       /* En escritorio (pointer: fine) toda busqueda terminada lleva el foco a
          los resultados, como los ejemplos. En movil no: el input ya se suelta
          y mover el foco volveria a abrir el teclado. */
@@ -494,7 +491,9 @@ export default function SearchScreen({
           onChange={(text) => { setQ(text); setLinkHint(false); }}
           onTyping={searchTyped.set}
           onSubmit={onSubmit}
-          onPaste={pasteNote.onPaste}
+          /* Pegar un enlace reemplaza lo escrito: seleccionar y dejar que
+             pegue el campo mantiene el deshacer. */
+          onPaste={(e) => notePaste(e) && e.currentTarget.select()}
           go="Buscar"
           ghost
           busy={loading}
@@ -511,7 +510,7 @@ export default function SearchScreen({
           label="Qué quieres escuchar"
         />
       )}
-      {!pc && <PasteNote shown={pasteNote.shown} />}
+      <PasteNote q={q} away={!active || Boolean(nav.pageOf("search"))} />
 
       <div className="tbar" role="group" aria-label="Cómo buscar">
         <Choice options={modeOptions} value={mode} onChange={setMode} ariaLabel="Modo de búsqueda" />

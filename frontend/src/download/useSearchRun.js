@@ -4,6 +4,7 @@ import { isOnline } from "../shared/online.js";
 import { buildSearchParams, prepareTopStreams, warmTopResults } from "./api.js";
 import { mergeMatchedTracks, searchAlbums } from "./albumApi.js";
 import { searchArtists } from "./artistApi.js";
+import { pastedLink } from "./pasteLink.js";
 import { searchBusy, searchDraft, useSearchDraft } from "./searchDraft.js";
 import { parseUrl, planSubmit, searchSig, shouldResync, uniqueResults, urlFor } from "./searchPlan.js";
 import { subscribeSearch, takeSearch } from "./searchRequest.js";
@@ -106,6 +107,7 @@ export default function useSearchRun({ onRequest } = {}) {
     const seq = ++searchSeq.current;
     const matched = m === "matched";
     lastSig.current = searchSig(m, t);
+    pastedLink.set("");
     setLoading(true);
     setStreamDone(false);
     setErr(null);

@@ -62,6 +62,7 @@ class Node {
   removeEventListener(type) { delete this.on[type]; }
   focus() {}
   blur() {}
+  select() { this.selected = true; }
   getBoundingClientRect() { return { top: 100, bottom: 120 }; }
   get text() { return this.nodeType === 3 ? this.data : this.childNodes.map((n) => n.text).join(""); }
   find(test) {
@@ -98,7 +99,16 @@ const type = async (text) => {
   input().value = text;
   await fire(input(), "input");
 };
-const paste = (text) => fire(input(), "paste", { clipboardData: { getData: () => text } });
+/* Como el navegador: si nadie cancela el pegado, el texto reemplaza lo
+   seleccionado (o entra al final, donde esta el cursor) y llega el input. */
+const paste = async (text) => {
+  const field = input();
+  field.selected = false;
+  const e = await fire(field, "paste", { clipboardData: { getData: () => text } });
+  if (!e.defaultPrevented) await type((field.selected ? "" : field.value || "") + text.replaceAll("\n", ""));
+  return e;
+};
+const screen = () => root.find((n) => String(n.attrs.class || "").split(" ").includes("sscr"))[0];
 const search = async (text) => {
   await type(text);
   await fire(form(), "submit");
@@ -111,21 +121,27 @@ const json = (body, ok = true) =>
 const down = () => Promise.reject(new TypeError("Failed to fetch"));
 const SONG = { source: "itunes", source_id: "1", title: "Creep", artist: "Radiohead", extra: {} };
 
-const mount = async ({ pc = false, topbar = false, health = null, files = [] } = {}) => {
+const mount = async ({ pc = false, topbar = false, health = null, files = [], active = true } = {}) => {
   view.pc = pc;
+  let page = null;
   const nav = {
-    tab: "search", settings: false, pageOf: () => null, stackOf: () => [], getStack: () => [],
+    tab: "search", settings: false, pageOf: () => page, stackOf: () => [], getStack: () => [],
     goTab: vi.fn(), back: vi.fn(), open: vi.fn(),
   };
-  await act(() =>
-    render(
-      <NavContext.Provider value={nav}>
-        {topbar && <TopBar onHelp={() => {}} />}
-        <SearchScreen active health={health} files={files} />
-      </NavContext.Provider>,
-      root
-    )
-  );
+  /* Cambiar de pestana (o abrir una pagina encima) sin desmontar Buscar. */
+  nav.show = async ({ active = true, over = null } = {}) => {
+    page = over;
+    await act(() =>
+      render(
+        <NavContext.Provider value={{ ...nav }}>
+          {topbar && <TopBar onHelp={() => {}} />}
+          <SearchScreen active={active} health={health} files={files} />
+        </NavContext.Provider>,
+        root
+      )
+    );
+  };
+  await nav.show({ active });
   return nav;
 };
 
@@ -266,12 +282,45 @@ describe.each([
     expect(shows(NOTE)).toBe(0);
   });
 
+  it("el aviso se pinta dentro de la pantalla de Buscar", async () => {
+    await mount(layout);
+    await paste(LINK);
+    expect(screen().text).toContain(NOTE);
+    expect(shows(NOTE)).toBe(1);
+  });
+
+  it("salir de Buscar lo quita, y volver no lo devuelve", async () => {
+    const nav = await mount(layout);
+    await paste(LINK);
+    expect(shows(NOTE)).toBe(1);
+    await nav.show({ active: false });
+    expect(shows(NOTE)).toBe(0);
+    await nav.show();
+    expect(shows(NOTE)).toBe(0);
+  });
+
+  it("abrir una pagina encima de Buscar tambien", async () => {
+    const nav = await mount(layout);
+    await paste(LINK);
+    await nav.show({ over: { type: "itunesartist" } });
+    expect(shows(NOTE)).toBe(0);
+    await nav.show();
+    expect(shows(NOTE)).toBe(0);
+  });
+
+  it("borrar el campo lo quita", async () => {
+    await mount(layout);
+    await paste(LINK);
+    await fire(root.find((n) => n.localName === "button" && n.attrs["aria-label"] === "Borrar")[0], "click");
+    expect(shows(NOTE)).toBe(0);
+  });
+
   it("pegar un enlace lo pone en el campo y avisa una sola vez, sin buscar", async () => {
     await mount(layout);
     const before = root.find((n) => n.attrs.role === "status");
     const e = await paste(`  ${LINK}\n`);
-    expect(e.defaultPrevented).toBe(true);
-    expect(searchDraft.get()).toBe(LINK);
+    expect(e.defaultPrevented).toBe(false);
+    expect(searchDraft.get().trim()).toBe(LINK);
     expect(shows(NOTE)).toBe(1);
     expect(lives()).toHaveLength(1);
     /* La region ya estaba montada: por eso el lector la anuncia. */
@@ -333,4 +382,32 @@ it("pegar en la barra de PC lleva a Buscar en su raiz", async () => {
   const nav = await mount({ pc: true, topbar: true });
   await paste(LINK);
   expect(nav.goTab).toHaveBeenCalledWith("search", { root: true });
+});
+
+it("pegado desde otra pestana, el aviso sale al llegar a Buscar", async () => {
+  const nav = await mount({ pc: true, topbar: true, active: false });
+  await paste(LINK);
+  expect(shows(NOTE)).toBe(0);
+  await nav.show();
+  expect(shows(NOTE)).toBe(1);
+});
+
+/* El deshacer es del navegador: basta con no cancelar su pegado. */
+it("en PC pegar con texto escrito es el pegado de siempre del campo", async () => {
+  await mount({ pc: true, topbar: true });
+  await type("radiohead ");
+  const e = await paste(LINK);
+  expect(e.defaultPrevented).toBe(false);
+  expect(input().selected).toBe(false);
+  expect(searchDraft.get()).toBe(`radiohead ${LINK}`);
+  expect(shows(NOTE)).toBe(0);
+});
+
+it("en el telefono el enlace reemplaza lo escrito sin cancelar el pegado", async () => {
+  await mount();
+  await type("radiohead ");
+  const e = await paste(LINK);
+  expect(e.defaultPrevented).toBe(false);
+  expect(searchDraft.get()).toBe(LINK);
+  expect(shows(NOTE)).toBe(1);
 });
