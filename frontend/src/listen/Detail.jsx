@@ -34,6 +34,8 @@ import VirtualList from "./VirtualList.jsx";
 import { playlists, usePlaylists } from "./playlists.js";
 import { downloadPlaylist } from "./playlistExport.js";
 import { queueStore } from "../download/queueStore.js";
+import { downloadTrack } from "../download/downloadTrack.js";
+import { nudge } from "../shared/nudge.js";
 import { trackSpec } from "../download/albumText.js";
 import { resultOf } from "../player/savedTrack.js";
 import { formatForQuality, readDownloadQuality } from "../settings/downloadPrefs.js";
@@ -115,6 +117,58 @@ function Gone({ d, backRef, ctx, nav, pc }) {
         </p>
       )}
     </div>
+  );
+}
+
+/* «Descargar lista»: yt-dlp entra en un solo grupo; las pistas ia: no tienen
+   webpage_url y van por la ruta directa. Un fallo se queda en el botón. */
+export function ListDownload({ rows, pl, ctx, disabled }) {
+  const [phase, setPhase] = useState("");
+  const btn = useRef(null);
+  const run = async () => {
+    if (phase === "busy") return;
+    setPhase("busy");
+    btn.current?.classList.remove("nudge");
+    const fmt = formatForQuality(readDownloadQuality());
+    const items = [], direct = [];
+    for (const r of rows) {
+      const s = r.song;
+      if (!s || s.file_key) continue;
+      const q = `${s.title || ""} ${s.artist || ""}`.trim();
+      const t = resultOf(s);
+      /* Internet Archive no pasa por yt-dlp: no tiene webpage_url. */
+      s.id.startsWith("ia:") ? direct.push([t, q]) : items.push(trackSpec(t, q, fmt));
+    }
+    if (!items.length && !direct.length) {
+      setPhase("");
+      ctx.show("Todas las canciones de esta lista ya están descargadas");
+      return;
+    }
+    try {
+      await Promise.all([
+        ...direct.map(([t, q]) => downloadTrack(t, { query: q, fmt })),
+        items.length && queueStore.enqueue({
+          items,
+          group: { id: `playlist:${pl.id}`, title: pl.name, artwork_url: null },
+        }),
+      ]);
+      setPhase("");
+    } catch {
+      nudge(btn.current);
+      setPhase("fail");
+    }
+  };
+  return (
+    <span className="dacts__dl">
+      <button ref={btn} type="button" className="btn btn--ghost"
+        disabled={disabled || phase === "busy"} onClick={run}>
+        {phase === "busy"
+          ? <Icon name="CircleNotch" size="md" weight="bold" className="spin" />
+          : <Icon name="DownloadSimple" size="md" />}
+        Descargar lista
+      </button>
+      {phase === "fail" && <p className="lhelp" role="alert">No se pudo descargar la lista. Vuelve a intentarlo.</p>}
+    </span>
   );
 }
 
@@ -328,24 +382,6 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
       });
     };
 
-  /* Un tap baja TODA la lista que todavia no tenes, como un solo grupo. Las
-     filas con `song` son las que no tienen archivo propio. */
-  const downloadList = () => {
-    const fmt = formatForQuality(readDownloadQuality());
-    const items = rows.filter((r) => r.song && !r.song.file_key).map((r) => {
-      const s = r.song;
-      return trackSpec(resultOf(s), `${s.title || ""} ${s.artist || ""}`.trim(), fmt);
-    });
-    if (!items.length) {
-      ctx.show("Todas las canciones de esta lista ya están descargadas");
-      return;
-    }
-    queueStore.enqueue({
-      items,
-      group: { id: `playlist:${pl.id}`, title: pl.name, artwork_url: null },
-    });
-  };
-
   /* El menu de la lista es lo de arriba de la pila: atras lo cierra. Borrar es
      inmediato y se puede deshacer unos segundos (la lista vuelve con el mismo
      id, nombre y canciones); cierra el menu y la pagina de una vez. */
@@ -410,12 +446,7 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
         <Icon name="Share" size="md" />
         Compartir
       </button>
-      {isList && (
-        <button type="button" className="btn btn--ghost" disabled={noSongs} onClick={downloadList}>
-          <Icon name="DownloadSimple" size="md" />
-          Descargar lista
-        </button>
-      )}
+      {isList && <ListDownload rows={rows} pl={pl} ctx={ctx} disabled={noSongs} />}
       {album && (
         <button
           type="button"
