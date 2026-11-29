@@ -271,7 +271,6 @@ export default function SearchScreen({
   /* Un fallo de busqueda y uno de descarga son el mismo aviso: el ultimo. El
      de busqueda lleva salida y reintento, como los demas avisos de la app. */
   const notice = dl.notice || (err ? noticeFromError(err) : null);
-  const searchRetry = useCallback(() => run.submit(), [run.submit]);
 
   /* Un fallo/exito de descarga desde una tarjeta lejana pintaba el aviso bajo
      el hero, fuera de vista. Solo se hace scroll si de verdad esta fuera. */
@@ -527,7 +526,7 @@ export default function SearchScreen({
             </button>
           ) : (
             !dl.notice && (
-              <button type="button" className="vf vf--retry" onClick={searchRetry}>
+              <button type="button" className="vf vf--retry" onClick={run.retry}>
                 Reintentar
               </button>
             )

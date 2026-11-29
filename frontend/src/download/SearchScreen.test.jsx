@@ -211,6 +211,23 @@ describe("un solo «Reintentar» en cada estado de error", () => {
     expect(buttons("Reintentar")).toHaveLength(0);
   });
 
+  it.each([
+    ["otro texto a medias", "mu"],
+    ["un enlace pegado despues", LINK],
+  ])("con %s en el campo, repite la busqueda que fallo", async (_, later) => {
+    api["/search"] = down;
+    await mount();
+    await search("muse");
+    await type(later);
+
+    api["/search"] = found;
+    await fire(buttons("Reintentar")[0], "click");
+    await flush();
+    expect(asked("/search")[1].searchParams.get("q")).toBe("muse");
+    expect(asked("/search")[1].searchParams.get("mode")).toBe(asked("/search")[0].searchParams.get("mode"));
+    expect(input().value).toBe(later);
+  });
+
   it("iTunes caido (artistas y albumes): un boton, y repite solo los estantes", async () => {
     api["/search"] = found;
     api["/albums/search"] = () => json({}, false);

@@ -67,6 +67,8 @@ export default function useSearchRun({ onRequest } = {}) {
   const [runs, setRuns] = useState(0);
 
   const lastSig = useRef("");
+  /* El texto de la ultima busqueda lanzada: es lo que repite «Reintentar». */
+  const lastText = useRef("");
   const searchSeq = useRef(0);
   const searchAbort = useRef(null);
   const albumAbort = useRef(null);
@@ -107,6 +109,7 @@ export default function useSearchRun({ onRequest } = {}) {
     const seq = ++searchSeq.current;
     const matched = m === "matched";
     lastSig.current = searchSig(m, t);
+    lastText.current = t;
     pastedLink.set("");
     setLoading(true);
     setStreamDone(false);
@@ -255,13 +258,16 @@ export default function useSearchRun({ onRequest } = {}) {
      reset(), no es "volver a la pantalla de reposo". */
   const clearErr = useCallback(() => setErr(null), []);
 
-  const submit = useCallback(() => {
-    const plan = planSubmit({ q: searchDraft.get(), mode: modeRef.current });
+  const submit = useCallback((text = searchDraft.get()) => {
+    const plan = planSubmit({ q: text, mode: modeRef.current });
     if (!plan) return false;
     if (plan.mode !== modeRef.current) setMode(plan.mode);
     run(plan.text, plan.mode);
     return true;
   }, [run]);
+
+  /* Reintentar repite la busqueda que fallo, no lo que haya ahora en el campo. */
+  const retry = useCallback(() => submit(lastText.current), [submit]);
 
   /* Vuelve a la pantalla de reposo: cancela lo que vuele, borra resultados y
      avisos y quita `q` de la URL. El texto del campo no se toca. */
@@ -419,6 +425,6 @@ export default function useSearchRun({ onRequest } = {}) {
     q, setQ, mode, setMode, query, results, catalog, albums, artists, artistQuery, loading, searched, err, filter, setFilter,
     shelvesPending, shelfFailed, retryShelves: () => shelvesRetry.current?.(),
     clearErr,
-    streamDone, resultsRun, runs, run, submit, reset, listRef,
+    streamDone, resultsRun, runs, run, submit, retry, reset, listRef,
   };
 }
