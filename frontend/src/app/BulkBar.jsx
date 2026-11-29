@@ -67,16 +67,8 @@ export default function BulkBar() {
         <button type="button" className="selbar__btn" onClick={() => setPicking(true)}>
           <Icon name="Plus" size="sm" /> Añadir a playlist
         </button>
-        <button
-          type="button"
-          className="selbar__btn selbar__btn--danger"
-          onClick={() => {
-            ctx.hideKeys?.(keys);
-            done(`Quitadas ${picked.length} de tu biblioteca`);
-          }}
-        >
-          <Icon name="X" size="sm" /> Quitar
-        </button>
+        {/* Sin «Quitar»: hideKeys solo oculta hasta reiniciar y no borra.
+            Vuelve cuando use el borrado diferido con confirmacion y Deshacer. */}
         <button type="button" className="selbar__btn selbar__btn--close" aria-label="Limpiar selección" onClick={selection.clear}>
           <Icon name="X" size="sm" />
         </button>

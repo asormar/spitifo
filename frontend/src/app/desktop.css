@@ -410,10 +410,6 @@ body.np-resizing .np-divider__grip {
   background: color-mix(in srgb, var(--on) 22%, transparent);
 }
 
-.selbar__btn--danger {
-  color: var(--bad);
-}
-
 .selbar__btn--close {
   width: var(--sp-10);
   padding: 0;
