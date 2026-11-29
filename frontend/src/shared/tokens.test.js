@@ -1,6 +1,8 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { darken } from "../player/tint.js";
+import { darken, toneTint } from "../player/tint.js";
+import { THEME_COLOR } from "./theme.js";
 
 /* Contraste WCAG de los pares de texto que importan, leyendo los valores
    literales de tokens.css (claro en :root, oscuro en :root[data-theme="dark"],
@@ -204,5 +206,90 @@ describe("typographic scale follows the system font size", () => {
   });
   it("page titles are fluid between 26 and 34 px, in rem", () => {
     expect(light["--fs-page"]).toBe("clamp(1.625rem, 4.6vw, 2.125rem)");
+  });
+});
+
+/* Todos los .css de src, sin comentarios, con la ruta relativa a src. */
+const SRC = fileURLToPath(new URL("../", import.meta.url));
+const SHEETS = readdirSync(SRC, { recursive: true })
+  .map((f) => f.replaceAll("\\", "/"))
+  .filter((f) => f.endsWith(".css"))
+  .sort()
+  .map((file) => [file, readFileSync(new URL(`../${file}`, import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "")]);
+
+/* Las hojas son globales: con dos @keyframes del mismo nombre gana la ultima
+   que carga, y con los chunks perezosos eso cambia sobre la marcha. */
+describe("@keyframes names", () => {
+  it("are defined only once across every stylesheet", () => {
+    const seen = {};
+    for (const [file, text] of SHEETS) {
+      for (const m of text.matchAll(/@(?:-[a-z]+-)?keyframes\s+([\w-]+)/g)) (seen[m[1]] ??= []).push(file);
+    }
+    expect(Object.keys(seen).length).toBeGreaterThan(0);
+    expect(Object.entries(seen).filter(([, files]) => files.length > 1)).toEqual([]);
+  });
+});
+
+/* --bg esta copiado a mano donde no llega var(): la barra del navegador y del
+   sistema, y el fondo del reproductor. */
+describe("theme colour copies match --bg", () => {
+  const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
+
+  it("THEME_COLOR has --bg of both themes", () => {
+    expect(THEME_COLOR).toEqual({ light: light["--bg"], dark: dark["--bg"] });
+  });
+
+  it("the theme-color meta of index.html starts on the light --bg", () => {
+    const metas = [...read("../../index.html").matchAll(/<meta name="theme-color" content="([^"]+)"/g)];
+    expect(metas.map((m) => m[1])).toEqual([light["--bg"]]);
+  });
+
+  it("Ahora suena (system bars and tone tint) uses the dark --bg", () => {
+    const bars = [...read("../player/NowPlaying.jsx").matchAll(/setBars\?\.\("(#[0-9a-fA-F]+)"/g)];
+    expect(bars.map((m) => m[1])).toEqual([dark["--bg"]]);
+    expect(toneTint(0)).toContain(`${dark["--bg"]})`);
+  });
+
+  it.each([
+    ["values", light],
+    ["values-night", dark],
+  ])("the Android ground in %s matches --bg", (dir, theme) => {
+    const xml = read(`../../../android/app/src/main/res/${dir}/themes.xml`);
+    expect(xml.match(/name="spitifo_ground">([^<]+)</)?.[1].toLowerCase()).toBe(theme["--bg"]);
+  });
+});
+
+/* Los temas viven en tokens.css. Fuera solo quedan estos retoques de un
+   componente en oscuro; uno nuevo se resuelve con un token o se anota aqui, y
+   ninguno redefine --bg (THEME_COLOR dejaria de valer). */
+describe(":root[data-theme] blocks", () => {
+  const rules = SHEETS.flatMap(([file, text]) =>
+    [...text.matchAll(/([^{};]*\[data-theme[^{};]*)\{([^{}]*)\}/g)].map((m) => ({
+      file,
+      selector: m[1].trim().replace(/\s+/g, " "),
+      body: m[2],
+    })),
+  );
+
+  it("tokens.css defines the two themes: :root (light) and the dark override", () => {
+    expect(rules.filter((r) => r.file === "shared/tokens.css").map((r) => r.selector)).toEqual([
+      ':root[data-theme="dark"]',
+    ]);
+  });
+
+  it("only the known component overrides live outside tokens.css", () => {
+    expect(rules.filter((r) => r.file !== "shared/tokens.css").map((r) => `${r.file} ${r.selector}`)).toEqual([
+      'discover/foryou.css :root[data-theme="dark"] .fy-av',
+      'download/search.css :root[data-theme="dark"] .gt',
+      'download/search.css :root[data-theme="dark"] .gt',
+      'listen/home.css :root[data-theme="dark"] .mezcla',
+      'listen/listen.css :root[data-theme="dark"] :is(.cv, .art)',
+      'player/nowplaying.css :root[data-theme="dark"] .np--pane',
+    ]);
+  });
+
+  it("none of them redefines --bg", () => {
+    const outside = rules.filter((r) => r.file !== "shared/tokens.css");
+    expect(outside.filter((r) => /(^|[;\s])--bg\s*:/.test(r.body))).toEqual([]);
   });
 });

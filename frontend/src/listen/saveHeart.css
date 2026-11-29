@@ -23,10 +23,10 @@
 }
 
 .shrt.is-pop {
-  animation: sh-pop var(--t-swipe-back) var(--ease-spring);
+  animation: heart var(--t-swipe-back) var(--ease-spring);
 }
 
-@keyframes sh-pop {
+@keyframes heart {
   50% {
     transform: scale(1.22);
   }
