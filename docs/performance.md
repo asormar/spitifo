@@ -150,6 +150,8 @@ open to DevTools); everything else comes from the published files.
     menu item): JS 546,318 → 546,805 B (+487 B). CSS does not move.
   - R19, the chosen format next to «Descargar» in the result menu: JS +169 B
     and CSS +236 B.
+  - R25, the library strip's retry cycle and the shared `nudge`: JS 546,974 →
+    548,005 B (+1,031 B) and CSS 189,165 → 189,881 B (+716 B).
 - The speed numbers are medians of several runs (see each section). The PC
   figures were taken with nothing else running: a compile in the background
   made every start-up number about 20% worse.
