@@ -184,6 +184,32 @@ async def _search_candidates_cached(ysrc, q: str, limit: int) -> list[dict]:
     _candidates_cache_put(q, limit, candidatos)
     return candidatos
 
+
+# Pistas que devolvio cada consulta la ultima vez: {consulta+limite: claves}.
+# Solo sirve para no lanzar YouTube a la par de iTunes cuando todo lo que esa
+# consulta suele traer ya esta en la cache de matches; quien decide si de verdad
+# falta algo es lo que iTunes devuelve en esta busqueda.
+_QUERY_TRACKS: dict = {}
+_QUERY_TRACKS_MAX = 200
+
+
+def _query_tracks_put(q: str, limit: int, claves: list[str]) -> None:
+    clave = _candidates_cache_key(q, limit)
+    # Se reinserta al final: la primera del dict es la que hace mas que no se usa.
+    _QUERY_TRACKS.pop(clave, None)
+    _QUERY_TRACKS[clave] = tuple(claves)
+    if len(_QUERY_TRACKS) > _QUERY_TRACKS_MAX:
+        _QUERY_TRACKS.pop(next(iter(_QUERY_TRACKS)))
+
+
+def _query_en_cache(q: str, limit: int) -> bool:
+    """Todas las pistas de la ultima vez tienen respuesta en cache, con video o
+    sin el."""
+    claves = _QUERY_TRACKS.get(_candidates_cache_key(q, limit))
+    return bool(claves) and all(
+        _track_match_cache_get(c) is not None for c in claves)
+
+
 # Circuito de YouTube: un muro de verificacion o un 429 pausa las busquedas
 # sueltas cinco minutos. Reloj inyectable para poder moverlo en los tests.
 _YT_BREAKER_SECONDS = 5 * 60
@@ -1764,18 +1790,25 @@ async def _search_songs_eventos(q: str, limit: int, *,
 
     # 1) catalogo de iTunes y busqueda grupal de YouTube en paralelo: la de
     # YouTube solo depende de la consulta y es el paso mas lento. Una consulta
-    # repetida la sirve la cache de candidatos sin pedirle nada a YouTube.
+    # cuyas pistas ya estan todas en cache espera a iTunes antes de decidir, y
+    # si no falta ninguna no le pide nada a YouTube.
     isrc = BY_NAME["itunes"]
-    videos = None
-    if yt_on:
-        videos = asyncio.ensure_future(_search_candidates_cached(
+    itunes_limit = min(limit, 30)
+
+    def _lanzar_candidatos() -> asyncio.Future:
+        tarea = asyncio.ensure_future(_search_candidates_cached(
             _YtConCircuito(ysrc), q, _GROUP_SEARCH_LIMIT))
         # Si nadie llega a esperarla (sin resultados, todo cacheado), que su
         # error no quede como "exception was never retrieved".
-        videos.add_done_callback(
+        tarea.add_done_callback(
             lambda f: None if f.cancelled() else f.exception())
+        return tarea
+
+    videos = None
+    if yt_on and not _query_en_cache(q, itunes_limit):
+        videos = _lanzar_candidatos()
     try:
-        it_items = await isrc._raw_search(q, limit=min(limit, 30))
+        it_items = await isrc._raw_search(q, limit=itunes_limit)
     except BaseException:
         if videos:
             videos.cancel()
@@ -1804,14 +1837,25 @@ async def _search_songs_eventos(q: str, limit: int, *,
         t.extra["match_state"] = state
         return t.to_dict()
 
-    # Aciertos de busquedas anteriores van ya en el catalogo: una busqueda
-    # repetida no espera a YouTube para mostrar lo que ya se sabe.
+    # Lo que se sabe de busquedas anteriores va ya en el catalogo: con video,
+    # `full`; confirmado sin video, `none`. Falta lo que NO esta en cache: solo
+    # eso justifica pedirle candidatos a YouTube.
+    falta_buscar = False
     if yt_on:
+        _query_tracks_put(q, itunes_limit, list(estado))
         for clave in estado:
             hit = _track_match_cache_get(clave)
-            if hit is not None and hit[1]:
+            if hit is None:
+                falta_buscar = True
+            elif hit[1]:
                 matches[clave] = hit[0]
                 estado[clave] = "full"
+            else:
+                estado[clave] = "none"
+        if falta_buscar and videos is None:
+            videos = _lanzar_candidatos()
+        elif not falta_buscar and videos:
+            videos.cancel()
     enviado = dict(estado)
 
     try:
@@ -1826,11 +1870,12 @@ async def _search_songs_eventos(q: str, limit: int, *,
             videos.cancel()
         raise
 
-    # 2) un solo match grupal reparte los candidatos entre las que faltan. Lo
-    # ya cacheado queda fuera (sus videos no le quitan sitio a las demas) y,
-    # si no falta nada, la busqueda en YouTube se cancela.
+    # 2) un solo match grupal reparte los candidatos entre las que no tienen
+    # video. Las que ya lo tienen quedan fuera (sus videos no le quitan sitio a
+    # las demas). Las confirmadas sin video no provocan la busqueda, pero si
+    # otra la necesita entran al reparto: no cuesta ningun pedido mas.
     faltan = [it for it in it_items if estado[_track_key(it)] != "full"]
-    if yt_on and faltan:
+    if falta_buscar:
         try:
             res = await enrich_with_ytdlp(faltan, q, ysrc,
                                           limit=_GROUP_SEARCH_LIMIT, videos=videos)
@@ -1844,8 +1889,6 @@ async def _search_songs_eventos(q: str, limit: int, *,
             if (m or {}).get("video") and clave in estado:
                 matches[clave] = m
                 estado[clave] = "full"
-    elif videos:
-        videos.cancel()
 
     # Nadie busca mas en este momento: lo que sigue sin video se resuelve al
     # hacerse visible (scroll) o al tocar la fila, con su propio pedido.
@@ -4127,22 +4170,56 @@ def _prefetch_bg(fn, key: str) -> None:
         log.warning("prefetch de %s fallo: %s: %s", key, type(exc).__name__, exc)
 
 
-#: Referencia al ultimo prefetch encolado (solo para diagnostico/tests): lo
-#: que REEMPLAZA no es el trabajo en curso (`Storage.prefetch` no tiene
-#: cancelacion: la descarga que ya arranco en Drive sigue aunque el usuario
-#: saltee de nuevo, igual que antes), sino la garantia de que un tap repetido
-#: de "siguiente" (saltar varias veces rapido) ya NO abre un hilo de SO por
-#: tap: se encola en `PREFETCH_EXECUTOR`, un pool chico y PROPIO (ver
-#: executors.py) que nunca compite por hilos con `/api/audio`, la biblioteca
-#: o el guardado de la cola (eso sí pasaria si compartiera `STORAGE_EXECUTOR`:
-#: una racha de saltos llenaria ese pool de descargas de Drive y haria
-#: esperar a una lectura de audio real).
-_prefetch_future: "asyncio.Future | None" = None
+#: Un adelanto corriendo y como mucho dos claves pendientes, las mas recientes:
+#: `Storage.prefetch` no tiene cancelacion (la descarga que ya arranco en Drive
+#: sigue), asi que mientras corre, un pedido nuevo con las dos plazas tomadas
+#: descarta la mas vieja y una racha de saltos no baja todas las pistas. Son dos
+#: porque la UI adelanta las dos siguientes de la cola. Nadie espera el resultado
+#: de un adelanto: la pista descartada se baja por `/api/audio` como si no se
+#: hubiera pedido. Corre en `PREFETCH_EXECUTOR` (ver executors.py), que nunca
+#: compite por hilos con `/api/audio`, la biblioteca o el guardado de la cola.
+_PREFETCH_PENDIENTES_MAX = 2
+_prefetch_lock = threading.Lock()
+#: {clave: funcion que la baja}; la primera es la pedida hace mas tiempo.
+_prefetch_pendientes: dict = {}
+_prefetch_activo = False
+
+
+def _prefetch_drenar() -> None:
+    """Atiende los pendientes, en orden de pedido, hasta que no quede ninguno."""
+    global _prefetch_activo
+    vaciado = False
+    try:
+        while not vaciado:
+            with _prefetch_lock:
+                key = next(iter(_prefetch_pendientes), None)
+                if key is None:
+                    _prefetch_activo = False
+                    vaciado = True
+                else:
+                    fn = _prefetch_pendientes.pop(key)
+            if not vaciado:
+                _prefetch_bg(fn, key)
+    finally:
+        # Algo que no es `Exception` corto el bucle: sin soltar la marca, no se
+        # volveria a adelantar nada hasta reiniciar.
+        if not vaciado:
+            with _prefetch_lock:
+                _prefetch_activo = False
 
 
 def _prefetch_submit(fn, key: str) -> None:
-    global _prefetch_future
-    _prefetch_future = run_prefetch(_prefetch_bg, fn, key)
+    global _prefetch_activo
+    with _prefetch_lock:
+        # Una clave repetida no ocupa dos plazas: vuelve a ser la mas reciente.
+        _prefetch_pendientes.pop(key, None)
+        _prefetch_pendientes[key] = fn
+        if len(_prefetch_pendientes) > _PREFETCH_PENDIENTES_MAX:
+            _prefetch_pendientes.pop(next(iter(_prefetch_pendientes)))
+        if _prefetch_activo:
+            return
+        _prefetch_activo = True
+    run_prefetch(_prefetch_drenar)
 
 
 async def prefetch(request: Request):

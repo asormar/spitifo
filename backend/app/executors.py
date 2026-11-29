@@ -27,12 +27,14 @@ para el PC de desarrollo:
   par de lecturas de rango de `/api/audio` (los saltos dentro de un tema) mas
   el guardado atomico de la cola de descargas, sin que unas esperen a otras y
   sin acercarse a un numero de hilos que pese en 4 GB de RAM.
-- `PREFETCH_EXECUTOR` (2 hilos): el adelanto de la proxima pista (auto-advance)
-  es trabajo de fondo descartable, nunca critico. Un pool PROPIO, chico y
-  separado de `STORAGE_EXECUTOR`, evita que una racha de saltos rapidos (cada
-  uno encola un prefetch que puede tardar segundos en Drive) le saque hilos a
-  una lectura de `/api/audio` o al guardado de la cola — exactamente el tipo
-  de contencion que este modulo existe para evitar en primer lugar.
+- `PREFETCH_EXECUTOR` (2 hilos): el adelanto de las proximas pistas
+  (auto-advance) es trabajo de fondo descartable, nunca critico. `main.py`
+  corre uno solo a la vez y deja pendientes las dos claves mas recientes, asi
+  que las descargas van de a una aunque el pool tenga 2 hilos. Un pool PROPIO,
+  chico y separado de `STORAGE_EXECUTOR`, evita que un adelanto (puede tardar
+  segundos en Drive) le saque hilos a una lectura de `/api/audio` o al guardado
+  de la cola — exactamente el tipo de contencion que este modulo existe para
+  evitar en primer lugar.
 
 Ninguno de los tres compite con los otros NI con el default de asyncio (que
 sigue sirviendo el resto de las rutas: playlists, guardadas, portadas,

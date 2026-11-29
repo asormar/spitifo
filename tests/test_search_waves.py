@@ -639,3 +639,124 @@ def test_las_sugerencias_no_gastan_el_cupo_de_itunes(monkeypatch):
         assert r.status_code == 200
     assert len(llamadas) == main._SUGGEST_MAX_PER_MIN
     assert r.json()["throttled"] is True
+
+
+# -------------------------------- consulta repetida: sin pedirle nada a YouTube
+class _YoutubeConVideos(_Youtube):
+    """Devuelve un video bueno para cada titulo de `titulos`."""
+
+    def __init__(self, *titulos):
+        super().__init__()
+        self.titulos = titulos
+
+    async def search_candidates(self, q, limit=40):
+        self.llamadas.append((q, limit))
+        return [{"id": f"v-{t}", "title": f"Linkin Park - {t}",
+                 "uploader": "Linkin Park", "duration": 200}
+                for t in self.titulos]
+
+
+def _preparar_repetida(monkeypatch, canciones, *titulos):
+    """Matcher real, reloj movible y un iTunes que cede el loop como la red:
+    sin ese `sleep`, una busqueda de YouTube lanzada de mas se cancelaria antes
+    de arrancar y no se contaria."""
+    reloj = {"t": 1000.0}
+    monkeypatch.setattr(main, "_breaker_clock", lambda: reloj["t"])
+    yt = _instalar(monkeypatch, canciones, None,
+                   yt=_YoutubeConVideos(*titulos))
+
+    async def _raw(self, q, limit=20):
+        await asyncio.sleep(0.01)
+        return list(canciones)
+
+    monkeypatch.setattr("backend.app.sources.ITunesSource._raw_search", _raw)
+    return yt, reloj
+
+
+def _estados(eventos):
+    estados = {}
+    for e in eventos:
+        for t in e.get("results", []) + e.get("tracks", []):
+            estados[t["source_id"]] = t["extra"]["match_state"]
+    return estados
+
+
+@pytest.mark.parametrize("stream", [True, False])
+def test_repetida_a_los_6_min_con_matches_en_cache_no_pide_nada(
+        cliente, monkeypatch, stream):
+    yt, reloj = _preparar_repetida(
+        monkeypatch, [_song(1, "Numb"), _song(2, "Faint")], "Numb", "Faint")
+
+    def buscar():
+        if stream:
+            return _estados(_stream(
+                cliente, "/api/search?q=linkin&mode=matched&stream=1"))
+        return _estados([cliente.get("/api/search?q=linkin&mode=matched").json()])
+
+    assert buscar() == {"1": "full", "2": "full"}
+    assert len(yt.llamadas) == 1
+    reloj["t"] += 6 * 60  # vencieron los candidatos, no los matches
+    assert buscar() == {"1": "full", "2": "full"}
+    assert len(yt.llamadas) == 1
+
+
+def test_repetida_con_una_pista_sin_video_conocida_no_pide_nada(
+        cliente, monkeypatch):
+    """ "Sin resultado" en cache no es "falta": no vuelve a YouTube, y la fila
+    sale ya como `none`, sin pedido lazy."""
+    yt, reloj = _preparar_repetida(
+        monkeypatch, [_song(1, "Numb"), _song(2, "Faint")], "Numb")
+    url = "/api/search?q=linkin&mode=matched&stream=1"
+
+    assert _estados(_stream(cliente, url)) == {"1": "full", "2": "lazy"}
+    # La busqueda suelta confirma que no hay video y lo deja en cache.
+    r = cliente.get("/api/search/match/2")
+    assert r.json()["track"]["extra"]["match_state"] == "none"
+    pedidos = len(yt.llamadas)
+
+    reloj["t"] += 6 * 60
+    eventos = _stream(cliente, url)
+    assert _estados(eventos) == {"1": "full", "2": "none"}
+    assert eventos[0]["results"][1]["extra"]["has_full"] is False
+    assert len(yt.llamadas) == pedidos
+
+    reloj["t"] += main._TRACK_MATCH_MISS_TTL_S  # el "sin video" ya vencio
+    assert _estados(_stream(cliente, url)) == {"1": "full", "2": "lazy"}
+    assert len(yt.llamadas) == pedidos + 1
+
+
+def test_repetida_con_una_pista_sin_cachear_pide_una_vez(cliente, monkeypatch):
+    """Lo que el grupo no emparejo y nadie busco suelto sigue faltando; la
+    conocida sin video no vuelve a quedar `lazy`."""
+    yt, reloj = _preparar_repetida(
+        monkeypatch,
+        [_song(1, "Numb"), _song(2, "Faint"), _song(3, "Breaking")], "Numb")
+    url = "/api/search?q=linkin&mode=matched&stream=1"
+
+    _stream(cliente, url)
+    main._track_match_cache_put("3", _miss())
+    reloj["t"] += 6 * 60
+    assert _estados(_stream(cliente, url)) == {
+        "1": "full", "2": "lazy", "3": "none"}
+    assert len(yt.llamadas) == 2
+
+
+def test_repetida_con_una_pista_nueva_en_el_catalogo_si_la_busca(
+        cliente, monkeypatch):
+    """La consulta recordada no basta: manda lo que iTunes devuelve ahora."""
+    canciones = [_song(1, "Numb")]
+    yt, reloj = _preparar_repetida(monkeypatch, canciones, "Numb", "Faint")
+    url = "/api/search?q=linkin&mode=matched&stream=1"
+
+    assert _estados(_stream(cliente, url)) == {"1": "full"}
+    canciones.append(_song(2, "Faint"))
+    reloj["t"] += 6 * 60
+    assert _estados(_stream(cliente, url)) == {"1": "full", "2": "full"}
+    assert len(yt.llamadas) == 2
+
+
+def test_las_consultas_recordadas_tienen_tope(monkeypatch):
+    monkeypatch.setattr(main, "_QUERY_TRACKS", {})
+    for i in range(main._QUERY_TRACKS_MAX + 5):
+        main._query_tracks_put(f"q{i}", 20, ["1"])
+    assert len(main._QUERY_TRACKS) == main._QUERY_TRACKS_MAX
