@@ -389,16 +389,35 @@ def get_item(item_id: str) -> dict | None:
         return dict(it) if it is not None else None
 
 
+def _reemplazado(item_id: str, intento: threading.Event) -> bool:
+    """True si `intento` (su senal de cancelar) ya no es el del item: se
+    reintento, y el estado, el job y las senales son del intento nuevo."""
+    return _CANCELS.get(item_id) is not intento
+
+
 def _update(item_id: str, *, save: bool = True, keep_cancelled: bool = False,
+            del_job: bool = False, intento: threading.Event | None = None,
             **campos) -> dict | None:
-    """`keep_cancelled`: si el usuario ya lo cancelo, no se toca (bajo el lock,
-    para que una cancelacion que llega a la vez no quede pisada)."""
+    """Todo se decide bajo el lock, para que una cancelacion o un reintento que
+    llegan a la vez no queden pisados.
+
+    `keep_cancelled`: si el usuario ya lo cancelo, no se toca. `del_job`: son
+    campos copiados del job; sobre un cancelado solo `done` cambia el estado.
+    `intento`: quien escribe; si el item ya es de otro, no se toca."""
     with _LOCK:
         it = _QUEUE.get(item_id)
-        if it is None:
+        if it is None or (intento is not None
+                          and _reemplazado(item_id, intento)):
             return None
-        if keep_cancelled and it.get("status") == "cancelled":
-            return dict(it)
+        if it.get("status") == "cancelled":
+            if keep_cancelled:
+                return dict(it)
+            # Un aviso de progreso que llega justo despues de cancelar no puede
+            # devolver el item a "downloading", ni un fallo de la subida a
+            # "error": solo un job terminado ("done") lo pisa.
+            if del_job and campos.get("status") != "done":
+                campos.pop("status", None)
+                campos.pop("phase", None)
         it.update(campos)
         it["updated_at"] = time.time()
         copia = dict(it)
@@ -408,25 +427,19 @@ def _update(item_id: str, *, save: bool = True, keep_cancelled: bool = False,
     return copia
 
 
-def _sync_from_job(item_id: str, job: dict, *, save: bool = False) -> None:
+def _sync_from_job(item_id: str, job: dict, *, save: bool = False,
+                   intento: threading.Event | None = None) -> None:
     """Copia el estado/publicacion del job al item (progreso en vivo)."""
     if not job:
         return
     cambios = {k: job[k] for k in ("status", "phase", "progress", *_RESULT_FIELDS,
                                    "error", "error_code")
                if k in job}
-    # Un aviso de progreso que llega justo despues de cancelar no puede
-    # devolver el item a "downloading", ni un fallo de la subida a "error":
-    # solo un job terminado ("done") lo pisa.
-    actual = (get_item(item_id) or {}).get("status")
-    if actual == "cancelled" and cambios.get("status") != "done":
-        cambios.pop("status", None)
-        cambios.pop("phase", None)
     if cambios:
-        _update(item_id, save=save, **cambios)
+        _update(item_id, save=save, del_job=True, intento=intento, **cambios)
 
 
-def _progress_cb(item_id: str):
+def _progress_cb(item_id: str, intento: threading.Event | None = None):
     """Aviso de progreso: un cambio de status/phase pasa al item en el acto y
     el avance suelto 1 vez/s. El JSON solo se reescribe si cambio status/phase
     o pasaron PROGRESS_SAVE_S."""
@@ -447,7 +460,7 @@ def _progress_cb(item_id: str):
         guardar = cambio or ahora - ultimo_save[0] >= PROGRESS_SAVE_S
         if guardar:
             ultimo_save[0] = ahora
-        _sync_from_job(item_id, job, save=guardar)
+        _sync_from_job(item_id, job, save=guardar, intento=intento)
 
     return cb
 
@@ -476,7 +489,10 @@ def _schedule(item_id: str) -> None:
         loop = asyncio.get_running_loop()
     except RuntimeError:
         return
-    task = loop.create_task(_worker(item_id))
+    with _LOCK:
+        cancel = _CANCELS.setdefault(item_id, threading.Event())
+        hecho = _DONE.get(item_id)
+    task = loop.create_task(_worker(item_id, cancel, hecho))
     _BG_TASKS.add(task)
     task.add_done_callback(_BG_TASKS.discard)
 
@@ -699,12 +715,21 @@ def compact_when_due(*, leftover: bool = False, reset: bool = False) -> None:
             _COMPACT_WAKE.set()
 
 
-async def _worker(item_id: str) -> None:
-    """Corre un item: espera red si hace falta, reserva la fase de red y, si
-    hay que transcodificar, tambien la de CPU."""
+async def _worker(item_id: str, cancel: threading.Event | None = None,
+                  hecho: asyncio.Event | None = None) -> None:
+    """Corre un intento de un item: espera red si hace falta, reserva la fase de
+    red y, si hay que transcodificar, tambien la de CPU.
+
+    `cancel` y `hecho` son las senales de ESTE intento (`_schedule` las fija al
+    agendarlo). Si el item se reintenta mientras corre, deja de ser el suyo y no
+    escribe mas en el."""
+    if cancel is None:
+        cancel = _CANCELS.setdefault(item_id, threading.Event())
+    hecho = hecho or _DONE.get(item_id)
     item = get_item(item_id)
-    if item is None or item.get("status") in FINISHED:
-        _finish_task(item_id)
+    if (item is None or item.get("status") in FINISHED
+            or _reemplazado(item_id, cancel)):
+        _abandonar(item_id, cancel, hecho)
         return
     from . import ytdlp_source as ys
     fmt = item.get("fmt") or "original"
@@ -716,19 +741,20 @@ async def _worker(item_id: str) -> None:
         # pueda descargar (Wi-Fi obligatorio, roaming desactivado, sin red), el
         # item sigue en cola con una fase que la UI traduce a «Esperando Wi-Fi».
         while True:
+            # Cancelado o reintentado mientras esperaba el hueco o la red.
+            actual = get_item(item_id)
+            if (actual is None or actual.get("status") in FINISHED
+                    or _reemplazado(item_id, cancel)):
+                _abandonar(item_id, cancel, hecho)
+                return
             motivo = _network_wait()
             if motivo is None:
                 break
-            actual = get_item(item_id)
-            if actual is None or actual.get("status") in FINISHED:
-                _finish_task(item_id)
-                return
             _update(item_id, status="queued", phase=motivo)
             await asyncio.sleep(NETWORK_CHECK_S)
         _update(item_id, status="downloading", phase="preparing")
 
-        cancel = _CANCELS.get(item_id) or threading.Event()
-        cb = _progress_cb(item_id)
+        cb = _progress_cb(item_id, cancel)
         grupo = (item.get("group") or {}).get("id") if isinstance(
             item.get("group"), dict) else None
         tanda = None
@@ -736,12 +762,7 @@ async def _worker(item_id: str) -> None:
         destino: list = []  # el storage donde quedo el archivo
         try:
             if grupo:
-                try:
-                    tanda = await run_storage(_group_batch_enter, grupo)
-                except Exception as e:
-                    # La descarga no llego a empezar: su job no se entero.
-                    ys._finish(item_id, status="error", error=str(e))
-                    raise
+                tanda = await run_storage(_group_batch_enter, grupo)
 
             async def _download():
                 return await ys.YtDlpSource().download(
@@ -752,7 +773,7 @@ async def _worker(item_id: str) -> None:
 
             resultado = (await (_download() if cpu is None else _con_cpu(
                 cpu, _download)))
-            _update(item_id, result=resultado, save=False)
+            _update(item_id, result=resultado, save=False, intento=cancel)
             # La descarga ya esta en la biblioteca: si corresponde a una cancion
             # guardada, se enlaza con UNA escritura del registro.
             key = (resultado or {}).get("key") if isinstance(resultado, dict) else None
@@ -766,21 +787,31 @@ async def _worker(item_id: str) -> None:
                     log.warning("no se pudo enlazar la descarga con guardadas: %s", exc)
         except BaseException as e:
             if _es_cancel_local(e, cancel):
-                _update(item_id, status="cancelled", phase=None, save=False)
+                _cerrar_job(item_id, cancel, status="cancelled")
+                _update(item_id, status="cancelled", phase=None, save=False,
+                        intento=cancel)
             else:
                 from .cloud.base import LibraryChanged
                 from .cloud.tokens import AccountChanged
                 cortado = isinstance(e, (AccountChanged, LibraryChanged))
+                # Un apagado (`CancelledError`) no cierra el job: el item queda
+                # en curso y el proximo arranque lo reanuda.
+                if isinstance(e, Exception):
+                    _cerrar_job(item_id, cancel, status="error", error=str(e))
                 job = ys.get_job(item_id) or {}
                 _update(item_id, status="error",
                         error=job.get("error") or str(e),
                         error_code=job.get("error_code"), save=False,
-                        keep_cancelled=True)
+                        keep_cancelled=True, intento=cancel)
         finally:
-            # El job es la verdad del estado final y de los campos de resultado.
-            _sync_from_job(item_id, ys.get_job(item_id) or {}, save=True)
-            _CANCELS.pop(item_id, None)
-            _finish_task(item_id)
+            vigente = not _reemplazado(item_id, cancel)
+            if vigente:
+                # El job es la verdad del estado final y de los campos de
+                # resultado.
+                _sync_from_job(item_id, ys.get_job(item_id) or {}, save=True,
+                               intento=cancel)
+                _CANCELS.pop(item_id, None)
+            _finish_task(hecho)
             if (cortado and not cancel.is_set()
                     and _REQUEUED.get(item_id, 0) < ACCOUNT_REQUEUES):
                 # Cambio la cuenta (o su biblioteca) a media descarga: va de
@@ -815,10 +846,28 @@ def _es_cancel_local(error: BaseException, cancel: threading.Event) -> bool:
     return cancel.is_set() or _es_cancel(error)
 
 
-def _finish_task(item_id: str) -> None:
-    ev = _DONE.get(item_id)
-    if ev is not None and not ev.is_set():
-        ev.set()
+def _cerrar_job(item_id: str, intento: threading.Event, **campos) -> None:
+    """Deja en estado final el job que la descarga no llego a cerrar (fallo o
+    cancelacion antes de empezar): si no, la fila queda en curso para siempre."""
+    from . import ytdlp_source as ys
+    if _reemplazado(item_id, intento):
+        return
+    job = ys.get_job(item_id)
+    if job and job.get("status") not in FINISHED:
+        ys._finish(item_id, **campos)
+
+
+def _abandonar(item_id: str, intento: threading.Event,
+               hecho: asyncio.Event | None) -> None:
+    """Salida de un intento que no llega a descargar."""
+    if intento.is_set():
+        _cerrar_job(item_id, intento, status="cancelled")
+    _finish_task(hecho)
+
+
+def _finish_task(hecho: asyncio.Event | None) -> None:
+    if hecho is not None and not hecho.is_set():
+        hecho.set()
 
 
 #: Plazo de `wait_item`: sin esto, un job atascado en una llamada de red de

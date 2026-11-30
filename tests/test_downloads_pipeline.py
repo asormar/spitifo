@@ -760,8 +760,8 @@ def test_la_cola_muestra_el_avance_de_la_subida_sin_inundar(nube, monkeypatch):
     porcentajes: list[float] = []
     real_cb = downloads._progress_cb
 
-    def progress_cb(item_id):
-        cb = real_cb(item_id)
+    def progress_cb(item_id, *intento):
+        cb = real_cb(item_id, *intento)
 
         def espia():
             job = ys.get_job(item_id)

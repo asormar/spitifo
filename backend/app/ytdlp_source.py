@@ -272,10 +272,14 @@ def _purge_jobs(now: float | None = None) -> int:
     return len(viejo)
 
 
-def _finish(job_id: str, **campos) -> None:
-    """Marca el job como terminado y le clava el finished_at."""
+def _finish(job_id: str, *, job: dict | None = None, **campos) -> None:
+    """Marca el job como terminado y le clava el finished_at.
+
+    `job` es el dict de un intento concreto: si `ensure_job` ya lo reemplazo
+    (reintento), lo que escriba no llega al job nuevo."""
     with _JOBS_LOCK:
-        job = JOBS.get(job_id)
+        if job is None:
+            job = JOBS.get(job_id)
         if job is None:
             return
         job.update(campos)
@@ -1384,6 +1388,14 @@ class YtDlpSource(Source):
 
         if job_id is None:
             job_id = new_job(track.title)
+        cancel = cancel if cancel is not None else threading.Event()
+        # Cancelado antes de empezar: el job de este id puede ser ya el de un
+        # reintento, no se toca.
+        if cancel.is_set():
+            raise _cancelled_instance()
+        # Este intento escribe SOLO en su dict (ver `_finish`).
+        with _JOBS_LOCK:
+            job = JOBS[job_id]
 
         # Clave de salida SIN extension: identidad del archivo final, del lock
         # por ruta y de la dedupe de la cola. La fabrica `key_base_for` es la
@@ -1406,7 +1418,6 @@ class YtDlpSource(Source):
         paths = {"home": str(work), "temp": str(work)}
 
         state = {"total": None, "archivo": None, "ultimo_intento": False}
-        cancel = cancel if cancel is not None else threading.Event()
 
         def _check_cancel():
             if cancel.is_set():
@@ -1424,23 +1435,23 @@ class YtDlpSource(Source):
                     # su 0-100: el segundo no hereda el avance del primero.
                     archivo = d.get("filename")
                     if state["archivo"] not in (None, archivo):
-                        JOBS[job_id]["progress"] = 0.0
+                        job["progress"] = 0.0
                     state["archivo"] = archivo
                     total = d.get("total_bytes") or d.get("total_bytes_estimate")
                     got = d.get("downloaded_bytes") or 0
                     if total:
                         state["total"] = total
-                        JOBS[job_id]["progress"] = round(got / total * 100, 1)
-                    JOBS[job_id]["downloaded_bytes"] = got
-                    JOBS[job_id]["speed"] = d.get("speed")
-                    JOBS[job_id]["eta"] = d.get("eta")
-                    JOBS[job_id]["phase"] = "downloading"
+                        job["progress"] = round(got / total * 100, 1)
+                    job["downloaded_bytes"] = got
+                    job["speed"] = d.get("speed")
+                    job["eta"] = d.get("eta")
+                    job["phase"] = "downloading"
             if estado == "error" and state["ultimo_intento"]:
                 # FUERA del with de arriba: _finish toma el lock y Lock no es
                 # reentrante, asi que llamarlo adentro cuelga el hook.
                 # Solo en el ULTIMO intento: antes de eso el job sigue
                 # "downloading" y el reintento puede salvarlo.
-                _finish(job_id, status="error")
+                _finish(job_id, job=job, status="error")
             # Aviso a la cola FUERA del lock (get_job lo vuelve a tomar).
             if on_progress is not None:
                 on_progress()
@@ -1452,8 +1463,8 @@ class YtDlpSource(Source):
             if d.get("status") != "started":
                 return
             with _JOBS_LOCK:
-                JOBS[job_id]["status"] = "processing"
-                JOBS[job_id]["phase"] = "converting"
+                job["status"] = "processing"
+                job["phase"] = "converting"
             if on_progress is not None:
                 on_progress()
 
@@ -1507,7 +1518,7 @@ class YtDlpSource(Source):
         lock = _lock_de_ruta(key_base)
         if lock.locked():
             with _JOBS_LOCK:
-                JOBS[job_id]["status"] = "pending"
+                job["status"] = "pending"
 
         cover_task: asyncio.Task | None = None
         exito = False
@@ -1524,10 +1535,10 @@ class YtDlpSource(Source):
             state["total"] = None
             hay = _hay_parcial(work)
             with _JOBS_LOCK:
-                JOBS[job_id].update(
+                job.update(
                     status="downloading",
                     phase="downloading" if hay else "preparing",
-                    progress=(JOBS[job_id].get("progress") if hay else 0.0),
+                    progress=(job.get("progress") if hay else 0.0),
                     speed=None, eta=None, downloaded_bytes=0)
 
         # El lock cubre tambien `_write_tags` y `put_file`: si se soltara antes,
@@ -1543,8 +1554,8 @@ class YtDlpSource(Source):
             work.mkdir(parents=True, exist_ok=True)
             try:
                 with _JOBS_LOCK:
-                    JOBS[job_id]["status"] = "downloading"
-                    JOBS[job_id]["phase"] = "preparing"
+                    job["status"] = "downloading"
+                    job["phase"] = "preparing"
 
                 # Las portadas de iTunes no dependen del audio: se piden mientras
                 # yt-dlp baja, y la descarga no espera a un CDN lento al final.
@@ -1597,7 +1608,8 @@ class YtDlpSource(Source):
                             from . import youtube_cookies
                             texto = youtube_cookies.load_text()
                             if not texto:
-                                _finish(job_id, status="error", error=str(e),
+                                _finish(job_id, job=job, status="error",
+                                        error=str(e),
                                         error_code="youtube_bot_check")
                                 log.warning("ytdlp: YouTube pide verificar que no "
                                             "es un bot y no hay cookies importadas")
@@ -1616,7 +1628,8 @@ class YtDlpSource(Source):
                                         raise
                                     code = ("youtube_bot_check"
                                             if is_bot_check_error(e2) else None)
-                                    _finish(job_id, status="error", error=str(e2),
+                                    _finish(job_id, job=job, status="error",
+                                            error=str(e2),
                                             **({"error_code": code} if code else {}))
                                     log.warning("ytdlp: el reintento con cookies "
                                                 "fallo: %s", e2)
@@ -1631,14 +1644,14 @@ class YtDlpSource(Source):
                             continue
                         # El frontend nunca muestra este texto: solo el codigo
                         # (transitorio se puede resolver solo; permanente, no).
-                        _finish(job_id, status="error", error=str(e),
+                        _finish(job_id, job=job, status="error", error=str(e),
                                 error_code=failure_code(e))
                         log.warning("ytdlp download fallo: %s", e)
                         raise RuntimeError(f"yt-dlp: {e}")
 
                 path = Path(fp)
                 if not path.exists():
-                    _finish(job_id, status="error")
+                    _finish(job_id, job=job, status="error")
                     raise RuntimeError("yt-dlp: el archivo no quedó en disco")
 
                 # tags con mutagen (el postprocessor de ffmpeg no los pone). En modo
@@ -1668,7 +1681,7 @@ class YtDlpSource(Source):
                 # su manera, y la UI tiene que mostrar lo que quedo guardado.
                 filename = key.rsplit("/", 1)[-1]
                 with _JOBS_LOCK:
-                    JOBS[job_id]["phase"] = "saving"
+                    job["phase"] = "saving"
                 # Las portadas se pidieron al empezar la bajada. Si el CDN tarda
                 # mas que el audio, NO se espera: el tema queda usable y la
                 # portada se puede backfill despues («Buscar portadas»).
@@ -1698,23 +1711,22 @@ class YtDlpSource(Source):
 
                 def _on_upload_bytes(done: int, total: int) -> None:
                     # El storage la llama antes y despues de cada archivo (en
-                    # la nube tambien por bloques): en la nube corta la subida y
-                    # borra lo nuevo. En local los movimientos son inmediatos y
-                    # la excepcion se ignora.
+                    # la nube tambien por bloques): corta la subida y borra lo
+                    # nuevo que ya habia llegado.
                     if cancel.is_set():
                         raise UploadCancelled()
                     with _JOBS_LOCK:
-                        JOBS[job_id]["phase"] = "uploading"
-                        JOBS[job_id]["progress"] = (
+                        job["phase"] = "uploading"
+                        job["progress"] = (
                             round(done / total * 100, 1) if total else 100.0)
                     if on_progress is not None:
                         on_progress()
 
                 with _JOBS_LOCK:
                     # Sin postproceso el status seguiria en "downloading".
-                    JOBS[job_id]["status"] = "processing"
-                    JOBS[job_id]["phase"] = "uploading"
-                    JOBS[job_id]["progress"] = 0.0
+                    job["status"] = "processing"
+                    job["phase"] = "uploading"
+                    job["progress"] = 0.0
                 if on_progress is not None:
                     on_progress()
                 # Cancelado con la bajada ya terminada (tags, portadas).
@@ -1730,8 +1742,11 @@ class YtDlpSource(Source):
                 except Exception as e:
                     # Un cambio de cuenta no es "fallo una portada": el audio
                     # esta (si esta) en la biblioteca que se dejo.
-                    if (_es_cancel(e) or not covers or isinstance(
-                            e, (AccountChanged, LibraryChanged))):
+                    # `path` sigue en su sitio si el audio no entro: lo que
+                    # haya en `key` es viejo o esta a medias.
+                    if (_es_cancel(e) or not covers or path.exists()
+                            or isinstance(
+                                e, (AccountChanged, LibraryChanged))):
                         raise
                     # Si fallo una portada, el audio (el primero) ya quedo.
                     log.warning("ytdlp: fallaron las portadas de %s: %s", key, e)
@@ -1742,8 +1757,8 @@ class YtDlpSource(Source):
                     covers = None
                 size = stored.size
                 with _JOBS_LOCK:
-                    JOBS[job_id]["phase"] = "saving"
-                    JOBS[job_id]["progress"] = 100.0
+                    job["phase"] = "saving"
+                    job["progress"] = 100.0
                 # Miniatura best effort SOLO para video: si falla, la descarga
                 # sigue y `thumb_key` queda en None (nunca tumba el job).
                 if kind == "video":
@@ -1764,7 +1779,7 @@ class YtDlpSource(Source):
                 # muestra como "1080p" del archivo que acaba de bajar.
                 altura = (int(height) if height is not None
                           and media in ("both", "video") else None)
-                _finish(job_id, status="done", progress=100.0, key=key,
+                _finish(job_id, job=job, status="done", progress=100.0, key=key,
                         filename=filename, size_mb=round(size / 1_048_576, 2),
                         format=path.suffix.lstrip(".").upper(), kind=kind,
                         thumb_key=thumb_key, height=altura,
@@ -1783,12 +1798,12 @@ class YtDlpSource(Source):
                     # La cancelacion no es un error de red: el job se cierra
                     # como "cancelled" y el progress hook ya aborto la bajada.
                     cancelado = True
-                    _finish(job_id, status="cancelled")
+                    _finish(job_id, job=job, status="cancelled")
                 elif (isinstance(e, Exception)
-                        and (get_job(job_id) or {}).get("status") != "error"):
+                        and job.get("status") != "error"):
                     # P. ej. fallo la subida: sin esto el item de la cola queda
                     # en "processing" y no se puede reintentar.
-                    _finish(job_id, status="error", error=str(e))
+                    _finish(job_id, job=job, status="error", error=str(e))
                 raise
             finally:
                 if cover_task is not None and not cover_task.done():
