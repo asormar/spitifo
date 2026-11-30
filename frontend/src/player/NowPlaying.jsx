@@ -484,8 +484,13 @@ export default function NowPlaying({ mode, onClose, onReveal, onWide, onGo }) {
       listen.ctx.openMenu(menuKey, anchor, "npmenu", { t: track.result, closePlayer: true });
     }
   };
-  /* El artista y el album llevan a sus paginas (npLinks.js). */
-  const links = npLinks(track, library ? listen.model.byKey.get(track.key) : null);
+  /* El artista y el album llevan a sus paginas (npLinks.js). Un artista que
+     tienes va a su ficha local, aunque lo que suene sea un streaming. */
+  const links = npLinks(
+    track,
+    library ? listen.model.byKey.get(track.key) : null,
+    listen.model.index?.artists
+  );
   const named = (text, link) =>
     link && onGo && link.name === text ? (
       <a
