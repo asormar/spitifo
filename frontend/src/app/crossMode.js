@@ -8,6 +8,8 @@
    no se pierda al sustituir la pila.
    ------------------------------------------------------------------------- */
 
+import { pagesOf } from "./navigation.js";
+
 /* Paginas que PageHost puede pintar en Inicio, Tu biblioteca o Buscar. */
 const LOCAL_TYPES = new Set(["album", "artist", "list", "all", "library"]);
 
@@ -42,21 +44,37 @@ const SECTION_LABELS = {
 };
 const PAGE_LABELS = { album: "Álbum", artist: "Artista", itunesartist: "Artista", list: "Lista", library: "Tu biblioteca" };
 
-/* A donde lleva un «Volver» desde la entrada de arriba: la pestana bajo
-   Ajustes, el titulo de la seccion «Ver todo» o el tipo de la pagina. Las hojas
-   no son paginas y no cambian el nombre del destino. */
+/* El nombre de un sitio: su pagina de arriba (el titulo de la seccion «Ver
+   todo», el nombre o el tipo) o, sin paginas, la pestana. */
+function placeLabel(tab, pages) {
+  const page = pages.at(-1);
+  if (!page) return TAB_LABELS[tab] ?? "la pestaña anterior";
+  if (page.type === "all") return SECTION_LABELS[page.what] ?? "la página anterior";
+  return page.name ?? PAGE_LABELS[page.type];
+}
+
+/* A donde lleva un «Volver»: a la pagina de debajo de la que se cierra o a la
+   pestana. Las hojas no son paginas y no cambian el nombre del destino. */
 export function destinationLabel(state) {
   const stack = state?.stack ?? [];
-  if (stack[stack.length - 1]?.type === "settings") {
-    return TAB_LABELS[state.tab] ?? "la pestaña anterior";
+  const pages = pagesOf(stack);
+  if (stack.at(-1)?.type !== "settings" && !pages.pop()) return null;
+  return placeLabel(state.tab, pages);
+}
+
+/* Salto al catalogo desde la hoja de un album. La hoja no es una pagina: se
+   cierra, y la migaja nombra lo que queda debajo. El modelo pone nombre a las
+   paginas abiertas solo con su id. */
+export function jumpFromSheet(nav, view, { index, lists } = {}) {
+  if (nav.tab !== "search") {
+    const stack = nav.getStack();
+    const at = stack.findIndex((e) => e.type === "albumsheet");
+    const named = [index?.artists, index?.albums, lists].flat();
+    const pages = pagesOf(stack).map((p) => ({ ...named.find((n) => n?.id === p.id), ...p }));
+    view = { ...view, origin: { tab: nav.tab, label: placeLabel(nav.tab, pages) } };
+    if (at >= 0) nav.pop(stack.length - at);
   }
-  for (let i = stack.length - 1; i >= 0; i -= 1) {
-    const entry = stack[i];
-    if (entry.type === "all") return SECTION_LABELS[entry.what] ?? "la página anterior";
-    const base = PAGE_LABELS[entry.type];
-    if (base) return entry.name ?? base;
-  }
-  return null;
+  nav.goTo("search", view);
 }
 
 /* Etiqueta lista para un aria-label, con destino cuando hay uno. */

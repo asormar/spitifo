@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNav } from "../app/useNav.js";
+import { jumpFromSheet } from "../app/crossMode.js";
 import { coverTone } from "../shared/cover.js";
 import { keyUrl, rowKey } from "../shared/api.js";
 import { Cover } from "../listen/cards.jsx";
@@ -248,6 +249,9 @@ export function AlbumSheet({ album, query, anchor, onClose }) {
     return resultMenuGroups(t, { fmt, downloaded: isOwned(t) || item?.status === "done" });
   };
 
+  /* Al catalogo con la migaja de vuelta (crossMode.js). */
+  const toCatalog = (view) => jumpFromSheet(nav, view, listen?.model);
+
   const pickAlbum = async (kind) => {
     nav.back();
     if (kind === "download") return enqueue(fullTracks);
@@ -257,7 +261,7 @@ export function AlbumSheet({ album, query, anchor, onClose }) {
         header.artist,
         tracks.map((t) => ({ artist: t.artist, artist_id: t.extra?.artist_id }))
       );
-      if (view) nav.goTo("search", view);
+      if (view) toCatalog(view);
       else listen?.show?.(`No se encontró la página de ${header.artist}`);
     }
   };
@@ -269,7 +273,8 @@ export function AlbumSheet({ album, query, anchor, onClose }) {
       onDownload: (one) => queueStore.enqueue({ items: [spec(one)] }),
       show: listen?.show,
       locationToken: listen?.ctx.locationToken,
-      nav,
+      /* Su unico goTo es el salto a la pagina del artista. */
+      nav: { ...nav, goTo: (_, view) => toCatalog(view) },
       anchor: menuAt?.anchor,
     });
 
