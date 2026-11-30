@@ -1,5 +1,5 @@
 import { API } from "../shared/api.js";
-import { addBoundedSet } from "../shared/bounded.js";
+import { PREPARE_TTL_MS, askOnce } from "../shared/bounded.js";
 
 /* ---------------------------------------------------------------------------
    ADELANTAR EL SIGUIENTE STREAM
@@ -7,10 +7,10 @@ import { addBoundedSet } from "../shared/bounded.js";
    El backend resuelve la URL del formato en ~0,2 s en el PC, pero en un
    telefono yt-dlp tarda mas, y "siguiente" se puede tocar en cualquier
    momento. Por eso se preparan, en toda la cola, los DOS streams que siguen a
-   la pista actual, de cualquier fuente. Cada URL y calidad se pide una vez,
-   sin esperar respuesta, y solo cuando la cola se queda quieta un instante:
-   saltar rapido no dispara una rafaga. La URL preparada vale horas (el backend
-   la guarda).
+   la pista actual, de cualquier fuente. Cada URL y calidad se pide una vez
+   cada `PREPARE_TTL_MS` (la URL preparada caduca en el backend), sin esperar
+   respuesta, y solo cuando la cola se queda quieta un instante: saltar rapido
+   no dispara una rafaga.
    ------------------------------------------------------------------------- */
 
 export const PREPARE_DELAY_MS = 600;
@@ -55,16 +55,14 @@ export function shouldPrepareAhead(state) {
 }
 
 export function bindStreamPrefetch(engine, { fetchFn = (...a) => fetch(...a) } = {}) {
-  const prepared = new Set();
+  const prepared = new Map();
   let wanted = "";
   let timer;
+  /* El aviso nunca puede romper la reproduccion; uno que falla se vuelve a
+     pedir, una vez, en el proximo cambio. */
   const prepare = (body) => {
-    if (prepared.has(body)) return;
-    addBoundedSet(prepared, body, PREPARED_CAP);
-    /* El aviso nunca puede romper la reproduccion; uno que falla se olvida y
-       se vuelve a pedir en el proximo cambio. */
-    new Promise((done) => done(fetchFn(`${API}/stream/prepare`, { method: "POST", body })))
-      .catch(() => prepared.delete(body));
+    const send = () => fetchFn(`${API}/stream/prepare`, { method: "POST", body });
+    askOnce(prepared, body, send, PREPARE_TTL_MS, PREPARED_CAP);
   };
   const subscribe = engine.subscribeState || engine.subscribe;
   const off = subscribe(() => {

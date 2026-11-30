@@ -1,6 +1,6 @@
 import { streamQualityParam } from "../settings/playbackSettings.js";
 import { API, errMsg } from "../shared/api.js";
-import { addBoundedSet, setBoundedMap } from "../shared/bounded.js";
+import { PREPARE_TTL_MS, askOnce, setBoundedMap } from "../shared/bounded.js";
 import { canStream } from "./streamTrack.js";
 
 /* Resoluciones ya pedidas, por URL de video. Vive lo que vive la pestana: el
@@ -39,15 +39,16 @@ export async function fetchFormats(url, signal) {
      ya no es un filtro del usuario: se deriva siempre del modo. */
 /* Avisa al backend de que este video probablemente se va a bajar: adelanta la
    extraccion de yt-dlp (~3 s) y la descarga la reutiliza. Es una pista, no una
-   peticion: no se espera, los fallos se ignoran y cada video se avisa una vez
-   por pestana (el JSON va sin Content-Type: el backend lo lee igual y asi no
-   hay preflight). */
-const WARM_SET_CAP = 200;
-const warmed = new Set();
+   peticion: no se espera y cada video se avisa una vez mientras el backend la
+   guarda (`WARM_TTL_S`, 15 min); uno que falla se repite una vez (el JSON va sin
+   Content-Type: el backend lo lee igual y asi no hay preflight). */
+const WARM_TTL_MS = 900_000;
+const WARM_CAP = 200;
+const warmed = new Map();
 export function warmDownload(url) {
-  if (!url || warmed.has(url)) return;
-  addBoundedSet(warmed, url, WARM_SET_CAP);
-  fetch(`${API}/download/warm`, { method: "POST", body: JSON.stringify({ url }) }).catch(() => {});
+  if (!url) return;
+  const send = () => fetch(`${API}/download/warm`, { method: "POST", body: JSON.stringify({ url }) });
+  askOnce(warmed, url, send, WARM_TTL_MS, WARM_CAP);
 }
 
 /* Tras buscar, adelanta los 2 primeros resultados que se bajan con yt-dlp (los
@@ -64,8 +65,8 @@ export const warmTopResults = (results) =>
    dejan resuelta su URL de audio (una peticion liviana a YouTube por video),
    asi el primer toque en el boton de reproducir suena sin esperar. Va con la
    calidad que pedira ese toque, y cambiarla vuelve a preparar. */
-const PREPARED_SET_CAP = 200;
-const prepared = new Set();
+const PREPARED_CAP = 200;
+const prepared = new Map();
 export const prepareTopStreams = (results) => {
   const level = streamQualityParam();
   const quality = level === "auto" ? undefined : level;
@@ -73,10 +74,9 @@ export const prepareTopStreams = (results) => {
     .filter(canStream)
     .slice(0, 2)
     .map((t) => JSON.stringify({ url: t.extra.webpage_url, quality }))
-    .filter((body) => !prepared.has(body))
     .forEach((body) => {
-      addBoundedSet(prepared, body, PREPARED_SET_CAP);
-      fetch(`${API}/stream/prepare`, { method: "POST", body }).catch(() => {});
+      const send = () => fetch(`${API}/stream/prepare`, { method: "POST", body });
+      askOnce(prepared, body, send, PREPARE_TTL_MS, PREPARED_CAP);
     });
 };
 

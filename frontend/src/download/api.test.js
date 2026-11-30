@@ -5,6 +5,7 @@ import { fetchFormats, formatsCache, prepareTopStreams, warmDownload } from "./a
 const json = (data) => ({ ok: true, json: async () => data });
 
 afterEach(() => {
+  vi.useRealTimers();
   formatsCache.clear();
   vi.unstubAllGlobals();
 });
@@ -39,6 +40,31 @@ describe("warmDownload", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  /* El backend guarda la extraccion 15 min (WARM_TTL_S). */
+  it("vuelve a avisar a los 15 min", () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(async () => json({}));
+    vi.stubGlobal("fetch", fetchMock);
+    warmDownload("https://y-ttl/1");
+    vi.advanceTimersByTime(15 * 60_000 - 1);
+    warmDownload("https://y-ttl/1");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(1);
+    warmDownload("https://y-ttl/1");
+    warmDownload("https://y-ttl/1");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("un aviso que falla se repite una sola vez", async () => {
+    const fetchMock = vi.fn(async () => ({ ok: false }));
+    vi.stubGlobal("fetch", fetchMock);
+    for (let i = 0; i < 4; i += 1) {
+      warmDownload("https://y-fail/1");
+      await new Promise((done) => setTimeout(done));
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it("se acota: tras 201 URLs distintas, la primera vuelve a avisar", () => {
     const fetchMock = vi.fn(async () => json({}));
     vi.stubGlobal("fetch", fetchMock);
@@ -61,6 +87,31 @@ describe("prepareTopStreams", () => {
     const results = [streamable("https://z/1"), streamable("https://z/2"), streamable("https://z/3")];
     prepareTopStreams(results);
     prepareTopStreams(results);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("vuelve a preparar pasada una hora", () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(async () => json({}));
+    vi.stubGlobal("fetch", fetchMock);
+    const results = [streamable("https://z-ttl/1")];
+    prepareTopStreams(results);
+    vi.advanceTimersByTime(60 * 60_000 - 1);
+    prepareTopStreams(results);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(1);
+    prepareTopStreams(results);
+    prepareTopStreams(results);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("un prepare que falla se repite una sola vez", async () => {
+    const fetchMock = vi.fn(() => Promise.reject(new Error("sin red")));
+    vi.stubGlobal("fetch", fetchMock);
+    for (let i = 0; i < 4; i += 1) {
+      prepareTopStreams([streamable("https://z-fail/1")]);
+      await new Promise((done) => setTimeout(done));
+    }
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
