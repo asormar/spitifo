@@ -109,6 +109,28 @@
   border-radius: var(--r-sm);
 }
 
+/* Una sola portada ocupa la casilla entera. */
+.mos--pl > .cv:only-child {
+  grid-area: 1 / 1 / -1 / -1;
+}
+
+/* El spinner o el check de la fila tocada. */
+.pl__end {
+  margin-left: auto;
+}
+
+.pl__ok {
+  --pop: 0.6;
+  display: grid;
+  place-items: center;
+  width: var(--icon-lg);
+  height: var(--icon-lg);
+  border-radius: var(--r-pill);
+  background: var(--ok);
+  color: var(--bg);
+  animation: pop var(--t-move) var(--ease-spring) both;
+}
+
 .mlist .nfield {
   margin: var(--sp-1) var(--sp-3) var(--sp-2);
 }
