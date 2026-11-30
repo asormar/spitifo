@@ -3,7 +3,11 @@ import { useNav } from "../app/useNav.js";
 import { useListen } from "../listen/ListenProvider.jsx";
 import { useShow } from "../listen/Notice.jsx";
 import { coverTone } from "../shared/cover.js";
-import { Cover } from "../listen/cards.jsx";
+import { Cover, Mosaic } from "../listen/cards.jsx";
+import { mosaicTones } from "../listen/home.js";
+import { artistId } from "../listen/library.js";
+import { mosaicSources } from "../listen/libraryView.js";
+import { keyUrl } from "../shared/api.js";
 import { cx } from "../shared/ui.jsx";
 import Sheet from "../shared/Sheet.jsx";
 import { Icon } from "./icons.jsx";
@@ -280,6 +284,11 @@ export function ArtistPage({ view, active }) {
     );
   }
 
+  /* Lo que ya tienes de este artista: su ficha de la biblioteca. */
+  const localId = artistId({ artist: data.name });
+  const mine = model.index.artists.find((a) => a.id === localId);
+  const mineKeys = mine?.entries.map((e) => e.key);
+
   const top = nav.stack.at(-1);
   const sheet = top?.type === "discsheet" ? top : null;
 
@@ -298,6 +307,21 @@ export function ArtistPage({ view, active }) {
           {hero && <p>{hero}</p>}
         </div>
       </header>
+
+      {mine && (
+        <button
+          type="button"
+          className="apown"
+          onClick={() => nav.open({ type: "artist", id: mine.id, name: mine.name })}
+        >
+          <Mosaic
+            tones={mosaicTones(mineKeys, model.byKey)}
+            srcs={mosaicSources(mineKeys, model.byKey, null, keyUrl)}
+          />
+          <span>Tus canciones de {data.name}</span>
+          <span className="apown__n">({mine.entries.length})</span>
+        </button>
+      )}
 
       <div className="apacts">
         <button
