@@ -1,5 +1,5 @@
 import "./progress.css";
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 import { Icon } from "../shared/icons.jsx";
 import { HAPTIC, haptic } from "../shared/haptics.js";
 import { useNav } from "../app/useNav.js";
@@ -8,7 +8,8 @@ import { JOB_DISMISS_MS } from "./constants.js";
 import { useJobs } from "./jobsStore.js";
 import { dlState, dlText } from "./dlState.js";
 
-/* Un toast por descarga en curso. Con dos a la vez se apilan en columna: el
+/* Un toast por descarga suelta y uno por grupo ya cerrado (las pistas de un
+   grupo no tienen tarjeta). Con dos a la vez se apilan en columna: el
    primero se apila pegado al borde inferior. Cada uno se retira solo a los 5 s
    de terminar, con su propio temporizador (jobsStore), tambien los fallidos: la
    tarjeta sale del DOM, porque invisible se comeria los toques. Lo monta el
@@ -16,7 +17,7 @@ import { dlState, dlText } from "./dlState.js";
    `inline`: en escritorio las mismas tarjetas van dentro del menu lateral, sin
    flotar. */
 export function ProgressStack({ inline = false }) {
-  const lista = Object.values(useJobs()).filter((j) => !j.cardGone);
+  const lista = Object.values(useJobs()).filter((j) => !j.cardGone && !j.grouped);
   const varios = lista.length > 1;
   /* Siempre montado: una region viva que aparece junto con su contenido no se
      anuncia de forma fiable. Vacia no pinta nada. */
@@ -33,10 +34,9 @@ export function ProgressBar({ job }) {
   const nav = useNav();
   const pct = Math.round(job?.progress || 0);
   const done = job?.status === "done";
-  const wasDone = useRef(done);
+  /* Tambien la tarjeta que nace terminada (grupo, descarga directa). */
   useEffect(() => {
-    if (done && !wasDone.current) haptic(HAPTIC.CONFIRM);
-    wasDone.current = done;
+    if (done) haptic(HAPTIC.CONFIRM);
   }, [done]);
   if (!job) return null;
   const failed = job.status === "error";
@@ -65,10 +65,17 @@ export function ProgressBar({ job }) {
             <span className="sp" aria-hidden="true" />
           )}
         </span>
-        <span className="prog__title">{job.title}</span>
+        {/* El resumen de un grupo ya trae su nombre y ocupa la linea entera. */}
+        {!job.summary && <span className="prog__title">{job.title}</span>}
         {/* El porcentaje cambia cada ~700 ms: solo se anuncian los estados finales. */}
-        <span className="prog__state" aria-hidden={done || failed || halted ? undefined : true}>
-          {failed
+        <span
+          className="prog__state"
+          style={job.summary && { flex: 1 }}
+          aria-hidden={done || failed || halted ? undefined : true}
+        >
+          {job.summary
+            ? job.summary
+            : failed
             ? dlText(dlState({ job }))
             : done
             ? "Listo, está en tu biblioteca"
@@ -89,7 +96,7 @@ export function ProgressBar({ job }) {
       >
         <div className="prog__fill" style={{ transform: `scaleX(${shown / 100})` }} />
       </div>
-      {done && (
+      {done && !job.summary && (
         <button type="button" className="prog__act" onClick={revealInLibrary}>
           Ver en biblioteca
         </button>
