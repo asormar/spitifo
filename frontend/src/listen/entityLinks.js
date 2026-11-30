@@ -1,4 +1,5 @@
 import { albumId, artistId, fold } from "./library.js";
+import { API } from "../shared/api.js";
 
 /* ---------------------------------------------------------------------------
    UN DESTINO POR ENTIDAD (fase 14)
@@ -20,20 +21,41 @@ export function albumView(artist, album) {
   return { type: "album", id: albumId({ artist, album }), name: album, artist };
 }
 
-/* Los artistas relacionados salen de los datos de recomendacion que ya hay
-   (nombre, generos y motivo): se descarta el propio artista y se ordena por
-   coincidencia de genero y por el peso del candidato. */
-export function relatedArtists(name, artists = [], limit = 6) {
-  if (!name || !Array.isArray(artists)) return [];
-  const mine = new Set(fold(name).split(/\s+/));
-  return artists
-    .filter((a) => a && a.name && fold(a.name) !== fold(name))
-    .map((a) => {
-      const genres = Array.isArray(a.genres) ? a.genres.map(fold) : [];
-      const shared = genres.filter((g) => mine.has(g) || g.includes(fold(name))).length;
-      return { name: a.name, score: (a.score || 0) + shared * 10, because: a.because || [] };
-    })
-    .filter((a) => a.score > 0)
-    .sort((a, b) => b.score - a.score)
-    .slice(0, limit);
+/* Los generos de un artista de la biblioteca, de mas a menos peso:
+   [{ name, share }]. La misma fuente que los de las recomendaciones, sin red
+   en el servidor. Ante cualquier fallo, []. */
+export async function fetchArtistGenres(name, fetcher = (url) => fetch(url)) {
+  try {
+    const r = await fetcher(`${API}/artist/genres?name=${encodeURIComponent(name)}`);
+    const data = await r.json();
+    return r.ok && Array.isArray(data.genres) ? data.genres : [];
+  } catch {
+    return [];
+  }
+}
+
+/* Los artistas relacionados salen de las recomendaciones que ya hay y solo
+   entran si comparten genero con el artista (`genres`, el de mas peso
+   primero): el primero compartido es el motivo. Delante, los que se
+   recomiendan por el (`because`); luego, mas generos comunes y mas peso. */
+export function relatedArtists(name, genres = [], artists = [], limit = 6) {
+  const own = fold(name);
+  const out = [];
+  for (const a of artists) {
+    if (!a?.name || fold(a.name) === own) continue;
+    const theirs = (a.genres || []).map(fold);
+    const shared = genres.filter((g) => theirs.includes(fold(g.name)));
+    if (!shared.length) continue;
+    const genre = shared[0].name;
+    const mine = a.because?.some((b) => fold(b) === own) ? 1000 : 0;
+    out.push({
+      name: a.name,
+      genre: genre[0].toUpperCase() + genre.slice(1),
+      rank: mine + shared.length * 10 + (a.score || 0),
+    });
+  }
+  return out
+    .sort((a, b) => b.rank - a.rank)
+    .slice(0, limit)
+    .map((a) => ({ name: a.name, genre: a.genre }));
 }

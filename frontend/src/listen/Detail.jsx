@@ -12,7 +12,7 @@ import "../shared/pinkPlay.css";
 import { useNav } from "../app/useNav.js";
 import { keyUrl } from "../shared/api.js";
 import { crossGo } from "../app/crossMode.js";
-import { artistView, relatedArtists } from "./entityLinks.js";
+import { artistView, fetchArtistGenres, relatedArtists } from "./entityLinks.js";
 import { useReco } from "../discover/reco.js";
 import { AlbumCard, Cover, ListCard, Mosaic, SectionHead, Shelf, coverOf } from "./cards.jsx";
 import { detailMeta, detailOf } from "./detail.js";
@@ -269,7 +269,7 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
     [nav.open, tracklist, tracklistId, d]
   );
 
-  /* «Más de <artista>» puede tardar (busca el nombre en iTunes). Mientras
+  /* «Ver en el catálogo» puede tardar (busca el nombre en iTunes). Mientras
      tanto el boton queda ocupado, y si cambias de ficha o de pestana la
      respuesta vieja se ignora: nunca te arrastra a Buscar sin pedirlo. */
   const [linking, setLinking] = useState(false);
@@ -285,10 +285,10 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
     [linkKey]
   );
 
-  /* El id de iTunes para Populares se resuelve con la MISMA funcion de «Más
-     de»: id guardado en las canciones o busqueda por nombre. Sin id no hay
+  /* El id de iTunes para Populares se resuelve con la MISMA funcion de «Ver en
+     el catálogo»: id guardado en las canciones o busqueda por nombre. Sin id no hay
      seccion; el resultado se ignora si mientras tanto cambiamos de ficha. La
-     promesa se guarda en un ref para que «Más de» la reuse en vez de pedir lo
+     promesa se guarda en un ref para que ese boton la reuse en vez de pedir lo
      mismo otra vez: una sola llamada a /api/artists/search por artista y
      visita, aunque se pulse el boton antes de que esta termine. */
   const linkPromiseRef = useRef(null);
@@ -299,7 +299,23 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
   /* linkKey y no `name`: `name` se declara mas abajo (tras el return de
      Gone), y leerlo aqui, en las dependencias, rompe la ficha entera. */
   const isArtist = d.state === "ok" && d.kind === "artist";
-  const similar = useMemo(() => (isArtist ? relatedArtists(linkKey, recoArtists, 6) : []), [isArtist, linkKey, recoArtists]);
+  /* Sin recomendaciones no hay con que comparar: ni se piden los generos. */
+  const askGenres = isArtist && recoArtists.length > 0;
+  const [ownGenres, setOwnGenres] = useState({ name: "", list: [] });
+  useEffect(() => {
+    if (!askGenres) return undefined;
+    let vivo = true;
+    fetchArtistGenres(linkKey).then((list) => {
+      if (vivo) setOwnGenres({ name: linkKey, list });
+    });
+    return () => {
+      vivo = false;
+    };
+  }, [askGenres, linkKey]);
+  const similar = useMemo(
+    () => (ownGenres.name === linkKey ? relatedArtists(linkKey, ownGenres.list, recoArtists) : []),
+    [ownGenres, linkKey, recoArtists]
+  );
   useEffect(() => {
     if (d.state !== "ok" || d.kind !== "artist") {
       linkPromiseRef.current = null;
@@ -666,7 +682,7 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
     />
   );
 
-  /* «Más de <artista>»: con el id guardado se abre la pagina de iTunes; si no,
+  /* «Ver en el catálogo»: con el id guardado se abre la pagina de iTunes; si no,
      se resuelve por nombre y, sin coincidencia exacta, se cae a una busqueda
      normal en Buscar. El chunk del artista se adelanta al enfocar. */
   const moreArtist = async () => {
@@ -736,7 +752,7 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
               disabled={linking}
               aria-busy={linking || undefined}
             >
-              Más de {name}
+              Ver en el catálogo
             </button>
             {d.albums.length > 0 && (
               <section className="sec dalb" aria-labelledby="h-dalb">
@@ -761,7 +777,7 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
                     <button
                       key={a.name}
                       type="button"
-                      className="chip"
+                      className="chip chip--why"
                       onClick={() => {
                         const view = artistView(a.name, index.entries);
                         if (view) crossGo(nav, view, { tab: nav.tab, label: name });
@@ -772,6 +788,7 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
                       }}
                     >
                       {a.name}
+                      <small>{a.genre}</small>
                     </button>
                   ))}
                 </div>
