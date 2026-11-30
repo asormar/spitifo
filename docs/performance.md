@@ -161,6 +161,8 @@ open to DevTools); everything else comes from the published files.
     551,936 B (+1,074 B) and CSS 192,415 → 193,462 B (+1,047 B).
   - R10, an iTunes failure shown in Buscar and in Populares: JS 551,936 →
     552,539 B (+603 B) and CSS 193,462 → 193,883 B (+421 B).
+  - R33, one success notice per download or album: JS 552,539 → 553,076 B
+    (+537 B). CSS does not move.
 - **2026-11-29**: CSS 193,000 → 197,000 B, approved by the owner, for the
   error states of R05, R10 and R14 (version B of the motion lab: errors shown
   where they happen). With R25 (#178) and R18 (#179) merged about 0.8 KiB
