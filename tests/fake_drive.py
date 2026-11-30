@@ -110,6 +110,11 @@ def _iso(ts: float) -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ts))
 
 
+def _iso_ms(ts: float) -> str:
+    """RFC 3339 con milisegundos, como `createdTime` de Drive."""
+    return f"{_iso(ts)[:-1]}.{int(ts * 1000) % 1000:03d}Z"
+
+
 class FakeDrive:
     """Drive v3 en memoria. Se usa directo como handler de `MockTransport`."""
 
@@ -179,6 +184,7 @@ class FakeDrive:
             "version": version,
             "trashed": False,
             "modifiedTime": time.time(),
+            "createdTime": time.time(),
         }
         return file_id
 
@@ -191,6 +197,7 @@ class FakeDrive:
             "size": str(len(f["data"])),
             "version": str(f["version"]),
             "modifiedTime": _iso(f["modifiedTime"]),
+            "createdTime": _iso_ms(f["createdTime"]),
             "trashed": bool(f["trashed"]),
         }
         if not fields:
