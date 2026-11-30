@@ -862,7 +862,7 @@
 
 .rlist--compact .res .res__s {
   grid-area: auto;
-  margin-top: 0;
+  margin-block: calc(var(--sp-1) / 2) calc(var(--sp-1) / -2);
 }
 
 .rlist--compact .res .res__m {
@@ -1000,7 +1000,8 @@
 
   .res .res__s {
     grid-area: 2 / 2;
-    margin: 0;
+    /* Hueco: el enlace de la linea no comparte pixel con el titulo. */
+    margin: calc(var(--sp-1) / 2) 0 0;
     font-size: var(--fs-caption);
   }
 

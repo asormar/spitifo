@@ -501,17 +501,27 @@
   outline-offset: 2px;
 }
 
-/* Zona de toque de 48 px sin crecer la fila. Va algo mas arriba que centrada:
-   asi cabe entera en la fila, que recorta lo que sobresale. La linea recorta
-   solo a lo ancho (puntos suspensivos). */
+/* Zona de toque solo hacia abajo, sin crecer la fila: nunca tapa el titulo,
+   que siempre reproduce. En los resultados la fila recorta lo que sobresale; la
+   de la biblioteca no, y su alto llega justo al borde. La linea recorta solo a
+   lo ancho (puntos suspensivos). */
 .srow__link::after {
   content: "";
   position: absolute;
-  top: 50%;
+  top: 0;
   right: calc(var(--sp-1) * -1);
   left: calc(var(--sp-1) * -1);
   height: var(--hit);
-  translate: 0 -62%;
+}
+
+.srow .srow__link::after {
+  height: 25.5px;
+}
+
+/* La caja del enlace sube 1 px sobre su linea: el hueco evita que pise el
+   titulo (el toque redondea a pixel entero). */
+.srow__body .srow__m {
+  margin-top: calc(var(--sp-1) * 0.75);
 }
 
 .srow__body .srow__m,
