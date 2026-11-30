@@ -69,7 +69,8 @@
   animation-delay: calc(min(var(--i, 0), 8) * var(--stagger));
 }
 
-.res__main {
+.res__main,
+.res__body {
   display: flex;
   flex: 1;
   align-items: center;
@@ -84,8 +85,16 @@
   transition: var(--tr-press);
 }
 
-.res__main:active {
+.res__main:active,
+.res__body:has(> .res__main:active) {
   transform: scale(0.985);
+}
+
+/* En los resultados los enlaces se ven como el resto de la linea. */
+.res .srow__link {
+  color: inherit;
+  font-weight: inherit;
+  text-decoration: none;
 }
 
 /* La fila que suena la reconoce el ecualizador, no el color del titulo: el rosa
@@ -957,7 +966,8 @@
     white-space: nowrap;
   }
 
-  .res .res__main {
+  .res .res__main,
+  .res .res__body {
     padding: var(--sp-1) 0;
   }
 
@@ -1126,7 +1136,8 @@
       grid-template-columns: minmax(0, 1fr) 88px;
     }
 
-    .res__main {
+    .res__main,
+    .res__body {
       gap: var(--sp-2);
     }
 

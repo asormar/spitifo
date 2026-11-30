@@ -248,7 +248,8 @@
 
 /* El boton principal ocupa toda la fila menos los extremos: un solo punto de
    tabulacion para reproducir y otro para el menu. */
-.srow__main {
+.srow__main,
+.srow__body {
   display: flex;
   flex: 1;
   align-items: center;
@@ -266,8 +267,40 @@
   transition: var(--tr-press);
 }
 
-.srow__main:active {
+.srow__main:active,
+.srow__body:has(> .srow__main:active) {
   transform: scale(0.98);
+}
+
+/* Fila con enlaces: el boton que reproduce cubre lo visible sin contenerlo y
+   los enlaces van por encima de el. */
+.srow__body,
+.res__body {
+  position: relative;
+  isolation: isolate;
+}
+
+.srow__body > .srow__main,
+.res__body > .res__main {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  transform: none;
+}
+
+.srow__body > .art {
+  z-index: 2;
+}
+
+.srow--t .srow__body {
+  padding: 0;
+}
+
+.srow--n .srow__body {
+  gap: var(--sp-2);
 }
 
 /* Portada generada (receta Giro), para .cv (home.css) y .art (filas). El JSX
@@ -453,8 +486,8 @@
 /* Los nombres de artista y album de los metadatos son enlaces. Cobalto, nunca
    rosa: no son sonido. Sobre el telefono el objetivo de toque es de 48 px. */
 .srow__link {
-  display: inline-flex;
-  align-items: center;
+  position: relative;
+  z-index: 2;
   color: var(--action);
   font-weight: 700;
   text-decoration: underline;
@@ -466,6 +499,46 @@
 .srow__link:focus-visible {
   outline: 2px solid var(--action);
   outline-offset: 2px;
+}
+
+/* Zona de toque de 48 px sin crecer la fila. Va algo mas arriba que centrada:
+   asi cabe entera en la fila, que recorta lo que sobresale. La linea recorta
+   solo a lo ancho (puntos suspensivos). */
+.srow__link::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: calc(var(--sp-1) * -1);
+  left: calc(var(--sp-1) * -1);
+  height: var(--hit);
+  translate: 0 -62%;
+}
+
+.srow__body .srow__m,
+.res .res__body .res__s {
+  overflow: visible;
+  overflow-x: clip;
+  margin-inline: calc(var(--sp-1) * -1);
+  padding-inline: var(--sp-1);
+}
+
+/* Celdas Artista y Album de las tablas de PC. */
+.srow__c.srow__link {
+  padding-block: var(--sp-4);
+  color: var(--mut);
+  font-weight: inherit;
+  text-decoration: none;
+}
+
+.srow__c.srow__link:hover,
+.res .srow__link:hover {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.srow__c.srow__link::after {
+  content: none;
 }
 
 

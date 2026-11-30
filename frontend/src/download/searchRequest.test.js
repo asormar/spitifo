@@ -36,6 +36,7 @@ describe("pedido de busqueda", () => {
     }
     expect(calls).toEqual({
       "app/App.jsx": [false],
+      "download/ResultRow.jsx": [false],
       "app/TopBar.jsx": [true, true],
       "discover/DiscoverView.jsx": [false],
       "listen/Detail.jsx": [false, false, false],
