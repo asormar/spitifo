@@ -149,19 +149,19 @@ export function createEngine({
   };
 
   const emit = (patch) => {
-    let changed = false;
+    let time = false;
+    let other = false;
     for (const k of Object.keys(patch)) {
-      if (!Object.is(patch[k], state[k])) {
-        changed = true;
-        break;
-      }
+      if (Object.is(patch[k], state[k])) continue;
+      if (k === "time") time = true;
+      else other = true;
     }
-    if (!changed) return;
+    if (!time && !other) return;
     state = { ...state, ...patch };
-    const keys = Object.keys(patch);
-    const onlyTime = keys.length === 1 && keys[0] === "time";
     listeners.forEach((l) => l());
-    (onlyTime ? timeListeners : stateListeners).forEach((l) => l());
+    /* Si cambian el reloj y algo mas, se enteran los dos canales. */
+    if (other) stateListeners.forEach((l) => l());
+    if (time) timeListeners.forEach((l) => l());
   };
 
   const notifyTrack = (event) => {

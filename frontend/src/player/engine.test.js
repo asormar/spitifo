@@ -875,6 +875,38 @@ describe("canales de suscripcion (P-render-main-thread-3)", () => {
     expect(allHits).toBe(1);
     expect(engine.getState().time).toBe(5);
   });
+
+  /* X06: `time` cambia a la vez que otro campo y el reloj tiene que enterarse. */
+  const at = (time) => {
+    const ctx = setup();
+    ctx.engine.play(A, { queue: [A] });
+    ctx.audio().currentTime = time;
+    ctx.audio().dispatchEvent(new Event("timeupdate"));
+    const hits = { state: 0, time: [] };
+    ctx.engine.subscribeState(() => { hits.state += 1; });
+    ctx.engine.subscribeTime(() => { hits.time.push(ctx.engine.getState().time); });
+    return { ...ctx, hits };
+  };
+
+  it.each([
+    ["the last track ends", ({ audio }) => audio().dispatchEvent(new Event("ended")), 0],
+    ["another track loads", ({ engine }) => engine.play(B), 0],
+    ["a session is restored", ({ engine }) => engine.restore(B, [B], 0, 33), 33],
+    ["the playing track is purged", ({ engine }) => engine.purge([A.key]), 0],
+    ["a retry reloads elsewhere", ({ engine }) => engine.reloadAt(60), 60],
+  ])("wakes the clock once when %s", (_, change, expected) => {
+    const ctx = at(120);
+    change(ctx);
+    expect(ctx.hits.time).toEqual([expected]);
+    expect(ctx.hits.state).toBeGreaterThan(0);
+  });
+
+  it("does not wake the clock when time stays put", () => {
+    const { engine, hits } = at(0);
+    engine.play(B);
+    expect(hits.time).toEqual([]);
+    expect(hits.state).toBeGreaterThan(0);
+  });
 });
 
 describe("cambio sin silencio y crossfade (P-time-to-audio-8 / R1)", () => {
