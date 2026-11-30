@@ -15,6 +15,7 @@ import logging
 import os
 import threading
 import re
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Iterable, Iterator, Protocol
@@ -261,6 +262,15 @@ def get_storage() -> Storage:
         return _storage
 
 
+def served_backend(storage: Storage) -> str:
+    """Proveedor (`local`/`google`) con el que se armo `storage`.
+
+    Durante un cambio el ajuste ya dice el nuevo mientras todavia se sirve el
+    adapter anterior. Uno instalado con `set_storage` no lo trae: vale el ajuste.
+    """
+    return getattr(storage, "setting_backend", None) or _setting_backend()
+
+
 def _build_storage() -> Storage:
     backend = os.getenv("SPITIFO_STORAGE", "").strip()
     if backend == "google":
@@ -269,10 +279,16 @@ def _build_storage() -> Storage:
     if backend:
         raise ValueError(
             f"SPITIFO_STORAGE desconocido: {backend!r} (usar 'google')")
-    if _setting_backend() == "google":
-        return _build_google()
-    from .local import LocalStorage
-    return LocalStorage(_library_root())
+    chosen = _setting_backend()
+    if chosen == "google":
+        storage = _build_google()
+    else:
+        from .local import LocalStorage
+        storage = LocalStorage(_library_root())
+    # Un doble de test que no admite atributos se queda con el ajuste.
+    with suppress(AttributeError):
+        storage.setting_backend = chosen
+    return storage
 
 
 def set_storage(s: Storage | None) -> None:

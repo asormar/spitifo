@@ -81,7 +81,8 @@ from .saved import (MAX_SONGS, SavedBook, SavedSong, song_id_for_track,
 from .security import TokenAuthMiddleware
 from .sources import ALL_SOURCES, BY_NAME, search_all, _register_ytdlp
 from .storage import (InvalidKey, built_storage, cloud_storage_pending,
-                      get_storage, reset_storage, validate_key)
+                      get_storage, reset_storage, served_backend,
+                      validate_key)
 from .suggest import suggestions_from_raw
 
 logging.basicConfig(level=logging.INFO,
@@ -4119,8 +4120,10 @@ def _storage_payload(flow) -> dict:
     from .cloud.android import is_android
     from .cloud.connect import provider_for
     from .cloud.oauth import OAuthNotConfigured
-    from .cloud.settings import active_storage
 
+    # Antes que el adapter: si dice `connected`, el cambio ya termino y lo que
+    # se lea despues es de la cuenta nueva (la pantalla deja de sondear ahi).
+    connect = flow.status()
     android = is_android()
     if android:
         # Sin client id de escritorio y sin que falte: el token lo trae el host.
@@ -4143,7 +4146,8 @@ def _storage_payload(flow) -> dict:
             # Sin cuota la pantalla sigue sirviendo: solo no dibuja la barra.
             log.warning("no se pudo leer la cuota: %s: %s", type(exc).__name__, exc)
     return {
-        "active": override or active_storage(),
+        # Lo del adapter que se sirve, no el ajuste: en pleno cambio difieren.
+        "active": override or served_backend(storage),
         "override": bool(override),
         "library": storage.describe(),
         "quota": quota,
@@ -4162,7 +4166,7 @@ def _storage_payload(flow) -> dict:
             "configured": configured,
             "connected": flow.is_connected("google"),
         }],
-        "connect": flow.status(),
+        "connect": connect,
     }
 
 

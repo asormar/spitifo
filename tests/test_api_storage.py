@@ -108,12 +108,7 @@ def api(monkeypatch, tmp_path):
 
 
 def _wait_connected(c: TestClient, timeout: float = 8.0) -> dict:
-    """Espera a que el flujo termine y devuelve un cuerpo pedido DESPUES.
-
-    El cuerpo se arma por partes (adapter, ajuste activo, estado del flujo):
-    uno pedido a mitad de `on_connected` puede decir `google` con la
-    biblioteca local. El flujo pasa a `connected` despues de `on_connected`.
-    """
+    """Espera a que el flujo termine y devuelve un cuerpo pedido DESPUES."""
     limite = time.monotonic() + timeout
     while time.monotonic() < limite:
         if c.get("/api/storage").json()["connect"]["state"] == "connected":
