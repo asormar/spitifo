@@ -137,14 +137,17 @@ describe("declarar antes de usar", () => {
     expect(readsBeforeDeclare(code)).toEqual([]);
   });
 
-  /* Parsea y recorre todo src: ~1,3 s solo y mas de 4 s con la suite entera,
-     compartiendo CPU. Los 5 s por defecto no le dejan margen. */
-  it("ningun archivo de src lee un const o let antes de declararlo", () => {
-    const problems = [];
-    for (const path of sources()) {
-      const file = relative(SRC, path).split(sep).join("/");
-      for (const hit of readsBeforeDeclare(readFileSync(path, "utf8"))) problems.push(`${file}: ${hit}`);
-    }
-    expect(problems).toEqual([]);
-  }, 30_000);
+  const files = sources().map((path) => [relative(SRC, path).split(sep).join("/"), path]);
+
+  it("encuentra los archivos de src", () => {
+    expect(files.map(([file]) => file)).toEqual(
+      expect.arrayContaining(["main.jsx", "app/App.jsx", "listen/Detail.jsx", "download/SearchScreen.jsx"]),
+    );
+  });
+
+  /* Un test por archivo: recorrer todo src en uno solo tardaba ~2 s a solas y
+     hasta ~8 s con la suite entera, compartiendo CPU. */
+  it.each(files)("%s no lee un const o let antes de declararlo", (file, path) => {
+    expect(readsBeforeDeclare(readFileSync(path, "utf8"))).toEqual([]);
+  });
 });
