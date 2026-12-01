@@ -69,6 +69,47 @@ describe("load", () => {
   });
 });
 
+describe("load while recording", () => {
+  it("keeps a listen recorded while the summary was on its way", async () => {
+    let answer;
+    const store = createHistory({
+      fetchFn: () => new Promise((resolve) => { answer = resolve; }),
+      now: () => 1000,
+      cache: null,
+    });
+    const loading = store.load();
+    store.record(event({ k: "nueva", t: 1500 }));
+    answer(json(200, {
+      tracks: { vieja: { plays: 3, skips: 0, listened_ms: 1, last: 900, score: 3, pos: 0, dur: 2 } },
+      recent: [{ key: "vieja", last: 900, pos: 0, dur: 2, o: "play" }],
+    }));
+    await loading;
+    const state = store.getState();
+    expect(state.tracks.nueva).toMatchObject({ plays: 1, last: 1500 });
+    expect(state.tracks.vieja).toMatchObject({ plays: 3 });
+    expect(state.recent.map((e) => e.key)).toEqual(["nueva", "vieja"]);
+    expect(state.plays.get("nueva")).toBe(1);
+  });
+
+  it("does not replay it on the next load", async () => {
+    let answer;
+    const summary = { tracks: {}, recent: [] };
+    const store = createHistory({
+      fetchFn: () => new Promise((resolve) => { answer = resolve; }),
+      now: () => 1000,
+      cache: null,
+    });
+    const first = store.load();
+    store.record(event({ k: "nueva", t: 1500 }));
+    answer(json(200, summary));
+    await first;
+    const second = store.load(true);
+    answer(json(200, summary));
+    await second;
+    expect(store.getState().tracks).not.toHaveProperty("nueva");
+  });
+});
+
 describe("record", () => {
   it("applies a play immediately and moves the key to the front", () => {
     const { store } = setup(json(200, {}));
@@ -588,6 +629,42 @@ describe("tracks dropped by the cap", () => {
     store.flush();
     expect(unheard(open(null))).toEqual(["nunca"]);
     expect(open(null).getState().tracks.k2999.plays).toBe(2);
+  });
+
+  it("reads side rows saved with four fields, without the time", () => {
+    const disk = storage();
+    disk.items.set(DROPPED_KEY, JSON.stringify([["vieja", 4, 1, 90_000], ["soloOmitida", 0, 3, 4_000]]));
+    const store = open(null);
+    expect(store.getState().plays.get("vieja")).toBe(4);
+    expect(store.getState().lasts.get("vieja")).toBe(0);
+    expect(unheard(store)).toEqual(["nunca"]);
+    store.record(event({ k: "vieja", t: 2_000_000 }));
+    expect(store.getState().tracks.vieja).toMatchObject({ plays: 5, skips: 1, listened_ms: 290_000 });
+  });
+
+  it("does not search again from the whole side record on every save while it only fits in part", async () => {
+    const { photo, record } = await sizes();
+    /* Cabe algo menos de una sexta parte: sin memoria, cada guardado probaba
+       entero, la mitad, la cuarta, la octava y la dieciseisava parte. */
+    const disk = quota(photo + Math.round(record * 0.15));
+    let tries = 0;
+    const { setItem } = localStorage;
+    localStorage.setItem = (k, text) => {
+      if (k === DROPPED_KEY) tries += 1;
+      return setItem(k, text);
+    };
+    const store = open(summaryOf());
+    await store.load();
+    store.flush();
+    store.record(event({ t: 2_000_000, k: "nueva0" }));
+    store.flush();
+    tries = 0;
+    store.record(event({ t: 2_000_001, k: "nueva1" }));
+    store.flush();
+    /* Dos intentos por guardado del registro (entero y lo que cupo la vez
+       anterior); el guardado lo prueba antes y despues de la foto. */
+    expect(tries).toBeLessThanOrEqual(4);
+    expect(disk.dropped().length).toBeGreaterThan(0);
   });
 
   it("keeps a returned track in the side record until a snapshot with it is saved", async () => {

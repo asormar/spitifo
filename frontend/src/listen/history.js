@@ -185,10 +185,17 @@ export function createHistory({
   const listeners = new Set();
   let loading = null;
   let writeTimer = null;
+  /* Los eventos registrados mientras el resumen viene de camino: el resumen
+     los pisaria, asi que se vuelven a aplicar sobre el. */
+  let replay = null;
+  /* Cuantas filas del registro cupieron la ultima vez que no entro entero:
+     la siguiente busqueda empieza ahi, no desde el registro completo. */
+  let droppedFit = Infinity;
 
   /* Las que volvieron a `tracks` siguen en el registro hasta que se guarde una
      foto que las tenga. Si no cabe, se reintenta soltando su mitad mas
-     antigua, hasta dejarlo vacio. `true` si entro entero. */
+     antigua, hasta dejarlo vacio, empezando por lo que cupo la vez anterior.
+     `true` si entro entero. */
   const saveDropped = () => {
     const returned = [...backed].filter(
       ([key]) => !dropped.has(key) && Object.hasOwn(state.tracks, key)
@@ -197,8 +204,15 @@ export function createHistory({
       .concat([...dropped])
       .slice(0, DROPPED_CAP)
       .map(([key, stats]) => [key, ...stats]);
-    for (let n = rows.length; ; n >>= 1) {
-      if (cache?.writeDropped?.(rows.slice(0, n)) !== false) return n === rows.length;
+    if (cache?.writeDropped?.(rows) !== false) {
+      droppedFit = Infinity;
+      return true;
+    }
+    for (let n = Math.min(droppedFit, rows.length >> 1); ; n >>= 1) {
+      if (cache.writeDropped(rows.slice(0, n)) !== false) {
+        droppedFit = n;
+        return false;
+      }
       if (!n) return false;
     }
   };
@@ -261,6 +275,7 @@ export function createHistory({
   const load = (force = false) => {
     if (loading) return loading;
     if (state.ready && !force) return Promise.resolve();
+    replay = [];
     loading = fetchFn(`${API}/listens/summary`)
       .then(async (r) => {
         const d = await r.json().catch(() => ({}));
@@ -280,10 +295,14 @@ export function createHistory({
              tecla ni por reproduccion. */
           ...indexOf(new Map(), tracks),
         });
+        const events = replay;
+        replay = null;
+        events.forEach(record);
       })
       .catch(() => emit({ ready: false, error: true }))
       .finally(() => {
         loading = null;
+        replay = null;
       });
     return loading;
   };
@@ -292,6 +311,7 @@ export function createHistory({
      backend (vida media de 60 dias) para que la lista no salte al recargar. */
   const record = (event) => {
     if (!event || typeof event.k !== "string" || !event.k) return false;
+    replay?.push(event);
     const t = Number(event.t) || Math.floor(now());
     /* Una recortada que vuelve a sonar no empieza de cero. */
     const [plays = 0, skips = 0, listened = 0, heardAt = 0] = dropped.get(event.k) || [];
