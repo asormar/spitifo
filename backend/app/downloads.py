@@ -778,7 +778,9 @@ async def _worker(item_id: str, cancel: threading.Event | None = None,
                     motivo = "waiting_account"
             if motivo is None:
                 break
-            _update(item_id, status="queued", phase=motivo)
+            # Solo escribe al cambiar: cada _update reescribe el JSON de la cola.
+            if (actual.get("status"), actual.get("phase")) != (QUEUED, motivo):
+                _update(item_id, status="queued", phase=motivo)
             await asyncio.sleep(NETWORK_CHECK_S)
         _update(item_id, status="downloading", phase="preparing")
 
