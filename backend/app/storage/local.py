@@ -403,6 +403,11 @@ class LocalStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         En disco local no hay indice remoto que agrupar ni journal: los args
         extra existen para que el puerto sea el mismo en los dos adapters. El
         veredicto se escribe igual, best effort, como en la nube.
+
+        `on_bytes` se llama antes y despues de cada archivo. Si levanta
+        `UploadCancelled`, no se mueve ninguno mas, se borra lo que no estaba
+        antes y la excepcion sale. Lo que piso un archivo que ya estaba (o no
+        se pudo borrar) se queda, igual que en la nube.
         """
         for key, _src in items:
             validate_key(key)
@@ -410,14 +415,33 @@ class LocalStorage(ListensStorageMixin, ArtistInfoStorageMixin,
                     if Path(src).exists())
         done = 0
         out = []
+        nuevos: list[str] = []
+
+        def avisar() -> None:
+            if on_bytes is None:
+                return
+            from ..cloud.base import UploadCancelled
+            try:
+                on_bytes(done, total)
+            except UploadCancelled:
+                for key, exc in self.delete_files(nuevos).items():
+                    log.warning("no se pudo borrar %s al cancelar: %s", key, exc)
+                raise
+            except Exception as exc:  # el progreso nunca tumba la descarga
+                log.debug("on_bytes fallo: %s", exc)
+
+        avisar()
         for key, src in items:
-            out.append(self.put_file(key, src))
+            try:
+                estaba = self._path(key).is_file()
+                out.append(self.put_file(key, src))
+            except Exception:
+                avisar()  # la cancelacion gana a cualquier fallo
+                raise
+            if not estaba:
+                nuevos.append(key)
             done += out[-1].size
-            if on_bytes is not None:
-                try:
-                    on_bytes(done, total)
-                except Exception:
-                    pass
+            avisar()
         if fileinfo is not None:
             try:
                 self.save_fileinfo(*fileinfo)
