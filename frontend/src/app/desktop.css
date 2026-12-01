@@ -1,96 +1,15 @@
 /* ---------------------------------------------------------------------------
    CHROME DEL ESCRITORIO
 
-   Lo nuevo de la fase 20: riel colapsable y sus divisores, barra de titulo
-   opcional, chuleta de atajos, seleccion multiple y zonas de arrastrar y
-   soltar. Solo tokens y las variables que escribe app/desktop.js.
+   Lo nuevo de la fase 20: riel colapsable y sus divisores, chuleta de atajos,
+   seleccion multiple y zonas de arrastrar y soltar.
+   Solo tokens y las variables que escribe app/desktop.js.
    ------------------------------------------------------------------------- */
 
 body.rail-resizing,
 body.np-resizing {
   user-select: none;
   cursor: col-resize;
-}
-
-/* --- Barra de titulo propia (opt-in) -------------------------------------- */
-
-.wintitle {
-  position: fixed;
-  z-index: 60;
-  inset: 0 0 auto 0;
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  height: var(--sp-10);
-  padding-left: var(--sp-4);
-  background: var(--s1);
-  color: var(--ink);
-  box-shadow: 0 1px 0 var(--line);
-  font: 800 var(--fs-label) var(--font-display);
-}
-
-.wintitle__brand,
-.wintitle__drag {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  height: 100%;
-}
-
-.wintitle__drag {
-  flex: 1;
-}
-
-.wintitle__disc {
-  width: var(--sp-4);
-  height: var(--sp-4);
-  border-radius: 50%;
-  background: radial-gradient(circle, var(--pink) 0 30%, var(--ink) 31% 100%);
-  flex: none;
-}
-
-.wintitle__caps {
-  display: flex;
-  height: 100%;
-}
-
-.wintitle__cap {
-  display: grid;
-  place-items: center;
-  width: var(--sp-12);
-  height: 100%;
-  border: 0;
-  background: transparent;
-  color: var(--mut);
-  cursor: pointer;
-  transition: background-color var(--t-quick) var(--ease), color var(--t-quick) var(--ease);
-}
-
-.wintitle__cap:hover {
-  background: var(--hover);
-  color: var(--ink);
-}
-
-.wintitle__cap--close:hover {
-  background: var(--bad);
-  color: var(--on);
-}
-
-/* La franja nueva corre el resto del chrome; sin el ajuste no existe. */
-body.custom-titlebar .leftnav {
-  top: var(--sp-10);
-}
-
-body.custom-titlebar .topbar {
-  top: var(--sp-10);
-}
-
-body.custom-titlebar .app {
-  padding-top: calc(var(--top-h) + var(--sp-10) + var(--sp-3));
-}
-
-body.custom-titlebar .np--pane {
-  top: calc(var(--sp-10) + var(--sp-3));
 }
 
 /* --- Riel colapsado -------------------------------------------------------- */
@@ -252,10 +171,6 @@ body.rail-collapsed .rail__collapse {
   top: 0;
   bottom: 0;
   left: calc(var(--nav-w) - var(--sp-1));
-}
-
-body.custom-titlebar .rail-divider {
-  top: var(--sp-10);
 }
 
 .np-divider {

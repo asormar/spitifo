@@ -47,7 +47,6 @@ import TopBar from "./TopBar.jsx";
 import { isPc, usePc } from "../shared/viewport.js";
 import { desktopShortcut, isSearchShortcut, isTypingTarget } from "./hotkeys.js";
 import { collapsedSetting, watchPrefs } from "./desktop.js";
-import TitleBar from "./TitleBar.jsx";
 import ShortcutsSheet from "./ShortcutsSheet.jsx";
 import BulkBar from "./BulkBar.jsx";
 import { escapeSelection } from "./selection.js";
@@ -1026,7 +1025,6 @@ export default function App() {
       >
         <QueueHooks onLibrary={loadLib} onReady={onQueueReadyPill} />
         <StreamErrors />
-        <TitleBar />
         <PanelDivider active={pc && mode === "docked"} />
         <BulkBar view={viewId} />
         <main className="app" inert={full}>
