@@ -21,18 +21,38 @@ const THEMES = {
   d: { mut: [167, 167, 191], base: [24, 24, 38], to: 0 },
 };
 
-/* El grupo con mas pixeles (3 bits por canal), promediado. Los transparentes no
-   cuentan; sin ninguno, null. */
+/* El grupo con mas pixeles (3 bits por canal), promediado. Si al menos un 10 %
+   de la portada tiene color, cuenta solo ese: los bordes negros, blancos o grises
+   no deben ganar a lo que se ve. Los transparentes no cuentan; sin ninguno, null. */
+const VIVID = 0.1;
+const colourful = (r, g, b) => {
+  const hi = Math.max(r, g, b);
+  return hi >= 48 && (hi - Math.min(r, g, b)) / hi >= 0.25;
+};
+
 export function dominantColor(data) {
-  const groups = new Map();
-  let best = null;
-  for (let i = 0; i < data.length; i += 4) {
-    if (data[i + 3] < 128) continue;
-    const key = ((data[i] >> 5) << 6) | ((data[i + 1] >> 5) << 3) | (data[i + 2] >> 5);
+  const all = new Map();
+  const vivid = new Map();
+  let total = 0;
+  let coloured = 0;
+  const add = (groups, key, i) => {
     let g = groups.get(key);
     if (!g) groups.set(key, (g = [0, 0, 0, 0]));
     for (let c = 0; c < 3; c++) g[c] += data[i + c];
     g[3] += 1;
+  };
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i + 3] < 128) continue;
+    const key = ((data[i] >> 5) << 6) | ((data[i + 1] >> 5) << 3) | (data[i + 2] >> 5);
+    total += 1;
+    add(all, key, i);
+    if (colourful(data[i], data[i + 1], data[i + 2])) {
+      coloured += 1;
+      add(vivid, key, i);
+    }
+  }
+  let best = null;
+  for (const g of (coloured && coloured >= total * VIVID ? vivid : all).values()) {
     if (!best || g[3] > best[3]) best = g;
   }
   return best && best.slice(0, 3).map((sum) => Math.round(sum / best[3]));

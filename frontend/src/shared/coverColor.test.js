@@ -42,6 +42,15 @@ describe("dominantColor", () => {
     expect(dominantColor(data)).toEqual([202, 102, 42]);
   });
 
+  it("prefers the most common colourful group over black, white or grey borders", () => {
+    const data = pixels([40, [8, 8, 8]], [12, [250, 250, 248]], [8, [210, 40, 120]], [4, [30, 160, 90]]);
+    expect(dominantColor(data)).toEqual([210, 40, 120]);
+  });
+
+  it("keeps the grey when hardly any pixel has colour", () => {
+    expect(dominantColor(pixels([60, [120, 120, 124]], [4, [200, 30, 30]]))).toEqual([120, 120, 124]);
+  });
+
   it("ignores transparent pixels and gives nothing for an empty picture", () => {
     expect(dominantColor(pixels([60, [0, 0, 0], 0], [4, [9, 99, 199]]))).toEqual([9, 99, 199]);
     expect(dominantColor(pixels([64, [0, 0, 0], 0]))).toBeNull();
