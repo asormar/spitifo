@@ -58,12 +58,12 @@ export function StateBlock({ kind, status, onRestore, onRetry, onStart, onExplor
     );
   }
   const copy = {
-    offline: "Sin conexión: se completará cuando vuelva.",
+    offline: "Sin conexión: vuelve a intentarlo cuando tengas red.",
     empty: "Todavía no hay recomendaciones. Empieza por aquí.",
     hidden: "Has ocultado todos los artistas.",
     error: "No se pudieron cargar las recomendaciones.",
   }[kind];
-  const action = kind === "hidden" ? ["Mostrar de nuevo", onRestore] : kind === "error" ? ["Reintentar", onRetry] : null;
+  const action = kind === "hidden" ? ["Mostrar de nuevo", onRestore] : kind === "error" || kind === "offline" ? ["Reintentar", onRetry] : null;
   return (
     <div className="fy-card fy-card--c">
       <p className="fy-card__t fy-card__t--s">{copy}</p>
