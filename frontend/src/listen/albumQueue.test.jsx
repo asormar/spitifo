@@ -65,10 +65,7 @@ function open() {
 }
 
 const press = (label) =>
-  [seen.acts.props.children]
-    .flat()
-    .find((b) => b && [b.props.children].flat().includes(label))
-    .props.onClick();
+  seen.acts.props[label === "Aleatorio" ? "onShuffle" : "onPlay"]();
 
 /* La cola que arma ListenProvider a partir de lo que recibe. */
 const queueOf = (list) => tracksFor(list, byKey, savedById, (key) => key);

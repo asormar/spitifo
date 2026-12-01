@@ -32,3 +32,158 @@
   width: 60px;
   height: 60px;
 }
+
+/* --- Cabeceras de ficha (R43, listen/DetailActions.jsx) ----------------------
+   Aqui porque es la hoja que ya comparten las cinco: tus tres fichas, la hoja
+   del album y el artista del catalogo. */
+
+.dtop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+.dtop.dbar {
+  height: auto;
+  min-height: var(--row-h-pc);
+}
+
+.dtop .dbar__title {
+  flex: 1;
+}
+
+.dtop .cbtn {
+  width: var(--hit);
+  height: var(--hit);
+  color: var(--ink);
+}
+
+.dtop button.hback {
+  background: transparent;
+}
+
+/* El aviso de «Descargar lista» baja a su propia linea. */
+.dtop .lhelp {
+  order: 1;
+  width: 100%;
+  text-align: right;
+}
+
+.dline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-1);
+  margin: 0;
+  color: var(--mut);
+  font-size: var(--fs-caption);
+}
+
+.dline b,
+.dline button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: 700 var(--fs-caption) var(--font-body);
+}
+
+.dline button {
+  min-height: var(--hit);
+  cursor: pointer;
+}
+
+.dline .dline__av {
+  width: var(--sp-6);
+  height: var(--sp-6);
+  font-size: var(--fs-label);
+}
+
+.dplay {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--sp-3);
+  align-self: stretch;
+  width: 100%;
+  max-width: 480px;
+  margin: var(--sp-1) auto;
+}
+
+.dplay .btn {
+  min-height: var(--hit);
+  padding: 0 var(--sp-2);
+}
+
+.btn--pink {
+  background: var(--pink);
+  color: var(--on-pink);
+}
+
+.dplay .btn--ghost[aria-pressed="true"] {
+  color: color-mix(in srgb, var(--pink) 60%, var(--ink));
+}
+
+/* El color de la portada (--tone-l / --tone-d, coverColor.js) fundido hacia el
+   suelo; mientras no llega, el de coverTone (--c) rebajado. */
+.dtint {
+  --dbase: var(--bg);
+  --dtone: var(--tone-l, color-mix(in srgb, var(--c) 40%, var(--dbase)));
+  --dpeak: color-mix(in srgb, var(--dtone) 55%, var(--dbase));
+  position: relative;
+  isolation: isolate;
+}
+
+:root[data-theme="dark"] .dtint {
+  --dtone: var(--tone-d, color-mix(in srgb, var(--c) 40%, var(--dbase)));
+}
+
+.dtint::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  top: calc(-1 * var(--sp-3));
+  right: calc(-1 * var(--gutter));
+  left: calc(-1 * var(--gutter));
+  height: 380px;
+  background: linear-gradient(var(--dpeak), color-mix(in srgb, var(--dpeak) 33%, var(--dbase)) 230px, var(--dbase) 380px);
+  pointer-events: none;
+}
+
+.dtint .dbar:not(.is-scrolled) {
+  background: transparent;
+}
+
+/* En la hoja el suelo es el suyo y el color llega hasta el borde de arriba,
+   bajo el asa. */
+.als.dtint {
+  --dbase: var(--s1);
+}
+
+.als.dtint::before {
+  top: calc(-1 * var(--sp-5));
+  right: 0;
+  left: 0;
+  border-radius: var(--r-panel) var(--r-panel) 0 0;
+}
+
+.sh__box > .sh__grab {
+  z-index: 1;
+}
+
+.als .dtop {
+  flex: none;
+  padding: 0 var(--sp-3);
+}
+
+.lpage .dplay .btn--ghost,
+.apage .dplay .btn--ghost {
+  background: color-mix(in srgb, var(--s1) 70%, transparent);
+}
+
+@media (--pc) {
+  .als.dtint::before {
+    top: 0;
+  }
+}

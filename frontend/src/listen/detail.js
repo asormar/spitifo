@@ -59,25 +59,21 @@ export function detailOf(view, { index, byKey, savedById, lists, listsReady, lis
   };
 }
 
-/* Los textos de la ficha: `meta` (lista y artista) y `liner` (album: la
-   linea fuerte, con «Todo coincide» o «k de n coinciden» si hay veredictos
-   guardados, y donde esta guardado), sin la linea de genero y ano que no hay.
-   Con la lista real del disco (`disc`: { have, total }) el album cuenta lo que
-   hay de el en vez de solo sus canciones. */
+/* Los textos de la ficha: la linea de datos (`who`, `much`; el artista del
+   album lo pone Detail.jsx, que lo hace enlace) y, en un album, `liner`: lo que
+   hay del disco real (`disc`: { have, total }) con «Todo coincide» o «k de n
+   coinciden» si hay veredictos guardados, y donde esta guardado. */
 export function detailMeta(d, storage, disc) {
   const n = d.rows.length;
-  const time = d.mins ? ` · ${d.mins} min` : "";
+  const count = d.mins ? `${songs(n)}, ${d.mins} min` : songs(n);
   if (d.kind === "list") {
-    if (d.pl?.is_folder) {
-      const k = d.pl.keys.length;
-      return { meta: `Carpeta · ${k} ${k === 1 ? "lista" : "listas"}` };
-    }
-    return { meta: `Lista · ${songs(n)}${time}` };
+    if (d.pl?.is_folder) return { who: "Carpeta", much: plural(d.pl.keys.length, "lista", "listas") };
+    return { who: "Tu lista", much: count };
   }
   if (d.kind === "album") {
-    const check = albumVerdict(d.rows);
-    const count = disc?.have != null ? `${disc.have} de ${disc.total} en tu biblioteca` : songs(n);
-    return { liner: [`${count}${time}${check ? ` · ${check}` : ""}`, `En ${storage}`] };
+    const have = disc?.have != null && `${disc.have} de ${disc.total} en tu biblioteca`;
+    const first = [have, albumVerdict(d.rows)].filter(Boolean).join(" · ");
+    return { much: count, liner: [first, `En ${storage}`] };
   }
-  return { meta: `${plural(d.albums.length, "álbum", "álbumes")} · ${songs(n)}` };
+  return { who: "Artista", much: `${plural(d.albums.length, "álbum", "álbumes")} · ${count}` };
 }

@@ -8,27 +8,16 @@ import DetailHero from "./DetailHero.jsx";
 const base = {
   art: <span className="cv" />,
   title: <h1>Álbum</h1>,
-  meta: "12 canciones",
+  meta: <p className="dline">12 canciones</p>,
   acts: <div className="dacts">acciones</div>,
 };
 
 describe("DetailHero", () => {
   it("puts every slot in one header", () => {
-    const html = render(
-      <DetailHero
-        {...base}
-        back={<button>Volver</button>}
-        more={<button>Más</button>}
-        by={{ name: "Artista", onClick: () => {} }}
-        foot={<p className="liner">Nota</p>}
-      />
-    );
+    const html = render(<DetailHero {...base} foot={<p className="liner">Nota</p>} />);
     expect(html).toContain('<header class="dhero"');
-    expect(html).toContain('class="dhero__back"');
     expect(html).toContain('class="dhero__art"');
-    expect(html).toContain('class="dhero__by"');
-    expect(html).toContain('class="dmeta dhero__meta"');
-    expect(html).toContain('class="dhero__more"');
+    expect(html).toContain('class="dline"');
     expect(html).toContain("Nota");
   });
 

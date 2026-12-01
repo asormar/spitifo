@@ -125,24 +125,25 @@ describe("detailOf a list", () => {
 });
 
 describe("detailMeta", () => {
-  it("writes the list meta with songs and minutes, and skips minutes without durations", () => {
+  it("writes who and how much for a list, and skips minutes without durations", () => {
     const d = detailOf({ type: "list", id: "p1" }, env({ lists: [list(["a1", "a2", "c1"])] }));
-    expect(detailMeta(d, "Google Drive")).toEqual({ meta: "Lista · 3 canciones · 6 min" });
+    expect(detailMeta(d, "Google Drive")).toEqual({ who: "Tu lista", much: "3 canciones, 6 min" });
     const lone = { ...d, rows: d.rows.slice(0, 1), mins: null };
-    expect(detailMeta(lone, "x")).toEqual({ meta: "Lista · 1 canción" });
+    expect(detailMeta(lone, "x")).toEqual({ who: "Tu lista", much: "1 canción" });
   });
 
   it("writes the album liner with where it is stored", () => {
     const d = detailOf(albumView("El mal querer"), env());
-    expect(detailMeta(d, "Google Drive").liner).toEqual(["2 canciones · 4 min", "En Google Drive"]);
+    expect(detailMeta(d, "Google Drive")).toEqual({ much: "2 canciones, 4 min", liner: ["", "En Google Drive"] });
     expect(detailMeta(d, "este dispositivo").liner[1]).toBe("En este dispositivo");
-    expect(detailMeta({ ...d, mins: null }, "x").liner[0]).toBe("2 canciones");
+    expect(detailMeta({ ...d, mins: null }, "x").much).toBe("2 canciones");
   });
 
   it("counts what the library has of the real tracklist, keeping the minutes", () => {
     const d = detailOf(albumView("El mal querer"), env());
-    expect(detailMeta(d, "Google Drive", { have: 2, total: 11 }).liner[0]).toBe("2 de 11 en tu biblioteca · 4 min");
-    expect(detailMeta(d, "Google Drive", { have: null, total: null }).liner[0]).toBe("2 canciones · 4 min");
+    const known = detailMeta(d, "Google Drive", { have: 2, total: 11 });
+    expect([known.much, known.liner[0]]).toEqual(["2 canciones, 4 min", "2 de 11 en tu biblioteca"]);
+    expect(detailMeta(d, "Google Drive", { have: null, total: null }).liner[0]).toBe("");
   });
 
   it("adds Todo coincide to the liner when every track has a matching verdict", () => {
@@ -150,7 +151,7 @@ describe("detailMeta", () => {
     const list = [checked("m1", "Beck", "Odelay"), checked("m2", "Beck", "Odelay")];
     const idx = buildIndex(list);
     const d = detailOf({ type: "album", id: idx.albums[0].id }, { ...env(), index: idx, byKey: new Map(list.map((e) => [e.key, e])) });
-    expect(detailMeta(d, "Google Drive").liner).toEqual(["2 canciones · 4 min · Todo coincide", "En Google Drive"]);
+    expect(detailMeta(d, "Google Drive").liner).toEqual(["Todo coincide", "En Google Drive"]);
   });
 
   it("counts the matches when only some tracks do, and leaves the storage line alone", () => {
@@ -162,20 +163,21 @@ describe("detailMeta", () => {
     const idx = buildIndex(list);
     const d = detailOf({ type: "album", id: idx.albums[0].id }, { ...env(), index: idx, byKey: new Map(list.map((e) => [e.key, e])) });
     const { liner } = detailMeta(d, "este dispositivo");
-    expect(liner[0]).toBe("3 canciones · 6 min · 1 de 3 coinciden");
+    expect(liner[0]).toBe("1 de 3 coinciden");
     expect(liner[1]).toBe("En este dispositivo");
   });
 
   it("does not touch the liner of an album with no stored verdicts, nor the meta of lists and artists", () => {
-    expect(detailMeta(detailOf(albumView("Motomami"), env()), "x").liner[0]).toBe("1 canción · 2 min");
+    const motomami = detailMeta(detailOf(albumView("Motomami"), env()), "x");
+    expect([motomami.much, motomami.liner[0]]).toEqual(["1 canción, 2 min", ""]);
     const rosalia = detailOf(artistView("Rosalía"), env());
-    expect(detailMeta(rosalia, "x").meta).not.toMatch(/coincid/);
+    expect(detailMeta(rosalia, "x").much).not.toMatch(/coincid/);
   });
 
   it("writes the artist meta with the plural of albums", () => {
     const rosalia = detailOf(artistView("Rosalía"), env());
-    expect(detailMeta(rosalia, "x")).toEqual({ meta: "2 álbumes · 3 canciones" });
+    expect(detailMeta(rosalia, "x")).toEqual({ who: "Artista", much: "2 álbumes · 3 canciones, 6 min" });
     const one = { ...rosalia, albums: rosalia.albums.slice(0, 1) };
-    expect(detailMeta(one, "x").meta).toBe("1 álbum · 3 canciones");
+    expect(detailMeta(one, "x").much).toBe("1 álbum · 3 canciones, 6 min");
   });
 });
