@@ -185,6 +185,20 @@ open to DevTools); everything else comes from the published files.
   for the approved R43-R54 mock-ups.
   - R54, honest «Coincide», a reversible source filter and no «En vivo»
     chip: JS 555,620 → 555,555 B (-65 B). CSS does not move.
+- **2026-12-01**: JS 562,000 → 570,000 B and CSS 200,000 → 204,000 B,
+  approved by the owner, for the rest of the approved T55 mock-ups (R43-R53)
+  and the review leftovers. With every open pull request of the batch merged
+  JS would have reached about 563,800 B. Each change below was measured on its
+  own branch, so they add up:
+  - R45, «Ahora suena» cards: JS +246 B and CSS +19 B.
+  - R44, the library list view (and the grid/list switch fix): JS +805 B and
+    CSS +71 B.
+  - R47, covers in the rail's lists: JS +965 B and CSS +653 B.
+  - R53, the source of a result on the phone: JS +104 B and CSS +541 B.
+  - R48, wide screens: JS +95 B and CSS +281 B.
+  - Review leftovers X21, X24 and X25: JS +45 B and CSS +595 B.
+  - R43, the detail page actions and the header colour from the cover: JS
+    about +2,649 B and CSS about +1,400 B.
 - The speed numbers are medians of several runs (see each section). The PC
   figures were taken with nothing else running: a compile in the background
   made every start-up number about 20% worse.
