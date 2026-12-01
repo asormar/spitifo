@@ -4,10 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import StorageSettings from "./StorageSettings.jsx";
 import { deferred, fakeDom, json, tap } from "../shared/fakeDom.testkit.js";
 
-const info = (connected, active = "local") => ({
+const info = (connected, active = "local", connect = null) => ({
   active,
   providers: [{ id: "google", configured: true, connected }],
-  connect: null,
+  connect,
 });
 
 let dom, calls, onChanged;
@@ -112,5 +112,30 @@ describe("Google Drive mientras trabaja", () => {
     );
     await act(() => tap(button("Google Drive")));
     expect(posts("connect")).toHaveLength(2);
+  });
+});
+
+describe("un consentimiento que llega tarde", () => {
+  const reopen = (active) => act(() => render(<StorageSettings active={active} onChanged={onChanged} />, dom.root));
+
+  it.each([
+    ["cancelado", "cancelled"],
+    ["que habia fallado", "error"],
+    ["sin flujo", "idle"],
+  ])("el token llega tras un connect %s: al releer, la biblioteca se recarga", async (_, before) => {
+    await open(info(true, "google", { state: before, provider: "google", error: null }));
+    expect(onChanged).not.toHaveBeenCalled();
+    await reopen(false);
+    await reopen(true);
+    await answer(gets()[1], 200, info(true, "google", { state: "connected", provider: "google", error: null }));
+    expect(onChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it("releer con el mismo flujo ya conectado no recarga otra vez", async () => {
+    await open(info(true, "google", { state: "connected", provider: "google", error: null }));
+    await reopen(false);
+    await reopen(true);
+    await answer(gets()[1], 200, info(true, "google", { state: "connected", provider: "google", error: null }));
+    expect(onChanged).not.toHaveBeenCalled();
   });
 });
