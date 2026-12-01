@@ -64,21 +64,24 @@ function credits(track) {
   };
 }
 
-/** Una sola consulta por pista, compartida por la tarjeta y la vista. */
+/** Una sola consulta por pista, compartida por la tarjeta y la vista. La
+    respuesta se guarda con su URL: al cambiar de pista, el primer pintado de
+    la nueva ya no trae la letra de la anterior, y una respuesta tardia de la
+    anterior no pisa la nueva. */
 export function useLyrics(track) {
-  const [data, setData] = useState(null);
+  const [got, setGot] = useState(null);
   const url = lyricsUrl(credits(track));
   useEffect(() => {
     if (!url) return undefined;
     const controller = new AbortController();
-    setData(null);
+    const keep = (data) => controller.signal.aborted || setGot({ url, data });
     fetch(url, { signal: controller.signal })
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
-      .then((json) => setData(json))
-      .catch(() => setData({ error: "unavailable" }));
+      .then(keep)
+      .catch(() => keep({ error: "unavailable" }));
     return () => controller.abort();
   }, [url]);
-  return data;
+  return got && got.url === url ? got.data : null;
 }
 
 /** La tarjeta de «Ahora suena»: el primer vistazo, sin abrir nada todavía. */
