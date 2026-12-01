@@ -1,4 +1,4 @@
-import { memo } from "react";
+import { Fragment, memo } from "react";
 import { cx } from "../shared/ui.jsx";
 import { keyUrl } from "../shared/api.js";
 import { addBoundedSet } from "../shared/bounded.js";
@@ -38,6 +38,28 @@ export const Bars = ({ on }) => (
     <i />
   </span>
 );
+
+/* Un nombre pulsable de una fila (aqui y en los resultados de Buscar): enlace
+   con raton y teclado que nunca reproduce, ni con doble clic. */
+export const linkProps = (kind, name, go, cls) => {
+  const run = (e) => {
+    if (e.type === "keydown" && e.key !== "Enter" && e.key !== " ") return;
+    e.stopPropagation();
+    e.preventDefault();
+    go(e);
+  };
+  const label = `Ir al ${kind} ${name}`;
+  return {
+    role: "link",
+    tabIndex: 0,
+    className: cx("srow__link", cls),
+    "aria-label": label,
+    title: label,
+    onClick: run,
+    onKeyDown: run,
+    onDoubleClick: (e) => e.stopPropagation(),
+  };
+};
 
 /* Miniaturas que dieron error: una fila que se vuelve a montar (lista
    virtual) no reintenta un 404. Acotado: una sesion larga con muchas
@@ -106,26 +128,21 @@ export const SongRow = memo(function SongRow({
   const checked = lib || page;
   const pill = checked || all ? checkOf(entry) : rowPill(entry);
   const meta = lib ? "" : sub ?? (album ? `${artist} · ${album}` : artist);
-  /* Los nombres de la fila son enlaces a una sola pagina por entidad. Son
-     hermanos del texto, no botones anidados: el tap no reproduce la cancion. */
-  const entityLink = (kind, name) => ({
-    role: "link",
-    tabIndex: 0,
-    className: "srow__link",
-    "aria-label": `Ir al ${kind} ${name}`,
-    title: `Ir al ${kind} ${name}`,
-    onClick: (e) => {
-      e.stopPropagation();
-      e.preventDefault();
-      onEntity?.(kind, name);
-    },
-    onKeyDown: (e) => {
-      if (e.key !== "Enter" && e.key !== " ") return;
-      e.stopPropagation();
-      e.preventDefault();
-      onEntity?.(kind, name);
-    },
-  });
+  /* Los nombres de la fila son enlaces a una sola pagina por entidad. */
+  const entityLink = (kind, name, cls) => linkProps(kind, name, () => onEntity?.(kind, name), cls);
+  /* Con enlaces, el boton que reproduce es hermano de lo visible y lo cubre
+     (listen.css): un enlace nunca va dentro de un boton. */
+  const linked = Boolean(!lib && !sub && onEntity && (artist || album));
+  const Box = linked ? "div" : Fragment;
+  /* La portada queda sobre el boton (longPress.js necesita que el toque caiga
+     en la imagen): su clic se le pasa, con las teclas que llevara. */
+  const coverClick = (e) => {
+    if (e.target.closest(".art")) e.currentTarget.firstChild.dispatchEvent(new MouseEvent("click", e));
+  };
+  /* Celda de una tabla de PC. */
+  const cell = (kind, name) => (
+    <span {...(onEntity && name ? entityLink(kind, name, "srow__c") : { className: "srow__c" })}>{name}</span>
+  );
   const metaNode =
     !lib && !sub && onEntity ? (
       <>
@@ -177,6 +194,52 @@ export const SongRow = memo(function SongRow({
       openRowMenu(r.left + 24, r.bottom, el);
     }
   };
+
+  /* Lo que se ve de la fila: dentro del boton o, con enlaces, a su lado. */
+  const body = (
+    <>
+      {!table && (rankCell || numCell)}
+      {num == null && (
+        <span className={cx("art", toneClass(tone))} style={toneVars(tone)} aria-hidden={linked || undefined}>
+          {isCurrent && !img ? <Bars on={playing} /> : initial(artist)}
+          {img && (
+            <img
+              className="art__img"
+              src={src}
+              alt=""
+              width="48"
+              height="48"
+              loading="lazy"
+              decoding="async"
+              fetchpriority="low"
+              onError={(e) => {
+                addBoundedSet(BAD_ART, src, BAD_ART_CAP);
+                e.currentTarget.hidden = true;
+              }}
+            />
+          )}
+          {isCurrent && img && (
+            <span className="cv__now">
+              <Bars on={playing} />
+            </span>
+          )}
+        </span>
+      )}
+      <span className="srow__txt">
+        <span className="srow__t" aria-hidden={linked || undefined}>{title}</span>
+        {(video || meta) && (
+          <span className="srow__m">
+            {metaNode}
+          </span>
+        )}
+      </span>
+      {!table && pill && <VerdictPill v={pill} />}
+      {!video && entry.downloaded && <span className={cx("srow__dl", table && "srow__dl--t")} aria-hidden="true" />}
+      {/* La duración tiene su propia columna aunque la fila lleve número de
+          pista: en teléfono antes no se veía (U7). */}
+      {!table && dur && <span className="srow__d">{dur}</span>}
+    </>
+  );
 
   return (
     <div
@@ -232,6 +295,7 @@ export const SongRow = memo(function SongRow({
         </span>
       )}
       {table && (rankCell || numCell)}
+      <Box className="srow__body" onClick={coverClick}>
       <button
         type="button"
         className="srow__main"
@@ -264,49 +328,12 @@ export const SongRow = memo(function SongRow({
           isCurrent ? engine.toggle() : onPlay(entry, e.currentTarget, list, from);
         }}
       >
-        {!table && (rankCell || numCell)}
-        {num == null && (
-          <span className={cx("art", toneClass(tone))} style={toneVars(tone)}>
-            {isCurrent && !img ? <Bars on={playing} /> : initial(artist)}
-            {img && (
-              <img
-                className="art__img"
-                src={src}
-                alt=""
-                width="48"
-                height="48"
-                loading="lazy"
-                decoding="async"
-                fetchpriority="low"
-                onError={(e) => {
-                  addBoundedSet(BAD_ART, src, BAD_ART_CAP);
-                  e.currentTarget.hidden = true;
-                }}
-              />
-            )}
-            {isCurrent && img && (
-              <span className="cv__now">
-                <Bars on={playing} />
-              </span>
-            )}
-          </span>
-        )}
-        <span className="srow__txt">
-          <span className="srow__t">{title}</span>
-          {(video || meta) && (
-            <span className="srow__m">
-              {metaNode}
-            </span>
-          )}
-        </span>
-        {!table && pill && <VerdictPill v={pill} />}
-        {!video && entry.downloaded && <span className={cx("srow__dl", table && "srow__dl--t")} aria-hidden="true" />}
-        {/* La duración tiene su propia columna aunque la fila lleve número de
-            pista: en teléfono antes no se veía (U7). */}
-        {!table && dur && <span className="srow__d">{dur}</span>}
+        {!linked && body}
       </button>
-      {lib && <span className="srow__c">{artist}</span>}
-      {table && !page && <span className="srow__c">{album}</span>}
+      {linked && body}
+      </Box>
+      {lib && cell("artista", artist)}
+      {table && !page && cell("álbum", album)}
       {checked && <span className="srow__v">{pill && <VerdictPill v={pill} />}</span>}
       {table && <span className="srow__c srow__d">{dur}</span>}
       {onRemove && (

@@ -167,6 +167,22 @@ open to DevTools); everything else comes from the published files.
   error states of R05, R10 and R14 (version B of the motion lab: errors shown
   where they happen). With R25 (#178) and R18 (#179) merged about 0.8 KiB
   was left.
+- **2026-12-01**: JS 555,000 → 562,000 B and CSS 197,000 → 200,000 B,
+  approved by the owner, for the second T55 batch and the review leftovers.
+  Measured on `main` (43669a5): JS 553,076 B and CSS 193,883 B. Each change
+  below was measured on its own branch from the previous `main` (JS 552,539
+  and CSS 193,883 B), so they add up:
+  - R36, add-to-list and Drive waits with real playlist mosaics: JS +1,132 B
+    and CSS +279 B.
+  - R40, the back crumb names its destination: JS +378 B. CSS does not move.
+  - R41, artist and album links outside the play button, with a touch zone
+    below the title: JS +1,034 B and CSS +1,150 B.
+  - R42, a library artist opens its local page; similar artists share a
+    genre: JS +1,092 B and CSS +649 B.
+  - Player prefetch and clock fixes (review leftovers X01, X02, X06): JS
+    +211 B. CSS does not move.
+  Together about JS 556,900 B and CSS 195,960 B, which left too little room
+  for the approved R43-R54 mock-ups.
 - The speed numbers are medians of several runs (see each section). The PC
   figures were taken with nothing else running: a compile in the background
   made every start-up number about 20% worse.

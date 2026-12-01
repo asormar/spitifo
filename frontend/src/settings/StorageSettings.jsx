@@ -19,6 +19,21 @@ export default function StorageSettings({ active, onChanged }) {
      confirme): un spinner de 16 px dentro de la propia tarjeta, no solo
      cursor:progress (invisible al tacto). */
   const [switching, setSwitching] = useState(null);
+  /* La operacion de Drive en curso, entera (tambien la relectura de despues del
+     POST, con `busy` ya en false): spinner en su boton y ningun toque mas. */
+  const [driveWait, setDriveWait] = useState(null);
+  const driveTaken = useRef(false);
+  const onDrive = async (kind, work) => {
+    if (driveTaken.current) return;
+    driveTaken.current = true;
+    setDriveWait(kind);
+    try {
+      await work();
+    } finally {
+      driveTaken.current = false;
+      setDriveWait(null);
+    }
+  };
 
   const load = useCallback(async () => {
     try {
@@ -170,6 +185,7 @@ export default function StorageSettings({ active, onChanged }) {
   }
 
   const sub = driveSub(info, { pending, viaAndroid });
+  const wheel = <span className="sp" aria-hidden="true" />;
 
   let driveSubNode = sub.text;
   if (switching === "google") {
@@ -179,10 +195,12 @@ export default function StorageSettings({ active, onChanged }) {
         Guardando…
       </span>
     );
-  } else if (sub.state) {
+  } else if (driveWait === "pick" || sub.state) {
     driveSubNode = (
       <span className="store__state">
-        {sub.state === "pending" ? (
+        {driveWait === "pick" ? (
+          wheel
+        ) : sub.state === "pending" ? (
           <Icon name="ArrowClockwise" size="sm" className="spin" />
         ) : (
           <span className="store__dot" aria-hidden="true" />
@@ -228,10 +246,10 @@ export default function StorageSettings({ active, onChanged }) {
           role="radio"
           aria-checked={activeProvider === "google"}
           aria-disabled={!google?.configured || undefined}
-          aria-busy={switching === "google" || undefined}
+          aria-busy={switching === "google" || driveWait === "pick" || undefined}
           className="store__opt"
-          onClick={pickDrive}
-          disabled={busy}
+          onClick={() => onDrive("pick", pickDrive)}
+          disabled={busy || Boolean(driveWait)}
         >
           <Icon name="Cloud" size="lg" className="store__icon" />
           <span>
@@ -276,10 +294,14 @@ export default function StorageSettings({ active, onChanged }) {
           <button
             type="button"
             className="settings__act settings__act--bad"
-            onClick={disconnect}
-            disabled={busy}
+            onClick={() => onDrive("disconnect", disconnect)}
+            disabled={busy || Boolean(driveWait)}
+            aria-busy={driveWait === "disconnect" || undefined}
           >
-            Desconectar Google Drive
+            <span className="store__state">
+              {driveWait === "disconnect" && wheel}
+              Desconectar Google Drive
+            </span>
           </button>
         </p>
       )}

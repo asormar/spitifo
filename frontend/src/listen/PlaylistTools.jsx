@@ -4,6 +4,8 @@ import { cx } from "../shared/ui.jsx";
 import Sheet from "../shared/Sheet.jsx";
 import { Icon } from "./icons.jsx";
 import { Mosaic } from "./cards.jsx";
+import { ListMosaic } from "./PlaylistPicker.jsx";
+import { useListen } from "./ListenProvider.jsx";
 import { playlists } from "./playlists.js";
 import { PLAYLIST_FILTERS, ariaSortOf, toggleFilterIn } from "./libraryView.js";
 import { importSummary, matchTracks, parseImport } from "./playlistImport.js";
@@ -198,6 +200,7 @@ export function DuplicateSheet({ name, duplicates, onSkip, onAddAll, onClose }) 
 
 /* Elegir a qué lista van las canciones marcadas (o las importadas). */
 export function PickListSheet({ title, lists, onPick, onClose, onlyFolders = false }) {
+  const byKey = useListen()?.model.byKey;
   return (
     <Sheet title={title} onClose={onClose} sm>
       <div className="sh__bar">
@@ -209,7 +212,7 @@ export function PickListSheet({ title, lists, onPick, onClose, onlyFolders = fal
       <div className="mlist">
         {lists.filter((p) => onlyFolders ? p.is_folder : !p.is_folder).map((p) => (
           <button key={p.id} type="button" className="mi pl" data-autofocus="" onClick={() => onPick(p)}>
-            <Mosaic tones={[]} className="mos--pl" />
+            <ListMosaic p={p} byKey={byKey} />
             <span className="pl__x">
               <span className="pl__n">{p.name}</span>
               <span className="pl__c">{songs(p.keys.length)}</span>
