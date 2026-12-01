@@ -182,7 +182,10 @@ describe("estilos de la seleccion", () => {
     const html = renderToString(<BulkBar />);
     const toolbar = html.match(/<div[^>]*role="toolbar"[^>]*>/)[0];
     const classes = toolbar.match(/class="([^"]*)"/)[1].split(" ");
-    for (const cls of classes) expect([cls, stylesheetsOf(cls)]).toEqual([cls, ["app/desktop.css"]]);
+    /* selbar.css es de la propia barra: pinta la pastilla de dentro. */
+    for (const cls of classes) {
+      expect([cls, stylesheetsOf(cls).sort()]).toEqual([cls, ["app/desktop.css", "app/selbar.css"]]);
+    }
   });
 
   /* La fila elegida gana al :hover de listen.css y home.css por especificidad
