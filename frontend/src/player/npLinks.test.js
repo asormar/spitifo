@@ -4,18 +4,26 @@ import { npLinks, splitArtistCredit } from "./npLinks.js";
 const entry = { key: "A/x.mp3", artist: "Foo Fighters", album: "The Colour And The Shape", title: "Everlong" };
 const itunes = (name, id) => ({ name, tab: "search", view: { type: "itunesartist", id, name } });
 const part = (name, sep, link) => ({ name, sep, link });
+const local = (name, id = `artist:${name.toLowerCase()}`) => ({ name, tab: "library", view: { type: "artist", id, name } });
 
 describe("npLinks", () => {
-  it("una cancion de la biblioteca con id de iTunes abre el artista general", () => {
-    const l = npLinks({ key: entry.key, kind: "library" }, { ...entry, artist_id: 321 });
-    expect(l.artist).toEqual(itunes("Foo Fighters", 321));
-    expect(l.artists).toEqual([part("Foo Fighters", "", itunes("Foo Fighters", 321))]);
+  it("una cancion de la biblioteca abre la ficha local, tenga o no id de iTunes", () => {
+    for (const one of [{ ...entry, artist_id: 321 }, entry]) {
+      const l = npLinks({ key: entry.key, kind: "library" }, one);
+      expect(l.artist).toEqual(local("Foo Fighters"));
+      expect(l.artists).toEqual([part("Foo Fighters", "", local("Foo Fighters"))]);
+    }
   });
 
-  it("una cancion de la biblioteca sin id se resuelve por nombre", () => {
-    const l = npLinks({ key: entry.key, kind: "library" }, entry);
-    expect(l.artist).toEqual({ name: "Foo Fighters", resolve: true });
-    expect(l.artists).toEqual([part("Foo Fighters", "", { name: "Foo Fighters", resolve: true })]);
+  it("un streaming de un artista que tienes abre su ficha local, sin importar tildes", () => {
+    const result = { artist: "Rosalia", extra: { artist_id: 5 } };
+    const l = npLinks({ kind: "stream", result }, null, [{ id: "artist:rosalia", name: "ROSALÍA" }]);
+    expect(l.artist).toEqual(local("Rosalia", "artist:rosalia"));
+  });
+
+  it("en un credito compartido, cada nombre que tienes va a su ficha local", () => {
+    const l = npLinks({}, { ...entry, artist: "Satsuki & Kasane Teto", artist_id: 7 }, [{ id: "artist:kasane teto" }]);
+    expect(l.artists.map((p) => p.link)).toEqual([itunes("Satsuki", 7), local("Kasane Teto")]);
   });
 
   it("el album de la biblioteca sigue llevando a Escuchar", () => {
@@ -95,6 +103,7 @@ describe("npLinks", () => {
     expect(npLinks({ result: { artist: "varios" } }, null).artist).toBeNull();
     expect(npLinks({ result: { artist: "varios" } }, null).artists[0].link).toBeNull();
     expect(npLinks({}, { ...entry, artist: "Artista desconocido" }).artist).toBeNull();
+    expect(npLinks({ result: { artist: "varios" } }, null, [{ id: "artist:varios" }]).artist).toBeNull();
   });
 
   it("un avance sin resultado guardado no tiene enlaces", () => {

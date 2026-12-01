@@ -78,6 +78,43 @@
   width: min(210px, 60vw);
 }
 
+/* --- Tus canciones --------------------------------------------------------- */
+
+.apown {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: 56px;
+  padding: var(--sp-2) var(--sp-3) var(--sp-2) var(--sp-2);
+  border: 0;
+  border-radius: var(--r-inner);
+  background: var(--pink2);
+  color: var(--ink);
+  font: 700 var(--fs-ui) var(--font-body);
+  text-align: left;
+  cursor: pointer;
+  animation: var(--rise-enter);
+  transition: var(--tr-press);
+}
+
+.apown:active {
+  transform: scale(var(--press));
+}
+
+.apown .mos {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  overflow: hidden;
+  border-radius: var(--r-sm);
+}
+
+.apown__n {
+  margin-left: auto;
+  color: var(--mut);
+  font-size: var(--fs-caption);
+}
+
 /* --- Fila de acciones ------------------------------------------------------- */
 
 .apacts {
