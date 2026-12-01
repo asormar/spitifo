@@ -180,12 +180,20 @@ describe("Aleatorio y Pausar", () => {
     expect(engine.play.mock.calls[0][1]).toMatchObject({ source: "artist:ROSALÍA", restart: true });
   });
 
-  it("encendido, Aleatorio apaga el modo y no cambia la cola", async () => {
-    fake.engine = { ...fake.engine, shuffle: true };
+  it("encendido y sonando esta ficha, Aleatorio apaga el modo y no cambia la cola", async () => {
+    fake.engine = { ...fake.engine, shuffle: true, source: "artist:ROSALÍA", playing: true };
     await catalogArtist();
     await press("Aleatorio");
     expect(engine.setShuffle).toHaveBeenCalledWith(false);
     expect(engine.play).not.toHaveBeenCalled();
+  });
+
+  it("encendido por otra cosa que suena, Aleatorio baraja esta ficha", async () => {
+    fake.engine = { ...fake.engine, shuffle: true, source: "list:Verano", playing: true };
+    await catalogArtist();
+    await press("Aleatorio");
+    expect(engine.setShuffle).toHaveBeenCalledWith(true);
+    expect(engine.play.mock.calls[0][1]).toMatchObject({ source: "artist:ROSALÍA", restart: true });
   });
 
   it("«Pausar» pausa sin empezar de nuevo", async () => {

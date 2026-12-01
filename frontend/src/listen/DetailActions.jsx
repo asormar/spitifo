@@ -47,10 +47,10 @@ export function DetailBar({ back, title, slot, name, onShare, onMore, moreRef, c
   );
 }
 
-/* `playing`: suena algo de esta ficha. Aleatorio marca el modo del motor:
-   apagado, hace el aleatorio de la ficha; encendido, lo apaga. */
+/* `playing`: suena algo de esta ficha. Aleatorio marca el modo del motor solo
+   mientras suena esta ficha: entonces lo apaga; si no, hace su aleatorio. */
 export function PlayActions({ playing, onPlay, onShuffle, disabled, playRef }) {
-  const shuffled = useEngine((s) => s.shuffle);
+  const shuffled = useEngine((s) => s.shuffle) && Boolean(playing);
   return (
     <div className="dplay">
       <button ref={playRef} type="button" className="btn btn--pink" data-autofocus={disabled ? undefined : ""}
