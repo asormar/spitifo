@@ -81,6 +81,8 @@ dependencies {
     // 1.6+ wires OnBackPressedDispatcher to the platform OnBackInvokedCallback,
     // which is what draws the predictive-back preview on Android 13+.
     implementation("androidx.activity:activity:1.6.1")
+    // JVM unit tests (./gradlew testDebugUnitTest): logic with no Android classes.
+    testImplementation("junit:junit:4.13.2")
 }
 
 /* ------------------------------------------------------------------ quickjs

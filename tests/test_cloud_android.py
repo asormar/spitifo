@@ -131,6 +131,35 @@ def test_set_token_sin_flujo_pendiente_no_conecta():
     assert android_tokens().access_token() == "tok"
 
 
+def test_un_refresco_en_vuelo_no_reconecta_tras_desconectar():
+    """X19: Kotlin no se entera del boton de desconectar; una renovacion que ya
+    estaba en vuelo llega despues y no puede volver a guardar el token ni a
+    dejar Google como conectado."""
+    flow = AndroidConnectFlow()
+    set_token("viejo", time.time() + 3600, interactive=True)
+    flow.disconnect("google")
+    assert is_google_connected() is False
+    # Lo que manda Kotlin con un refresco silencioso (4.o argumento).
+    set_token("tarde", time.time() + 3600, False, True)
+    assert is_google_connected() is False
+    with pytest.raises(ReconnectRequired):
+        android_tokens().access_token()
+
+
+def test_un_refresco_silencioso_con_la_marca_puesta_sigue_guardandose():
+    AndroidConnectFlow()
+    set_google_connected(True)
+    set_token("nuevo", time.time() + 3600, False, True)
+    assert android_tokens().access_token() == "nuevo"
+
+
+def test_un_consentimiento_tras_desconectar_si_conecta():
+    """El token interactivo es el usuario conectando a proposito."""
+    AndroidConnectFlow()
+    set_token("tok", time.time() + 3600, True, False)
+    assert is_google_connected() is True
+
+
 def test_start_deja_pending_y_devuelve_none():
     flow = AndroidConnectFlow()
     assert flow.start("google") is None
