@@ -186,37 +186,50 @@ class AudioCache:
 
     def put(self, remote_id: str, revision: str, src: Path,
             ext: str) -> Path:
-        """Copia `src` a la cache de forma atomica, luego evicta si hace falta."""
-        with self._lock:
-            key = self._key(remote_id, revision)
-            ext = self._ext(ext)
-            dest = self._file(key, ext)
-            tmp = self.root / f"{key}{ext}.part"
-            try:
-                shutil.copyfile(src, tmp)
+        """Copia `src` a la cache de forma atomica, luego evicta si hace falta.
+
+        La copia (la parte lenta: un audio entero) va SIN el lock, a un
+        `.part` propio de esta llamada: mientras dura, `has`/`get`/`put` de
+        cualquier otra pista no esperan. Hasta el `os.replace` la entrada no
+        existe para nadie, asi que no hay una pista a medias a la vista.
+        """
+        key = self._key(remote_id, revision)
+        ext = self._ext(ext)
+        dest = self._file(key, ext)
+        fd, name = tempfile.mkstemp(dir=self.root, prefix=f"{key}-",
+                                    suffix=f"{ext}.part")
+        os.close(fd)
+        tmp = Path(name)
+        try:
+            shutil.copyfile(src, tmp)
+            with self._lock:
                 os.replace(tmp, dest)
-            except BaseException:
-                try:
-                    tmp.unlink()
-                except OSError:
-                    pass
-                raise
-            prev = self._index.get(key)
-            if prev is not None and prev["ext"] != ext:
-                # Misma revision, otra extension: el archivo viejo es huerfano.
-                try:
-                    self._file(key, prev["ext"]).unlink()
-                except OSError:
-                    pass
-            self._index[key] = {
-                "ext": ext,
-                "touched": self._clock(),
-                "pinned": bool(prev["pinned"]) if prev else False,
-                "size": dest.stat().st_size,
-            }
-            self._evict_locked(keep=key)
-            self._save()
+                self._publish_locked(key, ext, dest)
             return dest
+        except BaseException:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+            raise
+
+    def _publish_locked(self, key: str, ext: str, dest: Path) -> None:
+        """Anota la entrada recien copiada y evicta. Con `_lock` tomado."""
+        prev = self._index.get(key)
+        if prev is not None and prev["ext"] != ext:
+            # Misma revision, otra extension: el archivo viejo es huerfano.
+            try:
+                self._file(key, prev["ext"]).unlink()
+            except OSError:
+                pass
+        self._index[key] = {
+            "ext": ext,
+            "touched": self._clock(),
+            "pinned": bool(prev["pinned"]) if prev else False,
+            "size": dest.stat().st_size,
+        }
+        self._evict_locked(keep=key)
+        self._save()
 
     def pin(self, remote_id: str, revision: str) -> None:
         """Marca la entrada como bajada por el usuario: no se evicta."""

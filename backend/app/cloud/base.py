@@ -276,6 +276,7 @@ class _Download:
         self.path: Path | None = None
         self.size = 0             # bytes ya legibles en `path`
         self.opened = False       # la nube contesto, o la descarga ya termino
+        self.refused = False      # la nube no dejo conectar (`error` dice por que)
         self.done = False
         self.error: BaseException | None = None
         self.readers = 0
@@ -1768,6 +1769,11 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
             elif start <= running.size + WAIT_AHEAD:
                 while not running.opened:
                     cond.wait()
+                if running.refused:
+                    # Quien conecto agoto los reintentos: Drive esta mal, y
+                    # repetir otra tanda por cada pedido que esperaba solo
+                    # alarga la espera. Falla igual que el primero.
+                    raise running.error
                 if not running.done:
                     joined = running
                     self._reserve(joined)
@@ -1860,16 +1866,21 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         """Crea el temporal y pide el archivo entero. Devuelve lo que `_pump`
         necesita; si falla, la descarga queda cerrada y nadie la espera."""
         out = None
+        asked = False
         try:
             fd, tmp = tempfile.mkstemp(dir=self.cache.root,
                                        prefix=".prefetch-", suffix=".tmp")
             download.path = Path(tmp)
             out = os.fdopen(fd, "wb")
+            asked = True
             stream = self._stream_whole(download.entry)
             resp = stream.__enter__()
         except BaseException as exc:
             if out is not None:
                 out.close()
+            # Solo un fallo de la nube (no del temporal local) y que sea un
+            # error de verdad, no una interrupcion, lo heredan los que esperan.
+            download.refused = asked and isinstance(exc, Exception)
             self._finish_download(token, download, exc)
             raise
         with self._downloads_cond:
@@ -2000,7 +2011,7 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
                 self._pump(token, download, *opened)
             if download.error is None:
                 return True
-            if mine or retried:
+            if mine or retried or download.refused:
                 break
         raise download.error
 
