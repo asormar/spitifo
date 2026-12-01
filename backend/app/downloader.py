@@ -225,7 +225,33 @@ async def record_download(key: str, size: int, track: Track, *,
 
 
 async def download_track(t: Track, fmt: str = "original") -> dict:
-    """Descarga la pista a la biblioteca. fmt: original|mp3|m4a.
+    """Descarga la pista a la biblioteca activa. fmt: original|mp3|m4a.
+
+    Como la cola: no arranca a mitad de un cambio de cuenta y, si uno la corta,
+    se repite entera con la cuenta de entonces, hasta
+    `downloads.ACCOUNT_REQUEUES` veces.
+    """
+    from .cloud.tokens import AccountChanged
+
+    repetidas = 0
+    while True:
+        await downloads.wait_account_switch()
+        try:
+            return await _download_once(t, fmt)
+        except Exception as exc:
+            if isinstance(exc, AccountChanged):
+                cortada = True
+            else:
+                from .cloud.base import LibraryChanged
+                cortada = isinstance(exc, LibraryChanged)
+            if not cortada or repetidas >= downloads.ACCOUNT_REQUEUES:
+                raise
+            repetidas += 1
+            log.info("la cuenta cambio a media descarga, se repite: %s", exc)
+
+
+async def _download_once(t: Track, fmt: str) -> dict:
+    """Un intento de `download_track`.
 
     "original" guarda el archivo tal cual lo publica la fuente (FLAC, OGG,
     WAV...), sin recodificar. mp3/m4a convierten solo si el origen no lo es ya.
@@ -291,8 +317,11 @@ async def download_track(t: Track, fmt: str = "original") -> dict:
         filename = f"{stem}{target_ext}"
         key = f"{folder}/{filename}"
         # Por el diario, como la cola: no re-sube el indice entero.
+        # `on_bytes` no informa a nadie: con el, un cambio de cuenta corta el
+        # envio en el bloque siguiente en vez de mandar el archivo entero.
         (stored,) = await run_storage(
-            get_storage().put_files, [(key, terminado)], journal=True)
+            get_storage().put_files, [(key, terminado)], journal=True,
+            on_bytes=lambda done, total: None)
         downloads.compact_when_due()
         size = stored.size
         await record_download(key, size, t)

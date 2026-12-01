@@ -95,6 +95,9 @@ _COMPACT_RESET = False
 #: Veces que un item se reencola solo si un cambio de cuenta lo corta.
 ACCOUNT_REQUEUES = 2
 _REQUEUED: dict[str, int] = {}
+#: Lo mas que una descarga espera a que termine un cambio de cuenta. Un cambio
+#: dura la subida previa (`main.FLUSH_CAP_S`) y poco mas.
+ACCOUNT_SWITCH_WAIT_S = 60.0
 
 # El semaforo se ata al loop en su primer uso: los tests corren varios
 # asyncio.run distintos en el mismo proceso y un semaforo con waiters de otro
@@ -205,6 +208,23 @@ def _network_wait() -> str | None:
     if not estado["roaming_allowed"] and tipo == "roaming":
         return "waiting_roaming"
     return None
+
+
+# ------------------------------------------------------------ cambio de cuenta
+def account_switching() -> bool:
+    """True mientras el adapter armado es de una cuenta que se esta dejando:
+    lo que se le suba ahora se corta."""
+    from .storage import built_storage
+    dejada = getattr(built_storage(), "account_left", None)
+    return dejada is not None and dejada()
+
+
+async def wait_account_switch() -> None:
+    """Espera a que el adapter nuevo reemplace al de la cuenta que se deja,
+    como mucho `ACCOUNT_SWITCH_WAIT_S`."""
+    limite = time.monotonic() + ACCOUNT_SWITCH_WAIT_S
+    while account_switching() and time.monotonic() < limite:
+        await asyncio.sleep(NETWORK_CHECK_S)
 
 
 # activity: un unico begin/end para TODO el periodo ocupado (bordes 0->1 y
@@ -740,6 +760,9 @@ async def _worker(item_id: str, cancel: threading.Event | None = None,
         # R2: la UI informa el tipo de conexion y las preferencias. Mientras no
         # pueda descargar (Wi-Fi obligatorio, roaming desactivado, sin red), el
         # item sigue en cola con una fase que la UI traduce a «Esperando Wi-Fi».
+        # Tampoco arranca a mitad de un cambio de cuenta: se cortaria al subir y
+        # gastaria sus reintentos. La UI no traduce esa fase: sigue «En cola».
+        limite_cambio = None
         while True:
             # Cancelado o reintentado mientras esperaba el hueco o la red.
             actual = get_item(item_id)
@@ -748,6 +771,11 @@ async def _worker(item_id: str, cancel: threading.Event | None = None,
                 _abandonar(item_id, cancel, hecho)
                 return
             motivo = _network_wait()
+            if motivo is None and account_switching():
+                if limite_cambio is None:
+                    limite_cambio = time.monotonic() + ACCOUNT_SWITCH_WAIT_S
+                if time.monotonic() < limite_cambio:
+                    motivo = "waiting_account"
             if motivo is None:
                 break
             _update(item_id, status="queued", phase=motivo)
@@ -812,11 +840,12 @@ async def _worker(item_id: str, cancel: threading.Event | None = None,
                                intento=cancel)
                 _CANCELS.pop(item_id, None)
             _finish_task(hecho)
-            if (cortado and not cancel.is_set()
+            if (cortado and vigente and not cancel.is_set()
                     and _REQUEUED.get(item_id, 0) < ACCOUNT_REQUEUES):
                 # Cambio la cuenta (o su biblioteca) a media descarga: va de
                 # nuevo, con la actual.
-                # Salvo que el usuario lo cancelara o lo quitara mientras.
+                # Salvo que el usuario lo cancelara, lo quitara o lo
+                # reintentara mientras: el item ya es del intento nuevo.
                 _REQUEUED[item_id] = _REQUEUED.get(item_id, 0) + 1
                 try:
                     retry(item_id)
