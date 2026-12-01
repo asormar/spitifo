@@ -56,7 +56,7 @@ const C = track("c");
 const D = track("d");
 const PREVIEW = track("preview", "preview");
 
-function setup({ random } = {}) {
+function setup({ random, reply = () => Promise.resolve() } = {}) {
   const audios = [];
   const fetches = [];
   let started = 0;
@@ -68,7 +68,7 @@ function setup({ random } = {}) {
     },
     fetchFn: (url, init) => {
       fetches.push({ url, init });
-      return Promise.resolve();
+      return reply(url, init);
     },
     onPlayStart: () => {
       started += 1;
@@ -313,6 +313,50 @@ describe("prefetch", () => {
     fetches.length = 0;
     engine.playAt(0);
     expect(fetches.map((f) => JSON.parse(f.init.body).key)).toEqual([B.key]);
+  });
+
+  /* X01: una clave que fallo se pide UNA vez mas, no queda como pedida. */
+  const resumeAfterReply = async (engine, times) => {
+    for (let i = 0; i < times; i += 1) {
+      await new Promise((done) => setTimeout(done));
+      engine.pause();
+      engine.resume();
+    }
+  };
+
+  describe.each([
+    ["the request is rejected", () => Promise.reject(new Error("sin red"))],
+    ["the server answers an error", () => Promise.resolve({ ok: false, status: 503 })],
+    ["fetch throws", () => { throw new Error("sin fetch"); }],
+  ])("when %s", (_, reply) => {
+    it("asks once more on the next playing, and no more", async () => {
+      const { engine, fetches } = setup({ reply });
+      engine.play(A, { queue: [A, B] });
+      expect(fetches).toHaveLength(1);
+      await resumeAfterReply(engine, 4);
+      expect(fetches).toHaveLength(2);
+    });
+
+    it("gets a new retry after leaving the window and coming back", async () => {
+      const { engine, fetches } = setup({ reply });
+      engine.play(A, { queue: [A, B] });
+      await resumeAfterReply(engine, 3);
+      engine.next();
+      fetches.length = 0;
+      engine.playAt(0);
+      await resumeAfterReply(engine, 3);
+      expect(fetches).toHaveLength(2);
+    });
+  });
+
+  it("a retry that works is not asked a third time", async () => {
+    let calls = 0;
+    const { engine, fetches } = setup({
+      reply: () => Promise.resolve({ ok: (calls += 1) > 1 }),
+    });
+    engine.play(A, { queue: [A, B] });
+    await resumeAfterReply(engine, 4);
+    expect(fetches).toHaveLength(2);
   });
 
   it("never prefetches previews", () => {
@@ -875,6 +919,38 @@ describe("canales de suscripcion (P-render-main-thread-3)", () => {
     expect(allHits).toBe(1);
     expect(engine.getState().time).toBe(5);
   });
+
+  /* X06: `time` cambia a la vez que otro campo y el reloj tiene que enterarse. */
+  const at = (time) => {
+    const ctx = setup();
+    ctx.engine.play(A, { queue: [A] });
+    ctx.audio().currentTime = time;
+    ctx.audio().dispatchEvent(new Event("timeupdate"));
+    const hits = { state: 0, time: [] };
+    ctx.engine.subscribeState(() => { hits.state += 1; });
+    ctx.engine.subscribeTime(() => { hits.time.push(ctx.engine.getState().time); });
+    return { ...ctx, hits };
+  };
+
+  it.each([
+    ["the last track ends", ({ audio }) => audio().dispatchEvent(new Event("ended")), 0],
+    ["another track loads", ({ engine }) => engine.play(B), 0],
+    ["a session is restored", ({ engine }) => engine.restore(B, [B], 0, 33), 33],
+    ["the playing track is purged", ({ engine }) => engine.purge([A.key]), 0],
+    ["a retry reloads elsewhere", ({ engine }) => engine.reloadAt(60), 60],
+  ])("wakes the clock once when %s", (_, change, expected) => {
+    const ctx = at(120);
+    change(ctx);
+    expect(ctx.hits.time).toEqual([expected]);
+    expect(ctx.hits.state).toBeGreaterThan(0);
+  });
+
+  it("does not wake the clock when time stays put", () => {
+    const { engine, hits } = at(0);
+    engine.play(B);
+    expect(hits.time).toEqual([]);
+    expect(hits.state).toBeGreaterThan(0);
+  });
 });
 
 describe("cambio sin silencio y crossfade (P-time-to-audio-8 / R1)", () => {
@@ -1108,6 +1184,47 @@ describe("cambio sin silencio y crossfade (P-time-to-audio-8 / R1)", () => {
     first.finish();
     expect(first.src).toBe(absolute(B.src));
     expect(engine.getState().playing).toBe(true);
+  });
+
+  it("asks again, once, for a preload that failed, when playback resumes", () => {
+    const { engine, audios } = setupReady();
+    engine.play(A, { queue: [A, B] });
+    const [first, second] = audios;
+    second.dispatchEvent(new Event("error"));
+    for (let i = 0; i < 4; i += 1) {
+      first.dispatchEvent(new Event("playing"));
+      second.dispatchEvent(new Event("error"));
+    }
+    expect([second.srcSets, second.loads]).toEqual([2, 2]);
+  });
+
+  it("the retried preload is used for the gapless change", () => {
+    const { engine, audios } = setupReady();
+    engine.play(A, { queue: [A, B] });
+    const [first, second] = audios;
+    second.dispatchEvent(new Event("error"));
+    first.dispatchEvent(new Event("playing"));
+    second.ready();
+    first.finish();
+    expect([second.paused, second.srcSets, first.srcSets]).toEqual([false, 2, 1]);
+  });
+
+  it("a track that is next again gets its own retry", () => {
+    const { engine, audios } = setupReady();
+    engine.play(A, { queue: [A, B] });
+    const [first, second] = audios;
+    const fail = () => second.dispatchEvent(new Event("error"));
+    const playing = () => first.dispatchEvent(new Event("playing"));
+    for (const step of [fail, playing, fail, playing]) step();
+    expect(second.srcSets).toBe(2);
+    engine.playNext(C);
+    first.tick(1);
+    engine.removeAt(1);
+    first.tick(2);
+    expect(second.src).toBe(absolute(B.src));
+    const before = second.srcSets;
+    for (const step of [fail, playing, fail, playing]) step();
+    expect(second.srcSets).toBe(before + 1);
   });
 
   it.each(["NotAllowedError", "NotSupportedError"])(

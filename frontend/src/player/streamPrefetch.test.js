@@ -120,6 +120,42 @@ describe("bindStreamPrefetch", () => {
     expect(p.fetchFn).not.toHaveBeenCalled();
   });
 
+  /* X02: lo preparado caduca; la URL del backend no dura para siempre. */
+  const cycle = async (p, times) => {
+    for (let i = 0; i < times; i += 1) {
+      p.go(0, { playing: false });
+      p.go(0);
+      await p.settle();
+    }
+  };
+  const pair = () => queueOf().slice(0, 2);
+
+  it("prepares again after an hour, not before", async () => {
+    const p = setup(pair());
+    p.go(0);
+    await p.settle();
+    await vi.advanceTimersByTimeAsync(59 * 60_000);
+    await cycle(p, 2);
+    expect(p.fetchFn).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(60_000);
+    await cycle(p, 3);
+    expect(p.fetchFn).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["a rejected request", () => Promise.reject(new Error("sin red"))],
+    ["an error response", () => Promise.resolve({ ok: false, status: 502 })],
+  ])("retries %s once per track and per hour", async (_, reply) => {
+    const p = setup(pair(), vi.fn(reply));
+    p.go(0);
+    await p.settle();
+    await cycle(p, 4);
+    expect(p.fetchFn).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    await cycle(p, 4);
+    expect(p.fetchFn).toHaveBeenCalledTimes(4);
+  });
+
   it("survives a failing fetch and retries it on the next change", async () => {
     const fetchFn = vi.fn(() => Promise.reject(new Error("sin red")));
     const p = setup(queueOf(), fetchFn);

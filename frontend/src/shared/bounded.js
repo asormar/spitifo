@@ -21,3 +21,23 @@ export function setBoundedMap(map, key, value, cap) {
   map.set(key, value);
   if (map.size > cap) map.delete(map.keys().next().value);
 }
+
+/* Lo que dura una peticion de /api/stream/prepare antes de volver a hacerla: el
+   backend olvida la URL al vencer (o al reiniciarse) y no avisa. Repetirla con
+   la URL aun vigente sale de su cache, sin ir a YouTube. */
+export const PREPARE_TTL_MS = 3_600_000;
+
+/* Aviso que no espera respuesta (adelantar o preparar algo): `send` corre una
+   vez por clave cada `ttl` ms. Si falla (rechazo, excepcion o respuesta no ok)
+   la siguiente llamada lo repite, UNA sola vez por caducidad: sin bucles. */
+export function askOnce(marks, key, send, ttl = Infinity, cap = Infinity) {
+  const was = marks.get(key);
+  const fresh = Boolean(was) && Date.now() - was.at < ttl;
+  if (fresh && !was.again) return;
+  const mark = { at: Date.now() };
+  setBoundedMap(marks, key, mark, cap);
+  const failed = () => {
+    mark.again = !fresh;
+  };
+  new Promise((done) => done(send())).then((r) => r?.ok === false && failed(), failed);
+}

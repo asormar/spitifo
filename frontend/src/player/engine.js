@@ -18,7 +18,7 @@
    ------------------------------------------------------------------------- */
 
 import { API } from "../shared/api.js";
-import { setBoundedMap } from "../shared/bounded.js";
+import { askOnce, setBoundedMap } from "../shared/bounded.js";
 import { pauseVideo } from "./videoStore.js";
 import { effectiveCrossfade } from "./playbackSettings.js";
 
@@ -99,11 +99,15 @@ export function createEngine({
   let preloadKey = null;
   let preloadSrc = null;
   const ready = new WeakSet();
+  /* Elementos cuyo `src` actual dio `error`, y la URL cuya precarga ya se
+     repitio. */
+  const broken = new WeakSet();
+  let retriedSrc = null;
   /* Crossfade en curso: `from` es el elemento que sale, ya como `preload`. */
   let fade = null;
-  /* Claves ya pedidas de las siguientes a la actual. Evita repetir el POST al
-     reanudar una pausa. */
-  const prefetched = new Set();
+  /* Claves ya pedidas de las siguientes a la actual (marcas de `askOnce`). Evita
+     repetir el POST al reanudar una pausa. */
+  const prefetched = new Map();
   /* Cola en su orden de usuario, sin barajar. No entra en el estado porque la
      vista solo necesita la cola efectiva; se guarda para poder deshacer el
      shuffle sin perder las pistas anadidas mientras estaba activo. */
@@ -149,19 +153,19 @@ export function createEngine({
   };
 
   const emit = (patch) => {
-    let changed = false;
+    let time = false;
+    let other = false;
     for (const k of Object.keys(patch)) {
-      if (!Object.is(patch[k], state[k])) {
-        changed = true;
-        break;
-      }
+      if (Object.is(patch[k], state[k])) continue;
+      if (k === "time") time = true;
+      else other = true;
     }
-    if (!changed) return;
+    if (!time && !other) return;
     state = { ...state, ...patch };
-    const keys = Object.keys(patch);
-    const onlyTime = keys.length === 1 && keys[0] === "time";
     listeners.forEach((l) => l());
-    (onlyTime ? timeListeners : stateListeners).forEach((l) => l());
+    /* Si cambian el reloj y algo mas, se enteran los dos canales. */
+    if (other) stateListeners.forEach((l) => l());
+    if (time) timeListeners.forEach((l) => l());
   };
 
   const notifyTrack = (event) => {
@@ -193,9 +197,10 @@ export function createEngine({
      respuesta: si falla, al final se bajara igual. Antias se hacia solo la
      inmediata y solo al emitir `playing`, asi que la primera pista y los
      saltos llegaban frios. Ahora se arma tambien al cargar. Los previews (30 s
-     remotos) no se tocan; el guardia evita repetir una clave ya pedida, y la
-     olvida al dejar de ser de las siguientes: el backend descarta claves con la
-     cola llena y hay que poder pedirlas otra vez. */
+     remotos) no se tocan; el guardia evita repetir una clave ya pedida (si la
+     peticion fallo, se repite una vez) y la olvida al dejar de ser de las
+     siguientes: el backend descarta claves con la cola llena y hay que poder
+     pedirlas otra vez. */
   const PREFETCH_AHEAD = 2;
   const prefetchNext = () => {
     const candidates = state.queue.slice(
@@ -212,30 +217,18 @@ export function createEngine({
     ) {
       candidates.push(state.queue[0]);
     }
-    for (const key of prefetched) {
+    for (const key of prefetched.keys()) {
       if (!candidates.some((t) => t.key === key)) prefetched.delete(key);
     }
     for (const candidate of candidates) {
-      if (
-        !candidate ||
-        candidate.kind !== "library" ||
-        !candidate.key ||
-        prefetched.has(candidate.key)
-      ) {
-        continue;
-      }
-      prefetched.add(candidate.key);
-      try {
-        Promise.resolve(
-          fetchFn(`${API}/prefetch`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ key: candidate.key }),
-          })
-        ).catch(() => {});
-      } catch {
-        /* el prefetch nunca puede romper la reproduccion */
-      }
+      if (candidate?.kind !== "library" || !candidate.key) continue;
+      askOnce(prefetched, candidate.key, () =>
+        fetchFn(`${API}/prefetch`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ key: candidate.key }),
+        })
+      );
     }
   };
 
@@ -252,6 +245,7 @@ export function createEngine({
 
   const setSrc = (element, src) => {
     ready.delete(element);
+    broken.delete(element);
     element.src = src;
   };
 
@@ -271,7 +265,7 @@ export function createEngine({
 
   /* Deja la siguiente pista pedida y decodificada en el segundo <audio>. Es
      idempotente (se llama tambien desde el reloj, asi sigue los cambios de la
-     cola) y una precarga fallida no se repite: ese cambio sera una carga normal.
+     cola) y no repite sola una precarga fallida (ver `retryPreload`).
      Solo pide cuando la actual ya suena, para no quitarle red al arranque ni a
      un rebuffering. Durante un crossfade el segundo elemento aun suena. */
   const preloadNext = () => {
@@ -289,6 +283,7 @@ export function createEngine({
       preload = createAudio();
       wire(preload);
     }
+    if (retriedSrc !== next.src) retriedSrc = null;
     preloadKey = next.key;
     preloadSrc = next.src;
     preload.preload = "auto";
@@ -298,6 +293,15 @@ export function createEngine({
     } catch {
       /* un audio falso puede no cargar: el cambio normal seguira funcionando */
     }
+  };
+
+  /* Una precarga fallida se vuelve a pedir UNA vez, cuando la actual vuelve a
+     avisar `playing`; si falla tambien, ese cambio sera una carga normal. */
+  const retryPreload = () => {
+    if (fade || preloadKey === null || retriedSrc === preloadSrc) return;
+    if (!broken.has(preload)) return;
+    retriedSrc = preloadSrc;
+    preloadKey = null;
   };
 
   /* Corta la rampa: calla al que sale y deja al activo en el volumen elegido.
@@ -388,13 +392,17 @@ export function createEngine({
         if (a === audio) fn();
       });
     a.addEventListener("canplay", () => ready.add(a));
-    a.addEventListener("error", () => ready.delete(a));
+    a.addEventListener("error", () => {
+      ready.delete(a);
+      broken.add(a);
+    });
     on("play", () => emit({ playing: true }));
     on("playing", () => {
       clearStall();
       autoRetried = false;
       emit({ playing: true, buffering: false, stalled: false });
       prefetchNext();
+      retryPreload();
       preloadNext();
     });
     on("waiting", () => {
