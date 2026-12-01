@@ -1,5 +1,10 @@
-import { memo, useState } from "react";
-import { Bars, initial } from "../listen/rows.jsx";
+import { Fragment, memo, useState } from "react";
+import { useNav } from "../app/useNav.js";
+import { useListen } from "../listen/ListenProvider.jsx";
+import { npLinks } from "../player/npLinks.js";
+import { goToArtistWhenCurrent } from "./resultMenuActions.js";
+import { requestSearch } from "./searchRequest.js";
+import { Bars, initial, linkProps } from "../listen/rows.jsx";
 import { rowKey } from "../shared/api.js";
 import { coverTone, toneClass, toneVars } from "../shared/cover.js";
 import { fmtSize, fmtTime } from "../shared/format.js";
@@ -43,12 +48,34 @@ export function Thumb({ t }) {
           onError={() => setBroken(true)}
         />
       ) : (
-        <span className={cx("cv", toneClass(tone))} style={toneVars(tone)}>
+        <span className={cx("cv", toneClass(tone))} style={toneVars(tone)} aria-hidden="true">
           <span>{initial(t.artist || t.title)}</span>
         </span>
       )}
     </span>
   );
+}
+
+/* El artista o el album de un resultado, con el mismo destino que «Ir a» del
+   menu ⋯. Sin pagina de artista se busca su nombre. Los contextos se leen aqui
+   para que navegar no repinte las filas, que son memo. */
+function RowLink({ kind, text, to }) {
+  const nav = useNav();
+  const listen = useListen();
+  const go = (e) => {
+    if (to.sheet) return nav.open({ ...to.sheet, anchor: e.currentTarget });
+    goToArtistWhenCurrent({
+      name: to.name,
+      entries: [{ artist: to.name, artist_id: to.view?.id }],
+      locationToken: listen?.ctx.locationToken,
+      onView: (view) => nav.goTo("search", view),
+      onMiss: (name) => {
+        requestSearch(name);
+        nav.goTab("search", { root: true });
+      },
+    });
+  };
+  return <span {...linkProps(kind, text, go)}>{text}</span>;
 }
 
 export const factsOf = (t) =>
@@ -71,9 +98,19 @@ export const ResultRow = memo(function ResultRow({ t, i, query, busy, downloaded
      solo el artista cuando no es el del disco (colaboraciones, recopilatorios).
      El nombre accesible de abajo sigue siendo el completo. */
   const track = variant === "track";
-  const sub = track
-    ? albumArtist && t.artist && t.artist !== albumArtist ? t.artist : ""
-    : [variant === "popular" ? null : artist, alb, year].filter(Boolean).join(", ");
+  const links = npLinks({ result: t }, null);
+  /* La segunda linea por partes: [texto, tipo de enlace, destino]. */
+  const sub = (
+    track
+      ? [albumArtist && t.artist && t.artist !== albumArtist && [t.artist, "artista", links.artist]]
+      : [
+          variant !== "popular" && [artist, "artista", links.artist],
+          alb && [alb, "álbum", links.album],
+          year && [year],
+        ]
+  ).filter(Boolean);
+  const linked = sub.some((part) => part[2]);
+  const Box = linked ? "div" : Fragment;
   const plan = rowPlayPlan(t);
   const state = matchState(t);
   const chip = rowChip(t, plan);
@@ -99,6 +136,59 @@ export const ResultRow = memo(function ResultRow({ t, i, query, busy, downloaded
     facts || null,
   ].filter(Boolean).join(", ");
 
+  /* Lo que se ve de la fila: dentro del boton o, con enlaces, a su lado. */
+  const body = (
+    <>
+      {!track && <Thumb t={t} />}
+      <span className="res__txt">
+        <span className="res__t" aria-hidden={linked || undefined}>{title}</span>
+        {sub.length > 0 && (
+          <span className="res__s">
+            {sub.map(([text, kind, to], n) => (
+              <Fragment key={n}>
+                {n > 0 && ", "}
+                {to ? <RowLink kind={kind} text={text} to={to} /> : text}
+              </Fragment>
+            ))}
+          </span>
+        )}
+        <span className="res__m">
+          {isCurrent && <Bars on={playing} />}
+          {chip === "seek" && !resolving && <span className="res__seek">Buscando</span>}
+          {chip === "30" && !resolving && <span className="res__30">Avance de 30 s</span>}
+          {chip === "busy" && !resolving && (
+            <span className="res__30" title="YouTube ocupado: suena el avance de 30 s">
+              YouTube ocupado
+            </span>
+          )}
+          {realV && <VerdictPill v={realV} />}
+          {resolving && (
+            <span className="res__wait res__wait--now" role="status" aria-live="polite">
+              <span className="sp" aria-hidden="true" />
+              Buscando…
+            </span>
+          )}
+          {downloaded && <span className="res__dl" aria-hidden="true" />}
+          {!track && (
+            <>
+              <span className="sr-only">
+                , {prov.split ? `ficha de ${prov.ficha}, archivo de ${prov.archivo}` : prov.archivo},{" "}
+              </span>
+              <span
+                className="src"
+                aria-hidden="true"
+                title={prov.split ? `ficha: ${prov.ficha} · archivo: ${prov.archivo}` : prov.archivo}
+              >
+                {SOURCE_CODE[t.source] || prov.ficha}
+              </span>
+            </>
+          )}
+          {facts && <span className="num">{facts}</span>}
+        </span>
+      </span>
+    </>
+  );
+
   return (
     <li
       className={cx("res", isCurrent && "is-current", resolving && "is-resolving")}
@@ -122,53 +212,19 @@ export const ResultRow = memo(function ResultRow({ t, i, query, busy, downloaded
       <span className="res__n num" aria-hidden="true">
         {i + 1}
       </span>
-      <button
-        type="button"
-        className="res__main"
-        aria-label={aria}
-        aria-current={isCurrent ? "true" : undefined}
-        aria-busy={resolving || undefined}
-        onClick={play}
-      >
-        {!track && <Thumb t={t} />}
-        <span className="res__txt">
-          <span className="res__t">{title}</span>
-          {sub && <span className="res__s">{sub}</span>}
-          <span className="res__m">
-            {isCurrent && <Bars on={playing} />}
-            {chip === "seek" && !resolving && <span className="res__seek">Buscando</span>}
-            {chip === "30" && !resolving && <span className="res__30">Avance de 30 s</span>}
-            {chip === "busy" && !resolving && (
-              <span className="res__30" title="YouTube ocupado: suena el avance de 30 s">
-                YouTube ocupado
-              </span>
-            )}
-            {realV && <VerdictPill v={realV} />}
-            {resolving && (
-              <span className="res__wait res__wait--now" role="status" aria-live="polite">
-                <span className="sp" aria-hidden="true" />
-                Buscando…
-              </span>
-            )}
-            {downloaded && <span className="res__dl" aria-hidden="true" />}
-            {!track && (
-              <>
-                <span className="sr-only">
-                  , {prov.split ? `ficha de ${prov.ficha}, archivo de ${prov.archivo}` : prov.archivo},{" "}
-                </span>
-                <span
-                  className="src"
-                  aria-hidden="true"
-                  title={prov.split ? `ficha: ${prov.ficha} · archivo: ${prov.archivo}` : prov.archivo}
-                >
-                  {SOURCE_CODE[t.source] || prov.ficha}
-                </span>
-              </>
-            )}
-            {facts && <span className="num">{facts}</span>}
-          </span>
-        </span>
-      </button>
+      <Box className="res__body">
+        <button
+          type="button"
+          className="res__main"
+          aria-label={aria}
+          aria-current={isCurrent ? "true" : undefined}
+          aria-busy={resolving || undefined}
+          onClick={play}
+        >
+          {!linked && body}
+        </button>
+        {linked && body}
+      </Box>
       <span className="res__src">
         <b>{prov.ficha}</b>
         {prov.split && <span>audio: {prov.archivo}</span>}
