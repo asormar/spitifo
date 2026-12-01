@@ -1,0 +1,40 @@
+/* ---------------------------------------------------------------------------
+   PASTILLA DE LA BARRA DE SELECCION
+
+   `.selbar` (desktop.css) coloca la barra y mide si le caben los textos, asi
+   que su ancho no puede depender de lo que lleva. Lo que se ve y recibe clics
+   es la pastilla de dentro: ocupa la barra y, con solo iconos, se queda en lo
+   que ellos miden. Los selectores ganan por especificidad: no dependen del
+   orden en que carguen las hojas.
+   ------------------------------------------------------------------------- */
+
+.selbar.selbar[data-state] {
+  background: none;
+  box-shadow: none;
+  pointer-events: none;
+}
+
+.selbar__pill {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  margin-inline: auto;
+  padding: 0 var(--sp-2) 0 var(--sp-3);
+  border-radius: var(--r-pill);
+  background: var(--ink);
+  box-shadow: var(--shadow);
+}
+
+.selbar[data-state="open"] .selbar__pill {
+  pointer-events: auto;
+}
+
+/* El mismo corte que deja los botones en su icono (desktop.css). */
+@container selbar (max-width: 29.75rem) {
+  .selbar__pill {
+    width: fit-content;
+  }
+}

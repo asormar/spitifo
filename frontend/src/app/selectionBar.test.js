@@ -142,3 +142,42 @@ describe("barra de seleccion en el hueco de las paginas", () => {
     expect(width).toBeGreaterThanOrEqual(282);
   });
 });
+
+/* La caja `.selbar` conserva su ancho definido (de el depende la consulta de
+   contenedor): lo que se ve es `.selbar__pill`, que en modo iconos se encoge.
+   Medido en Chromium: caja de 344 a 484px, pastilla de 244px. */
+describe("en modo iconos la barra mide lo que sus iconos", () => {
+  const code = readFileSync(new URL("./BulkBar.jsx", import.meta.url), "utf8");
+  const fit = () => read("./selbar.css");
+
+  it("la barra carga su hoja y envuelve cuenta y botones en la pastilla", () => {
+    expect(code).toContain('import "./selbar.css";');
+    const pill = code.slice(code.indexOf('<div className="selbar__pill">'));
+    expect(code).toContain('<div className="selbar__pill">');
+    for (const part of ["<b>{note}</b>", "Añadir a cola", "Añadir a playlist", "Limpiar selección"]) {
+      expect(pill).toContain(part);
+    }
+  });
+
+  it("la pastilla ocupa la barra y solo en modo iconos se ajusta al contenido", () => {
+    const css = fit();
+    const at = css.indexOf("@container selbar");
+    const threshold = (sheet) => sheet.match(/@container selbar \(max-width:\s*([\d.]+rem)\)/)?.[1];
+    expect(threshold(css)).toBe(threshold(desktop));
+    expect(decl(css.slice(0, at), ".selbar__pill", "inset")).toBe("0");
+    expect(decl(css.slice(0, at), ".selbar__pill", "width")).toBeNull();
+    expect(decl(css.slice(0, at), ".selbar__pill", "margin-inline")).toBe("auto");
+    expect(decl(css.slice(at), ".selbar__pill", "width")).toBe("fit-content");
+  });
+
+  it("la caja no pinta nada ni recibe clics: solo la pastilla", () => {
+    const css = fit();
+    const box = ".selbar.selbar[data-state]";
+    expect(decl(css, box, "background")).toBe("none");
+    expect(decl(css, box, "box-shadow")).toBe("none");
+    expect(decl(css, box, "pointer-events")).toBe("none");
+    expect(decl(css, '.selbar[data-state="open"] .selbar__pill', "pointer-events")).toBe("auto");
+    expect(decl(css, ".selbar__pill", "background")).toBe("var(--ink)");
+    expect(decl(css, ".selbar__pill", "box-shadow")).toBe("var(--shadow)");
+  });
+});

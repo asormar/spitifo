@@ -7,6 +7,7 @@ import { tracksFor } from "../player/savedTrack.js";
 import { playlists, usePlaylists } from "../listen/playlists.js";
 import { useListen } from "../listen/ListenProvider.jsx";
 import { selection, useSelection } from "./selection.js";
+import "./selbar.css";
 
 /* ---------------------------------------------------------------------------
    BARRA DE ACCIONES MASIVA
@@ -93,27 +94,29 @@ export default function BulkBar({ view }) {
         {open ? note : ""}
       </span>
       <div className="selbar" role="toolbar" aria-label="Acciones sobre la selección" data-state={open ? "open" : "closed"}>
-        <b>{note}</b>
-        <button
-          type="button"
-          className="selbar__btn"
-          title="Añadir a cola"
-          onClick={() => {
-            const tracks = tracksFor(picked, model.byKey, model.savedById, keyUrl);
-            tracks.forEach((t) => engine.enqueue(t));
-            done(tracks.length ? `Añadidas ${tracks.length} a la cola` : "No se pudo añadir a la cola");
-          }}
-        >
-          <Icon name="Queue" size="sm" /> <span className="selbar__txt">Añadir a cola</span>
-        </button>
-        <button type="button" className="selbar__btn" title="Añadir a playlist" onClick={() => setPicking(true)}>
-          <Icon name="Plus" size="sm" /> <span className="selbar__txt">Añadir a playlist</span>
-        </button>
-        {/* Sin «Quitar»: hideKeys solo oculta hasta reiniciar y no borra.
-            Vuelve cuando use el borrado diferido con confirmación y Deshacer. */}
-        <button type="button" className="selbar__btn selbar__btn--close" aria-label="Limpiar selección" onClick={selection.clear}>
-          <Icon name="X" size="sm" />
-        </button>
+        <div className="selbar__pill">
+          <b>{note}</b>
+          <button
+            type="button"
+            className="selbar__btn"
+            title="Añadir a cola"
+            onClick={() => {
+              const tracks = tracksFor(picked, model.byKey, model.savedById, keyUrl);
+              tracks.forEach((t) => engine.enqueue(t));
+              done(tracks.length ? `Añadidas ${tracks.length} a la cola` : "No se pudo añadir a la cola");
+            }}
+          >
+            <Icon name="Queue" size="sm" /> <span className="selbar__txt">Añadir a cola</span>
+          </button>
+          <button type="button" className="selbar__btn" title="Añadir a playlist" onClick={() => setPicking(true)}>
+            <Icon name="Plus" size="sm" /> <span className="selbar__txt">Añadir a playlist</span>
+          </button>
+          {/* Sin «Quitar»: hideKeys solo oculta hasta reiniciar y no borra.
+              Vuelve cuando use el borrado diferido con confirmación y Deshacer. */}
+          <button type="button" className="selbar__btn selbar__btn--close" aria-label="Limpiar selección" onClick={selection.clear}>
+            <Icon name="X" size="sm" />
+          </button>
+        </div>
       </div>
       {picking && open && (
         <PlaylistPicker
