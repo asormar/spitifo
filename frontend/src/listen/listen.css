@@ -10,9 +10,28 @@
   /* Alto de cada fila. DEBE coincidir con ROW_H de VirtualList.jsx: la lista
      virtual coloca la fila i en i * ROW_H sin medir. */
   --row-h: var(--row-h-pc);
-  /* El inicio usa todo el ancho; las paginas se estrechan (home.css). */
-  max-width: 1200px;
-  margin: 0 auto;
+}
+
+/* PC: sin tope de ancho, 32 px a cada lado y tarjetas de 176 a 240 px (las
+   medidas de rowCap, HomeFeed.jsx). */
+@media (--pc) {
+  :root {
+    --gutter: var(--sp-8);
+  }
+
+  .listen .grid {
+    grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
+    gap: var(--sp-5);
+  }
+
+  .listen .grid .card {
+    max-width: 240px;
+  }
+}
+
+/* El unico parrafo de Inicio no se estira con la ventana. */
+.listen .hempty__note {
+  max-width: 70ch;
 }
 
 .lhead {
