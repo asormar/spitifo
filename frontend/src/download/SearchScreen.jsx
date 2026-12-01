@@ -646,7 +646,8 @@ export default function SearchScreen({
               kind="toggle"
               options={SOURCE_CHIPS.map((c) => ({ ...c, n: countSource(entries, c.id) }))}
               value={sourceChip}
-              onChange={setSourceChip}
+              /* Tocar otra vez la fuente elegida la quita. */
+              onChange={(id) => setSourceChip((cur) => (cur === id ? "all" : id))}
               ariaLabel="Filtrar por fuente"
             />
           </div>
@@ -669,7 +670,7 @@ export default function SearchScreen({
             onKeyDown={(e) => listKey(e, ".res__main")}
           >
             {entriesShown.map((entry, i) =>
-              entry.kind === "song" || entry.kind === "live" ? (
+              entry.kind === "song" ? (
                 entry.item.extra?.is_group && entry.item.extra?.track_count > 1 ? (
                   <ShowGroup
                     key={entry.item.source + entry.item.source_id}

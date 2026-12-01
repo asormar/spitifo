@@ -13,10 +13,10 @@ export const TYPE_CHIPS = [
   { id: "song", label: "Canciones" },
   { id: "album", label: "Álbumes" },
   { id: "artist", label: "Artistas" },
-  { id: "live", label: "En vivo" },
 ];
 
 export const SOURCE_CHIPS = [
+  { id: "all", label: "Todas" },
   { id: "itunes", label: "iTunes", code: "iT" },
   { id: "archive", label: "Internet Archive", code: "IA" },
   { id: "jamendo", label: "Jamendo", code: "J" },
@@ -24,7 +24,8 @@ export const SOURCE_CHIPS = [
   { id: "ytdlp", label: "YouTube", code: "YT" },
 ];
 
-export const sourceLegend = () => SOURCE_CHIPS.map(({ code, label }) => ({ code, label }));
+/* «Todas» no es una fuente: no tiene sigla que explicar. */
+export const sourceLegend = () => SOURCE_CHIPS.slice(1).map(({ code, label }) => ({ code, label }));
 
 const asArray = (x) => (Array.isArray(x) ? x.filter(Boolean) : []);
 
@@ -33,12 +34,12 @@ const asArray = (x) => (Array.isArray(x) ? x.filter(Boolean) : []);
 export function entriesFor({ results = [], albums = [], artists = [] } = {}) {
   return [
     ...asArray(results).map((t) => ({
-      kind: t.extra?.is_live ? "live" : "song",
+      kind: "song",
       source: t.source || "itunes",
       item: t,
     })),
     ...asArray(albums).map((a) => ({
-      kind: a.extra?.is_live ? "live" : "album",
+      kind: "album",
       source: a.source || "itunes",
       item: a,
     })),
@@ -52,7 +53,7 @@ export const countKind = (entries, kind) =>
 export const countSource = (entries, source) =>
   source === "all" ? entries.length : entries.filter((e) => e.source === source).length;
 
-/* Los dos filtros se combinan: «En vivo» de «YouTube» son las entradas que
+/* Los dos filtros se combinan: «Canciones» de «YouTube» son las entradas que
    cumplen ambos. `all` no filtra. */
 export function filterEntries(entries, { type = "all", source = "all" } = {}) {
   return entries.filter(
