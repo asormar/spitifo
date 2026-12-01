@@ -87,9 +87,10 @@ export default memo(function ShowGroup({ t, i, query, onDl, busyIds, downloadedI
           <span className="res__m">
             {v && <VerdictPill v={v} />}
             <span>Concierto en vivo, {t.extra?.track_count || 1} pistas</span>
-            <span className="src" title={prov.archivo}>
+            <span className="src" aria-hidden="true" title={prov.archivo}>
               {SOURCE_CODE[t.source] || prov.ficha}
             </span>
+            <span className="sr-only">{prov.archivo}</span>
             <ExtLink className="ext" url={t.extra?.item_url}>
               procedencia <Icon name="ArrowSquareOut" size="sm" />
             </ExtLink>

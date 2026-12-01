@@ -112,21 +112,11 @@
   height: 12px;
 }
 
+/* Columnas de la tabla de PC; en el telefono los datos van en la fila. */
 .res__n,
-.res__src {
-  display: none;
-}
-
-/* Duracion y formato viajan en una sola celula del mismo tamaño que los datos,
-   en vez de repetirse dentro del cuerpo de la fila. */
+.res__src,
 .res__f {
-  display: block;
-  max-width: var(--sp-10);
-  overflow: hidden;
-  color: var(--mut);
-  font-size: var(--fs-caption);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  display: none;
 }
 
 .thumb {
@@ -190,11 +180,6 @@
   gap: var(--sp-1);
   color: var(--mut);
   font-size: var(--fs-caption);
-}
-
-.res__m > .src,
-.res__m > .num {
-  display: none;
 }
 
 .res__m > * {
@@ -844,7 +829,8 @@
 }
 
 .rlist--compact .res__src,
-.rlist--compact .res__f {
+.rlist--compact .res__f,
+.rlist--compact .res__m > .src {
   display: none;
 }
 
@@ -874,6 +860,66 @@
    en la misma linea y la duracion no se pierde. */
 .rlist--compact .res .res__m > .num {
   display: inline;
+}
+
+/* --- Telefono: «artista · sigla · duracion» --------------------------------------- */
+
+/* Solo se recorta el artista. El bloque de datos se disuelve para que la sigla y
+   la duracion suban a su linea; las pastillas quedan debajo del salto. */
+@media (--pc-down) {
+  .rsec .res .res__txt {
+    flex-flow: row wrap;
+    align-items: center;
+    row-gap: 0;
+  }
+
+  .rsec .res .res__t {
+    flex-basis: 100%;
+    margin-bottom: var(--sp-1);
+  }
+
+  .rsec .res .res__s {
+    flex: 1 1 0;
+    min-width: 0;
+    max-width: max-content;
+  }
+
+  .rsec .res .res__m {
+    display: contents;
+  }
+
+  /* El salto va detras de la linea de datos y delante de las pastillas. */
+  .rsec .res .res__txt::before {
+    content: "";
+    flex-basis: 100%;
+    height: var(--sp-1);
+  }
+
+  .rsec .res :is(.res__t, .res__s, .src, .num) {
+    order: -1;
+  }
+
+  .rsec .res .res__m > .src,
+  .rsec .res .res__m > .num {
+    flex: none;
+    line-height: 1.35;
+  }
+
+  .rsec .res .res__m > .src {
+    position: relative;
+    margin-left: var(--sp-1);
+  }
+
+  .rsec .res .res__m > .src::before,
+  .rsec .res .res__m > .num::before {
+    content: "·";
+    margin-right: calc(var(--sp-1) / 2);
+  }
+
+  .rsec .res .res__m > .src::before {
+    position: absolute;
+    right: 100%;
+  }
 }
 
 /* --- Escritorio: la tabla --------------------------------------------------------- */
@@ -958,7 +1004,6 @@
 
   .res__f {
     display: block;
-    max-width: none;
     overflow: hidden;
     color: var(--mut);
     font-size: var(--fs-caption);
@@ -1010,7 +1055,8 @@
     margin: 0;
   }
 
-  .res .res__m > :not(.vb, .eq, .res__30, .res__seek, .res__wait, .res__dl) {
+  .res .res__m > :not(.vb, .eq, .res__30, .res__seek, .res__wait, .res__dl),
+  .grp .res__m > .src {
     display: none;
   }
 
