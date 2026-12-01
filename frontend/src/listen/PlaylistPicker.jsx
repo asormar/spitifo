@@ -4,10 +4,15 @@ import { Icon } from "./icons.jsx";
 import { Mosaic } from "./cards.jsx";
 import { mosaicTones, songs } from "./home.js";
 import { playlists, usePlaylists } from "./playlists.js";
-import { saved } from "./saved.js";
+import { saved, useSaved } from "./saved.js";
 import { maybeAutoDownload } from "./saveSong.js";
+import { mosaicSources } from "./libraryView.js";
+import { keyUrl } from "../shared/api.js";
 import "./menus.css";
 import "./playlists.css";
+
+/* Cuanto se ve el check antes de cerrar la hoja. */
+const DONE_MS = 500;
 
 /* ---------------------------------------------------------------------------
    AÑADIR A UNA LISTA
@@ -67,15 +72,44 @@ export function NameField({ value = "", label, submit, onSubmit, onCancel }) {
   );
 }
 
-function Row({ p, byKey, onPick }) {
+/* El mosaico de una lista en una hoja: la portada elegida o cuatro portadas
+   reales; con menos de cuatro, una a toda la casilla. `tones` es el color de
+   cada casilla y lo que queda si no hay ninguna portada. */
+export function ListMosaic({ p, byKey, tones = [] }) {
+  const savedById = useSaved((s) => s.byId);
+  const found = p.cover_key
+    ? [keyUrl(p.cover_key)]
+    : byKey
+      ? mosaicSources(p.keys, byKey, savedById, keyUrl)
+      : [];
+  const srcs = found.length < 4 ? found.slice(0, 1) : found;
+  return <Mosaic tones={srcs.length ? tones.slice(0, srcs.length) : tones} srcs={srcs} className="mos--pl" />;
+}
+
+/* La cola de una fila tocada: gira mientras trabaja y acaba en check. `.sp`
+   llega con progress.css, que el shell pide al montarse (ProgressStack). */
+const Wait = ({ ok }) => (
+  <span className={ok ? "pl__end pl__ok" : "pl__end sp"}>
+    {ok && <Icon name="Check" size="sm" />}
+  </span>
+);
+
+function Row({ p, byKey, wait, onPick }) {
   const tones = byKey ? mosaicTones(p.keys, byKey) : [];
+  const mine = wait?.id === p.id;
   return (
-    <button type="button" className="mi pl" onClick={() => onPick(p)}>
-      <Mosaic tones={tones} className="mos--pl" />
+    <button
+      type="button"
+      className="mi pl"
+      aria-busy={(mine && !wait.ok) || undefined}
+      onClick={() => onPick(p)}
+    >
+      <ListMosaic p={p} byKey={byKey} tones={tones} />
       <span className="pl__x">
         <span className="pl__n">{p.name}</span>
         <span className="pl__c">{songs(p.keys.length)}</span>
       </span>
+      {mine && <Wait ok={wait.ok} />}
     </button>
   );
 }
@@ -87,11 +121,23 @@ export default function PlaylistPicker({ songKey, title, onClose, onNotice, anch
   const errorCode = usePlaylists((s) => s.errorCode);
   const [naming, setNaming] = useState(false);
   const newRef = useRef(null);
+  /* La fila que se esta anadiendo ({ id, ok }). `taken` frena el segundo toque,
+     que puede llegar antes del repintado. */
+  const [wait, setWait] = useState(null);
+  const taken = useRef(false);
   const label = `Añadir «${title}» a…`;
 
   useEffect(() => {
     playlists.load();
   }, []);
+
+  /* Con el check a la vista, la hoja se cierra sola. Cerrada antes a mano no
+     hay que cerrar nada mas: otro `back` se llevaria la pagina de debajo. */
+  useEffect(() => {
+    if (!wait?.ok) return undefined;
+    const t = setTimeout(onClose, DONE_MS);
+    return () => clearTimeout(t);
+  }, [wait?.ok]);
 
   /* En captura y antes que el resto de manejadores de Escape de la pagina
      (cerrar el detalle, o la vista "Ahora suena" entera). El campo de nombre
@@ -106,17 +152,17 @@ export default function PlaylistPicker({ songKey, title, onClose, onNotice, anch
     return () => document.removeEventListener("keydown", onKey, true);
   }, [onClose]);
 
-  const done = (text) => {
-    onNotice(text);
-    onClose();
-  };
-
   /* Todo lo que entra en una lista tiene que estar en la biblioteca. Si el
      tema suena por streaming, se guarda primero (la foto se actualiza al
      instante) y solo despues se anade su id a la lista. */
-  const pick = async (apply, message) => {
+  const pick = async (id, apply, message) => {
+    if (taken.current) return;
+    taken.current = true;
+    setWait({ id });
     if (savedRecord) {
       if (!(await saved.save(savedRecord))) {
+        taken.current = false;
+        setWait(null);
         onNotice(`No se pudo guardar «${title}». No se añadió a la lista. Inténtalo de nuevo.`);
         return;
       }
@@ -124,15 +170,18 @@ export default function PlaylistPicker({ songKey, title, onClose, onNotice, anch
         downloaded: Boolean(byKey?.get(songKey)?.downloaded),
       });
     }
-    done(message(apply()));
+    onNotice(message(apply()));
+    setWait({ id, ok: true });
   };
 
   const add = (p) => pick(
+    p.id,
     () => playlists.addKeys(p.id, [songKey]),
     (added) => (added ? `Añadida a «${p.name}»` : `Ya estaba en «${p.name}»`)
   );
 
   const create = (name) => pick(
+    "new",
     () => playlists.create(name, [songKey]),
     () => `Añadida a «${name}»`
   );
@@ -166,6 +215,7 @@ export default function PlaylistPicker({ songKey, title, onClose, onNotice, anch
           <button ref={newRef} type="button" className="mi" data-autofocus="" onClick={() => setNaming(true)}>
             <Icon name="Plus" size="lg" />
             Nueva lista
+            {wait?.id === "new" && <Wait ok={wait.ok} />}
           </button>
           {naming && (
             <NameField
@@ -179,7 +229,7 @@ export default function PlaylistPicker({ songKey, title, onClose, onNotice, anch
             />
           )}
           {list.map((p) => (
-            <Row key={p.id} p={p} byKey={byKey} onPick={add} />
+            <Row key={p.id} p={p} byKey={byKey} wait={wait} onPick={add} />
           ))}
         </div>
       )}
