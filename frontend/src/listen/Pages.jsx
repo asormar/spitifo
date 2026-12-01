@@ -63,13 +63,19 @@ const TITLES = {
   "r-lists": "Listas",
 };
 
+/* Cada vista pide abrir el campo una sola vez: la entrada de la pila sigue
+   diciendo `naming` al volver a ella (cancelar, abrir una lista, atras), y
+   no tiene que reabrirlo. */
+const spent = new WeakSet();
+const asked = (view) => Boolean(view.naming) && !spent.has(view) && Boolean(spent.add(view));
+
 export const AllPage = memo(function AllPage({ view, index, byKey, lists, listsReady, r, active, ctx }) {
   const { what } = view;
   const pc = usePc();
   const hist = useHistory();
   const backRef = useRef(null);
   const newRef = useRef(null);
-  const [naming, setNaming] = useState(Boolean(view.naming));
+  const [naming, setNaming] = useState(() => asked(view));
   const [download, setDownload] = useState("all");
   const [colSort, setColSort] = useState(null);
   useFocusBack(backRef);
@@ -78,7 +84,7 @@ export const AllPage = memo(function AllPage({ view, index, byKey, lists, listsR
      sustituye la entrada por la pagina de listas con el nombre abierto. Cada
      pedido trae una vista nueva, asi reabre el campo tambien tras cancelar. */
   useEffect(() => {
-    if (view.naming) setNaming(true);
+    if (asked(view)) setNaming(true);
   }, [view]);
 
   /* Lo que se lista, sin depender de `ctx`: ordenar miles de canciones no puede

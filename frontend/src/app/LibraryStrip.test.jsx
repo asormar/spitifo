@@ -2,7 +2,8 @@ import { render } from "preact";
 import { act } from "preact/test-utils";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import LibraryStrip from "./LibraryStrip.jsx";
+import { readFileSync } from "node:fs";
+import LibraryStrip, { StripAnnounce } from "./LibraryStrip.jsx";
 import { libraryError } from "./libraryError.js";
 
 /* Lo justo del DOM para que Preact monte la franja en Node. Como en el
@@ -255,5 +256,56 @@ describe("reintento de la franja", () => {
     expect(text(doc.body)).toContain("No se pudo cargar la biblioteca.");
     expect(text(doc.body)).toContain("Reintentar");
     expect(region.classList.contains("nudge")).toBe(true);
+  });
+});
+
+/* Con «Ahora suena» ampliada, <main> es inert y la region de la franja no se
+   anuncia: otra, fuera de <main>, dice lo mismo sin pintar nada. */
+describe("aviso con <main> inerte", () => {
+  let doc;
+  beforeEach(() => {
+    doc = fakeDocument();
+    vi.stubGlobal("document", doc);
+  });
+  afterEach(() => {
+    render(null, doc.body);
+    vi.unstubAllGlobals();
+  });
+  const said = () => text(doc.body);
+
+  it("es una region viva y sin texto visible", () => {
+    const out = renderToStaticMarkup(<StripAnnounce full={false} />);
+    expect(out).toBe('<p role="status" aria-live="polite" class="sr-only"></p>');
+  });
+
+  it("con la vista ampliada dice lo que empieza a pasar", () => {
+    render(<StripAnnounce full />, doc.body);
+    const region = doc.body.firstChild;
+    render(<StripAnnounce full pending />, doc.body);
+    expect(doc.body.firstChild).toBe(region);
+    expect(said()).toBe("Actualizando biblioteca…");
+    render(<StripAnnounce full error />, doc.body);
+    expect(said()).toBe("No se pudo cargar la biblioteca.");
+    render(<StripAnnounce full error code="reconnect_required" />, doc.body);
+    expect(said()).toBe("Tu sesión de Google Drive ha caducado.");
+  });
+
+  it("no repite lo que ya estaba al ampliarse (el aviso de siempre lo dijo)", () => {
+    render(<StripAnnounce full={false} pending />, doc.body);
+    render(<StripAnnounce full pending />, doc.body);
+    expect(said()).toBe("");
+  });
+
+  it("con la vista cerrada calla: la franja de <main> habla sola", () => {
+    render(<StripAnnounce full={false} error />, doc.body);
+    expect(said()).toBe("");
+  });
+
+  it("App lo monta fuera de <main>", () => {
+    const app = readFileSync(new URL("./App.jsx", import.meta.url), "utf8");
+    const out = app.indexOf("</main>");
+    const at = app.indexOf("<StripAnnounce");
+    expect(at).toBeGreaterThan(out);
+    expect(app).toContain("<StripAnnounce full={full}");
   });
 });

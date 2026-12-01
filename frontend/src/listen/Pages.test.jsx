@@ -5,6 +5,10 @@ import { AllPage } from "./Pages.jsx";
 import { SongRow } from "./rows.jsx";
 import { NEW_LIST_VIEW, openNewList } from "./newList.js";
 import { normalizeLibrary } from "./library.js";
+import renderToString from "preact-render-to-string";
+import ListenProvider, { useListen } from "./ListenProvider.jsx";
+
+vi.mock("../player/engine.js", async (original) => ({ ...(await original()), prefetchKey() {} }));
 
 const fake = vi.hoisted(() => ({ pc: false, top: [], painted: [] }));
 vi.mock("../shared/viewport.js", async (original) => ({
@@ -141,6 +145,41 @@ describe("«Nueva lista» despues de cancelar", () => {
   });
 });
 
+describe("«Nueva lista» al volver a la pagina", () => {
+  const r = { songs: [], artists: [], albums: [], lists: [] };
+  const index = { entries: [], artists: [], albums: [] };
+  const draw = (view) =>
+    act(() =>
+      render(
+        <AllPage view={view} index={index} byKey={new Map()} lists={[]} listsReady r={r} active
+          ctx={{ goTo() {}, back() {}, show() {}, song: () => null }} />,
+        root
+      )
+    );
+
+  /* Cancelar, abrir una lista y volver: la pagina se monta otra vez con la
+     entrada de la pila de siempre, que sigue diciendo `naming`. */
+  it("no reabre el campo cancelado al montarse otra vez con la misma vista", () => {
+    const view = { ...NEW_LIST_VIEW };
+    draw(view);
+    expect(field()).toBeTruthy();
+    click("Cancelar");
+    act(() => render(null, root));
+    draw(view);
+    expect(field()).toBeFalsy();
+  });
+
+  it("una vista nueva con `naming` si lo abre, tambien tras montarse de nuevo", () => {
+    const view = { ...NEW_LIST_VIEW };
+    draw(view);
+    click("Cancelar");
+    act(() => render(null, root));
+    draw(view);
+    draw({ ...NEW_LIST_VIEW });
+    expect(field()).toBeTruthy();
+  });
+});
+
 describe("filas de «Lo que mas escuchas»", () => {
   const entries = normalizeLibrary(
     Array.from({ length: 100 }, (_, i) => ({ key: `B/${i}.mp3`, kind: "audio", title: `T${i}`, artist: "B", album: "D" }))
@@ -180,6 +219,38 @@ describe("filas de «Lo que mas escuchas»", () => {
     expect(new Set(lists).size).toBe(1);
     expect(lists[0]).toHaveLength(100);
     /* Solo se pintan las que entran en la ventana (5 filas de 56 px). */
+    expect(fake.painted).toHaveLength(5);
+  });
+
+  /* El `ctx` verdadero del proveedor, no una copia: `onEntity` de cada fila
+     tiene que ser la misma funcion en cada llamada. */
+  it("con el ctx del proveedor, al desplazar no se repinta ninguna fila ya montada", () => {
+    fake.pc = false;
+    const files = entries.map((e) => ({ key: e.key, kind: "audio", title: e.title, artist: e.artist, album: e.album }));
+    let ctx;
+    function Grab() {
+      ctx = useListen().ctx;
+      return null;
+    }
+    renderToString(
+      <ListenProvider files={files} nav={{ stack: [], getStack: () => [] }} storage={null}>
+        <Grab />
+      </ListenProvider>
+    );
+    expect(ctx.song(entries[0], entries).props.onEntity).toBe(ctx.song(entries[0], entries).props.onEntity);
+    const scroll = (top) => {
+      boxTop = top;
+      onScroll();
+      act(() => frames.splice(0).forEach((fn) => fn()));
+    };
+    const index = { entries, artists: [], albums: [] };
+    act(() => render(<AllPage view={{ type: "all", what: "recent" }} index={index} byKey={new Map()} r={{}} active ctx={ctx} />, root));
+    clock += 5000;
+    scroll(-280);
+    fake.painted = [];
+    scroll(-560);
+    /* Solo entran en la ventana filas nuevas (5 de 56 px): las que ya
+       estaban no se pintan otra vez. */
     expect(fake.painted).toHaveLength(5);
   });
 });

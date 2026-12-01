@@ -221,6 +221,15 @@ export default function ListenProvider({ files, nav, leaveNp, locationToken, sto
       }
     };
 
+    /* Un `onEntity` por fila, el mismo en cada llamada: una funcion nueva
+       repintaria la fila (SongRow es memo) cada vez que la lista se pinta. */
+    const entityOf = new WeakMap();
+    const onEntityFor = (entry) => {
+      let fn = entityOf.get(entry);
+      if (!fn) entityOf.set(entry, (fn = (kind, name) => openEntity(kind, name, entry)));
+      return fn;
+    };
+
     const ctx = {
       openMenu,
       show,
@@ -268,7 +277,7 @@ export default function ListenProvider({ files, nav, leaveNp, locationToken, sto
           list={list}
           onPlay={play}
           onMenu={openMenu}
-          onEntity={(kind, name) => openEntity(kind, name, entry)}
+          onEntity={onEntityFor(entry)}
           {...extra}
         />
       ),

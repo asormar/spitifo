@@ -4,7 +4,7 @@ import { API, keyUrl } from "../shared/api.js";
 import { afterIdle } from "../shared/raf.js";
 import { cachedLibrary } from "./libraryCompact.js";
 import { createLibraryLoader } from "./loadLib.js";
-import LibraryStrip from "./LibraryStrip.jsx";
+import LibraryStrip, { StripAnnounce } from "./LibraryStrip.jsx";
 import { useLibReady } from "./useLibReady.js";
 import MiniPlayer from "../player/MiniPlayer.jsx";
 import { onQueueReady, probeQueue } from "../download/queueBoot.js";
@@ -1166,6 +1166,7 @@ export default function App() {
               </>
             ))}
         </main>
+        <StripAnnounce full={full} pending={libPending} error={libErr && libReady} code={libErrCode} />
         {/* Fuera de <main>: este se vuelve inerte mientras la vista esta a pantalla
             completa. */}
         {np && NowPlaying && (
