@@ -63,7 +63,7 @@ def journal_path(data_dir: Path, device_id: str, library: str = "") -> Path:
     `library` identifica la biblioteca a la que van sus cambios. Sin el, es la
     ruta de las versiones anteriores, que tenian un solo journal.
     """
-    suffix = f"-{re.sub(r'[^A-Za-z0-9_-]', '_', library)}" if library else ""
+    suffix = f"-{_library_suffix(library)}" if library else ""
     return Path(data_dir) / f"{PREFIX}{device_id}{suffix}.jsonl"
 
 
@@ -486,11 +486,52 @@ def shared_journal(path: Path, *,
         return journal
 
 
+def _library_suffix(library: str) -> str:
+    return re.sub(r"[^A-Za-z0-9_-]", "_", library)
+
+
+def _owner_file(legacy: Path) -> Path:
+    return legacy.with_suffix(".owner")
+
+
+def claim_legacy(legacy: Path, library: str | None) -> None:
+    """Anota de que biblioteca es el journal sin biblioteca de la version
+    anterior: la ultima que esta app tenia en disco al verlo por primera vez.
+    Sin esa marca, lo adoptaria la primera cuenta que se lea, que puede ser
+    otra. No cambia una marca ya puesta ni anota nada sin `library`."""
+    try:
+        owner = _owner_file(legacy)
+        if (not library or owner.exists() or not legacy.is_file()
+                or not legacy.stat().st_size):
+            return
+        tmp = owner.with_name(f".{owner.name}.{os.getpid()}.tmp")
+        tmp.write_text(library, encoding="utf-8")
+        os.replace(tmp, owner)
+    except OSError as exc:
+        log.warning("no se pudo anotar de quien es el journal %s: %s",
+                    legacy, exc)
+
+
+def _is_owner(legacy: Path, path: Path) -> bool:
+    """False si `legacy` es de otra biblioteca que la del journal `path`."""
+    try:
+        library = _owner_file(legacy).read_text(encoding="utf-8").strip()
+    except OSError:
+        return True
+    return not library or path.name == (
+        f"{legacy.stem}-{_library_suffix(library)}{legacy.suffix}")
+
+
 def adopt(legacy: Path, path: Path) -> None:
     """Pasa lo del journal sin biblioteca (version anterior) a `path`. Si falla,
-    queda donde estaba para la proxima vez."""
+    queda donde estaba para la proxima vez. Si se sabe que es de otra
+    biblioteca, espera a que se lea esa."""
     try:
         if not legacy.is_file() or not legacy.stat().st_size:
+            return
+        if not _is_owner(legacy, path):
+            log.warning("el journal anterior %s es de otra biblioteca: "
+                        "espera a que vuelva", legacy)
             return
         shared_journal(path).absorb(shared_journal(legacy))
     except OSError as exc:
