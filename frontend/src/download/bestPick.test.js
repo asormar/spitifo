@@ -13,7 +13,9 @@ describe("pickBest", () => {
       artists: [artist("ROSALÍA")],
       albums: [album("Motomami")],
     });
-    expect(best).toMatchObject({ kind: "song", title: "Despechá", verdict: "match" });
+    expect(best).toMatchObject({ kind: "song", title: "Despechá" });
+    /* El veredicto no lo decide la eleccion: solo una comprobacion del audio. */
+    expect(best).not.toHaveProperty("verdict");
     expect(best.sub).toBe("ROSALÍA");
   });
 
@@ -28,7 +30,7 @@ describe("pickBest", () => {
       kind: "album", title: "Motomami +",
     });
     expect(pickBest({ query: "Despe", results: [song("Despechá")] })).toMatchObject({
-      kind: "song", title: "Despechá", verdict: null,
+      kind: "song", title: "Despechá",
     });
   });
 

@@ -6,6 +6,7 @@ import { thumbUrl } from "./artwork.js";
 import { loadArtistChunk } from "./artistChunk.js";
 import { bestResultSong } from "./bestResultSong.js";
 import { useResultPlayback } from "./resultPlayback.js";
+import { useVerdict, verdictKey, verdictOf } from "./verdict.js";
 import "../shared/pinkPlay.css";
 import "./bestResult.css";
 
@@ -45,6 +46,13 @@ function BestPlay({ song, query, queue, source }) {
       <Icon name={on ? "Pause" : "Play"} weight="fill" size="lg" />
     </button>
   );
+}
+
+/* «Coincide» solo cuando alguien comprobo el audio: el mismo veredicto que
+   pinta la fila de esa cancion para esta consulta. */
+function SongVerdict({ t, query }) {
+  const v = verdictOf(t, useVerdict(verdictKey(t, query)));
+  return v === "match" ? <VerdictPill v={v} /> : null;
 }
 
 /* El hueco de la tarjeta mientras llega el catalogo: las mismas cajas (y alto),
@@ -93,7 +101,7 @@ export default function BestResult({ best, results = [], query = "", onOpen }) {
           <span className="bestc__t">{best.title}</span>
           <span className="bestc__m">
             {best.sub}
-            {best.verdict === "match" && <VerdictPill v="match" />}
+            {best.kind === "song" && <SongVerdict t={best.item} query={query} />}
           </span>
         </span>
       </button>

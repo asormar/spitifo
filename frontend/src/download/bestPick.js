@@ -19,7 +19,6 @@ const songOf = (t) => ({
   title: t.title || "sin título",
   sub: [t.artist, t.album].filter(Boolean).join(" · "),
   artwork_url: t.artwork_url || null,
-  verdict: "match",
 });
 
 const artistOf = (a) => ({
@@ -28,7 +27,6 @@ const artistOf = (a) => ({
   title: a.name || "sin artista",
   sub: a.genre || "",
   artwork_url: a.artwork_url || null,
-  verdict: null,
 });
 
 const albumOf = (a) => ({
@@ -37,12 +35,7 @@ const albumOf = (a) => ({
   title: a.title || "sin álbum",
   sub: a.artist || "",
   artwork_url: a.artwork_url || null,
-  verdict: null,
 });
-
-/* `album` se clasifica como en vivo solo cuando el backend lo marca asi; el
-   texto del titulo no basta para cambiarle el tipo a una busqueda. */
-const isLive = (a) => a?.extra?.is_live === true;
 
 export function pickBest({ artists = [], albums = [], results = [], query = "" } = {}) {
   const q = String(query ?? "").trim();
@@ -65,7 +58,7 @@ export function pickBest({ artists = [], albums = [], results = [], query = "" }
   const key = fold(q);
   const starts = (v) => fold(v).startsWith(key);
   const fuzzySong = songs.find((t) => starts(t.title) || starts(t.artist));
-  if (fuzzySong) return { ...songOf(fuzzySong), verdict: null };
+  if (fuzzySong) return songOf(fuzzySong);
 
   const fuzzyArtist = ars.find((a) => starts(a.name));
   if (fuzzyArtist) return artistOf(fuzzyArtist);

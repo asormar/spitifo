@@ -20,13 +20,12 @@ vi.mock("./useLibraryHits.js", () => ({ default: () => null }));
 vi.mock("./useSuggestions.js", () => ({ default: () => ({ suggestions: [] }) }));
 vi.mock("./AlbumShelf.jsx", () => ({ default: () => null, AlbumShelfSkeleton: () => null }));
 vi.mock("./BestResult.jsx", () => ({ default: () => null, BestResultSkeleton: () => null }));
-vi.mock("./Choice.jsx", () => ({ default: () => null }));
 vi.mock("./Ficha.jsx", () => ({ default: () => null }));
 vi.mock("./Idle.jsx", () => ({ default: () => null }));
 vi.mock("./LibraryHits.jsx", () => ({ default: () => null }));
 vi.mock("./RecentSearches.jsx", () => ({ default: () => null }));
 vi.mock("./SourceLegend.jsx", () => ({ default: () => null }));
-vi.mock("./ResultRow.jsx", () => ({ ResultRow: () => null, Skeleton: () => null }));
+vi.mock("./ResultRow.jsx", () => ({ ResultRow: ({ t }) => <li data-row="">{t.title}</li>, Skeleton: () => null }));
 vi.mock("./ResultMenu.jsx", () => ({ MenuSurface: () => null }));
 vi.mock("./ResolutionMenu.jsx", () => ({ default: () => null }));
 vi.mock("./ShowGroup.jsx", () => ({ default: () => null }));
@@ -257,6 +256,52 @@ describe("un solo «Reintentar» en cada estado de error", () => {
     expect(asked("/albums/search")).toHaveLength(2);
     expect(asked("/search")).toHaveLength(1);
     expect(buttons("Reintentar")).toHaveLength(0);
+  });
+});
+
+describe("filtros de resultados", () => {
+  const rows = () => root.find((n) => n.attrs["data-row"] !== undefined).map((n) => n.text);
+  const chips = (label) =>
+    root.find((n) => n.attrs["aria-label"] === label)[0].find((n) => n.localName === "button");
+  /* El chip se lee «YouTube1»: rotulo y recuento. */
+  const chip = (text) => chips("Filtrar por fuente").find((n) => n.text === text);
+  const pressed = () =>
+    chips("Filtrar por fuente").filter((n) => n.attrs["aria-pressed"] === "true").map((n) => n.text);
+  const live = { source: "ytdlp", source_id: "2", title: "Directo", extra: { is_live: true } };
+
+  beforeEach(async () => {
+    api["/search"] = () => json({ results: [SONG, live], catalog: "match" });
+    await mount();
+    await search("creep");
+  });
+
+  it.each([
+    ["tocando «Todas»", "Todas2"],
+    ["tocando otra vez la fuente elegida", "YouTube1"],
+  ])("%s vuelven todas las fuentes", async (_, back) => {
+    expect(pressed()).toEqual(["Todas2"]);
+    await fire(chip("YouTube1"), "click");
+    expect(pressed()).toEqual(["YouTube1"]);
+    expect(rows()).toEqual(["Directo"]);
+
+    await fire(chip(back), "click");
+    expect(pressed()).toEqual(["Todas2"]);
+    expect(rows()).toEqual(["Creep", "Directo"]);
+  });
+
+  it("otra fuente sustituye a la elegida, y «Todas» repetida se queda", async () => {
+    await fire(chip("YouTube1"), "click");
+    await fire(chip("iTunes1"), "click");
+    expect(pressed()).toEqual(["iTunes1"]);
+    expect(rows()).toEqual(["Creep"]);
+    await fire(chip("Todas2"), "click");
+    await fire(chip("Todas2"), "click");
+    expect(pressed()).toEqual(["Todas2"]);
+  });
+
+  it("un directo cuenta como canción y no hay chip «En vivo»", () => {
+    expect(chips("Filtrar por tipo").map((n) => n.text))
+      .toEqual(["Todas2", "Canciones2", "Álbumes0", "Artistas0"]);
   });
 });
 
