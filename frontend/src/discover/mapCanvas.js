@@ -592,6 +592,10 @@ export function createMapCanvas({ canvas, host, data, onPick, onAnchor }) {
   canvas.addEventListener("pointermove", onMove);
   canvas.addEventListener("pointerup", onUp);
   canvas.addEventListener("pointercancel", onCancel);
+  /* Sin `pointerup` ni `pointercancel` (una llamada, un gesto del sistema): el
+     dedo ya no esta, y el gesto no puede quedarse abierto. El canvas no tiene
+     hijos, asi que la perdida siempre es suya. */
+  canvas.addEventListener("lostpointercapture", onCancel);
   canvas.addEventListener("pointerleave", onLeave);
   /* No pasivo: el zoom con la rueda no debe desplazar la página. */
   canvas.addEventListener("wheel", onWheel, { passive: false });
@@ -729,6 +733,7 @@ export function createMapCanvas({ canvas, host, data, onPick, onAnchor }) {
       canvas.removeEventListener("pointermove", onMove);
       canvas.removeEventListener("pointerup", onUp);
       canvas.removeEventListener("pointercancel", onCancel);
+      canvas.removeEventListener("lostpointercapture", onCancel);
       canvas.removeEventListener("pointerleave", onLeave);
       canvas.removeEventListener("wheel", onWheel);
     },

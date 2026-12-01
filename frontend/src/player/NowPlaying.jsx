@@ -27,6 +27,7 @@ import { npMenuKey, npMenuKind } from "./npMenu.js";
 import { panel, usePanel } from "./panel.js";
 import { playStateText } from "./playState.js";
 import { artTint, toneTint } from "./tint.js";
+import { lostCapture } from "../shared/gestures.js";
 import { resistedDy, scrimOpacity, shouldDismiss, shouldSkip } from "./npGestures.js";
 import { THEME_COLOR } from "../shared/theme.js";
 import { motion, motionAfter } from "../shared/motion.js";
@@ -654,6 +655,7 @@ export default function NowPlaying({ mode, onClose, onReveal, onWide, onGo }) {
                 onPointerMove={onCoverMove}
                 onPointerUp={(e) => releaseCover(e, false)}
                 onPointerCancel={(e) => releaseCover(e, true)}
+                onLostPointerCapture={lostCapture((e) => releaseCover(e, true))}
               >
                 <div className="np__cover-item np__cover-item--prev" aria-hidden="true">
                   <PeekCover track={prevNeighbor} />
@@ -796,6 +798,7 @@ export default function NowPlaying({ mode, onClose, onReveal, onWide, onGo }) {
             onPointerMove={onPointerMove}
             onPointerUp={() => release(false)}
             onPointerCancel={() => release(true)}
+            onLostPointerCapture={lostCapture(() => release(true))}
           >
             <header className="np__top">
               <button

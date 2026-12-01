@@ -106,6 +106,33 @@ describe("bindSwipe", () => {
     expect(dismiss).not.toHaveBeenCalled();
   });
 
+  it("perder la captura a mitad del arrastre lo devuelve, aunque fuera lejos", () => {
+    const el = fakeToast();
+    const dismiss = vi.fn();
+    bindSwipe(el, dismiss);
+    pointer(el, "pointerdown", 100, 50, 0);
+    pointer(el, "pointermove", 280, 50, 100);
+    expect(el.style.transform).toBe("translateX(180px)");
+    pointer(el, "lostpointercapture", 280, 50, 150);
+    expect(el.style.transform).toBe("");
+    expect(el.style.opacity).toBe("");
+    vi.advanceTimersByTime(1000);
+    expect(dismiss).not.toHaveBeenCalled();
+  });
+
+  it("la captura que se suelta tras un gesto que quita el aviso no lo devuelve", () => {
+    const el = fakeToast();
+    const dismiss = vi.fn();
+    bindSwipe(el, dismiss);
+    pointer(el, "pointerdown", 100, 50, 0);
+    pointer(el, "pointermove", 280, 50, 100);
+    pointer(el, "pointerup", 280, 50, 150);
+    pointer(el, "lostpointercapture", 280, 50, 151);
+    expect(el.style.opacity).toBe("0");
+    vi.advanceTimersByTime(180);
+    expect(dismiss).toHaveBeenCalledTimes(1);
+  });
+
   it("un segundo dedo no toma el gesto", () => {
     const el = fakeToast();
     bindSwipe(el, vi.fn());

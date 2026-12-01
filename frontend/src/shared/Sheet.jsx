@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { Icon } from "./icons.jsx";
 import { clamp, cx } from "./ui.jsx";
 import { usePc } from "./viewport.js";
-import { pushSample, resistedDy, scrimOpacity, shouldDismiss, velocity, SLOP } from "./gestures.js";
+import { lostCapture, pushSample, resistedDy, scrimOpacity, shouldDismiss, velocity, SLOP } from "./gestures.js";
 import { HAPTIC, haptic } from "./haptics.js";
 import { motion, motionAfter } from "./motion.js";
 import "./sheet.css";
@@ -187,7 +187,7 @@ export default function Sheet({ title, onClose, anchor, sm, children }) {
     const g = drag.current;
     drag.current = null;
     if (!g || !g.started) return;
-    if (e.type === "pointercancel" || !shouldDismiss(g.dy, velocity(g.samples), box.current?.clientHeight || 1)) {
+    if (e.type !== "pointerup" || !shouldDismiss(g.dy, velocity(g.samples), box.current?.clientHeight || 1)) {
       const dur = motion(CLOSE_MS);
       if (box.current) {
         box.current.style.transition = `transform ${dur ? `${dur}ms` : "0ms"} var(--ease-spring)`;
@@ -238,6 +238,7 @@ export default function Sheet({ title, onClose, anchor, sm, children }) {
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerUp}
+        onLostPointerCapture={lostCapture(onPointerUp)}
       >
         <div className="sh__grab" aria-hidden="true" />
         {children}

@@ -23,6 +23,7 @@ export function swipeOutcome(dx, ms, width) {
   return "back";
 }
 
+import { lostCapture } from "../shared/gestures.js";
 import { motion, motionAfter } from "../shared/motion.js";
 
 /* Engancha el gesto al nodo del aviso. Devuelve la limpieza. */
@@ -97,11 +98,14 @@ export function bindSwipe(el, onDismiss) {
   el.addEventListener("pointermove", move);
   el.addEventListener("pointerup", up);
   el.addEventListener("pointercancel", up);
+  const lost = lostCapture(up);
+  el.addEventListener("lostpointercapture", lost);
   return () => {
     dismissTimer?.();
     el.removeEventListener("pointerdown", down);
     el.removeEventListener("pointermove", move);
     el.removeEventListener("pointerup", up);
     el.removeEventListener("pointercancel", up);
+    el.removeEventListener("lostpointercapture", lost);
   };
 }

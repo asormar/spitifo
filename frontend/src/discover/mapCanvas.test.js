@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { clusterLegend } from "./mapCanvas.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { clusterLegend, createMapCanvas } from "./mapCanvas.js";
 
 /* `order` va de mas a menos peso, como en decodeMap. */
 const data = {
@@ -38,5 +38,56 @@ describe("clusterLegend", () => {
   it("is empty without map data", () => {
     expect(clusterLegend(undefined)).toEqual({ shown: [], more: 0 });
     expect(clusterLegend({ names: [] })).toEqual({ shown: [], more: 0 });
+  });
+});
+
+/* Un lienzo de mentira: eventos de verdad, sin dibujo (no hay tamano, asi que
+   draw() no corre) y sin datos. */
+function fakeCanvas() {
+  const canvas = new EventTarget();
+  canvas.style = {};
+  canvas.getContext = () => ({});
+  canvas.getBoundingClientRect = () => ({ left: 0, top: 0 });
+  canvas.setPointerCapture = vi.fn();
+  return canvas;
+}
+
+const touch = (canvas, type, x, y, t, id = 1) => {
+  const e = new Event(type);
+  Object.assign(e, { pointerId: id, pointerType: "touch", clientX: x, clientY: y });
+  Object.defineProperty(e, "timeStamp", { value: t });
+  canvas.dispatchEvent(e);
+};
+
+describe("createMapCanvas · perder la captura del puntero", () => {
+  const empty = { count: 0, w: [], names: [] };
+  afterEach(() => vi.unstubAllGlobals());
+
+  function setup() {
+    vi.stubGlobal("getComputedStyle", () => ({ getPropertyValue: () => "", colorScheme: "light" }));
+    vi.stubGlobal("window", { matchMedia: () => ({ matches: false }) });
+    vi.stubGlobal("requestAnimationFrame", () => 1);
+    vi.stubGlobal("cancelAnimationFrame", () => {});
+    const canvas = fakeCanvas();
+    const map = createMapCanvas({ canvas, host: {}, data: empty, onPick: vi.fn(), onAnchor: vi.fn() });
+    return { canvas, map };
+  }
+
+  it("a mitad de un arrastre lo cancela: se suelta el cursor de agarre", () => {
+    const { canvas } = setup();
+    touch(canvas, "pointerdown", 50, 50, 0);
+    touch(canvas, "pointermove", 90, 50, 50);
+    expect(canvas.style.cursor).toBe("grabbing");
+    touch(canvas, "lostpointercapture", 90, 50, 80);
+    expect(canvas.style.cursor).toBe("");
+  });
+
+  it("tras soltar bien, la captura que llega despues no rompe nada", () => {
+    const { canvas } = setup();
+    touch(canvas, "pointerdown", 50, 50, 0);
+    touch(canvas, "pointermove", 90, 50, 50);
+    touch(canvas, "pointerup", 90, 50, 80);
+    expect(canvas.style.cursor).toBe("");
+    expect(() => touch(canvas, "lostpointercapture", 90, 50, 81)).not.toThrow();
   });
 });

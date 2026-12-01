@@ -5,6 +5,7 @@ import { useListen } from "../listen/ListenProvider.jsx";
 import BrandLogo from "./BrandLogo.jsx";
 import { ITEMS } from "./Nav.jsx";
 import { openNewList } from "../listen/newList.js";
+import { lostCapture } from "../shared/gestures.js";
 import { Icon } from "../shared/icons.jsx";
 import { useNav } from "./useNav.js";
 import { clampRail, collapsedSetting, railSetting } from "./desktop.js";
@@ -88,7 +89,7 @@ function NavLists({ collapsed, openId, onOpen, onNew, onMenu, onDrop }) {
   ));
 }
 
-function RailDivider() {
+export function RailDivider() {
   const dragging = useRef(false);
   const start = useRef({ x: 0, w: 232 });
   const collapsed = useSyncExternalStore(collapsedSetting.subscribe, collapsedSetting.get);
@@ -120,6 +121,7 @@ function RailDivider() {
       }}
       onPointerUp={end}
       onPointerCancel={end}
+      onLostPointerCapture={lostCapture(end)}
       onKeyDown={(e) => {
         if (e.key === "ArrowLeft") railSetting.set(clampRail(railSetting.get() - 12));
         else if (e.key === "ArrowRight") railSetting.set(clampRail(railSetting.get() + 12));

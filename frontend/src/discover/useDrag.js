@@ -34,10 +34,11 @@ export function useDrag({ axis, slop = 6, ...callbacks }) {
 
   const detach = () => {
     if (!handlers.current) return;
-    const { move, up, cancel } = handlers.current;
+    const { move, up, cancel, lost } = handlers.current;
     window.removeEventListener("pointermove", move);
     window.removeEventListener("pointerup", up);
     window.removeEventListener("pointercancel", cancel);
+    window.removeEventListener("lostpointercapture", lost);
     handlers.current = null;
   };
   useEffect(() => detach, []);
@@ -106,10 +107,22 @@ export function useDrag({ axis, slop = 6, ...callbacks }) {
         started: false,
         samples: [{ t: e.timeStamp, x: e.clientX, y: e.clientY }],
       };
-      handlers.current = { move, up: (ev) => finish(ev, false), cancel: (ev) => finish(ev, true) };
+      handlers.current = {
+        move,
+        up: (ev) => finish(ev, false),
+        cancel: (ev) => finish(ev, true),
+        /* Sin pointerup ni pointercancel el arrastre seguiria activo sin dedo.
+           Solo la de `el`: la captura implicita de un hijo se suelta al pedir la
+           nuestra. Al terminar bien ya no se escucha (finish llama a detach
+           antes de liberar la captura), asi que esa perdida no cancela nada. */
+        lost: (ev) => {
+          if (ev.target === st.current?.el) finish(ev, true);
+        },
+      };
       window.addEventListener("pointermove", handlers.current.move);
       window.addEventListener("pointerup", handlers.current.up);
       window.addEventListener("pointercancel", handlers.current.cancel);
+      window.addEventListener("lostpointercapture", handlers.current.lost);
     },
     onClickCapture(e) {
       if (!swallow.current) return;
