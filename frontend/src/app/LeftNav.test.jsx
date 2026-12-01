@@ -1,0 +1,101 @@
+import { readFileSync } from "node:fs";
+import { renderToStringAsync } from "preact-render-to-string";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { coverTone, toneVars } from "../shared/cover.js";
+import LeftNav from "./LeftNav.jsx";
+import { collapsedSetting } from "./desktop.js";
+
+const song = (key, thumb = true) => [key, { key, artist: key, album: "", thumbKey: thumb ? `${key}.jpg` : null }];
+const byKey = new Map([song("a"), song("b"), song("c"), song("d"), song("mudo", false)]);
+const lists = [
+  { id: "cuatro", name: "Verano", keys: ["a", "b", "c", "d"] },
+  { id: "tres", name: "Correr", keys: ["mudo", "b", "c", "d"] },
+  { id: "una", name: "Domingo", keys: ["c"] },
+  { id: "vacia", name: "Nueva lista", keys: [] },
+  { id: "propia", name: "Elegida", keys: ["a", "b", "c", "d"], cover_key: "mia.jpg" },
+];
+
+vi.mock("../listen/playlists.js", () => ({
+  playlists: {},
+  usePlaylists: (selector) => selector({ ready: true, list: lists }),
+}));
+vi.mock("../listen/ListenProvider.jsx", () => ({
+  useListen: () => ({ ctx: {}, model: { byKey, savedById: new Map() } }),
+}));
+vi.mock("./useNav.js", () => ({
+  useNav: () => ({ tab: "home", settings: null, pageOf: () => null }),
+}));
+vi.mock("../download/progress.jsx", () => ({ ProgressStack: () => null }));
+
+/* El HTML de cada boton de lista, por nombre. */
+async function buttons(collapsed) {
+  collapsedSetting.set(collapsed);
+  const html = await renderToStringAsync(<LeftNav />);
+  const found = html.match(/<button[^>]*class="nlist[ "].*?<\/button>/g) || [];
+  expect(found).toHaveLength(lists.length);
+  return Object.fromEntries(lists.map((p, i) => [p.id, found[i]]));
+}
+
+const images = (html) => [...html.matchAll(/<img[^>]*src="([^"]*)"/g)].map((m) => decodeURIComponent(m[1]));
+
+afterEach(() => collapsedSetting.set(false));
+
+describe("riel plegado: cada lista se ve", () => {
+  it("cada lista tiene su cuadro y su nombre accesible", async () => {
+    const out = await buttons(true);
+    for (const p of lists) {
+      const open = out[p.id].match(/^<button[^>]*>/)[0];
+      expect(open).toContain(`aria-label="${p.name}"`);
+      expect(open).toContain(`data-tip="${p.name}"`);
+      expect(open).toContain("rail__tip");
+      /* El nombre lo dice rail__tip: el globo nativo saldria encima. */
+      expect(open).not.toContain(" title=");
+      const art = out[p.id].match(/<span[^>]*class="nlist__art"[^>]*>/)?.[0];
+      expect(art).toContain('aria-hidden="true"');
+    }
+  });
+
+  it("con cuatro portadas, el mosaico", async () => {
+    const out = await buttons(true);
+    expect(out.cuatro).toContain('class="mos"');
+    expect(images(out.cuatro)).toHaveLength(4);
+  });
+
+  it("con menos de cuatro, solo la primera", async () => {
+    const out = await buttons(true);
+    expect(out.una).not.toContain('class="mos');
+    expect(images(out.una)).toEqual([expect.stringContaining("c.jpg")]);
+    /* Cuatro canciones y tres portadas. */
+    expect(out.tres).not.toContain('class="mos');
+    expect(images(out.tres)).toEqual([expect.stringContaining("b.jpg")]);
+  });
+
+  it("vacia, su inicial sobre su color", async () => {
+    const out = await buttons(true);
+    expect(images(out.vacia)).toEqual([]);
+    expect(out.vacia).toContain("<span>N</span>");
+    expect(out.vacia).toContain(`--c:${toneVars(coverTone("Nueva lista"))["--c"]}`);
+  });
+
+  it("la portada elegida a mano gana", async () => {
+    const out = await buttons(true);
+    expect(images(out.propia)).toEqual([expect.stringContaining("mia.jpg")]);
+  });
+
+  it("el CSS oculta el texto y deja el cuadro", () => {
+    const css = readFileSync(new URL("./desktop.css", import.meta.url), "utf8");
+    expect(css).not.toMatch(/body\.rail-collapsed \.nlist span\b/);
+    expect(css).toContain("body.rail-collapsed .nlist > :not(.nlist__art)");
+  });
+});
+
+describe("riel desplegado", () => {
+  it("queda como estaba: nombre, recuento y sin cuadro", async () => {
+    const out = await buttons(false);
+    expect(out.cuatro).toContain('class="nlist rail__drop"');
+    expect(out.cuatro).toContain('title="Verano"');
+    expect(out.cuatro).not.toContain("aria-label");
+    expect(out.cuatro).not.toContain("nlist__art");
+    expect(out.cuatro).toContain("<b>Verano</b><span>4 canciones</span></button>");
+  });
+});

@@ -112,8 +112,7 @@ body.rail-collapsed .nlist {
 
 body.rail-collapsed .leftnav__label,
 body.rail-collapsed .leftnav__head h2,
-body.rail-collapsed .nlist b,
-body.rail-collapsed .nlist span,
+body.rail-collapsed .nlist > :not(.nlist__art),
 body.rail-collapsed .nlist__empty,
 body.rail-collapsed .rail__collapse span {
   display: none;
@@ -155,6 +154,61 @@ body.rail-collapsed .rail__tip::after {
 body.rail-collapsed .rail__tip:hover::after,
 body.rail-collapsed .rail__tip:focus-visible::after {
   opacity: 1;
+}
+
+/* Cada lista plegada es un cuadro de 40 px: portada, mosaico o inicial. Sin
+   barra de scroll, que en 64 px se comeria el cuadro. */
+body.rail-collapsed .leftnav__lists {
+  align-self: stretch;
+  scrollbar-width: none;
+}
+
+.nlist .nlist__art {
+  flex: none;
+  align-self: center;
+  width: var(--sp-10);
+  height: var(--sp-10);
+  border-radius: var(--r-sm);
+  transition: var(--tr-btn);
+}
+
+.nlist__art > * {
+  width: 100%;
+  height: 100%;
+  gap: 0;
+  border-radius: inherit;
+}
+
+.nlist__art .mos img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* shell.css pinta de gris todo `span` de .nlist: la inicial recupera el color
+   de la portada (en oscuro gana la regla de .cv, mas especifica). */
+.nlist__art > .cv {
+  color: var(--listen-white);
+}
+
+.nlist .nlist__art > .cv > span:first-child {
+  color: inherit;
+  font-size: var(--fs-body);
+}
+
+/* El boton no se transforma: el nombre fijo pasaria a medirse desde el. */
+body.rail-collapsed .nlist:active {
+  transform: none;
+}
+
+body.rail-collapsed .nlist:active .nlist__art {
+  transform: scale(0.97);
+}
+
+body.rail-collapsed .nlist.rail__tip::after {
+  position: fixed;
+  top: var(--tip-y);
+  left: var(--nav-w);
 }
 
 .rail__collapse {

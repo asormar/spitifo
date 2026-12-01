@@ -17,6 +17,14 @@ const DND = "application/x-spitifo-song";
 const ProgressStack = lazy(() =>
   import("../download/progress.jsx").then((m) => ({ default: m.ProgressStack }))
 );
+const RailArt = lazy(() => import("./RailArt.jsx"));
+
+/* La lista de listas scrollea y recortaria el nombre emergente: en plegado va
+   fijo y hay que decirle a que altura esta su boton. */
+const placeTip = (e) => {
+  const box = e.currentTarget.getBoundingClientRect();
+  e.currentTarget.style.setProperty("--tip-y", `${box.top + box.height / 2}px`);
+};
 
 /* ---------------------------------------------------------------------------
    MENU LATERAL (escritorio)
@@ -27,7 +35,8 @@ const ProgressStack = lazy(() =>
    abren el menu con clic derecho, igual que las filas de cancion.
    ------------------------------------------------------------------------- */
 
-function NavLists({ openId, onOpen, onNew, onMenu, onDrop }) {
+function NavLists({ collapsed, openId, onOpen, onNew, onMenu, onDrop }) {
+  const { byKey, savedById } = useListen().model;
   const list = usePlaylists((s) => s.list);
   const ready = usePlaylists((s) => s.ready);
   if (!ready) return null;
@@ -45,10 +54,13 @@ function NavLists({ openId, onOpen, onNew, onMenu, onDrop }) {
     <button
       key={p.id}
       type="button"
-      className="nlist rail__drop"
+      className={collapsed ? "nlist rail__drop rail__tip" : "nlist rail__drop"}
       aria-current={p.id === openId ? "page" : undefined}
-      title={p.name}
+      aria-label={collapsed ? p.name : undefined}
+      title={collapsed ? undefined : p.name}
       data-tip={p.name}
+      onPointerEnter={placeTip}
+      onFocus={placeTip}
       onClick={() => onOpen(p.id)}
       onContextMenu={(e) => onMenu(p, e)}
       onDragOver={(e) => {
@@ -63,6 +75,13 @@ function NavLists({ openId, onOpen, onNew, onMenu, onDrop }) {
         onDrop(e, p);
       }}
     >
+      {collapsed && (
+        <span className="nlist__art" aria-hidden="true">
+          <Suspense fallback={null}>
+            <RailArt p={p} byKey={byKey} savedById={savedById} />
+          </Suspense>
+        </span>
+      )}
       <b>{p.name}</b>
       <span>{songs(p.keys.length)}</span>
     </button>
@@ -183,6 +202,7 @@ export default function LeftNav() {
         </div>
         <div className="leftnav__lists" role="group" aria-label="Listas">
           <NavLists
+            collapsed={collapsed}
             openId={page?.type === "list" ? page.id : null}
             onOpen={(id) => nav.goTo("library", { type: "list", id })}
             onNew={newList}
