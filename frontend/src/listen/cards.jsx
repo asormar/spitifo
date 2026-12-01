@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { cloneElement, useEffect, useMemo, useState } from "react";
 import { keyUrl } from "../shared/api.js";
 import { cx } from "../shared/ui.jsx";
 import { toneClass, toneVars } from "../shared/cover.js";
@@ -77,11 +77,12 @@ export const NowBadge = ({ on }) => (
 
 /* Cuatro tonos en cuadricula 2x2. Si hay portadas reales se pintan encima;
    la primera portada de cada cancion, no un color inventado (U5). */
-export function Mosaic({ tones, srcs = [], className }) {
+export function Mosaic({ tones, srcs = [], className, children }) {
   if (!tones.length && !srcs.length) {
     return (
       <span className={cx("mos mos--empty", className)} aria-hidden="true">
         <Icon name="MusicNotes" size="lg" />
+        {children}
       </span>
     );
   }
@@ -93,6 +94,7 @@ export function Mosaic({ tones, srcs = [], className }) {
           {srcs[i] && <img src={srcs[i]} alt="" loading="lazy" decoding="async" />}
         </span>
       ))}
+      {children}
     </span>
   );
 }
@@ -118,12 +120,13 @@ export function SectionHead({ id, title, onAll, label }) {
 
 /* Una tarjeta es UN boton: portada (o mosaico), titulo y subtitulo. La portada
    la arma quien llama (con su barra de progreso o su boton de reproducir como
-   hijos). `round` = artista. */
-export function Card({ cover, title, sub, round, current, label, onClick }) {
+   hijos). `round` = artista. `current` marca lo puesto, aunque este en pausa;
+   quien no pasa `playing` lo da por sonando. */
+export function Card({ cover, title, sub, round, current, playing = current, label, onClick }) {
   return (
     <button
       type="button"
-      className={cx("card", round && "card--art", current && "is-current is-playing")}
+      className={cx("card", round && "card--art", current && "is-current", playing && "is-playing")}
       aria-label={label}
       onClick={onClick}
     >
@@ -134,10 +137,27 @@ export function Card({ cover, title, sub, round, current, label, onClick }) {
   );
 }
 
+/* La tarjeta de un grupo (artista, album o lista), marcada si es lo que suena:
+   `source` es el origen que ponen a la cola las fichas y los resultados al
+   reproducirlo ("album:X"). Las barras van sobre su portada. */
+function GroupCard({ source, cover, ...card }) {
+  const current = useEngine((s) => s.source === source);
+  const playing = useEngine((s) => s.source === source && s.playing);
+  return (
+    <Card
+      {...card}
+      current={current}
+      playing={playing}
+      cover={cloneElement(cover, { children: current && <NowBadge on={playing} /> })}
+    />
+  );
+}
+
 /* Las tarjetas de artista, album y lista: las mismas en Inicio, Tu biblioteca,
    los resultados y las paginas "Ver todo". `sub` solo si la vista lo pide. */
 export const ArtistCard = ({ g, ctx, sub }) => (
-  <Card
+  <GroupCard
+    source={`artist:${g.name}`}
     round
     label={`Abrir artista ${g.name}`}
     onClick={() => ctx.open({ type: "artist", id: g.id })}
@@ -148,7 +168,8 @@ export const ArtistCard = ({ g, ctx, sub }) => (
 );
 
 export const AlbumCard = ({ g, ctx, sub = g.artist }) => (
-  <Card
+  <GroupCard
+    source={`album:${g.name}`}
     label={`Abrir álbum ${g.name}, ${g.artist}`}
     onClick={() => ctx.open({ type: "album", id: g.id })}
     cover={<Cover tone={albumTone(g.artist, g.name)} label={g.name} src={coverOf(g.entries)} target={g.id} />}
@@ -158,7 +179,7 @@ export const AlbumCard = ({ g, ctx, sub = g.artist }) => (
 );
 
 /* `sub` por defecto: cuantas canciones suyas siguen en la biblioteca. */
-export function ListCard({ list, byKey, ctx, sub, playing }) {
+export function ListCard({ list, byKey, ctx, sub }) {
   const tones = useMemo(() => mosaicTones(list.keys, byKey), [list.keys, byKey]);
   const savedById = useSaved((s) => s.byId);
   const srcs = useMemo(
@@ -172,10 +193,9 @@ export function ListCard({ list, byKey, ctx, sub, playing }) {
   const text = list.is_folder
     ? `${list.keys.length} ${list.keys.length === 1 ? "lista" : "listas"}`
     : songs(count);
-  const source = useEngine((s) => s.source);
-  const current = playing ?? (source === `list:${list.name}`);
   return (
-    <Card
+    <GroupCard
+      source={`list:${list.name}`}
       label={`${list.is_folder ? "Carpeta" : "Lista"} ${list.name}, ${text}`}
       onClick={() => ctx.open({ type: "list", id: list.id })}
       cover={
@@ -185,7 +205,6 @@ export function ListCard({ list, byKey, ctx, sub, playing }) {
       }
       title={list.name}
       sub={sub ? `${sub} · ${text}` : text}
-      current={current}
     />
   );
 }
