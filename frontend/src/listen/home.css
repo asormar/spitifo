@@ -431,6 +431,7 @@ button.allsongs__main:active {
 }
 
 .card > .mos {
+  position: relative;
   gap: 0;
   border-radius: var(--r-md);
 }
@@ -462,13 +463,10 @@ button.allsongs__main:active {
   font-size: var(--fs-caption);
 }
 
-.card.is-current .card__t {
-  color: var(--acc);
-}
-
-/* Lo que suena es sonido: rosa en el titulo y las barras sobre la portada. */
-.card.is-playing .card__t { color: var(--sound); }
-.card.is-playing > .mos, .card.is-playing > .cv { box-shadow: 0 0 0 2px var(--sound); }
+/* Lo que suena es sonido: rosa en el titulo y el borde, y las barras sobre la
+   portada. En pausa se queda igual, con las barras quietas. */
+.card.is-current .card__t { color: var(--sound); }
+.card.is-current > .mos, .card.is-current > .cv { box-shadow: 0 0 0 2px var(--sound); }
 .mos img { width: 100%; height: 100%; object-fit: cover; display: block; }
 
 .card--art {
@@ -479,6 +477,12 @@ button.allsongs__main:active {
 
 .card--art .card__t {
   max-width: 100%;
+}
+
+/* En el circulo la esquina queda fuera: las barras van centradas abajo. */
+.card--art .cv__now {
+  left: 50%;
+  translate: -50%;
 }
 
 /* Rejilla de tarjetas: dos columnas en el telefono (las paginas "Ver todo"), cinco
