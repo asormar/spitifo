@@ -183,6 +183,8 @@ open to DevTools); everything else comes from the published files.
     +211 B. CSS does not move.
   Together about JS 556,900 B and CSS 195,960 B, which left too little room
   for the approved R43-R54 mock-ups.
+  - R54, honest «Coincide», a reversible source filter and no «En vivo»
+    chip: JS 555,620 → 555,555 B (-65 B). CSS does not move.
 - The speed numbers are medians of several runs (see each section). The PC
   figures were taken with nothing else running: a compile in the background
   made every start-up number about 20% worse.
