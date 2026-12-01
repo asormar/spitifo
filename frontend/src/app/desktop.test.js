@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   RAIL_COLLAPSED,
   RAIL_DEFAULT,
@@ -35,5 +35,47 @@ describe("railWidth", () => {
     expect(railWidth(true, RAIL_DEFAULT)).toBe(RAIL_COLLAPSED);
     expect(railWidth(true, 320)).toBe(RAIL_COLLAPSED);
     expect(railWidth(false, 260)).toBe(260);
+  });
+});
+
+describe("los ajustes del escritorio se recuerdan al recargar", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  });
+
+  const loadWith = async (saved) => {
+    vi.stubGlobal("localStorage", { getItem: (k) => saved[k] ?? null, setItem: () => {} });
+    vi.resetModules();
+    return import("./desktop.js");
+  };
+
+  it("lee el riel plegado y los dos anchos guardados al crearse", async () => {
+    const d = await loadWith({
+      "spitifo:rail-collapsed": "1",
+      "spitifo:rail-width": "260",
+      "spitifo:panel-width": "400",
+    });
+    expect(d.collapsedSetting.get()).toBe(true);
+    expect(d.railSetting.get()).toBe(260);
+    expect(d.panelSetting.get()).toBe(400);
+  });
+
+  it("sin nada guardado o con basura, vale el valor por defecto", async () => {
+    const empty = await loadWith({});
+    expect(empty.collapsedSetting.get()).toBe(false);
+    expect(empty.railSetting.get()).toBe(RAIL_DEFAULT);
+    expect(empty.panelSetting.get()).toBe(340);
+    const junk = await loadWith({ "spitifo:rail-width": "ancho", "spitifo:panel-width": "x" });
+    expect(junk.railSetting.get()).toBe(RAIL_DEFAULT);
+    expect(junk.panelSetting.get()).toBe(340);
+  });
+
+  it("un almacen que lanza no rompe el arranque", async () => {
+    vi.stubGlobal("localStorage", { getItem: () => { throw new Error("bloqueado"); } });
+    vi.resetModules();
+    const d = await import("./desktop.js");
+    expect(d.collapsedSetting.get()).toBe(false);
+    expect(d.railSetting.get()).toBe(RAIL_DEFAULT);
   });
 });
