@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { keyUrl } from "../shared/api.js";
 import { cx } from "../shared/ui.jsx";
 import { usePc } from "../shared/viewport.js";
@@ -6,8 +6,9 @@ import { useNav } from "../app/useNav.js";
 import { useEngine } from "../player/useEngine.js";
 import { Icon } from "./icons.jsx";
 import { Bars } from "./rows.jsx";
-import { AlbumCard, AllSongs, ArtistCard, Cards, ListCard, NewListCard, SectionHead, Shelf } from "./cards.jsx";
-import { libraryCounts, libraryGrid, toggleFilter, topArtists } from "./home.js";
+import { AlbumCard, AllSongs, ArtistCard, Cards, Cover, NewListCard, SectionHead, Shelf, coverOf } from "./cards.jsx";
+import { albumTone, libraryCounts, libraryGrid, plural, songs, toggleFilter, toneOf, topArtists } from "./home.js";
+import { useMore } from "./useMore.js";
 import { libraryView, viewOf, withView, foldersOf, looseOf, mosaicSources } from "./libraryView.js";
 import { playlists } from "./playlists.js";
 import { useSaved } from "./saved.js";
@@ -21,7 +22,8 @@ import "./libraryTools.css";
    TU BIBLIOTECA (consulta vacia)
 
    Telefono: la tarjeta de Todas tus canciones, cuatro cifras, los estantes y
-   ahora tambien vista lista/cuadrícula y una fila de carpetas. Escritorio:
+   ahora tambien vista lista/cuadrícula y una fila de carpetas. En lista, los
+   estantes van en filas. Escritorio:
    cifras, filtros y rejilla; la vista se recuerda por pestaña. Lo que suena
    lleva el acento rosa y las barras del ecualizador, igual que en Inicio.
    ------------------------------------------------------------------------- */
@@ -41,7 +43,20 @@ const Tile = ({ n, icon, label, onClick }) => (
   </button>
 );
 
-/* Fila densa de una lista en la vista de lista. */
+/* Fila densa de la vista de lista: portada de 48 px, nombre y subtitulo. */
+const Row = ({ cover, name, sub, playing, children, onClick }) => (
+  <button type="button" className={cx("lrow", playing && "lrow--playing")}
+    aria-label={`Abrir ${name}, ${sub}`} onClick={onClick}>
+    <span className="lrow__cv">{cover}</span>
+    <span className="lrow__tx">
+      <span className="lrow__t">{name}</span>
+      <span className="lrow__s">{sub}</span>
+    </span>
+    {children}
+    <span className="lrow__more" aria-hidden="true"><Icon name="CaretRight" size="md" /></span>
+  </button>
+);
+
 function LibraryRow({ list, byKey, savedById, ctx }) {
   const srcs = list.is_folder
     ? []
@@ -51,25 +66,49 @@ function LibraryRow({ list, byKey, savedById, ctx }) {
   const playingNow = useEngine((s) => playing && s.playing);
   const total = list.keys.filter((k) => byKey.has(k) || savedById.has(k)).length;
   const sub = list.is_folder
-    ? `Carpeta · ${list.keys.length} ${list.keys.length === 1 ? "lista" : "listas"}`
-    : `Lista · ${total} ${total === 1 ? "canción" : "canciones"}`;
+    ? `Carpeta · ${plural(list.keys.length, "lista", "listas")}`
+    : `Lista · ${songs(total)}`;
   return (
-    <button type="button" className={cx("lrow", playing && "lrow--playing")}
-      aria-label={`Abrir ${list.name}, ${sub}`}
-      onClick={() => ctx.open({ type: "list", id: list.id })}>
-      <span className="lrow__cv">
-        {srcs.length ? <img src={srcs[0]} alt="" loading="lazy" decoding="async" />
-          : <span className={cx("cv", "mos")} aria-hidden="true">
-            {list.is_folder ? <Icon name="Folder" weight="fill" size="lg" /> : <Icon name="MusicNotes" size="lg" />}
-          </span>}
-      </span>
-      <span className="lrow__tx">
-        <span className="lrow__t">{list.name}</span>
-        <span className="lrow__s">{sub}</span>
-      </span>
+    <Row name={list.name} sub={sub} playing={playing}
+      onClick={() => ctx.open({ type: "list", id: list.id })}
+      cover={srcs.length ? <img src={srcs[0]} alt="" loading="lazy" decoding="async" />
+        : <span className="cv" aria-hidden="true">
+          {list.is_folder ? <Icon name="Folder" weight="fill" size="lg" /> : <Icon name="MusicNotes" size="lg" />}
+        </span>}>
       {playing && <Bars on={playingNow} />}
-      <span className="lrow__more" aria-hidden="true"><Icon name="CaretRight" size="md" /></span>
-    </button>
+    </Row>
+  );
+}
+
+const TITLES = { list: "Listas", artist: "Artistas", album: "Álbumes" };
+const asCards = (kind, items) => items.map((item) => ({ kind, item }));
+
+/* Los mismos { kind, item } que la cuadricula, en filas y de a 60. `heads`:
+   un titulo al empezar cada tipo. */
+function Rows({ cards, model, savedById, ctx, heads }) {
+  const [shown, more] = useMore(cards.length);
+  return (
+    <div className="lrows">
+      {cards.slice(0, shown).map(({ kind, item }, i) => {
+        const artist = kind === "artist";
+        return (
+          <Fragment key={item.id}>
+            {heads && kind !== cards[i - 1]?.kind && <SectionHead title={TITLES[kind]} />}
+            {kind === "list" ? (
+              <LibraryRow list={item} byKey={model.byKey} savedById={savedById} ctx={ctx} />
+            ) : (
+              <Row name={item.name}
+                sub={artist ? `Artista · ${songs(item.entries.length)}` : `Álbum · ${item.artist}`}
+                onClick={() => ctx.open({ type: kind, id: item.id })}
+                cover={<Cover size={48} round={artist} label={item.name} target={item.id}
+                  tone={artist ? toneOf(item.name) : albumTone(item.artist, item.name)}
+                  src={coverOf(item.entries)} />} />
+            )}
+          </Fragment>
+        );
+      })}
+      {more && <div ref={more} className="sentinel" />}
+    </div>
   );
 }
 
@@ -97,10 +136,12 @@ export default function LibraryHome({ model, ctx }) {
       onShuffle={() => ctx.playGroup(model.entries, true, "library:")}
     />
   );
-  const cards = useMemo(() => (pc ? libraryGrid(index, looseOf(lists), filter) : []), [pc, index, lists, filter]);
+  /* En el telefono, esta rejilla es la de "Tus listas". */
+  const kind = pc ? filter : "lists";
+  const cards = useMemo(() => libraryGrid(index, looseOf(lists), kind), [index, lists, kind]);
   const artists = useMemo(() => topArtists(index.artists, PHONE_SHELF), [index]);
   const folders = useMemo(() => foldersOf(lists), [lists]);
-  const loose = useMemo(() => looseOf(lists), [lists]);
+  const albums = index.albums.slice(0, PHONE_SHELF);
   const newFolder = (name) => {
     const id = playlists.createFolder(name);
     if (id) ctx.show(`Carpeta «${name}» creada`);
@@ -123,14 +164,16 @@ export default function LibraryHome({ model, ctx }) {
     </div>
   );
 
-  const items = view === "list" ? (
-    <div className="lrows">
-      {folders.map((f) => <LibraryRow key={f.id} list={f} byKey={model.byKey} savedById={savedById} ctx={ctx} />)}
-      {loose.map((p) => <LibraryRow key={p.id} list={p} byKey={model.byKey} savedById={savedById} ctx={ctx} />)}
-    </div>
+  const list = view === "list";
+  const rows = (of, heads) => (
+    <Rows key={kind} cards={of} model={model} savedById={savedById} ctx={ctx} heads={heads} />
+  );
+  /* Las carpetas abren las filas; en la cuadricula van arriba, en su fila. */
+  const items = list ? (
+    rows(kind === "all" || kind === "lists" ? [...asCards("list", folders), ...cards] : cards, kind === "all")
   ) : (
     <div className={pc ? "grid grid--6" : "grid"}>
-      {filter === "lists" && listsReady && !loose.length && <NewListCard ctx={ctx} />}
+      {filter === "lists" && listsReady && !cards.length && <NewListCard ctx={ctx} />}
       <Cards key={filter} cards={cards} byKey={model.byKey} ctx={ctx} tag />
     </div>
   );
@@ -183,17 +226,21 @@ export default function LibraryHome({ model, ctx }) {
       {artists.length > 0 && (
         <section className="sec" aria-labelledby="l-art">
           <SectionHead id="l-art" title="Artistas" onAll={open("artists")} label="Ver todos los artistas" />
-          <Shelf>
-            {artists.map((g) => <ArtistCard key={g.id} g={g} ctx={ctx} />)}
-          </Shelf>
+          {list ? rows(asCards("artist", artists)) : (
+            <Shelf>
+              {artists.map((g) => <ArtistCard key={g.id} g={g} ctx={ctx} />)}
+            </Shelf>
+          )}
         </section>
       )}
       {count.albums > 0 && (
         <section className="sec" aria-labelledby="l-alb">
           <SectionHead id="l-alb" title="Álbumes" onAll={open("albums")} label="Ver todos los álbumes" />
-          <Shelf>
-            {index.albums.slice(0, PHONE_SHELF).map((g) => <AlbumCard key={g.id} g={g} ctx={ctx} />)}
-          </Shelf>
+          {list ? rows(asCards("album", albums)) : (
+            <Shelf>
+              {albums.map((g) => <AlbumCard key={g.id} g={g} ctx={ctx} />)}
+            </Shelf>
+          )}
         </section>
       )}
     </div>

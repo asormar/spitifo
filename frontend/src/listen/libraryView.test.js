@@ -1,10 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   PLAYLIST_FILTERS,
   ariaSortOf,
   cycleSort,
   duplicateKeys,
   filterRows,
+  libraryView,
   foldersOf,
   looseOf,
   membersOf,
@@ -37,7 +38,20 @@ describe("vista lista/cuadrícula por pestaña", () => {
     expect(parseViewMap('{"listen":"list","search":"rara","home":3}')).toEqual({ listen: "list" });
     expect(parseViewMap("[]")).toEqual({});
   });
+
+  it("elegir una vista la aplica y la guarda en JSON", () => {
+    const store = new Map();
+    vi.stubGlobal("localStorage", { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)) });
+    libraryView.set(withView(libraryView.get(), "listen", "list"));
+    expect(viewOf(libraryView.get(), "listen")).toBe("list");
+    expect(JSON.parse(store.get("spitifo.library.view"))).toEqual({ listen: "list" });
+    libraryView.set(withView(libraryView.get(), "listen", "grid"));
+    expect(viewOf(libraryView.get(), "listen")).toBe("grid");
+    expect(parseViewMap(store.get("spitifo.library.view"))).toEqual({ listen: "grid" });
+  });
 });
+
+afterEach(() => vi.unstubAllGlobals());
 
 describe("columnas que ordenan de verdad", () => {
   it("cicla ascendente, descendente, original", () => {
