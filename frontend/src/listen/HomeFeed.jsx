@@ -1,4 +1,4 @@
-import { memo, useMemo } from "react";
+import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { engine } from "../player/engine.js";
 import { useEngine, useEngineTime } from "../player/useEngine.js";
 import { usePc } from "../shared/viewport.js";
@@ -45,10 +45,23 @@ import "./home.css";
    `usePc()` aqui y no el CSS, asi no se montan las que no se ven.
    ------------------------------------------------------------------------- */
 
-/* Cupo de cada estante en el telefono: ocho, para que haya "Ver todo" de verdad
-   (Decision 2). En PC se mantiene el tamano de siempre. */
-const PHONE = { cont: 8, done: 8, top: 8, added: 8, lists: 8, albums: 8, artists: 8 };
-const PC = { cont: 5, done: 5, top: 5, added: 5, lists: 5, albums: 5, artists: 6 };
+/* Las columnas que la rejilla de PC mete en `width`: tarjetas de 176 px como
+   minimo con 20 de hueco (.listen .grid, listen.css). */
+export const rowCap = (width) => Math.max(1, Math.floor((width + 20) / 196));
+
+/* El cupo sigue al ancho del feed. Oculto (ancho 0) conserva el ultimo; el
+   primer aviso del observador llega antes de pintar. */
+function useRowCap(pc) {
+  const ref = useRef(null);
+  const [n, setN] = useState(5);
+  useLayoutEffect(() => {
+    if (!pc) return;
+    const ro = new ResizeObserver(([{ contentRect: r }]) => r.width && setN(rowCap(r.width)));
+    ro.observe(ref.current);
+    return () => ro.disconnect();
+  }, [pc]);
+  return [ref, n];
+}
 
 /* Preguntas al motor como booleanos: con el motor emitiendo cuatro veces por
    segundo, una tarjeta solo se repinta si cambia lo suyo. */
@@ -160,23 +173,27 @@ export default memo(function HomeFeed({ index, byKey, lists, listsReady, ctx, ac
   const pc = usePc();
   const hist = useHistory();
   const entries = index.entries;
-  const cap = pc ? PC : PHONE;
+  const [feed, cols] = useRowCap(pc);
+  /* Cupo de cada estante: en el telefono ocho, para que haya "Ver todo" de
+     verdad (Decision 2); en PC una fila completa y la tabla en cinco. */
+  const n = pc ? cols : 8;
+  const topCap = pc ? 5 : 8;
 
-  const cont = useMemo(() => continueItems(hist, byKey, cap.cont), [hist, byKey, cap]);
-  const done = useMemo(() => finishedItems(hist, byKey, cap.done), [hist, byKey, cap]);
+  const cont = useMemo(() => continueItems(hist, byKey, n), [hist, byKey, n]);
+  const done = useMemo(() => finishedItems(hist, byKey, n), [hist, byKey, n]);
   const top = useMemo(() => topItems(hist, byKey, TOP_ALL), [hist, byKey]);
-  const added = useMemo(() => recentEntries(entries, cap.added), [entries, cap]);
-  const artists = useMemo(() => topArtists(index.artists, cap.artists), [index, cap]);
-  const albums = useMemo(() => recentAlbums(index.albums, cap.albums), [index, cap]);
+  const added = useMemo(() => recentEntries(entries, n), [entries, n]);
+  const artists = useMemo(() => topArtists(index.artists, n), [index, n]);
+  const albums = useMemo(() => recentAlbums(index.albums, n), [index, n]);
 
   const topEntries = useMemo(() => top.map((i) => i.entry), [top]);
   /* Las filas que ensena la tabla: el rango de Mayus+clic no sale de ellas. */
-  const topShown = useMemo(() => topEntries.slice(0, cap.top), [topEntries, cap]);
+  const topShown = useMemo(() => topEntries.slice(0, topCap), [topEntries, topCap]);
 
   const open = (what) => () => ctx.open({ type: "all", what });
 
   return (
-    <div className="hfeed">
+    <div className="hfeed" ref={feed}>
       <Mezcla entries={entries} byKey={byKey} ctx={ctx} top={top} recent={added} />
 
       {cont.length > 0 && (
@@ -208,7 +225,7 @@ export default memo(function HomeFeed({ index, byKey, lists, listsReady, ctx, ac
           {pc ? (
             <>
               <Thead />
-              {top.slice(0, cap.top).map(({ entry, plays }, i) =>
+              {top.slice(0, topCap).map(({ entry, plays }, i) =>
                 ctx.song(entry, topEntries, {
                   rank: i + 1,
                   visible: topShown,
@@ -220,7 +237,7 @@ export default memo(function HomeFeed({ index, byKey, lists, listsReady, ctx, ac
             </>
           ) : (
             <Shelf>
-              {top.slice(0, cap.top).map(({ entry, plays }) => (
+              {top.slice(0, topCap).map(({ entry, plays }) => (
                 <TopCard
                   key={entry.key}
                   entry={entry}
@@ -251,7 +268,7 @@ export default memo(function HomeFeed({ index, byKey, lists, listsReady, ctx, ac
           <SectionHead id="h-lis" title="Tus listas" onAll={lists.length ? open("lists") : undefined} />
           <Shelf grid={pc}>
             {lists.length ? (
-              lists.slice(0, cap.lists).map((p) => <ListCard key={p.id} list={p} byKey={byKey} ctx={ctx} />)
+              lists.slice(0, n).map((p) => <ListCard key={p.id} list={p} byKey={byKey} ctx={ctx} />)
             ) : (
               <NewListCard ctx={ctx} />
             )}

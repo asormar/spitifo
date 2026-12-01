@@ -5,8 +5,6 @@
    ------------------------------------------------------------------------- */
 
 .sscr {
-  max-width: 1200px;
-  margin: 0 auto;
   /* Alto de las filas de la biblioteca (.srow): DEBE coincidir con .listen. */
   --row-h: var(--row-h-pc);
 }
@@ -88,6 +86,7 @@
 }
 
 .fine {
+  max-width: 70ch;
   margin: var(--sp-3) 0 0;
   color: var(--mut);
   font-size: var(--fs-label);
@@ -274,8 +273,20 @@
   }
 
   .gtiles {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
     gap: var(--sp-3);
+  }
+
+  .gtiles li {
+    max-width: 240px;
+  }
+
+  .sscr .alshelf {
+    grid-auto-columns: minmax(0, 240px);
+  }
+
+  .sscr .alcard {
+    max-width: none;
   }
 
   .gt {
