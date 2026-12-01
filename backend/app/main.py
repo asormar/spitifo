@@ -2456,9 +2456,12 @@ async def download(request: Request):
             raise HTTPException(422, "esta pista no es descargable (solo preview)")
 
         try:
-            result = await download_track(track, req.fmt)
+            destino: list = []  # el storage donde quedo el archivo
+            result = await download_track(
+                track, req.fmt, on_destination=destino.append)
             await asyncio.to_thread(
-                link_saved_download, track.to_dict(), result.get("key"))
+                link_saved_download, track.to_dict(), result.get("key"),
+                destino[-1] if destino else None)
         except ValueError as e:
             raise HTTPException(422, str(e))
         except Exception as e:
