@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { fetchErr, rowKey } from "../shared/api.js";
 import { JOB_DISMISS_MS } from "./constants.js";
 import { downloadTrack } from "./downloadTrack.js";
+import { dismissJob, jobsStore, setJobFor } from "./jobsStore.js";
 import { noticeFromError, noticeFromJob, noticeFromSuccess } from "./searchPlan.js";
 
 /* ---------------------------------------------------------------------------
@@ -57,8 +58,17 @@ export default function useDownloads({ query, mode, fmt, media, runs, onLibraryC
       const key = rowKey(t);
       setBusyIds((cur) => new Set(cur).add(key));
       setNotice(null);
+      /* Un final anterior no es el estado de esta bajada: sale (el almacen solo
+         descarta fallos) y el nuevo estrena aviso. */
+      if (jobsStore.getJobs()[key]?.status === "done") {
+        setJobFor(key, { status: "error" });
+        dismissJob(key);
+      }
       try {
         const res = await downloadTrack(t, { query, fmt, media, mode, height });
+        /* Las directas no tienen job: este es su aviso. En las de la cola ya
+           esta terminado y no sale otra tarjeta. */
+        setJobFor(key, { status: "done", progress: 100, title: t.title });
         setNotice(noticeFromSuccess(res, query));
         setDownloadedIds((cur) => new Set(cur).add(key));
         onLibraryChanged();

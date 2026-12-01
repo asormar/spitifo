@@ -20,12 +20,12 @@ export function missingSentence(titles = []) {
   } escuchar 30 s.`;
 }
 
-/* El resumen de un grupo terminado, para el toast. */
+/* El resumen de un grupo terminado, para su aviso. */
 export function groupToast(title, { done, total, failed }) {
   if (failed > 0) {
     return `${title}: ${done} de ${total}, ${failed} ${failed === 1 ? "falló" : "fallaron"}`;
   }
-  return `${title}: ${done} ${done === 1 ? "descargada" : "descargadas"}`;
+  return `${title}: ${done} ${done === 1 ? "canción descargada" : "canciones descargadas"}`;
 }
 
 /* --- Descargas que no se pierden -------------------------------------------- */

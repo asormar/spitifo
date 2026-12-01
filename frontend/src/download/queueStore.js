@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { API, errMsg, rowKey } from "../shared/api.js";
-import { setJobFor } from "./jobsStore.js";
+import { dismissJob, setJobFor } from "./jobsStore.js";
 import { verdictStore } from "./verdict.js";
 import { groupToast, reattachText } from "./albumText.js";
 import { markQueueReady } from "./queueBoot.js";
@@ -272,8 +272,9 @@ export function createQueueStore(fetchImpl = defaultFetch) {
     else w.resolve(out.value);
   };
 
-  const publishJob = (it) => {
-    const patch = jobPatch(it);
+  /* `grouped`: la fila sigue su estado, pero no tiene tarjeta; avisa el grupo. */
+  const publishJob = (it, extra) => {
+    const patch = { ...jobPatch(it), grouped: Boolean(it.group?.id), ...extra };
     const sig = JSON.stringify(patch);
     if (published.get(it.id) === sig) return;
     published.set(it.id, sig);
@@ -281,7 +282,7 @@ export function createQueueStore(fetchImpl = defaultFetch) {
   };
 
   /* Reduce un payload de GET /api/downloads. Las transiciones a terminal son
-     las que disparan el veredicto, el refresco de biblioteca y el toast de grupo
+     las que disparan el veredicto, el refresco de biblioteca y el aviso de grupo
      (una sola vez por transicion, aunque el sondeo siga trayendo el item). */
   const applyPayload = (d) => {
     const incoming = (d?.items || []).map(normalizeItem);
@@ -294,7 +295,12 @@ export function createQueueStore(fetchImpl = defaultFetch) {
 
     for (const it of incoming) {
       const prev = prevById.get(it.id);
-      if (!firstPayload || BUSY_STATES.has(it.status)) publishJob(it);
+      if (BUSY_STATES.has(it.status) || (!firstPayload && prev?.status !== it.status)) publishJob(it);
+      /* Lo que ya habia terminado al abrir no se vuelve a avisar: un fallo
+         solo marca su fila. */
+      else if (!firstPayload && it.status === "error" && !published.has(it.id)) {
+        publishJob(it, { cardGone: true });
+      }
 
       if (it.status === "done" && prev?.status !== "done") {
         if (it.match) verdictStore.setFromDownload(it.track, it.query || "", { match: it.match, real_title: it.real_title });
@@ -330,7 +336,21 @@ export function createQueueStore(fetchImpl = defaultFetch) {
          descarga suelta es su propio grupo: refresca en el acto. */
       if (s.ended && unrefreshed.delete(g.id)) hooks.onLibrary?.();
       if (g.single) continue;
-      if (s.ended && wasEnded.get(g.id) === false) hooks.onToast?.(groupToast(g.title, s));
+      /* Se acaba de cerrar, o llego ya cerrado entre dos sondeos. */
+      const closed = !firstPayload && s.ended &&
+        (wasEnded.get(g.id) === false || g.items.some((i) => !prevById.has(i.id)));
+      /* Un fallo anterior no vale si el grupo vuelve a andar o se cierra otra
+         vez; sin tarjeta, ademas, taparia el aviso nuevo. */
+      if (!s.ended || closed) dismissJob(g.id);
+      /* Cancelado entero: no hay nada que contar. */
+      if (closed && s.done + s.failed) {
+        setJobFor(g.id, {
+          status: s.failed ? "error" : "done",
+          progress: 100,
+          title: g.title,
+          summary: groupToast(g.title, s),
+        });
+      }
     }
     /* Un grupo que sale de la cola sin verse cerrar (el servidor limpia lo
        terminado) tambien refresca, una sola vez para todos. */

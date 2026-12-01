@@ -1,7 +1,11 @@
+import { createElement as h } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { activeGroup, backoffDelay, createQueueStore, groupItems, groupSummary, jobPatch, networkPayload, pollDelay, POLL_ACTIVE_MS, POLL_IDLE_MS, POLL_QUEUED_MS } from "./queueStore.js";
 import { noticeFromJob } from "./searchPlan.js";
-import { jobsStore } from "./jobsStore.js";
+import { JOB_DISMISS_MS } from "./constants.js";
+import { dismissJob, jobsStore } from "./jobsStore.js";
+import { ProgressStack } from "./progress.jsx";
 import { verdictStore } from "./verdict.js";
 import { __setScreenOff } from "../shared/screenState.js";
 
@@ -26,6 +30,10 @@ const deferred = () => {
 };
 
 afterEach(() => {
+  for (const key of Object.keys(jobsStore.getJobs())) {
+    jobsStore.setJobFor(key, { status: "error" });
+    dismissJob(key);
+  }
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -134,8 +142,11 @@ describe("cola: espejo de GET /api/downloads", () => {
     expect(verdict).toHaveBeenCalledTimes(1);
     expect(verdict).toHaveBeenCalledWith(queued.track, "q", { match: "match", real_title: "Real" });
     expect(onLibrary).toHaveBeenCalledTimes(1);
-    expect(onToast).toHaveBeenCalledTimes(1);
-    expect(onToast).toHaveBeenCalledWith("Dynamo: 1 descargada");
+    expect(onToast).not.toHaveBeenCalled();
+    expect(jobsStore.getJobs()["album:2"]).toMatchObject({
+      status: "done",
+      summary: "Dynamo: 1 canción descargada",
+    });
     s.dispose();
   });
 
@@ -589,6 +600,158 @@ describe("cola: informe de red perdido", () => {
     items = [item(80, "downloading")];
     await s.pollNow();
     expect(reports).toBe(2);
+    s.dispose();
+  });
+});
+
+describe("R33: un solo aviso por descarga o álbum", () => {
+  it("un álbum de 4 canciones da un solo aviso al acabar y ninguna tarjeta por pista", () => {
+    const s = createQueueStore();
+    const onToast = vi.fn();
+    s.setHooks({ onToast });
+    const group = { id: "album:malq", title: "EL MAL QUERER" };
+    const ids = ["201", "202", "203", "204"];
+
+    s.applyPayload({ items: ids.map((id) => item(id, "queued", { group })) });
+    expect(renderToStaticMarkup(h(ProgressStack))).not.toContain('class="prog ');
+
+    for (const n of [1, 2, 3]) {
+      s.applyPayload({
+        items: ids.map((id, idx) => item(id, idx < n ? "done" : "queued", { group })),
+      });
+      expect(renderToStaticMarkup(h(ProgressStack))).not.toContain('class="prog ');
+    }
+
+    s.applyPayload({ items: ids.map((id) => item(id, "done", { group })) });
+    const html = renderToStaticMarkup(h(ProgressStack));
+    expect(onToast).not.toHaveBeenCalled();
+    expect(html.match(/class="prog /g)).toHaveLength(1);
+    expect(html).toContain("is-done");
+    expect(html).toContain("EL MAL QUERER: 4 canciones descargadas");
+    expect(html).not.toContain("Listo, está en tu biblioteca");
+    s.dispose();
+  });
+
+  it("un álbum con un fallo da el aviso 'D de T, 1 falló' y la fila conserva su motivo R05", () => {
+    vi.useFakeTimers();
+    const s = createQueueStore();
+    const onToast = vi.fn();
+    s.setHooks({ onToast });
+    const group = { id: "album:malq-fail", title: "EL MAL QUERER" };
+
+    s.applyPayload({
+      items: [
+        item("211", "queued", { group }),
+        item("212", "queued", { group }),
+        item("213", "queued", { group }),
+        item("214", "queued", { group }),
+      ],
+    });
+    s.applyPayload({
+      items: [
+        item("211", "done", { group }),
+        item("212", "done", { group }),
+        item("213", "error", { group, error: "network", error_code: "transient" }),
+        item("214", "done", { group }),
+      ],
+    });
+
+    const html = renderToStaticMarkup(h(ProgressStack));
+    expect(onToast).not.toHaveBeenCalled();
+    expect(html.match(/class="prog /g)).toHaveLength(1);
+    expect(html).toContain("is-failed");
+    expect(html).toContain("EL MAL QUERER: 3 de 4, 1 falló");
+    expect(html).not.toContain("Listo, está en tu biblioteca");
+    expect(jobsStore.getJobs().itunest213).toMatchObject({
+      status: "error",
+      error_code: "transient",
+    });
+
+    vi.advanceTimersByTime(JOB_DISMISS_MS);
+    expect(renderToStaticMarkup(h(ProgressStack))).not.toContain('class="prog ');
+    expect(jobsStore.getJobs().itunest213.status).toBe("error");
+    s.dispose();
+  });
+
+  it("una descarga suelta en cola da un solo aviso 'Listo, está en tu biblioteca'", () => {
+    const s = createQueueStore();
+    const onToast = vi.fn();
+    s.setHooks({ onToast });
+    s.applyPayload({ items: [item("221", "queued")] });
+    s.applyPayload({ items: [item("221", "done")] });
+    const html = renderToStaticMarkup(h(ProgressStack));
+    expect(onToast).not.toHaveBeenCalled();
+    expect(html.match(/class="prog /g)).toHaveLength(1);
+    expect(html).toContain("is-done");
+    expect(html).toContain("Listo, está en tu biblioteca");
+    s.dispose();
+  });
+
+  it("un álbum cancelado entero no saca aviso de descargadas", () => {
+    const s = createQueueStore();
+    const onToast = vi.fn();
+    s.setHooks({ onToast });
+    const group = { id: "album:cancel", title: "EL MAL QUERER" };
+    s.applyPayload({ items: [item("231", "queued", { group })] });
+    s.applyPayload({ items: [item("231", "cancelled", { group })] });
+    expect(onToast).not.toHaveBeenCalled();
+    expect(renderToStaticMarkup(h(ProgressStack))).not.toContain('class="prog ');
+    s.dispose();
+  });
+
+  const cards = () => renderToStaticMarkup(h(ProgressStack)).match(/class="prog /g)?.length || 0;
+  const g = { id: "playlist:7", title: "Verano" };
+
+  it("un fallo repetido tras reintentar vuelve a avisar, aunque la tarjeta anterior ya venció", () => {
+    vi.useFakeTimers();
+    const s = createQueueStore();
+    const poll = (b) => s.applyPayload({ items: [item(241, "done", { group: g }), item(242, b, { group: g })] });
+    poll("queued");
+    poll("error");
+    vi.advanceTimersByTime(JOB_DISMISS_MS);
+    expect(cards()).toBe(0);
+    poll("queued");
+    poll("error");
+    expect(cards()).toBe(1);
+    s.dispose();
+  });
+
+  it("reintentar con éxito cambia el aviso de fallo por uno solo de éxito", () => {
+    const s = createQueueStore();
+    const poll = (b) => s.applyPayload({ items: [item(243, "done", { group: g }), item(244, b, { group: g })] });
+    poll("queued");
+    poll("error");
+    poll("queued");
+    expect(cards()).toBe(0);
+    poll("done");
+    expect(cards()).toBe(1);
+    expect(renderToStaticMarkup(h(ProgressStack))).toContain("Verano: 2 canciones descargadas");
+    s.dispose();
+  });
+
+  it("un grupo que ningún sondeo vio en marcha también avisa una vez", () => {
+    const s = createQueueStore();
+    s.applyPayload({ items: [] });
+    s.applyPayload({ items: [item(245, "done", { group: g })] });
+    s.applyPayload({ items: [item(245, "done", { group: g })] });
+    expect(cards()).toBe(1);
+    expect(renderToStaticMarkup(h(ProgressStack))).toContain("Verano: 1 canción descargada");
+    s.dispose();
+  });
+
+  it("lo que ya estaba terminado al abrir no avisa al llegar el segundo sondeo", () => {
+    const s = createQueueStore();
+    const old = [
+      item(251, "done"), item(252, "error", { error_code: "transient" }),
+      item(253, "done", { group: g }),
+    ];
+    s.applyPayload({ items: old });
+    s.applyPayload({ items: [item(254, "queued"), ...old] });
+    s.applyPayload({ items: [item(254, "done"), ...old] });
+    expect(cards()).toBe(1);
+    expect(renderToStaticMarkup(h(ProgressStack))).toContain("Canción 254");
+    /* La fila de la fallida conserva su motivo, sin tarjeta. */
+    expect(jobsStore.getJobs().itunest252).toMatchObject({ status: "error", error_code: "transient" });
     s.dispose();
   });
 });

@@ -36,15 +36,21 @@ describe("missingSentence", () => {
 });
 
 describe("groupToast", () => {
-  it("resume un grupo completo", () => {
+  it("resume un grupo completo en plural y singular", () => {
     expect(groupToast("Canción animal", { done: 9, total: 9, failed: 0 })).toBe(
-      "Canción animal: 9 descargadas"
+      "Canción animal: 9 canciones descargadas"
+    );
+    expect(groupToast("Dynamo", { done: 1, total: 1, failed: 0 })).toBe(
+      "Dynamo: 1 canción descargada"
     );
   });
 
-  it("dice cuantas fallaron", () => {
+  it("dice cuantas fallaron en singular y plural", () => {
     expect(groupToast("Canción animal", { done: 8, total: 9, failed: 1 })).toBe(
       "Canción animal: 8 de 9, 1 falló"
+    );
+    expect(groupToast("Canción animal", { done: 2, total: 4, failed: 2 })).toBe(
+      "Canción animal: 2 de 4, 2 fallaron"
     );
   });
 });
