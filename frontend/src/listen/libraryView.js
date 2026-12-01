@@ -21,17 +21,10 @@ const read = () => {
     return null;
   }
 };
-const write = (value) => {
-  try {
-    if (typeof localStorage !== "undefined") localStorage.setItem("spitifo.library.view", value);
-  } catch {
-    /* Sin almacen: el valor sigue vigente mientras dure la visita. */
-  }
-};
-
+/* Acepta lo guardado (texto) y lo que llega de `set` (el mapa ya armado). */
 export function parseViewMap(raw) {
   try {
-    const parsed = JSON.parse(raw);
+    const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
     const out = {};
     for (const [tab, view] of Object.entries(parsed)) {
@@ -43,9 +36,10 @@ export function parseViewMap(raw) {
   }
 }
 
+/* `localSetting` guarda lo que devuelve `write`: el mapa en JSON. */
 export const libraryView = localSetting("spitifo.library.view", {}, {
   read,
-  write: (map) => write(JSON.stringify(map)),
+  write: JSON.stringify,
   normalize: parseViewMap,
 });
 
