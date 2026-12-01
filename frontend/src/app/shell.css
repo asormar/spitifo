@@ -387,6 +387,16 @@ html[data-vt="mode"]::view-transition-new(screen) {
   text-align: center;
 }
 
+/* Nunca tapa las barras flotantes: entera por encima del mini-reproductor (y
+   bajo la pildora de descargas); sin el, pegada a la navegacion, bajo ella. */
+body.has-mini .swipe-hint {
+  bottom: calc(var(--nav-h) + var(--mini-h) - var(--sp-1) / 2);
+}
+
+body.has-queue:not(.has-mini) .swipe-hint {
+  bottom: var(--nav-h);
+}
+
 /* --- Boton redondo del chrome --------------------------------------------- */
 
 /* Volver, tema, "+" de las listas, los botones de la barra del reproductor, los
