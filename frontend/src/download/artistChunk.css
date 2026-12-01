@@ -53,11 +53,13 @@
   overflow-wrap: anywhere;
 }
 
-.aphero__t p {
-  margin: var(--sp-1) 0 0;
-  color: var(--mut);
-  font-size: var(--fs-caption);
-  line-height: 1.4;
+.aphero__t .dline {
+  margin-top: var(--sp-2);
+}
+
+/* La barra va donde en las demas fichas: pegada a los bordes y arriba. */
+.apage .apbar {
+  margin: calc(-1 * var(--sp-3)) calc(-1 * var(--gutter) - var(--sp-2));
 }
 
 /* La portada redonda del artista; cuadrada la de un disco. Doble clase: la .cv
@@ -113,15 +115,6 @@
   margin-left: auto;
   color: var(--mut);
   font-size: var(--fs-caption);
-}
-
-/* --- Fila de acciones ------------------------------------------------------- */
-
-.apacts {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--sp-2);
 }
 
 /* --- Rejilla de discos ----------------------------------------------------- */
@@ -344,6 +337,22 @@
 
   .aphero__t h1 {
     font-size: var(--fs-display-xl);
+  }
+
+  .aphero .dline {
+    justify-content: flex-start;
+  }
+
+  .apage .dplay {
+    margin-inline: 0;
+  }
+
+  .apage .apbar {
+    justify-content: flex-start;
+  }
+
+  .apage .dbar__title {
+    display: none;
   }
 
   .apgrid {

@@ -82,13 +82,6 @@
   padding: 0 var(--gutter);
 }
 
-.dhero__back {
-  position: absolute;
-  z-index: 2;
-  top: var(--sp-1);
-  left: var(--gutter);
-}
-
 .dhero__art {
   display: grid;
   place-items: center;
@@ -112,6 +105,7 @@
 
 .dhero__body {
   display: flex;
+  align-self: stretch;
   flex-direction: column;
   align-items: center;
   gap: var(--sp-2);
@@ -121,13 +115,7 @@
 
 .dhero__top {
   display: flex;
-  align-items: flex-start;
   justify-content: center;
-  gap: var(--sp-2);
-}
-
-.dhero__more {
-  flex: none;
 }
 
 .dhero h1 {
@@ -140,31 +128,6 @@
 
 .dhero__top .nfield {
   margin-top: var(--sp-3);
-}
-
-.dhero__by {
-  display: inline-flex;
-  align-items: center;
-  min-height: var(--hit);
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--action);
-  font: 700 var(--fs-body) var(--font-body);
-  cursor: pointer;
-}
-
-.dhero__meta {
-  margin: 0;
-  color: var(--mut);
-  font-size: var(--fs-caption);
-}
-
-.dacts {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: var(--sp-2);
 }
 
 /* «Ver en el catálogo» sale bajo las acciones de la ficha de Escuchar. */
@@ -183,11 +146,6 @@
   color: var(--mut);
   font-size: var(--fs-label);
   font-weight: 500;
-}
-
-.btn--pink {
-  background: var(--pink);
-  color: var(--on-pink);
 }
 
 /* La tarjeta de las canciones: el filete empieza bajo el numero y no hay en la
@@ -400,10 +358,6 @@
     box-shadow: none;
   }
 
-  .dhero__back {
-    left: 0;
-  }
-
   .dhero__body {
     align-items: flex-start;
     gap: var(--sp-1);
@@ -422,9 +376,18 @@
     margin-top: 0;
   }
 
-  .dhero .dacts {
-    margin-top: var(--sp-3);
+  .dhero .dline {
     justify-content: flex-start;
+  }
+
+  /* En escritorio la barra no lleva "Volver" ni titulo: sus botones quedan
+     juntos sobre la portada. */
+  .dpage .dtop {
+    justify-content: flex-start;
+  }
+
+  .dpage .dbar__title {
+    display: none;
   }
 
   .liner {

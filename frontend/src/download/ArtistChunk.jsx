@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNav } from "../app/useNav.js";
+import { backToLabel } from "../app/crossMode.js";
+import { DetailBar, MetaLine, PlayActions, useHeaderTint } from "../listen/DetailActions.jsx";
+import { engine } from "../player/engine.js";
+import { useEngine } from "../player/useEngine.js";
+import { share } from "../shared/share.js";
+import { canStream, previewTrack, streamTrack } from "./streamTrack.js";
 import { useListen } from "../listen/ListenProvider.jsx";
 import { useShow } from "../listen/Notice.jsx";
 import { coverTone } from "../shared/cover.js";
@@ -50,23 +56,30 @@ const SECTIONS = [
   { key: "singles", title: "Sencillos" },
 ];
 
-/* El play grande del artista: la primera de Populares, con la MISMA cola que
-   las filas. Envuelve el hook aparte para poder montarlo solo si hay canciones. */
+/* Reproducir del artista: la primera de Populares, con la MISMA cola que las
+   filas; Aleatorio, esa cola barajada. Envuelve el hook aparte para poder
+   montarlo solo si hay canciones. */
 function ArtistPlay({ songs, name, query, btnRef }) {
   const source = `artist:${name}`;
   const { play, isCurrent, playing } = useResultPlayback({ t: songs[0], query, queue: songs, source });
-  const on = isCurrent && playing;
+  const onAir = useEngine((s) => s.source === source && s.playing);
+  /* La cola de la hoja del album: entera si hay video, si no el avance. */
+  const shuffle = () => {
+    const queue = songs
+      .filter((t) => canStream(t) || t.preview_url)
+      .map((t) => (canStream(t) ? streamTrack(t, source) : previewTrack(t)));
+    if (!queue.length) return play();
+    const index = Math.floor(Math.random() * queue.length);
+    engine.setShuffle(true);
+    engine.play(queue[index], { queue, index, restart: true, source });
+  };
   return (
-    <button
-      ref={btnRef}
-      type="button"
-      className="pk pk--l"
-      data-autofocus=""
-      aria-label={`${on ? "Pausar" : "Reproducir"} ${name}`}
-      onClick={play}
-    >
-      <Icon name={on ? "Pause" : "Play"} size="xl" weight="fill" />
-    </button>
+    <PlayActions
+      playRef={btnRef}
+      playing={onAir || (isCurrent && playing)}
+      onPlay={onAir ? () => engine.toggle() : play}
+      onShuffle={shuffle}
+    />
   );
 }
 
@@ -179,6 +192,7 @@ function DiscographySheet({ artist, data, entries, anchor, onClose }) {
 export function ArtistPage({ view, active }) {
   const nav = useNav();
   const { model, ctx } = useListen();
+  const show = useShow();
   const [state, setState] = useState({ status: "loading", data: null });
   const [attempt, setAttempt] = useState(0);
   /* La lista de Populares vive en ArtistPopulares; aqui solo guardamos las
@@ -258,6 +272,9 @@ export function ArtistPage({ view, active }) {
     [nav.open, state.data]
   );
 
+  const art = data?.artwork_url ? thumbUrl(data.artwork_url) : undefined;
+  const tint = useHeaderTint(coverTone(data?.name, ""), art);
+
   if (state.status === "loading") {
     return (
       <div className="apage apage--msg" aria-busy="true">
@@ -294,19 +311,31 @@ export function ArtistPage({ view, active }) {
 
   return (
     <>
-    <div className="apage">
+    <div className="apage dtint" style={tint}>
+      <DetailBar
+        className="apbar"
+        back={
+          <button type="button" className="hback cbtn" aria-label={backToLabel(nav)} title={backToLabel(nav)} onClick={nav.back}>
+            <Icon name="CaretLeft" size="lg" />
+          </button>
+        }
+        name={data.name}
+        onShare={() => share({ kind: "artist", title: data.name, artist: null }, show)}
+        onMore={(el) => nav.open({ type: "downmenu", kind: "artist", anchor: el })}
+      />
       <header className="aphero">
-        <Cover
-          tone={coverTone(data.name, "")}
-          label={data.name}
-          src={data.artwork_url ? thumbUrl(data.artwork_url) : undefined}
-          className="acv apcv acv--round"
-        />
+        <Cover tone={coverTone(data.name, "")} label={data.name} src={art} className="acv apcv acv--round" />
         <div className="aphero__t">
           <h1 ref={titleRef} tabIndex={-1}>{data.name}</h1>
-          {hero && <p>{hero}</p>}
+          <MetaLine who="Artista" parts={[hero]} />
         </div>
       </header>
+
+      {populares.length > 0 ? (
+        <ArtistPlay songs={populares} name={data.name} query={view.name || data.name} btnRef={playRef} />
+      ) : (
+        <PlayActions disabled />
+      )}
 
       {mine && (
         <button
@@ -322,22 +351,6 @@ export function ArtistPage({ view, active }) {
           <span className="apown__n">({mine.entries.length})</span>
         </button>
       )}
-
-      <div className="apacts">
-        <button
-          type="button"
-          className="cbtn cbtn--l cbtn--soft"
-          aria-label={`Más opciones de ${data.name}`}
-          title="Más opciones"
-          aria-haspopup="menu"
-          onClick={(e) => nav.open({ type: "downmenu", kind: "artist", anchor: e.currentTarget })}
-        >
-          <Icon name="DotsThree" size="lg" />
-        </button>
-        {populares.length > 0 && (
-          <ArtistPlay songs={populares} name={data.name} query={view.name || data.name} btnRef={playRef} />
-        )}
-      </div>
 
       <ArtistPopulares
         name={data.name}

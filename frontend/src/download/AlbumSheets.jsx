@@ -4,6 +4,9 @@ import { jumpFromSheet } from "../app/crossMode.js";
 import { coverTone } from "../shared/cover.js";
 import { keyUrl, rowKey } from "../shared/api.js";
 import { Cover } from "../listen/cards.jsx";
+import { ArtistAvatar, DetailBar, MetaLine, PlayActions, useHeaderTint } from "../listen/DetailActions.jsx";
+import { minutes, songs } from "../listen/home.js";
+import { share } from "../shared/share.js";
 import { useListen } from "../listen/ListenProvider.jsx";
 import Sheet from "../shared/Sheet.jsx";
 import { useDownloadFormat } from "../settings/downloadPrefs.js";
@@ -209,9 +212,15 @@ export function AlbumSheet({ album, query, anchor, onClose }) {
 
   const ytOff = match && match.ytdlp === false;
   const header = match?.album || detail?.album || album;
-  const meta = [header.artist, header.year, `${album.track_count ?? tracks.length} ${album.track_count === 1 ? "canción" : "canciones"}`]
-    .filter(Boolean)
-    .join(" · ");
+  const name = header.title || album.title;
+  const art = header.artwork_url ? thumbUrl(header.artwork_url) : undefined;
+  const tone = coverTone(header.artist, header.title);
+  const tint = useHeaderTint(tone, art);
+  /* La duracion es la del disco de iTunes, solo si todas las pistas la traen. */
+  const count = album.track_count || tracks.length;
+  const secs = detail?.tracks?.map((t) => ({ duration: t.duration_s }));
+  const timed = secs?.every((t) => t.duration) && minutes(secs);
+  const much = count ? `${songs(count)}${timed ? `, ${timed} min` : ""}` : "";
 
   /* El menu del album: la descarga (con el formato de Ajustes o el avance) y
      la pagina del artista, cuando hay nombre con el que abrirla. */
@@ -281,21 +290,42 @@ export function AlbumSheet({ album, query, anchor, onClose }) {
   return (
     <>
     <Sheet title={`Álbum ${album.title}`} onClose={onClose} anchor={anchor}>
-      <div className="als">
-        <div className="als__top">
-          <button type="button" className="cbtn cbtn--sm" aria-label="Cerrar el álbum" onClick={onClose}>
-            <Icon name="X" size="md" />
-          </button>
-        </div>
+      <div className="als dtint" style={tint}>
+        <DetailBar
+          className="als__top"
+          back={
+            <button type="button" className="cbtn" aria-label="Cerrar el álbum" title="Cerrar el álbum" onClick={onClose}>
+              <Icon name="CaretLeft" size="lg" />
+            </button>
+          }
+          slot={
+            <>
+              {running && <span className="sp" aria-hidden="true" />}
+              <button
+                type="button"
+                className="cbtn als__heart"
+                aria-label={isSaved ? "Quitar el álbum de tu biblioteca" : "Guardar el álbum"}
+                aria-pressed={isSaved || undefined}
+                title={isSaved ? "Quitar de tu biblioteca" : "Guardar en tu biblioteca"}
+                disabled={saveDisabled && !isSaved ? true : undefined}
+                onClick={toggleSave}
+              >
+                <Icon name="Heart" weight={isSaved ? "fill" : "regular"} size="lg" />
+              </button>
+            </>
+          }
+          name={name}
+          onShare={() => share({ kind: "album", title: name, artist: header.artist }, listen?.show)}
+          onMore={(el) => nav.open({ type: "downmenu", kind: "album", anchor: el })}
+        />
         <div className="als__head">
-          <Cover
-            tone={coverTone(header.artist, header.title)}
-            label={header.artist || header.title}
-            src={header.artwork_url ? thumbUrl(header.artwork_url) : undefined}
-            className="als__cv"
+          <Cover tone={tone} label={header.artist || header.title} src={art} className="als__cv" />
+          <h2 className="als__title">{name}</h2>
+          <MetaLine
+            avatar={header.artist && <ArtistAvatar name={header.artist} artists={listen?.model?.index?.artists} />}
+            who={header.artist}
+            parts={[header.year, much]}
           />
-          <h2 className="als__title">{header.title || album.title}</h2>
-          <p className="als__meta">{meta}</p>
           {!matching && match && (
             <div className="als__sums">
               {ownedCount > 0 && <span className="alp alp--ok">{ownedCount} en tu biblioteca</span>}
@@ -305,54 +335,8 @@ export function AlbumSheet({ album, query, anchor, onClose }) {
               )}
             </div>
           )}
-          {/* La fila de acciones manda: guardar, ⋯, aleatorio y play. La descarga
-              ya no tiene boton ancho, vive en ⋯. */}
-          <div className="als__acts">
-            <button
-              type="button"
-              className="cbtn cbtn--l cbtn--soft als__heart"
-              aria-label={isSaved ? "Quitar el álbum de tu biblioteca" : "Guardar el álbum"}
-              aria-pressed={isSaved || undefined}
-              title={isSaved ? "Quitar de tu biblioteca" : "Guardar en tu biblioteca"}
-              disabled={saveDisabled && !isSaved ? true : undefined}
-              onClick={toggleSave}
-            >
-              <Icon name="Heart" weight={isSaved ? "fill" : "regular"} size="lg" />
-            </button>
-            <button
-              type="button"
-              className="cbtn cbtn--l cbtn--soft"
-              aria-label={`Más opciones de ${header.title || album.title}`}
-              title="Más opciones"
-              aria-haspopup="menu"
-              onClick={(e) => nav.open({ type: "downmenu", kind: "album", anchor: e.currentTarget })}
-            >
-              <Icon name="DotsThree" size="lg" />
-            </button>
-            {running && <span className="sp" aria-hidden="true" />}
-            {lista.length > 0 && (
-              <button
-                type="button"
-                className="cbtn cbtn--l cbtn--soft"
-                aria-label="Reproducir en aleatorio"
-                title="Aleatorio"
-                onClick={aleatorio}
-              >
-                <Icon name="Shuffle" size="md" />
-              </button>
-            )}
-            {lista.length > 0 && (
-              <button
-                type="button"
-                className="pk pk--l"
-                data-autofocus=""
-                aria-label={`${onAir ? "Pausar" : "Reproducir"} ${header.title || album.title}`}
-                onClick={playPause}
-              >
-                <Icon name={onAir ? "Pause" : "Play"} size="xl" weight="fill" />
-              </button>
-            )}
-          </div>
+          {/* La descarga no tiene boton aqui: vive en ⋯. */}
+          <PlayActions playing={onAir} onPlay={playPause} onShuffle={aleatorio} disabled={!lista.length} />
           {matching && tracks.length > 0 && (
             <p className="als__match" role="status" aria-live="polite">
               <span className="sp" aria-hidden="true" />

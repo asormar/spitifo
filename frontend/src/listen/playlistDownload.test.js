@@ -83,7 +83,7 @@ const pl = { id: "p1", name: "Mi lista" };
 const ctx = { show: vi.fn() };
 
 let root = null;
-const button = () => root.find((n) => n.listeners.click && n.textContent.includes("Descargar lista"));
+const button = () => root.find((n) => n.listeners.click && n.attrs["aria-label"] === "Descargar lista");
 const help = () => root.find((n) => n.classList.contains("lhelp"));
 const click = async () => {
   const el = button();

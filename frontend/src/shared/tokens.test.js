@@ -291,6 +291,7 @@ describe(":root[data-theme] blocks", () => {
       'listen/home.css :root[data-theme="dark"] .mezcla',
       'listen/listen.css :root[data-theme="dark"] :is(.cv, .art)',
       'player/nowplaying.css :root[data-theme="dark"] .np--pane',
+      'shared/pinkPlay.css :root[data-theme="dark"] .dtint',
     ]);
   });
 

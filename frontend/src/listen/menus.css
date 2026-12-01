@@ -248,13 +248,6 @@
   }
 }
 
-/* El boton de puntos del album, junto a Reproducir y Aleatorio. */
-.dacts__more {
-  flex: none;
-  min-width: var(--hit);
-  padding: 0 var(--sp-3);
-}
-
 /* Hoja de confirmacion de borrado de un album (listen/Overlays.jsx). */
 .delsh {
   display: flex;

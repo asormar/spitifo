@@ -6,7 +6,6 @@ import { resolveArtistLink } from "../download/artistLink.js";
 import { requestSearch } from "../download/searchRequest.js";
 import { Icon } from "./icons.jsx";
 import { share } from "../shared/share.js";
-import { cx } from "../shared/ui.jsx";
 import { usePc } from "../shared/viewport.js";
 import "../shared/pinkPlay.css";
 import { useNav } from "../app/useNav.js";
@@ -16,6 +15,9 @@ import { artistView, fetchArtistGenres, relatedArtists } from "./entityLinks.js"
 import { useReco } from "../discover/reco.js";
 import { AlbumCard, Cover, ListCard, Mosaic, SectionHead, Shelf, coverOf } from "./cards.jsx";
 import { detailMeta, detailOf } from "./detail.js";
+import { ArtistAvatar, DetailBar, MetaLine, PlayActions, useHeaderTint } from "./DetailActions.jsx";
+import { engine } from "../player/engine.js";
+import { useEngine } from "../player/useEngine.js";
 import { loadAlbumTracklist, mergeAlbumTracks, mostCommonAlbumId, songsOfRows } from "./albumTracks.js";
 import { mosaicTones, songs } from "./home.js";
 import { skeleton } from "./LibraryGate.jsx";
@@ -162,12 +164,11 @@ export function ListDownload({ rows, pl, ctx, disabled }) {
   };
   return (
     <span className="dacts__dl">
-      <button ref={btn} type="button" className="btn btn--ghost"
+      <button ref={btn} type="button" className="cbtn" aria-label="Descargar lista" title="Descargar lista"
         disabled={disabled || phase === "busy"} onClick={run}>
         {phase === "busy"
-          ? <Icon name="CircleNotch" size="md" weight="bold" className="spin" />
-          : <Icon name="DownloadSimple" size="md" />}
-        Descargar lista
+          ? <Icon name="CircleNotch" size="lg" weight="bold" className="spin" />
+          : <Icon name="DownloadSimple" size="lg" />}
       </button>
       {phase === "fail" && <p className="lhelp" role="alert">No se pudo descargar la lista. Vuelve a intentarlo.</p>}
     </span>
@@ -333,6 +334,21 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
     };
   }, [d.state, d.kind, d.name]);
 
+  const found = d.state === "ok";
+  /* «Pausar» mientras suena lo de esta ficha: su origen en la cola. */
+  const onAir = useEngine((s) => found && s.playing && s.source === `${d.kind}:${d.name}`);
+  /* El color sale de la portada que se ve; en una lista sin portada propia, de
+     la primera del mosaico. */
+  const tint = useHeaderTint(
+    d.tone,
+    !found ? null
+      : d.kind !== "list" ? coverOf(d.rows)
+      : d.pl.is_folder ? null
+      : d.pl.cover_key ? keyUrl(d.pl.cover_key)
+      : mosaicSources(d.pl.keys, byKey, savedById, keyUrl)[0],
+    found && d.kind !== "list" ? view.id : null
+  );
+
   if (d.state !== "ok") return <Gone d={d} backRef={backRef} ctx={ctx} nav={nav} pc={pc} />;
 
   const { kind, name, rows, pl, tone } = d;
@@ -344,11 +360,11 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
   const empty = album ? !albumRows?.length : !rows.length;
   /* Con la lista conocida, la linea de la ficha dice cuantas pistas del disco
      estan en la biblioteca, sin perder los minutos ni el veredicto. */
-  const { meta, liner: shownLiner } = detailMeta(d, storage, merged);
+  const { who, much, liner: shownLiner } = detailMeta(d, storage, merged);
 
   /* Origen de la cola: "Sonando desde" el album, el artista o la lista. */
   const from = `${kind}:${name}`;
-  const play = () => ctx.playGroup(shownSongs.length ? shownSongs : rows, false, from);
+  const play = () => (onAir ? engine.toggle() : ctx.playGroup(shownSongs.length ? shownSongs : rows, false, from));
   const shuffle = () => ctx.playGroup(shownSongs.length ? shownSongs : rows, true, from);
 
   /* Buscar, filtrar y ordenar dentro de la pagina. El orden personalizado no
@@ -423,20 +439,6 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
     requestAnimationFrame(() => moreRef.current?.focus({ preventScroll: true }));
   };
 
-  const more = isList && !naming && (
-    <button
-      ref={moreRef}
-      type="button"
-      className="cbtn cbtn--l cbtn--soft"
-      aria-label={`Más opciones de ${pl.name}`}
-      title="Más opciones"
-      aria-haspopup="menu"
-      onClick={(e) => ctx.openMenu(pl.id, e.currentTarget, "lmenu")}
-    >
-      <Icon name="DotsThree" size="lg" />
-    </button>
-  );
-
   /* Compartir vive en la cabecera: un álbum y un artista mandan un enlace de
      búsqueda, una lista manda su tracklist porque no tiene equivalente público.
      El aviso de PC sale por el mismo toast que el resto de la app. */
@@ -450,47 +452,34 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
     }
   };
 
-  const acts = (
-    <div className="dacts">
-      <button type="button" className="btn btn--pink" disabled={noSongs} onClick={play}>
-        <Icon name="Play" size="md" weight="fill" />
-        Reproducir
-      </button>
-      <button type="button" className="btn btn--ghost" disabled={noSongs} onClick={shuffle}>
-        <Icon name="Shuffle" size="md" />
-        Aleatorio
-      </button>
-      <button type="button" className="btn btn--ghost" aria-label={`Compartir ${name}`} onClick={doShare}>
-        <Icon name="Share" size="md" />
-        Compartir
-      </button>
-      {isList && <ListDownload rows={rows} pl={pl} ctx={ctx} disabled={noSongs} />}
-      {album && (
-        <button
-          type="button"
-          className="btn btn--ghost dacts__more"
-          aria-label={`Más opciones de ${name}`}
-          title="Más opciones"
-          aria-haspopup="menu"
-          onClick={(e) => ctx.openMenu(view.id, e.currentTarget, "almenu")}
-        >
-          <Icon name="DotsThree" size="md" />
+  /* Cada ficha abre su menu ⋯; renombrando una lista no sale. */
+  const openMore = (anchor) =>
+    ctx.openMenu(isList ? pl.id : view.id, anchor, isList ? "lmenu" : album ? "almenu" : "artmenu");
+  const bar = (
+    <DetailBar
+      className={scrolled ? "dbar is-scrolled" : "dbar"}
+      back={!pc && <Back bref={backRef} onClick={ctx.back} label={ctx.backLabel?.()} className="hback cbtn" />}
+      title={name}
+      slot={isList && <ListDownload rows={rows} pl={pl} ctx={ctx} disabled={noSongs} />}
+      name={name}
+      onShare={doShare}
+      onMore={naming ? null : openMore}
+      moreRef={moreRef}
+    />
+  );
+  const acts = <PlayActions playing={onAir} onPlay={play} onShuffle={shuffle} disabled={noSongs} />;
+  /* El album nombra a su artista (con su foto, si la hay) y el ano del disco. */
+  const meta = (
+    <MetaLine
+      avatar={album && <ArtistAvatar name={d.artist} artists={index.artists} />}
+      who={album ? (
+        <button type="button" aria-label={`Abrir artista ${d.artist}`}
+          onClick={() => ctx.open({ type: "artist", id: d.artistId })}>
+          {d.artist}
         </button>
-      )}
-      {/* U9: un solo play y «Cambiar foto» en el menú, no en la fila de acciones. */}
-      {artist && (
-        <button
-          type="button"
-          className="btn btn--ghost dacts__more"
-          aria-label={`Más opciones de ${name}`}
-          title="Más opciones"
-          aria-haspopup="menu"
-          onClick={(e) => ctx.openMenu(view.id, e.currentTarget, "artmenu")}
-        >
-          <Icon name="DotsThree" size="md" />
-        </button>
-      )}
-    </div>
+      ) : who}
+      parts={[tracklist?.album?.year, much]}
+    />
   );
 
   const kindOf = isList ? "lst" : "trk";
@@ -731,7 +720,8 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
 
   if (artist) {
     return (
-      <div className="lpage dpage dpage--artist">
+      <div className="lpage dpage dpage--artist dtint" style={tint}>
+        {bar}
         <div className="dgrid">
           <DetailHero
             round
@@ -740,7 +730,6 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
             title={<h1>{name}</h1>}
             meta={meta}
             acts={acts}
-            back={!pc && <Back bref={backRef} onClick={ctx.back} label={ctx.backLabel?.()} className="hback" />}
           />
           <div className="dmain">
             <button
@@ -855,30 +844,26 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
   );
   const liner = album && (
     <p className="liner">
-      <b>{shownLiner[0]}</b>
-      <br />
+      {shownLiner[0] && (
+        <>
+          <b>{shownLiner[0]}</b>
+          <br />
+        </>
+      )}
       {shownLiner[1]}
     </p>
   );
 
   return (
-    <div className="lpage dpage">
-      {!pc && (
-        <div className={cx("dbar", scrolled && "is-scrolled")}>
-          <Back bref={backRef} onClick={ctx.back} label={ctx.backLabel?.()} className="hback cbtn--soft" />
-          <span className="dbar__title">{name}</span>
-          {more}
-        </div>
-      )}
+    <div className="lpage dpage dtint" style={tint}>
+      {bar}
       <div className="dgrid">
         <DetailHero
           art={art}
           title={title}
           meta={meta}
-          by={album && { name: d.artist, onClick: () => ctx.open({ type: "artist", id: d.artistId }) }}
           acts={acts}
           foot={<>{listInfo}{liner}</>}
-          more={pc && more}
           tone={tone}
         />
         <div className="dmain">
