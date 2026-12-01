@@ -17,7 +17,9 @@
   position: fixed;
   z-index: 50;
   right: var(--sp-4);
-  bottom: max(var(--sp-6), env(safe-area-inset-bottom));
+  /* --nav-h: la barra inferior del movil (0 en PC). Este CSS llega despues que
+     shell.css, asi que la altura completa se pone aqui. */
+  bottom: calc(max(var(--sp-6), env(safe-area-inset-bottom)) + var(--nav-h));
   width: min(380px, calc(100% - 32px));
   display: flex;
   flex-direction: column;
@@ -61,7 +63,9 @@ body.has-mini .progstack {
   position: fixed;
   z-index: 50;
   right: var(--sp-4);
-  bottom: max(var(--sp-6), env(safe-area-inset-bottom));
+  /* --nav-h: la barra inferior del movil (0 en PC). Este CSS llega despues que
+     shell.css, asi que la altura completa se pone aqui. */
+  bottom: calc(max(var(--sp-6), env(safe-area-inset-bottom)) + var(--nav-h));
   width: min(380px, calc(100% - 32px));
   /* sin margin:auto: centraria el aviso y anularia el right de arriba */
   padding: var(--sp-3) var(--sp-4) var(--sp-4);

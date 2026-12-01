@@ -83,12 +83,8 @@
   }
 }
 
-/* Los avisos fijos y la ventana mini del video suben con la barra inferior. */
-.progstack,
-.prog {
-  bottom: calc(max(var(--sp-6), env(safe-area-inset-bottom)) + var(--nav-h));
-}
-
+/* La ventana mini del video sube con la barra inferior (los avisos de descarga
+   lo hacen en progress.css). */
 .vhost[data-mode="mini"] .vhost__card {
   bottom: calc(max(var(--sp-6), env(safe-area-inset-bottom)) + var(--nav-h));
 }

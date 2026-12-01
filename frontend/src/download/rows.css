@@ -133,6 +133,13 @@
   height: 56px;
 }
 
+/* Movil estrecho (320 px): con 96 px el artista se quedaba en unos 26 px. */
+@media (max-width: 359.98px) {
+  .thumb--wide {
+    width: 72px;
+  }
+}
+
 .thumb img {
   display: block;
   width: 100%;
