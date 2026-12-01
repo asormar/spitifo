@@ -47,17 +47,39 @@ describe("los botones de Volver dicen adonde van", () => {
     expect(destinationLabel({ tab: "discover", stack: [{ type: "settings" }] })).toBe("Descubrir");
   });
 
-  it("una pagina «Ver todo» nombra su seccion", () => {
-    expect(backToLabel({ tab: "library", stack: [{ type: "all", what: "lists" }] })).toBe("Volver a Tus listas");
+  it("desde una pagina «Ver todo» se vuelve a la pestana", () => {
+    expect(backToLabel({ tab: "library", stack: [{ type: "all", what: "lists" }] })).toBe("Volver a Tu biblioteca");
   });
 
-  it("una entidad usa su nombre si lo trae y su tipo si no", () => {
-    expect(backToLabel({ tab: "home", stack: [{ type: "list", name: "Mezcla del viernes" }] })).toBe("Volver a Mezcla del viernes");
-    expect(backToLabel({ tab: "home", stack: [{ type: "album", id: "168" }] })).toBe("Volver a Álbum");
+  it("desde la unica pagina se vuelve a la pestana", () => {
+    for (const [tab, label] of [["home", "Inicio"], ["library", "Tu biblioteca"], ["discover", "Descubrir"], ["search", "Buscar"]]) {
+      expect(backToLabel({ tab, stack: [{ type: "album", id: "168" }] })).toBe(`Volver a ${label}`);
+    }
+  });
+
+  it("con dos paginas nombra la de debajo, no la actual", () => {
+    const below = { type: "artist", id: "r1", name: "ROSALÍA" };
+    const album = { type: "album", id: "168", name: "MOTOMAMI" };
+    expect(backToLabel({ tab: "library", stack: [below, album] })).toBe("Volver a ROSALÍA");
+  });
+
+  it("la pagina de debajo sin nombre usa su tipo o su seccion", () => {
+    const top = { type: "album", id: "1" };
+    expect(destinationLabel({ tab: "home", stack: [{ type: "artist", id: "r1" }, top] })).toBe("Artista");
+    expect(destinationLabel({ tab: "library", stack: [{ type: "all", what: "albums" }, top] })).toBe("Álbumes");
+  });
+
+  it("Ajustes sobre una pagina vuelve a esa pagina", () => {
+    const list = { type: "list", id: "l", name: "Mezcla del viernes" };
+    expect(destinationLabel({ tab: "home", stack: [list, { type: "settings" }] })).toBe("Mezcla del viernes");
   });
 
   it("una hoja encima no cambia el destino de la pagina", () => {
-    expect(destinationLabel({ tab: "home", stack: [{ type: "album", id: "1" }, { type: "menu", key: "k" }] })).toBe("Álbum");
+    const list = { type: "list", id: "l", name: "Verano" };
+    const album = { type: "album", id: "1" };
+    expect(destinationLabel({ tab: "home", stack: [list, album, { type: "menu", key: "k" }] })).toBe("Verano");
+    expect(destinationLabel({ tab: "home", stack: [album, { type: "menu", key: "k" }] })).toBe("Inicio");
+    expect(destinationLabel({ tab: "home", stack: [{ type: "menu", key: "k" }] })).toBeNull();
   });
 
   it("en la raiz no hay destino que nombrar", () => {
