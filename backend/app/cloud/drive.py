@@ -12,6 +12,7 @@ starlette ni uvicorn.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import secrets
 from contextlib import contextmanager
@@ -48,6 +49,8 @@ from .tokens import (
     default_protector,
     default_token_dir,
 )
+
+log = logging.getLogger(__name__)
 
 DRIVE_FILES = "https://www.googleapis.com/drive/v3/files"
 DRIVE_UPLOAD = "https://www.googleapis.com/upload/drive/v3/files"
@@ -179,11 +182,46 @@ class DriveStorage(CloudStorage):
             raise QuotaExceeded("Google Drive: almacenamiento lleno")
 
     # ------------------------------------------------------------------ carpetas
+    def _listed(self, params: dict) -> Iterator[dict]:
+        """Resultados de un `files.list`, pagina por pagina."""
+        while True:
+            body = self._request("GET", DRIVE_FILES, params=params).json()
+            yield from body.get("files") or []
+            token = body.get("nextPageToken")
+            if not token:
+                return
+            params = {**params, "pageToken": token}
+
+    def _has_children(self, folder_id: str) -> bool:
+        return next(self._listed({
+            "q": f"'{_q(folder_id)}' in parents and trashed=false",
+            "fields": "nextPageToken,files(id)", "pageSize": 1}),
+            None) is not None
+
     def _find_child(self, parent_id: str, name: str) -> str | None:
-        resp = self._request("GET", DRIVE_FILES, params={
-            "q": _folder_query(parent_id, name), "fields": "files(id,name)"})
-        files = resp.json().get("files") or []
-        return str(files[0]["id"]) if files else None
+        """Id de la carpeta `name` dentro de `parent_id`, o None.
+
+        Drive admite varias con el mismo nombre (dos dispositivos que la crean a
+        la vez). Todos eligen la misma: la mas vieja (`createdTime`, luego id)
+        entre las que tienen algo; si ninguna tiene, la mas vieja. Las demas no
+        se tocan.
+        """
+        found = sorted(self._listed({
+            "q": _folder_query(parent_id, name),
+            "fields": "nextPageToken,files(id,createdTime)",
+            "pageSize": LIST_PAGE_SIZE}),
+            key=lambda f: (str(f.get("createdTime", "")), str(f["id"])))
+        ids = [str(f["id"]) for f in found]
+        if len(ids) < 2:
+            return ids[0] if ids else None
+        used = [i for i in ids if self._has_children(i)]
+        chosen = used[0] if used else ids[0]
+        log.warning(
+            "hay %d carpetas %r en Drive: se usa %s y no se toca %s (con "
+            "datos: %s)", len(ids), name, chosen,
+            ", ".join(i for i in ids if i != chosen),
+            ", ".join(i for i in used if i != chosen) or "ninguna de ellas")
+        return chosen
 
     def _create_folder(self, parent_id: str, name: str) -> str:
         resp = self._request("POST", DRIVE_FILES, json={
@@ -213,8 +251,13 @@ class DriveStorage(CloudStorage):
         else:
             parts = rel.split("/")
             parent, name = self._folder_id_locked("/".join(parts[:-1])), parts[-1]
-        found = self._find_child(parent, name)
-        folder_id = found if found else self._create_folder(parent, name)
+        folder_id = self._find_child(parent, name)
+        if not folder_id:
+            created = self._create_folder(parent, name)
+            # Drive no tiene "crear si no existe": otro dispositivo pudo crearla
+            # entre la busqueda y el alta. Se vuelve a buscar ANTES de usarla
+            # (si falla, no se cachea nada y el proximo intento busca).
+            folder_id = self._find_child(parent, name) or created
         self._folders[rel] = folder_id
         self._persist_folders()
         return folder_id
