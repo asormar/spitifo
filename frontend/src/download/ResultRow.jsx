@@ -183,7 +183,7 @@ export const ResultRow = memo(function ResultRow({ t, i, query, busy, downloaded
               </span>
             </>
           )}
-          {facts && <span className="num">{facts}</span>}
+          {t.duration_s > 0 && <span className="num">{fmtTime(t.duration_s)}</span>}
         </span>
       </span>
     </>
