@@ -1244,6 +1244,8 @@ describe("cambio sin silencio y crossfade (P-time-to-audio-8 / R1)", () => {
       expect(engine.getState().playing).toBe(true);
       first.tick(3);
       expect(engine.getState().time).toBe(3);
+      /* X03: el que fallo suelta la pista; si no, la bajarian los dos. */
+      expect(second.src).toBeFalsy();
     }
   );
 
