@@ -22,10 +22,6 @@ const BLOCK = /\/\*[\s\S]*?\*\//g;
 const LINE = /(^|[^:"'`\\])\/\/.*$/gm;
 const withoutComments = (code) => code.replace(BLOCK, "").replace(LINE, "$1");
 
-/* Archivos que otro encargo todavia tiene abiertos: se quitan de aqui cuando
-   cambien sus textos (hoy dicen «muestra» en 5 sitios). */
-const PENDIENTES = ["discover/ForYouLists.jsx"];
-
 /* «muestra» verbo («muestra el…») no cuenta: solo el nombre, con su articulo,
    su determinante o como encabezado/accion («Escuchar muestra», «muestras de»). */
 const WORDS = /\b(?:preview|previews|vista previa|muestras?)\b/i;
@@ -45,10 +41,6 @@ const visibleStrings = (code) => {
 describe("textos visibles", { timeout: 20_000 }, () => {
   it("ningun texto visible dice «preview», «vista previa» ni «muestra»", () => {
     const hits = sources(SRC)
-      .filter(
-        (path) =>
-          !PENDIENTES.includes(path.slice(SRC.length).replaceAll("\\", "/")),
-      )
       .flatMap((path) =>
         visibleStrings(withoutComments(readFileSync(path, "utf8")))
           .filter((text) => WORDS.test(text))

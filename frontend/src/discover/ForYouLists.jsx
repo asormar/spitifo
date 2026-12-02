@@ -41,10 +41,10 @@ export function StateBlock({ kind, status, onRestore, onRetry, onStart, onExplor
         >
           <div className="fy-bar__fill" style={{ transform: `scaleX(${total > 0 ? Math.min(1, done / total) : 0})` }} />
         </div>
-        <p className="fy-card__p">Mientras tanto, escucha una muestra.</p>
+        <p className="fy-card__p">Mientras tanto, escucha un avance.</p>
         {onStart && (
           <button type="button" className="fy-ghost fy-ghost--act" onClick={onStart}>
-            Escuchar muestra
+            Escuchar avance
           </button>
         )}
       </div>
@@ -71,7 +71,7 @@ export function StateBlock({ kind, status, onRestore, onRetry, onStart, onExplor
         <>
           {onStart && (
             <button type="button" className="fy-ghost fy-ghost--act" onClick={onStart}>
-              Escuchar muestra
+              Escuchar avance
             </button>
           )}
           {onExplore && (
@@ -232,7 +232,7 @@ export function ArtistRow({
           <button
             type="button"
             className={cx("fy-btn fy-btn--play", busy && "is-busy")}
-            aria-label={`Escuchar muestra de ${row.name}`}
+            aria-label={`Escuchar avance de ${row.name}`}
             aria-busy={busy}
             onClick={onPlay}
           >
@@ -333,7 +333,7 @@ export function GenresTab({ data, mine, explore, busy, onOpen, onPlay }) {
                   <button
                     type="button"
                     className={cx("fy-btn fy-btn--play", busy === name && "is-busy")}
-                    aria-label={`Escuchar muestra de ${name}`}
+                    aria-label={`Escuchar avance de ${name}`}
                     aria-busy={busy === name}
                     onClick={() => onPlay(name)}
                   >
