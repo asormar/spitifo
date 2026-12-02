@@ -155,6 +155,108 @@ def test_el_audio_de_la_carpeta_vieja_se_indexa_cuando_esa_carpeta_vuelve(
     assert "A/en-vieja.mp3" in cuentas.indice("a")
 
 
+# ------------------------- X61. borrado con la carpeta recreada a mitad (caso 3, al reves)
+def _recrear_antes_de_anotar(storage, drive, vieja):
+    """La carpeta se recrea tras mandar a la papelera y antes de anotar, y otra
+    peticion de la cuenta ya lista la nueva (pone su biblioteca en uso)."""
+    escribir = storage._write_own
+
+    def recreada(*args, **kwargs):
+        drive.files[vieja]["name"] = "Spitifo (papelera)"
+        storage._forget_folders()
+        storage._folder_id("")  # crea la nueva
+        storage._load_index(force=True)
+        storage._write_own = escribir
+        return escribir(*args, **kwargs)
+
+    storage._write_own = recreada
+
+
+def _papelera(drive) -> set[str]:
+    return {f["name"] for f in drive.files.values()
+            if f["trashed"] and not f["name"].startswith(("index-", "Spitifo"))}
+
+
+def test_el_borrado_en_la_carpeta_vieja_no_marca_nada_en_la_nueva(
+        cuentas, tmp_path):
+    """El audio se manda a la papelera en la carpeta vieja; la carpeta se
+    recrea antes de anotar la lapida. La nueva no puede marcar como borrado
+    algo que nunca tuvo, y la vieja si tiene que enterarse."""
+    drive = cuentas.drives["a"]
+    storage = _storage(cuentas, tmp_path, Token())
+    storage.list()
+    vieja = storage._folders[""]
+    _bajar(storage, tmp_path, "A/borrar.mp3", journal=False)
+    _bajar(storage, tmp_path, "A/queda.mp3", journal=False)
+    _recrear_antes_de_anotar(storage, drive, vieja)
+
+    assert storage.delete_files(["A/borrar.mp3"]) == {}
+    nueva = storage._folders[""]
+    assert nueva != vieja
+
+    # Solo se borro lo pedido.
+    assert _papelera(drive) == {"borrar.mp3"}
+    storage.compact_index_journal()
+    storage.compact_index_journal()
+    # La carpeta nueva no sabe nada de ese audio, ni vivo ni borrado.
+    resto_nueva, _seq = IndexJournal(
+        journal_path(tmp_path / "data", "dev", nueva)).snapshot()
+    assert not resto_nueva
+    for f in drive.files.values():
+        if f["name"].startswith("index-") and f["parents"][0] == nueva:
+            assert LibraryIndex.from_bytes(f["data"]).entries == {}
+    # La vieja la conserva en su diario, como lapida, hasta que vuelva.
+    resto, _seq = IndexJournal(
+        journal_path(tmp_path / "data", "dev", vieja)).snapshot()
+    assert list(resto or {}) == ["A/borrar.mp3"]
+    assert resto["A/borrar.mp3"].deleted
+
+
+def test_sin_cambio_de_carpeta_el_borrado_se_anota_en_el_diario_de_siempre(
+        cuentas, tmp_path):
+    """Control de X61: sin cambio de carpeta, la lapida va al diario en uso y,
+    compactado, al indice de la nube."""
+    drive = cuentas.drives["a"]
+    storage = _storage(cuentas, tmp_path, Token())
+    storage.list()
+    biblioteca = storage._folders[""]
+    _bajar(storage, tmp_path, "A/borrar.mp3", journal=False)
+    _bajar(storage, tmp_path, "A/queda.mp3", journal=False)
+
+    assert storage.delete_files(["A/borrar.mp3"]) == {}
+
+    assert storage._folders[""] == biblioteca
+    assert _papelera(drive) == {"borrar.mp3"}
+    storage.compact_index_journal()
+    storage.flush_all()
+    claves = {f.key for f in storage.list()}
+    assert claves == {"A/queda.mp3"}
+    indices = [LibraryIndex.from_bytes(f["data"]) for f in drive.files.values()
+               if f["name"].startswith("index-")
+               and f["parents"][0] == biblioteca]
+    assert all(i.entries["A/borrar.mp3"].deleted for i in indices)
+    assert all(not i.entries["A/queda.mp3"].deleted for i in indices)
+
+
+def test_la_lapida_de_la_carpeta_vieja_se_aplica_cuando_esa_carpeta_vuelve(
+        cuentas, tmp_path):
+    """Lo que espera en el diario de la vieja no se pierde: vuelve con ella."""
+    drive = cuentas.drives["a"]
+    storage = _storage(cuentas, tmp_path, Token())
+    storage.list()
+    vieja = storage._folders[""]
+    _bajar(storage, tmp_path, "A/borrar.mp3", journal=False)
+    _bajar(storage, tmp_path, "A/queda.mp3", journal=False)
+    _recrear_antes_de_anotar(storage, drive, vieja)
+    storage.delete_files(["A/borrar.mp3"])
+    nueva = storage._folders[""]
+
+    drive.files[nueva]["name"] = "Spitifo (otra)"
+    drive.files[vieja]["name"] = "Spitifo"
+    de_vuelta = _storage(cuentas, tmp_path, Token())
+    assert _usar(de_vuelta) == ["A/queda.mp3"]
+
+
 # ------------------------------- 2. adapter retirado que no habia leido el indice (Android)
 def test_un_adapter_retirado_sin_indice_leido_anota_el_audio_que_ya_subio(
         cuentas, tmp_path):
