@@ -177,9 +177,14 @@ export function createEngine({
       ? audio.duration
       : track?.duration || 0;
 
+  /* Si el fallo llego sonando (o arrancando): solo entonces la vuelta de la
+     red la reanuda sola. Una pista en pausa espera a que la toquen. */
+  let failedPlaying = false;
+
   /* Un fallo real de play() no llega por el evento `error`. */
   const playFailed = () => {
     endFade();
+    failedPlaying = true;
     emit({ failed: true, playing: false, buffering: false });
   };
 
@@ -425,6 +430,7 @@ export function createEngine({
     on("error", () => {
       clearStall();
       endFade();
+      failedPlaying = state.playing || state.buffering;
       emit({ failed: true, playing: false, buffering: false, stalled: false });
     });
     on("ended", () => {
@@ -937,11 +943,12 @@ export function createEngine({
     return () => seekEvents.delete(fn);
   };
 
-  /* Vuelve la red: una pista fallida se reanuda sola, sin que el usuario
-     toque nada (recarga con una peticion nueva, no resume() sobre lo mismo). */
+  /* Vuelve la red: una pista que fallo sonando se reanuda sola, sin que el
+     usuario toque nada (recarga con una peticion nueva, no resume() sobre lo
+     mismo). La que fallo en pausa no arranca sola. */
   if (typeof window !== "undefined") {
     window.addEventListener("online", () => {
-      if (state.failed && state.track) reloadAt(state.time);
+      if (state.failed && state.track && failedPlaying) reloadAt(state.time);
     });
   }
 

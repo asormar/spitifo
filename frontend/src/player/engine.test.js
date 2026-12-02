@@ -1642,3 +1642,41 @@ describe("setArtwork", () => {
     expect(engine.getState().track.artwork).toBe("art-59");
   });
 });
+
+/* X05: al volver la red solo se reanuda lo que estaba sonando. */
+describe("network back", () => {
+  const withOnline = () => {
+    const handlers = {};
+    vi.stubGlobal("window", {
+      matchMedia: () => ({ matches: false }),
+      addEventListener: (type, fn) => { handlers[type] = fn; },
+      removeEventListener: () => {},
+    });
+    const t = setup();
+    return { ...t, online: () => handlers.online?.() };
+  };
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("reloads a track that failed while playing", () => {
+    const { engine, audio, online } = withOnline();
+    engine.play(A);
+    audio().dispatchEvent(new Event("error"));
+    expect(engine.getState().failed).toBe(true);
+    const before = audio().srcSets;
+    online();
+    expect(audio().srcSets).toBe(before + 1);
+    expect(engine.getState().failed).toBe(false);
+  });
+
+  it("does not start a track that failed while paused", () => {
+    const { engine, audio, online } = withOnline();
+    engine.play(A);
+    engine.pause();
+    audio().dispatchEvent(new Event("error"));
+    const before = audio().srcSets;
+    online();
+    expect(audio().srcSets).toBe(before);
+    expect(audio().paused).toBe(true);
+    expect(engine.getState().playing).toBe(false);
+  });
+});
