@@ -28,7 +28,7 @@ import { panel, usePanel } from "./panel.js";
 import { playStateText } from "./playState.js";
 import { artTint, toneTint } from "./tint.js";
 import { lostCapture } from "../shared/gestures.js";
-import { resistedDy, scrimOpacity, shouldDismiss, shouldSkip } from "./npGestures.js";
+import { dragLook, resistedDy, scrimOpacity, shouldDismiss, shouldSkip, unresistedDy } from "./npGestures.js";
 import { THEME_COLOR } from "../shared/theme.js";
 import { motion, motionAfter } from "../shared/motion.js";
 import "./nowplaying.css";
@@ -156,7 +156,8 @@ export default function NowPlaying({ mode, onClose, onReveal, onWide, onGo }) {
 
   const rootRef = useRef(null);
   const bodyRef = useRef(null);
-  /* Arrastre de cierre en curso: { id, x, y, mode, dx, dy, v, samples }. */
+  /* Arrastre de cierre en curso: { id, x, y, mode, dy, v, samples, base, pos,
+     held }. `held`: se agarro la tarjeta en vuelo, en `pos` (px pintados). */
   const gesture = useRef(null);
   /* Lo que hay que hacer cuando termina la transicion de salida del arrastre. */
   const afterSlide = useRef(null);
@@ -256,16 +257,36 @@ export default function NowPlaying({ mode, onClose, onReveal, onWide, onGo }) {
     if (e.pointerType === "mouse" || !e.isPrimary) return;
     slideTimer.current?.();
     slideTimer.current = null;
-    gesture.current = {
+    const g = {
       id: e.pointerId,
       x: e.clientX,
       y: e.clientY,
       mode: null,
-      dx: 0,
       dy: 0,
       v: 0,
+      base: 0,
       samples: [[e.clientY, e.timeStamp]],
     };
+    /* Tarjeta en vuelo (cerrando o volviendo): se congela donde esta y el dedo
+       sigue desde ahi, sin salto; agarrarla cancela el cierre pendiente. */
+    if (afterSlide.current) {
+      afterSlide.current = null;
+      const el = rootRef.current;
+      const cs = getComputedStyle(el);
+      const m = new DOMMatrix(cs.transform);
+      g.held = true;
+      g.pos = Math.max(0, m.m42);
+      g.base = unresistedDy(g.pos, el.clientHeight);
+      el.style.transition = "none";
+      el.style.transform = `translateY(${g.pos}px) scale(${m.a})`;
+      el.style.borderRadius = cs.borderTopLeftRadius;
+      const s = scrimRef.current;
+      if (s) {
+        s.style.transition = "none";
+        s.style.opacity = getComputedStyle(s).opacity;
+      }
+    }
+    gesture.current = g;
   };
 
   const onPointerMove = (e) => {
@@ -275,9 +296,11 @@ export default function NowPlaying({ mode, onClose, onReveal, onWide, onGo }) {
     const rawDy = e.clientY - g.y;
     if (!g.mode) {
       if (Math.hypot(dx, rawDy) < SLOP) return;
-      /* Solo cuenta si es claramente hacia abajo. */
-      if (rawDy <= 0 || Math.abs(dx) > Math.abs(rawDy)) {
-        gesture.current = null;
+      /* Solo cuenta si es claramente hacia abajo (o arriba, si se agarro en
+         vuelo); si no, la tarjeta agarrada termina desde donde esta. */
+      if ((!g.held && rawDy <= 0) || Math.abs(dx) > Math.abs(rawDy)) {
+        if (g.held) release(false);
+        else gesture.current = null;
         return;
       }
       g.mode = "y";
@@ -287,9 +310,12 @@ export default function NowPlaying({ mode, onClose, onReveal, onWide, onGo }) {
     const h = el.clientHeight;
     /* `g.dy` guarda ya el valor con resistencia (ver npGestures.js): es lo
        que compara release(). */
-    g.dy = resistedDy(rawDy, h);
+    g.dy = resistedDy(g.base + rawDy, h);
+    /* Se despega como una tarjeta: se encoge y redondea con el arrastre. */
+    const { scale, radius } = dragLook(g.dy, h);
     el.style.transition = "none";
-    el.style.transform = `translateY(${Math.max(0, g.dy)}px)`;
+    el.style.transform = `translateY(${Math.max(0, g.dy)}px) scale(${scale})`;
+    el.style.borderRadius = `${radius}px`;
     if (scrimRef.current) {
       scrimRef.current.style.transition = "none";
       scrimRef.current.style.opacity = String(scrimOpacity(g.dy, h));
@@ -311,14 +337,20 @@ export default function NowPlaying({ mode, onClose, onReveal, onWide, onGo }) {
   const release = (cancelled) => {
     const g = gesture.current;
     gesture.current = null;
-    if (!g || !g.mode) return;
+    if (!g || !(g.mode || g.held)) return;
     const el = rootRef.current;
-    const leave = !cancelled && shouldDismiss(g.dy, g.v, el.clientHeight);
-    /* Cerrar sale con la curva de la casa; volver rebota un poco. */
-    el.style.transition = `transform var(--t-move) var(${leave ? "--ease" : "--ease-spring"})`;
-    el.style.transform = leave ? "translateY(100%)" : "";
+    const h = el.clientHeight;
+    /* Agarrada en vuelo y soltada sin arrastrar: sigue desde donde estaba. */
+    const leave = !cancelled && shouldDismiss(g.mode ? g.dy : g.pos, g.v, h);
+    /* Cerrar y volver, con la curva de las hojas y sin rebote; al cerrar sale
+       encogida y redondeada como al final del arrastre. */
+    const curve = "var(--t-move) var(--drawer)";
+    const end = dragLook(h, h);
+    el.style.transition = `transform ${curve}, border-radius ${curve}`;
+    el.style.transform = leave ? `translateY(100%) scale(${end.scale})` : "";
+    el.style.borderRadius = leave && end.radius ? "var(--r-panel)" : "";
     if (scrimRef.current) {
-      scrimRef.current.style.transition = `opacity var(--t-move) var(--ease)`;
+      scrimRef.current.style.transition = `opacity ${curve}`;
       scrimRef.current.style.opacity = leave ? "0" : "1";
     }
     afterSlide.current = () => {

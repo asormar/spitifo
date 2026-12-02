@@ -32,6 +32,8 @@
   overflow: hidden;
   background: var(--player-dark);
   color: var(--player-on-dark);
+  /* El arrastre de cierre la encoge desde arriba (npGestures.js > dragLook). */
+  transform-origin: 50% 0;
 }
 
 .np :focus-visible {

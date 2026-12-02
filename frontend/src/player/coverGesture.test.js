@@ -351,3 +351,108 @@ describe("el disco Giro tras la portada (R72)", () => {
     expect(byClass("np__rec")).toHaveLength(0);
   });
 });
+
+describe("cerrar Ahora suena arrastrando (R73)", () => {
+  const card = () => root.find((n) => cls(n).includes("np"))[0];
+  const head = () => byClass("np__head")[0];
+  const scrim = () => byClass("np__scrim")[0];
+  const at = { pointerId: 7, pointerType: "touch", isPrimary: true, clientX: 150 };
+  let onClose;
+  const open = async () => {
+    onClose = vi.fn();
+    engine.play(A, { queue: [A, B], index: 0 });
+    await act(() => render(createElement(NowPlaying, { mode: "full", onClose }), root));
+  };
+  const drag = async (y0, y1, { up = true, dt = 300 } = {}) => {
+    clock += 1000;
+    await fire(head(), "pointerdown", { ...at, clientY: y0, timeStamp: clock });
+    await fire(head(), "pointermove", { ...at, clientY: y1, timeStamp: clock + dt });
+    if (up) await fire(head(), "pointerup", { ...at, clientY: y1, timeStamp: clock + dt });
+  };
+
+  beforeEach(() => {
+    vi.stubGlobal("getComputedStyle", (n) => n.computed ?? { transform: "none", borderTopLeftRadius: "0px", opacity: "1" });
+    vi.stubGlobal(
+      "DOMMatrix",
+      class {
+        constructor(t) {
+          const [a = 1, , , , , f = 0] = (String(t).match(/-?[\d.]+/g) ?? []).map(Number);
+          Object.assign(this, { a, m42: f });
+        }
+      }
+    );
+  });
+
+  it("al arrastrar, la tarjeta sigue al dedo, se encoge y redondea", async () => {
+    await open();
+    /* 600 px de alto: el 35 % son 210 px; 105 px es la mitad del recorrido. */
+    await drag(100, 205, { up: false });
+    expect(card().style.transform).toBe("translateY(105px) scale(0.97)");
+    expect(parseFloat(card().style.borderRadius)).toBeCloseTo(15, 5);
+  });
+
+  it("al soltar pasado el umbral cierra con la curva de las hojas, encogida y redondeada", async () => {
+    await open();
+    await drag(100, 400);
+    expect(card().style.transform).toBe("translateY(100%) scale(0.94)");
+    expect(card().style.borderRadius).toBe("var(--r-panel)");
+    expect(card().style.transition).toBe("transform var(--t-move) var(--drawer), border-radius var(--t-move) var(--drawer)");
+    expect(scrim().style.transition).toBe("opacity var(--t-move) var(--drawer)");
+    await act(() => vi.advanceTimersByTimeAsync(600));
+    expect(onClose).toHaveBeenCalledWith(false);
+  });
+
+  it("al soltar antes del umbral vuelve sin rebote", async () => {
+    await open();
+    await drag(100, 160);
+    expect(card().style.transform).toBe("");
+    expect(card().style.borderRadius).toBe("");
+    expect(card().style.transition).not.toContain("spring");
+    expect(card().style.transition).toContain("var(--drawer)");
+  });
+
+  it("agarrarlo mientras cierra lo congela donde esta, cancela el cierre y deja subirlo", async () => {
+    await open();
+    await drag(100, 400);
+    /* A medio camino: 300 px abajo, ya pasado el umbral, escala 0,95. */
+    card().computed = { transform: "matrix(0.95, 0, 0, 0.95, 0, 300)", borderTopLeftRadius: "28px" };
+    scrim().computed = { opacity: "0.3" };
+    clock += 1000;
+    await fire(head(), "pointerdown", { ...at, clientY: 100, timeStamp: clock });
+    expect(card().style.transition).toBe("none");
+    expect(card().style.transform).toBe("translateY(300px) scale(0.95)");
+    expect(card().style.borderRadius).toBe("28px");
+    expect(scrim().style.opacity).toBe("0.3");
+    await act(() => vi.advanceTimersByTimeAsync(600));
+    expect(onClose).not.toHaveBeenCalled();
+    /* Sin salto: el primer movimiento sigue desde los 300 px, y hacia arriba vale. */
+    await fire(head(), "pointermove", { ...at, clientY: 90, timeStamp: clock + 50 });
+    expect(card().style.transform).toMatch(/^translateY\(29\d\.\d+px\)|^translateY\(29\dpx\)/);
+    /* Un tiron hacia arriba lo devuelve aunque siga pasado el 35 %. */
+    await fire(head(), "pointermove", { ...at, clientY: -50, timeStamp: clock + 150 });
+    await fire(head(), "pointerup", { ...at, clientY: -50, timeStamp: clock + 150 });
+    expect(card().style.transform).toBe("");
+    await act(() => vi.advanceTimersByTimeAsync(600));
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("un toque sobre la tarjeta en vuelo la deja terminar desde donde estaba", async () => {
+    await open();
+    await drag(100, 400);
+    card().computed = { transform: "matrix(0.95, 0, 0, 0.95, 0, 300)", borderTopLeftRadius: "28px" };
+    clock += 1000;
+    await fire(head(), "pointerdown", { ...at, clientY: 100, timeStamp: clock });
+    await fire(head(), "pointerup", { ...at, clientY: 100, timeStamp: clock + 50 });
+    expect(card().style.transform).toBe("translateY(100%) scale(0.94)");
+    await act(() => vi.advanceTimersByTimeAsync(600));
+    expect(onClose).toHaveBeenCalledWith(false);
+  });
+
+  it("con movimiento reducido no se encoge ni se redondea", async () => {
+    reduced = true;
+    await open();
+    await drag(100, 205, { up: false });
+    expect(card().style.transform).toBe("translateY(105px) scale(1)");
+    await fire(head(), "pointerup", { ...at, clientY: 400, timeStamp: clock + 300 });
+  });
+});
