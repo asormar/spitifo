@@ -196,7 +196,7 @@ export function DuplicateSheet({ name, duplicates, onSkip, onClose }) {
         <button type="button" className="btn btn--acc" data-autofocus="" onClick={onSkip}>
           Omitir las {duplicates.length} duplicadas
         </button>
-        <button type="button" className="btn btn--soft" onClick={onClose}>
+        <button type="button" className="btn btn--ghost" onClick={onClose}>
           Cancelar
         </button>
       </div>
