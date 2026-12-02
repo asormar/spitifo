@@ -75,7 +75,9 @@ const SOURCE_FILES = walk(SRC)
   .map((f) => ({ path: f, rel: relative(SRC, f).replace(/\\/g, "/") }))
   .filter((f) => !f.rel.endsWith(".test.js") && !f.rel.endsWith(".test.jsx"));
 
-describe("un solo sistema de iconos", () => {
+/* Recorren y leen todo src: con agentes compilando a la vez pasaban de los 5 s
+   por defecto (2026-12-02). */
+describe("un solo sistema de iconos", { timeout: 20_000 }, () => {
   it("nada fuera de los modulos de iconos dibuja un <svg> a mano (salvo el logo)", () => {
     const offenders = SOURCE_FILES.filter(
       (f) => !SVG_ALLOWED.has(f.rel) && /<svg[\s>]/.test(readFileSync(f.path, "utf8"))
