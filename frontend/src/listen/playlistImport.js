@@ -90,6 +90,7 @@ export function parseSpotifyCsv(text) {
 export function parseM3u(text) {
   const tracks = [];
   let artist = "";
+  let pending = false;
   const input = String(text ?? "").replace(/^\uFEFF/, "");
   for (const raw of input.split(/\r?\n/)) {
     const line = raw.trim();
@@ -103,12 +104,11 @@ export function parseM3u(text) {
       const name = parts.length > 1 ? parts.slice(1).join(" - ") : label;
       artist = parts.length > 1 ? parts[0] : artist;
       if (name) tracks.push({ title: name, artist, album: "" });
+      pending = Boolean(name);
       continue;
     }
-    if (tracks.length && !tracks[tracks.length - 1].path) {
-      tracks[tracks.length - 1].path = line;
-      continue;
-    }
+    /* Una ruta cierra siempre su cancion: la de su #EXTINF, o una nueva. */
+    if (pending) { pending = false; continue; }
     const name = line.split(/[\\/]/).pop().replace(/\.[^.]+$/, "") || line;
     tracks.push({ title: name, artist, album: "" });
   }

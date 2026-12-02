@@ -59,6 +59,20 @@ describe("M3U", () => {
       .toEqual([{ title: "Tema", artist: "", album: "" }]);
   });
 
+  it("un M3U de solo rutas da una cancion por ruta", () => {
+    const lines = ["A/uno.mp3", "A/dos.mp3", "B/tres.flac", "C:\\Music\\cuatro.m4a"];
+    const titles = ["uno", "dos", "tres", "cuatro"];
+    expect(parseM3u(lines.join("\n")).map((t) => t.title)).toEqual(titles);
+    expect(parseM3u(`#EXTM3U\r\n${lines.join("\r\n")}\r\n`).map((t) => t.title)).toEqual(titles);
+  });
+
+  it("un M3U con EXTINF da una cancion por EXTINF, con su artista", () => {
+    const m3u = ["#EXTM3U", "#EXTINF:1,A - Uno", "x/1.mp3", "#EXTINF:2,B - Dos", "x/2.mp3",
+      "#EXTINF:3,C - Tres", "x/3.mp3", "#EXTINF:4,D - Cuatro", "x/4.mp3"].join("\n");
+    expect(parseM3u(m3u).map((t) => `${t.artist}|${t.title}`))
+      .toEqual(["A|Uno", "B|Dos", "C|Tres", "D|Cuatro"]);
+  });
+
   it("parseImport elige el formato", () => {
     expect(parseImport("#EXTINF:1,A - B", "m3u")[0].title).toBe("B");
     expect(parseImport("Track Name\nCancion", "csv")[0].title).toBe("Cancion");
