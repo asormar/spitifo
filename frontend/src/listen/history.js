@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { API } from "../shared/api.js";
+import { API, retrySwitch } from "../shared/api.js";
 
 /* ---------------------------------------------------------------------------
    HISTORIAL DE ESCUCHA
@@ -162,11 +162,12 @@ const indexOf = (dropped, tracks) => {
 const WRITE_DEBOUNCE_MS = 1_000;
 
 export function createHistory({
-  fetchFn = (...a) => fetch(...a),
+  fetchFn: raw = (...a) => fetch(...a),
   now = () => Date.now() / 1000,
   cache = localCache,
   windowRef = typeof window === "undefined" ? null : window,
 } = {}) {
+  const fetchFn = retrySwitch(raw);
   const cached = cache?.read();
   const initialTracks = cached?.tracks && typeof cached.tracks === "object" ? cached.tracks : {};
   const saved = droppedFrom(cache?.readDropped?.());
