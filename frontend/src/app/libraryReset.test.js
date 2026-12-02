@@ -48,6 +48,18 @@ describe("al cambiar de almacenamiento", () => {
     expect(body.split("loader.")).toHaveLength(2);
   });
 
+  /* `loader.reset()` solo corta las respuestas en vuelo: la lista que ya
+     respondio y espera en `pendingCache` para escribirse al ocio (o en
+     `pagehide`) es de la anterior. Si se escribe, el proximo arranque pinta una
+     biblioteca que no es la que se sirve hasta que llegue la real (X56). */
+  it("tira el espejo pendiente de la anterior, y solo si cambia de storage", () => {
+    const branch = body.match(/if \(!opts\?\.sameStorage\) \{([\s\S]*?)\n    \}/)?.[1] ?? "";
+    expect(branch).toContain("pendingCache.current = null");
+    expect(body.indexOf("pendingCache.current = null")).toBeLessThan(body.indexOf("loadLib()"));
+    /* Solo `pendingCache` guarda la lista de la que escribe flushLibCache. */
+    expect(app.match(/pendingCache\.current = (?!null)/g)).toHaveLength(1);
+  });
+
   it("guardar portadas recarga sin soltar la lista", () => {
     expect(body).toContain("sameStorage");
     expect(read("settings/SettingsView.jsx")).toContain("onChanged?.({ sameStorage: true })");

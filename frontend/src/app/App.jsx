@@ -613,6 +613,8 @@ export default function App() {
     if (!opts?.sameStorage) {
       /* Lo que siga en vuelo, y el reintento, son de la anterior. */
       loader.reset();
+      /* Y el espejo que esperaba al ocio: es la lista de la anterior. */
+      pendingCache.current = null;
       libRef.current = null;
       setLib(null);
       setLibErr(false);
