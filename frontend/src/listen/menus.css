@@ -73,10 +73,6 @@
   color: var(--acc);
 }
 
-.mi--bad > svg {
-  color: var(--bad);
-}
-
 /* Una lista en la hoja: mosaico, nombre y cuantas canciones tiene. */
 .pl {
   gap: var(--sp-3);

@@ -5,6 +5,7 @@ import { becauseText, initials, percent, percentLabel } from "../shared/format.j
 import { Icon } from "./icons.jsx";
 import { swipeDecision, swipeOffset, swipeProgress } from "./gestures.js";
 import { useDrag } from "./useDrag.js";
+import { MenuBody } from "../download/ResultMenu.jsx";
 
 /* ---------------------------------------------------------------------------
    PIEZAS DE "PARA TI": filas de artistas, generos y los estados vacios
@@ -93,14 +94,17 @@ export function StateBlock({ kind, status, onRestore, onRetry, onStart, onExplor
 
 /* --- Artistas --------------------------------------------------------------- */
 
-/* Cada opcion con su glifo; el color del glifo lo pone el CSS (acento / mal). */
-const MENU_ITEMS = [
-  ["search", "Buscar para descargar", "DownloadSimple"],
-  ["hide", "No me interesa", "Prohibit"],
-];
+/* Las mismas filas y teclas que el resto de menus (MenuBody): un grupo sin
+   etiqueta; lo que descarta va en rojo. */
+const MENU_GROUPS = [{
+  items: [
+    { kind: "search", icon: "DownloadSimple", text: "Buscar para descargar" },
+    { kind: "hide", icon: "Prohibit", text: "No me interesa", danger: true },
+  ],
+}];
 
-/* Menu de la fila: flechas para moverse, abre hacia arriba si abajo no cabe. */
-function RowMenu({ onPick, listRef }) {
+/* Menu de la fila: abre hacia arriba si abajo no cabe. */
+function RowMenu({ name, onPick, listRef }) {
   const ref = useRef(null);
   useLayoutEffect(() => {
     const el = ref.current;
@@ -115,22 +119,9 @@ function RowMenu({ onPick, listRef }) {
     if (el.getBoundingClientRect().bottom > edge) el.dataset.up = "";
   }, [listRef]);
 
-  const onKeyDown = (e) => {
-    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-    e.preventDefault();
-    const items = [...ref.current.querySelectorAll("button")];
-    const at = items.indexOf(document.activeElement);
-    items[(at + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length].focus();
-  };
-
   return (
-    <div ref={ref} className="fy-menu" role="menu" onKeyDown={onKeyDown}>
-      {MENU_ITEMS.map(([kind, text, glyph]) => (
-        <button key={kind} type="button" role="menuitem" onClick={() => onPick(kind)}>
-          <Icon name={glyph} size="md" />
-          {text}
-        </button>
-      ))}
+    <div ref={ref} className="fy-menu">
+      <MenuBody groups={MENU_GROUPS} title={name} onPick={onPick} icon={Icon} />
     </div>
   );
 }
@@ -248,7 +239,7 @@ export function ArtistRow({
           >
             <Icon name="DotsThree" size="md" />
           </button>
-          {menuOpen && <RowMenu onPick={onMenuPick} listRef={listRef} />}
+          {menuOpen && <RowMenu name={row.name} onPick={onMenuPick} listRef={listRef} />}
         </div>
       </div>
     </li>

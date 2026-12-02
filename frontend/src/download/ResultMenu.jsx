@@ -3,6 +3,7 @@ import Sheet, { Popover, SheetBar } from "../shared/Sheet.jsx";
 import { usePc } from "../shared/viewport.js";
 import { Icon } from "./icons.jsx";
 import { menuKeys } from "./menuKeys.js";
+import "./rows.css";
 
 /* ---------------------------------------------------------------------------
    MENUS DEL MODO DESCARGAR
@@ -11,10 +12,14 @@ import { menuKeys } from "./menuKeys.js";
    hoja en telefono, popover en escritorio, en la pila de navegacion (así Escape
    y el atras de Android lo cierran) y con el foco de vuelta en el boton. Flechas
    recorren los items, Inicio y Fin saltan a los extremos. Los grupos llevan su
-   etiqueta para el lector de pantalla; los que no tienen items no se pintan.
+   etiqueta para el lector de pantalla (un menu plano, como el de una lista, va
+   en un solo grupo sin etiqueta); los que no tienen items no se pintan.
    ------------------------------------------------------------------------- */
 
-export function MenuBody({ groups, title, onPick }) {
+/* `icon`: el componente de iconos de quien llama. Cada vista registra solo los
+   glifos que usa (listen/icons.jsx, discover/icons.jsx): con el de aqui, los
+   menus de lista o de «Para ti» saldrian sin icono. */
+export function MenuBody({ groups, title, onPick, icon: Glyph = Icon }) {
   const ref = useRef(null);
   const first = groups.flatMap((g) => g.items).find((it) => !it.disabled)?.kind;
 
@@ -27,9 +32,9 @@ export function MenuBody({ groups, title, onPick }) {
       tabIndex={-1}
       onKeyDown={(e) => menuKeys(e, ref.current, '[role="menuitem"]:not(:disabled)')}
     >
-      {groups.map((g) => (
-        <div key={g.label} role="group" aria-label={g.label}>
-          <p className="rm__g" aria-hidden="true">{g.label}</p>
+      {groups.map((g, n) => (
+        <div key={g.label || n} role="group" aria-label={g.label}>
+          {g.label && <p className="rm__g" aria-hidden="true">{g.label}</p>}
           {g.items.map((it) => (
             <button
               key={it.kind}
@@ -42,7 +47,7 @@ export function MenuBody({ groups, title, onPick }) {
               onClick={() => onPick(it.kind)}
             >
               <span className="rm__h">
-                <Icon name={it.icon} size="md" />
+                <Glyph name={it.icon} size="md" />
                 {it.text}
               </span>
               {it.sub && <span className={it.pill ? "rm__pill num" : "rm__d num"}>{it.sub}</span>}

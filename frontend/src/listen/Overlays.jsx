@@ -1,9 +1,8 @@
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 import { Icon } from "./icons.jsx";
 import Sheet, { Popover } from "../shared/Sheet.jsx";
 import { keyUrl, rowKey } from "../shared/api.js";
 import { coverTone } from "../shared/cover.js";
-import { cx } from "../shared/ui.jsx";
 import { usePc } from "../shared/viewport.js";
 import { engine } from "../player/engine.js";
 import { Cover } from "./cards.jsx";
@@ -21,7 +20,7 @@ import ArtSheet from "./ArtSheet.jsx";
 import { songTarget } from "./artLogic.js";
 import { useNav } from "../app/useNav.js";
 import { closePlayer } from "../player/useDock.js";
-import { MenuSurface } from "../download/ResultMenu.jsx";
+import { MenuBody, MenuSurface } from "../download/ResultMenu.jsx";
 import { goToArtistWhenCurrent, pickResultAction } from "../download/resultMenuActions.js";
 import { readDownloadFormat } from "../settings/downloadPrefs.js";
 import { npLinks } from "../player/npLinks.js";
@@ -70,45 +69,22 @@ export const listMenuItems = () => isAndroid()
   ? LIST_ITEMS.filter(([kind]) => kind !== "export")
   : LIST_ITEMS;
 
-/* El primer item toma el foco al abrir; las flechas recorren el menu en circulo.
-   Solo lo usan ya los menus de album y de lista, que siguen siendo planos. */
-function MenuItems({ items, label, onPick }) {
-  const ref = useRef(null);
-
-  const onKeyDown = (e) => {
-    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-    e.preventDefault();
-    const els = [...ref.current.querySelectorAll("button")];
-    const at = els.indexOf(document.activeElement);
-    els[(at + (e.key === "ArrowDown" ? 1 : -1) + els.length) % els.length].focus();
-  };
-
-  return (
-    <div ref={ref} className="mlist" role="menu" aria-label={label} onKeyDown={onKeyDown}>
-      {items.map(([kind, icon, text, tone], i) => (
-        <button
-          key={kind}
-          type="button"
-          role="menuitem"
-          className={cx("mi", tone && `mi--${tone}`)}
-          data-autofocus={i === 0 ? "" : undefined}
-          onClick={() => onPick(kind)}
-        >
-          <Icon name={icon} size="lg" />
-          {text}
-        </button>
-      ))}
-    </div>
-  );
+/* Los menus de album, de artista y de lista son planos: un solo grupo, sin
+   etiqueta, con las filas y las teclas de los menus de cancion (MenuBody). */
+function FlatMenu({ items, label, onPick }) {
+  const groups = [{
+    items: items.map(([kind, icon, text, tone]) => ({ kind, icon, text, danger: tone === "bad" })),
+  }];
+  return <MenuBody groups={groups} title={label} onPick={onPick} icon={Icon} />;
 }
 
 /* El menu del album lo pinta su pagina, igual que el de una lista. */
 export function AlbumMenu({ name, anchor, onClose, onPick, onPhoto }) {
   return (
     <Popover anchor={anchor} onClose={onClose} width={232}>
-      <MenuItems
+      <FlatMenu
         items={ALBUM_ITEMS}
-        label={`Opciones de ${name}`}
+        label={name}
         onPick={(kind) => (kind === "photo" ? onPhoto?.() : onPick(kind))}
       />
     </Popover>
@@ -119,7 +95,7 @@ export function AlbumMenu({ name, anchor, onClose, onPick, onPhoto }) {
 export function ArtistMenu({ name, anchor, onClose, onPhoto }) {
   return (
     <Popover anchor={anchor} onClose={onClose} width={232}>
-      <MenuItems items={ARTIST_ITEMS} label={`Opciones de ${name}`}
+      <FlatMenu items={ARTIST_ITEMS} label={name}
         onPick={(kind) => (kind === "photo" ? onPhoto?.() : null)} />
     </Popover>
   );
@@ -191,7 +167,7 @@ export function TrackMenu({ entry, anchor, point, onClose, onPick, closePlayer =
 export function ListMenu({ name, anchor, point, onClose, onPick }) {
   return (
     <Popover anchor={anchor} point={point} onClose={onClose} width={232}>
-      <MenuItems items={listMenuItems()} label={`Opciones de ${name}`} onPick={onPick} />
+      <FlatMenu items={listMenuItems()} label={name} onPick={onPick} />
     </Popover>
   );
 }
