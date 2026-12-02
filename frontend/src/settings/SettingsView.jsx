@@ -13,7 +13,7 @@ import {
   useDownloadMedia, useDownloadQuality, useDownloadRoaming, useDownloadWifiOnly,
 } from "./downloadPrefs.js";
 import { requestFirstRun } from "../onboarding/firstRun.js";
-import { collapsedSetting, titleBarSetting } from "../app/desktop.js";
+import { collapsedSetting } from "../app/desktop.js";
 import { installedLabel, newerLabel, useReleaseCheck } from "./releaseCheck.js";
 import StorageSettings from "./StorageSettings.jsx";
 import PlaybackSettings from "./PlaybackSettings.jsx";
@@ -128,7 +128,6 @@ export default function SettingsView({ active, focus, onClose, onChanged, phoneN
   const nav = useNav();
   const pc = usePc();
   const railCollapsed = useSyncExternalStore(collapsedSetting.subscribe, collapsedSetting.get);
-  const customTitleBar = useSyncExternalStore(titleBarSetting.subscribe, titleBarSetting.get);
   const [finder, setFinder] = useState(false);
   const coversSaved = useRef(false);
   const release = useReleaseCheck();
@@ -344,16 +343,6 @@ export default function SettingsView({ active, focus, onClose, onChanged, phoneN
                   onPick={(v) => collapsedSetting.set(v === "yes")}
                 />
                 <p className="settings__note">Solo iconos. También se cambia con Ctrl+\.</p>
-              </div>
-              <div className="settings__row">
-                <p className="settings__label">Barra de título propia</p>
-                <ChipRadio
-                  label="Barra de título propia"
-                  options={YES_NO}
-                  value={customTitleBar ? "yes" : "no"}
-                  onPick={(v) => titleBarSetting.set(v === "yes")}
-                />
-                <p className="settings__note">Solo Windows. Requiere reiniciar la ventana.</p>
               </div>
             </>
           )}
