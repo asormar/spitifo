@@ -45,5 +45,5 @@ describe("pedido de busqueda", () => {
       "listen/SearchResults.jsx": [true],
       "player/NowCards.jsx": [false],
     });
-  });
+  }, 20_000); // recorre y lee todo src: con la maquina cargada pasaba de 5 s
 });
