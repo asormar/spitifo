@@ -131,6 +131,7 @@ export function PlaylistToolbar({ query, onQuery, filters, onFilter, sort, onSor
           );
         })}
       </div>
+      <div className="lsortrow">
       <label className="lsort">
         <Icon name="SortAscending" size="sm" />
         <span className="vh">Orden</span>
@@ -143,6 +144,7 @@ export function PlaylistToolbar({ query, onQuery, filters, onFilter, sort, onSor
       </label>
       <button type="button" className={cx("chip", selecting && "is-on")} aria-pressed={selecting}
         onClick={() => onSelecting(!selecting)}>{selecting ? "Listo" : "Seleccionar"}</button>
+      </div>
       {canDrag && !sort?.key && <p className="lhint">Arrastra el asa para reordenar.</p>}
     </div>
   );
