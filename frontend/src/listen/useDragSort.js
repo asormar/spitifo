@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { clamp } from "../shared/ui.jsx";
+import { lostCapture } from "../shared/gestures.js";
 import { HAPTIC, haptic } from "../shared/haptics.js";
 import { motion } from "../shared/motion.js";
 import { ROW_H } from "./VirtualList.jsx";
@@ -133,6 +134,8 @@ export function useDragSort({ scroller, first, last, onMove, watch }) {
     onPointerCancel() {
       setDragged(null);
     },
+    /* La fila vuelve a su sitio, como al cancelar: no se reordena nada. */
+    onLostPointerCapture: lostCapture(() => setDragged(null)),
     onKeyDown(e) {
       const step = e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" ? 1 : 0;
       if (!step) return;

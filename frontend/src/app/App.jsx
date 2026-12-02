@@ -55,7 +55,7 @@ import { playlists } from "../listen/playlists.js";
 import { swapNowPlaying } from "./screenSwap.js";
 import { createPendingDeletes } from "../listen/pending.js";
 import { closeDock, registerClosePlayer } from "../player/useDock.js";
-import { SLOP, pushSample, shouldSkip, velocity } from "../shared/gestures.js";
+import { SLOP, lostCapture, pushSample, shouldSkip, velocity } from "../shared/gestures.js";
 import { motionAfter } from "../shared/motion.js";
 import { installVisibilityGuard } from "../shared/motionGuard.js";
 import { bindCoverMenu } from "../shared/longPress.js";
@@ -870,8 +870,11 @@ export default function App() {
       const gesture = g;
       g = null;
       if (!gesture.started) return;
-      const dx = e.type === "pointercancel" ? 0 : e.clientX - gesture.x;
-      const commit = shouldSkip(dx, Math.abs(velocity(gesture.samples)), gesture.width);
+      /* Cancelado (pointercancel o captura perdida): vuelve a su sitio, aunque
+         el dedo fuera deprisa. */
+      const cancelled = e.type !== "pointerup";
+      const dx = cancelled ? 0 : e.clientX - gesture.x;
+      const commit = !cancelled && shouldSkip(dx, Math.abs(velocity(gesture.samples)), gesture.width);
       const to = gesture.from + (dx < 0 ? 1 : -1);
       /* La capa vuelve a su sitio ANTES del cambio: la View Transition captura
          la pestana nueva en posicion, no arrastrada. */
@@ -891,6 +894,8 @@ export default function App() {
     root.addEventListener("pointermove", onMove);
     root.addEventListener("pointerup", onUp);
     root.addEventListener("pointercancel", onUp);
+    const onLost = lostCapture(onUp);
+    root.addEventListener("lostpointercapture", onLost);
     return () => {
       clean?.();
       settle();
@@ -898,6 +903,7 @@ export default function App() {
       root.removeEventListener("pointermove", onMove);
       root.removeEventListener("pointerup", onUp);
       root.removeEventListener("pointercancel", onUp);
+      root.removeEventListener("lostpointercapture", onLost);
     };
   }, [canSwipe, tab, goTab]);
 

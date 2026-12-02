@@ -1,9 +1,12 @@
 import { readFileSync } from "node:fs";
+import { render } from "preact";
 import { renderToStringAsync } from "preact-render-to-string";
+import { act } from "preact/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { Node, byClass, fakeDocument, fireOn } from "../shared/pointerHarness.testkit.js";
 import { coverTone, toneVars } from "../shared/cover.js";
-import LeftNav from "./LeftNav.jsx";
-import { collapsedSetting } from "./desktop.js";
+import LeftNav, { RailDivider } from "./LeftNav.jsx";
+import { collapsedSetting, railSetting } from "./desktop.js";
 
 const song = (key, thumb = true) => [key, { key, artist: key, album: "", thumbKey: thumb ? `${key}.jpg` : null }];
 const byKey = new Map([song("a"), song("b"), song("c"), song("d"), song("mudo", false)]);
@@ -97,5 +100,36 @@ describe("riel desplegado", () => {
     expect(out.cuatro).not.toContain("aria-label");
     expect(out.cuatro).not.toContain("nlist__art");
     expect(out.cuatro).toContain("<b>Verano</b><span>4 canciones</span></button>");
+  });
+});
+
+describe("divisor del riel · perder la captura a mitad del arrastre", () => {
+  async function mount() {
+    const doc = fakeDocument();
+    vi.stubGlobal("document", doc);
+    const root = new Node(1, "div");
+    await act(() => render(<RailDivider />, root));
+    const bar = byClass(root, "rail-divider");
+    const fire = (name, props) => act(() => fireOn(bar, name, props));
+    await fire("pointerdown", { clientX: 200 });
+    await fire("pointermove", { clientX: 230 });
+    return { doc, root, bar, fire };
+  }
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("termina el arrastre: la clase se quita y ya no sigue al raton", async () => {
+    const { doc, fire } = await mount();
+    expect(doc.body.classList.contains("rail-resizing")).toBe(true);
+    await fire("lostpointercapture");
+    expect(doc.body.classList.contains("rail-resizing")).toBe(false);
+    const width = railSetting.get();
+    await fire("pointermove", { clientX: 300 });
+    expect(railSetting.get()).toBe(width);
+  });
+
+  it("la perdida de un hijo no corta el arrastre", async () => {
+    const { doc, fire } = await mount();
+    await fire("lostpointercapture", { target: new Node(1, "span") });
+    expect(doc.body.classList.contains("rail-resizing")).toBe(true);
   });
 });

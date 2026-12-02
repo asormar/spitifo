@@ -21,6 +21,16 @@ export {
   shouldSkip,
 } from "../player/npGestures.js";
 
+/* `lostpointercapture` termina el gesto como `pointercancel`: el sistema puede
+   quitar la captura (una llamada, un gesto del sistema, otra ventana) sin mandar
+   `pointerup` ni `pointercancel`, y el arrastre se quedaba enganchado. Solo
+   cuenta la que sale del propio elemento: al capturar un dedo que cayo sobre un
+   hijo, el navegador suelta antes su captura implicita y ese aviso sube por el
+   arbol hasta aqui. */
+export const lostCapture = (end) => (e) => {
+  if (e.target === e.currentTarget) end(e);
+};
+
 /* Movimiento minimo antes de decidir la direccion de un gesto. */
 export const SLOP = 8;
 

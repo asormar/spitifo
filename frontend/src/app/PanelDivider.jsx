@@ -1,4 +1,5 @@
 import { useRef, useSyncExternalStore } from "react";
+import { lostCapture } from "../shared/gestures.js";
 import { clampPanel, panelSetting } from "./desktop.js";
 
 /* ---------------------------------------------------------------------------
@@ -49,6 +50,7 @@ export default function PanelDivider({ active }) {
       }}
       onPointerUp={end}
       onPointerCancel={end}
+      onLostPointerCapture={lostCapture(end)}
       onKeyDown={(e) => {
         const now = shownWidth(panelSetting.get());
         if (e.key === "ArrowLeft") panelSetting.set(clampPanel(now + 12));
