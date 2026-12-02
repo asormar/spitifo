@@ -25,16 +25,26 @@ jobs:
           cache-dependency-path: requirements.txt
       # ffmpeg is a runtime requirement; without it the conversion tests skip
       # and test_ffmpeg_esta_disponible fails.
-      # apt-get has hung here several times with no output: each try gets
-      # 150 s and the step fails fast instead of waiting for the job timeout.
-      - name: Install ffmpeg
-        timeout-minutes: 9
+      # Not from apt: its mirror hung or crawled (150 kB/s) often enough to fail
+      # three 150 s tries. A static build from a GitHub release, cached between
+      # runs; bump the key to take a newer build.
+      - name: Cache ffmpeg
+        id: ffmpeg-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/ffmpeg
+          key: ffmpeg-n8.1-linux64-gpl-v1
+      - name: Download ffmpeg
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        timeout-minutes: 5
         run: |
-          for i in 1 2 3; do
-            timeout 150 sh -c 'sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg' && exit 0
-            echo "apt-get failed or hung (try $i), retrying"
-          done
-          exit 1
+          mkdir -p ~/ffmpeg
+          url=https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n8.1-latest-linux64-gpl-8.1.tar.xz
+          curl -fsSL --retry 3 --retry-all-errors "$url" | tar -xJ -C ~/ffmpeg --strip-components=2 --wildcards '*/bin/ffmpeg' '*/bin/ffprobe'
+      - name: Put ffmpeg on the PATH
+        run: |
+          echo "$HOME/ffmpeg" >> "$GITHUB_PATH"
+          "$HOME/ffmpeg/ffmpeg" -hide_banner -version | head -1
       - name: Install dependencies
         run: pip install -r requirements.txt
       # Offline only: -m "not integration" skips the tests that hit the network.
