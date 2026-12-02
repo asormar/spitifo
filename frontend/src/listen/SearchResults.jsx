@@ -3,9 +3,8 @@ import { useNav } from "../app/useNav.js";
 import { requestSearch } from "../download/searchRequest.js";
 import { engine } from "../player/engine.js";
 import { useEngine } from "../player/useEngine.js";
-import "../shared/pinkPlay.css";
-import { Icon } from "./icons.jsx";
-import { AlbumCard, ArtistCard, Cover, Mosaic, SectionHead, Shelf, coverOf } from "./cards.jsx";
+import BestCard from "../download/BestCard.jsx";
+import { AlbumCard, ArtistCard, Mosaic, SectionHead, Shelf, coverOf } from "./cards.jsx";
 import { albumTone, entryTone, toneOf, minutes, mosaicTones, songs } from "./home.js";
 
 /* ---------------------------------------------------------------------------
@@ -50,32 +49,17 @@ function Best({ best, all, q, ctx }) {
   };
 
   return (
-    <div className="best">
-      <button
-        type="button"
-        className="best__main"
-        aria-label={song ? `Reproducir ${name}` : `Abrir ${TYPES[kind].toLowerCase()} ${name}`}
-        onClick={(e) => (song ? play(e) : ctx.open({ type: kind, id: item.id }))}
-      >
-        <Cover
-          tone={tone}
-          label={song ? item.artist : name}
-          src={coverOf(entries)}
-          round={artist}
-          size={70}
-          className="best__cv"
-        />
-        <span className="best__txt">
-          <span className="best__name">{name}</span>
-          <span className="best__sub">
-            {TYPES[kind]} · {sub}
-          </span>
-        </span>
-      </button>
-      <button type="button" className="pk pk--s" aria-label={`${on ? "Pausar" : "Reproducir"} ${name}`} onClick={play}>
-        <Icon name={on ? "Pause" : "Play"} weight="fill" size="lg" />
-      </button>
-    </div>
+    <BestCard
+      kind={TYPES[kind]}
+      title={name}
+      sub={sub}
+      cover={{ tone, label: song ? item.artist : name, src: coverOf(entries), round: artist }}
+      open={{
+        label: song ? `Reproducir ${name}` : `Abrir ${TYPES[kind].toLowerCase()} ${name}`,
+        onClick: (e) => (song ? play(e) : ctx.open({ type: kind, id: item.id })),
+      }}
+      play={{ on, label: `${on ? "Pausar" : "Reproducir"} ${name}`, onClick: play }}
+    />
   );
 }
 

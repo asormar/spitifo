@@ -1,13 +1,11 @@
 import { coverTone } from "../shared/cover.js";
-import { Cover } from "../listen/cards.jsx";
-import { Icon } from "./icons.jsx";
 import { VerdictPill } from "../shared/Verdict.jsx";
 import { thumbUrl } from "./artwork.js";
 import { loadArtistChunk } from "./artistChunk.js";
 import { bestResultSong } from "./bestResultSong.js";
 import { useResultPlayback } from "./resultPlayback.js";
 import { useVerdict, verdictKey, verdictOf } from "./verdict.js";
-import "../shared/pinkPlay.css";
+import BestCard from "./BestCard.jsx";
 import "./bestResult.css";
 
 /* ---------------------------------------------------------------------------
@@ -31,20 +29,16 @@ export function playableSong(best, results = []) {
 
 /* Envuelve el hook aparte: asi solo se monta cuando hay cancion, sin condicionar
    hooks dentro de la tarjeta. */
-function BestPlay({ song, query, queue, source }) {
+function WithPlay({ song, query, queue, source, ...card }) {
   const { play, isCurrent, playing } = useResultPlayback({ t: song, query, queue, source });
   const on = isCurrent && playing;
   const title = song.title || "esta canción";
   const artist = song.artist || "artista desconocido";
   return (
-    <button
-      type="button"
-      className="pk pk--s"
-      aria-label={`${on ? "Pausar" : "Reproducir"} ${title}, de ${artist}`}
-      onClick={play}
-    >
-      <Icon name={on ? "Pause" : "Play"} weight="fill" size="lg" />
-    </button>
+    <BestCard
+      {...card}
+      play={{ on, label: `${on ? "Pausar" : "Reproducir"} ${title}, de ${artist}`, onClick: play }}
+    />
   );
 }
 
@@ -79,33 +73,31 @@ export default function BestResult({ best, results = [], query = "", onOpen }) {
   const song = playableSong(best, results);
   const source = query ? `search:${query}` : null;
   const round = best.kind === "artist";
-  return (
-    <div className="bestc">
-      <button
-        type="button"
-        className="bestc__main"
-        aria-label={`Abrir ${KIND_LABEL[best.kind] || "resultado"} ${best.title}`}
-        onPointerEnter={round ? loadArtistChunk : undefined}
-        onFocus={round ? loadArtistChunk : undefined}
-        onClick={(e) => onOpen(best, e.currentTarget)}
-      >
-        <Cover
-          tone={coverTone(best.title, best.sub)}
-          label={best.title}
-          src={best.artwork_url ? thumbUrl(best.artwork_url) : undefined}
-          round={round}
-          className="bestc__cv"
-        />
-        <span className="bestc__txt">
-          <span className="bestc__kind">{KIND_LABEL[best.kind] || "Resultado"}</span>
-          <span className="bestc__t">{best.title}</span>
-          <span className="bestc__m">
-            {best.sub}
-            {best.kind === "song" && <SongVerdict t={best.item} query={query} />}
-          </span>
-        </span>
-      </button>
-      {song && <BestPlay song={song} query={query} queue={results} source={source} />}
-    </div>
+  const card = {
+    kind: KIND_LABEL[best.kind] || "Resultado",
+    title: best.title,
+    sub: (
+      <>
+        {best.sub}
+        {best.kind === "song" && <SongVerdict t={best.item} query={query} />}
+      </>
+    ),
+    cover: {
+      tone: coverTone(best.title, best.sub),
+      label: best.title,
+      src: best.artwork_url ? thumbUrl(best.artwork_url) : undefined,
+      round,
+    },
+    open: {
+      label: `Abrir ${KIND_LABEL[best.kind] || "resultado"} ${best.title}`,
+      onPointerEnter: round ? loadArtistChunk : undefined,
+      onFocus: round ? loadArtistChunk : undefined,
+      onClick: (e) => onOpen(best, e.currentTarget),
+    },
+  };
+  return song ? (
+    <WithPlay {...card} song={song} query={query} queue={results} source={source} />
+  ) : (
+    <BestCard {...card} />
   );
 }
