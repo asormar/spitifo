@@ -16,7 +16,10 @@ import "./rows.css";
    en un solo grupo sin etiqueta); los que no tienen items no se pintan.
    ------------------------------------------------------------------------- */
 
-export function MenuBody({ groups, title, onPick }) {
+/* `icon`: el componente de iconos de quien llama. Cada vista registra solo los
+   glifos que usa (listen/icons.jsx, discover/icons.jsx): con el de aqui, los
+   menus de lista o de «Para ti» saldrian sin icono. */
+export function MenuBody({ groups, title, onPick, icon: Glyph = Icon }) {
   const ref = useRef(null);
   const first = groups.flatMap((g) => g.items).find((it) => !it.disabled)?.kind;
 
@@ -44,7 +47,7 @@ export function MenuBody({ groups, title, onPick }) {
               onClick={() => onPick(it.kind)}
             >
               <span className="rm__h">
-                <Icon name={it.icon} size="md" />
+                <Glyph name={it.icon} size="md" />
                 {it.text}
               </span>
               {it.sub && <span className={it.pill ? "rm__pill num" : "rm__d num"}>{it.sub}</span>}

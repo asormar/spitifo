@@ -89,6 +89,17 @@ describe("Inicio y Fin en los menús", () => {
 });
 
 describe("las mismas filas que el resto", () => {
+  /* Cada vista registra solo sus glifos: pintar con los de Buscar dejaba la
+     lista sin iconos (visto en la app, no en los tests). */
+  it.each(Object.keys(cases))("cada fila del menú de %s lleva su icono", async (name) => {
+    await mount(cases[name]());
+    const rows = items(dom.root);
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) {
+      expect(row.find((n) => n.localName === "path").length, row.textContent.trim()).toBeGreaterThan(0);
+    }
+  });
+
   it("la lista y el álbum usan la fila rm__i, con el rojo en lo que borra", async () => {
     await mount(<ListMenu name="Verano" anchor={null} onClose={() => {}} onPick={() => {}} />);
     expect(items(dom.root).every((b) => b.has("rm__i"))).toBe(true);

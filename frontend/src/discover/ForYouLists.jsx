@@ -121,7 +121,7 @@ function RowMenu({ name, onPick, listRef }) {
 
   return (
     <div ref={ref} className="fy-menu">
-      <MenuBody groups={MENU_GROUPS} title={name} onPick={onPick} />
+      <MenuBody groups={MENU_GROUPS} title={name} onPick={onPick} icon={Icon} />
     </div>
   );
 }

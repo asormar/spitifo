@@ -75,7 +75,7 @@ function FlatMenu({ items, label, onPick }) {
   const groups = [{
     items: items.map(([kind, icon, text, tone]) => ({ kind, icon, text, danger: tone === "bad" })),
   }];
-  return <MenuBody groups={groups} title={label} onPick={onPick} />;
+  return <MenuBody groups={groups} title={label} onPick={onPick} icon={Icon} />;
 }
 
 /* El menu del album lo pinta su pagina, igual que el de una lista. */
