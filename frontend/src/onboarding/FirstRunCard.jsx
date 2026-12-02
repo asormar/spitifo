@@ -1,4 +1,5 @@
 import { useNav } from "../app/useNav.js";
+import { requestSearch } from "../download/searchRequest.js";
 import { dismissFirstRun, FALLBACK_FOLDER } from "./firstRun.js";
 import "./firstRun.css";
 
@@ -18,6 +19,13 @@ export default function FirstRunCard({ folder }) {
     {
       title: "Toca y suena",
       text: "La canción empieza al momento. Con el corazón la guardas en tu biblioteca.",
+      action: "Ver un ejemplo",
+      /* Primero el pedido y luego el cambio de pantalla: Buscar lo toma al
+         montarse o en cuanto se avisa. */
+      run: () => {
+        requestSearch("malamente");
+        nav.goTab("search", { root: true });
+      },
     },
     {
       title: "Descarga para escuchar sin conexión",
@@ -44,6 +52,10 @@ export default function FirstRunCard({ folder }) {
           </li>
         ))}
       </ol>
+      <p className="fr__map">
+        <b>Inicio:</b> lo tuyo. <b>Buscar:</b> música nueva. <b>Biblioteca:</b> todo lo guardado.{" "}
+        <b>Descubrir:</b> el mapa de géneros.
+      </p>
       <div className="fr__f">
         <p>⋯ abre más acciones y «Volver» cierra un paso. El «?» de la barra te trae esta guía.</p>
         <button type="button" className="fr__btn" onClick={dismissFirstRun}>

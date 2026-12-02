@@ -229,6 +229,18 @@ export default function LeftNav() {
           <span className="leftnav__label">Ajustes</span>
         </button>
 
+        {/* La guia tambien en PC: el «?» de las cabeceras solo esta en el telefono. */}
+        <button
+          type="button"
+          className="leftnav__item rail__tip"
+          aria-label="Abrir la guía"
+          data-tip="Abrir la guía"
+          onClick={() => nav.openSettings("guide")}
+        >
+          <Icon name="Question" size="lg" />
+          <span className="leftnav__label">Guía</span>
+        </button>
+
         <button
           type="button"
           className="rail__collapse"
