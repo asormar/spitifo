@@ -668,6 +668,11 @@ export default function NowPlaying({ mode, onClose, onReveal, onWide, onGo }) {
             )}
             {!pc && (
               <>
+                {/* El disco Giro asoma tras la portada (que lo recorta): fuera
+                    de la pista, para no deslizarse con ella. */}
+                <div className="np__rec" aria-hidden="true">
+                  <span className="np__rec-spin" />
+                </div>
                 <span ref={chevLRef} className="np__cover-chev np__cover-chev--l" aria-hidden="true">
                   <Icon name="CaretLeft" size="sm" />
                 </span>

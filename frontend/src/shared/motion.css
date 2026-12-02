@@ -273,6 +273,7 @@ html[data-bg] *::after {
   .logo__o,
   .pbtn::after,
   .mz__spin,
+  .np__rec-spin,
   .sfield.is-scanning .sfield__icon {
     animation: none !important;
   }

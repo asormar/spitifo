@@ -333,3 +333,21 @@ describe("transicion con la portada actual", () => {
     expect([art.left + dx, art.top + dy, art.width * sx, art.height * sy]).toEqual([16, 700, 44, 44]);
   });
 });
+
+describe("el disco Giro tras la portada (R72)", () => {
+  it("sale en el telefono, fuera de la pista que se desliza", async () => {
+    await start([A, B, C], 1);
+    const rec = byClass("np__rec");
+    expect(rec).toHaveLength(1);
+    expect(rec[0].attrs["aria-hidden"]).toBe("true");
+    expect(byClass("np__rec-spin", rec[0])).toHaveLength(1);
+    expect(byClass("np__rec", strip())).toHaveLength(0);
+    expect(byClass("np__rec", byClass("np__cover")[0])).toHaveLength(1);
+  });
+
+  it("no sale en la columna de PC", async () => {
+    engine.play(A, { queue: [A], index: 0 });
+    await act(() => render(createElement(NowPlaying, { mode: "docked", onClose: () => {} }), root));
+    expect(byClass("np__rec")).toHaveLength(0);
+  });
+});
