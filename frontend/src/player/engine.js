@@ -541,7 +541,11 @@ export function createEngine({
       start(() => {
         endFade();
         [audio, preload] = [preload, audio];
+        /* El que fallo suelta la pista: si no, la bajarian los dos. */
         preloadKey = null;
+        ready.delete(preload);
+        preload.removeAttribute?.("src");
+        preload.load?.();
         emit({ buffering: true, playing: false, failed: false });
         assign(track.src, at);
       });
