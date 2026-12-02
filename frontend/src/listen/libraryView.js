@@ -43,6 +43,24 @@ export const libraryView = localSetting("spitifo.library.view", {}, {
   normalize: parseViewMap,
 });
 
+/* --- Orden recordado por coleccion -------------------------------------------- */
+
+/* El orden de las columnas de una lista, un album o un artista: el id de la
+   coleccion -> { key, dir }. Vale mientras dure la sesion y, si el navegador
+   deja, tambien la proxima (como la vista). Si lo guardado no se lee (JSON
+   roto, sin almacen) localSetting se queda con el mapa vacio; un valor raro
+   dentro del mapa no rompe nada: sortRows y cycleSort solo miran `key` y `dir`. */
+export const libraryOrder = localSetting("spitifo.library.order", {}, {
+  read: () => localStorage.getItem("spitifo.library.order"),
+  write: JSON.stringify,
+  normalize: (raw) => (typeof raw === "string" ? JSON.parse(raw) : raw || {}),
+});
+/* Sin orden (o el tercer clic) la coleccion se olvida. */
+export const withOrder = (map, id, sort) => {
+  const { [id]: _, ...rest } = map;
+  return sort?.key ? { ...rest, [id]: sort } : rest;
+};
+
 export const viewOf = (map, tab, fallback = "grid") => map?.[tab] || fallback;
 export const withView = (map, tab, view) =>
   VIEWS.includes(view) ? { ...(map || {}), [tab]: view } : (map || {});

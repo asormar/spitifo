@@ -28,7 +28,7 @@ import { Back, useFocusBack } from "./Pages.jsx";
 import { NameField } from "./PlaylistPicker.jsx";
 import { ArtistMenu } from "./Overlays.jsx";
 import { BulkBar, CoverSheet, DescriptionField, DuplicateSheet, ImportSheet, PickListSheet, PlaylistToolbar, SortableHead, coverCandidates } from "./PlaylistTools.jsx";
-import { cycleSort, filterRows, membersOf, mosaicSources, sortRows } from "./libraryView.js";
+import { cycleSort, filterRows, libraryOrder, membersOf, mosaicSources, sortRows, withOrder } from "./libraryView.js";
 import { duplicatesIn } from "./playlists.js";
 import PlaylistSongs from "./PlaylistSongs.jsx";
 import MissingRow from "./MissingRow.jsx";
@@ -187,7 +187,10 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
   const [scrolled, setScrolled] = useState(false);
   const [query, setQuery] = useState("");
   const [filters, setFilters] = useState([]);
-  const [sort, setSort] = useState(null);
+  /* El orden de las columnas se recuerda por coleccion: al salir y volver sigue. */
+  const [orders, setOrders] = libraryOrder.use();
+  const sort = orders[view.id] ?? null;
+  const setSort = (next) => setOrders(withOrder(orders, view.id, next));
   const [picked, setPicked] = useState([]);
   const [sheet, setSheet] = useState(null);
   const [dup, setDup] = useState(null);
@@ -197,7 +200,6 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
   useEffect(() => {
     setQuery("");
     setFilters([]);
-    setSort(null);
     setPicked([]);
     setSheet(null);
     setDup(null);
@@ -382,7 +384,7 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
   /* La cola son canciones: un album pinta filas envueltas. Estable, porque
      SongRow es memo. */
   const shownSongs = useMemo(() => (album ? songsOfRows(shownRows) : shownRows), [album, shownRows]);
-  const onSortColumn = (key) => setSort((cur) => cycleSort(cur, key));
+  const onSortColumn = (key) => setSort(cycleSort(sort, key));
   const onSortMenu = (key) => setSort(key === "custom"
     ? null
     : { key, dir: 1 });
@@ -465,6 +467,12 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
       className={scrolled ? "dbar is-scrolled" : "dbar"}
       back={!pc && <Back bref={backRef} onClick={ctx.back} label={ctx.backLabel?.()} className="hback cbtn" />}
       title={name}
+      play={artist && scrolled && !pc && (
+        <button type="button" className="pk dbar__play" disabled={noSongs}
+          aria-label={`${onAir ? "Pausar" : "Reproducir"} ${name}`} onClick={play}>
+          <Icon name={onAir ? "Pause" : "Play"} size="md" weight="fill" />
+        </button>
+      )}
       slot={isList && <ListDownload rows={rows} pl={pl} ctx={ctx} disabled={noSongs} />}
       name={name}
       onShare={doShare}
@@ -755,7 +763,7 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
             {d.albums.length > 0 && (
               <section className="sec dalb" aria-labelledby="h-dalb">
                 <SectionHead id="h-dalb" title="Álbumes"
-                  onAll={() => ctx.open({ type: "all", what: "albums" })}
+                  onAll={() => ctx.open({ type: "all", what: "albums", artist: view.id })}
                   label="Ver todos los álbumes" />
                 <Shelf grid={pc}>
                   {d.albums.map((g) => (

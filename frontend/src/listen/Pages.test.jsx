@@ -5,6 +5,7 @@ import { AllPage } from "./Pages.jsx";
 import { SongRow } from "./rows.jsx";
 import { NEW_LIST_VIEW, openNewList } from "./newList.js";
 import { normalizeLibrary } from "./library.js";
+import { buildIndex } from "./home.js";
 import renderToString from "preact-render-to-string";
 import ListenProvider, { useListen } from "./ListenProvider.jsx";
 
@@ -252,5 +253,48 @@ describe("filas de «Lo que mas escuchas»", () => {
     /* Solo entran en la ventana filas nuevas (5 de 56 px): las que ya
        estaban no se pintan otra vez. */
     expect(fake.painted).toHaveLength(5);
+  });
+});
+
+/* R49: «Ver todo» de Álbumes en la ficha de un artista trae solo sus álbumes. */
+describe("«Álbumes de <artista>»", () => {
+  const files = [
+    ["ROSALÍA", "El mal querer", "Malamente"],
+    ["ROSALÍA", "Motomami", "Saoko"],
+    ["Bad Bunny", "Un verano sin ti", "Titi"],
+  ].map(([artist, album, title]) => ({ key: `${artist}/${title}.mp3`, kind: "audio", title, artist, album, duration_s: 200 }));
+  const entries = normalizeLibrary(files);
+  const index = buildIndex(entries);
+  const rosalia = index.artists.find((a) => a.name === "ROSALÍA");
+  const draw = (view) =>
+    act(() =>
+      render(
+        <AllPage view={view} index={index} byKey={new Map()} lists={[]} listsReady
+          r={{ songs: [], artists: [], albums: [], lists: [] }} active
+          ctx={{ goTo() {}, back() {}, show() {}, song: () => null, open() {} }} />,
+        root
+      )
+    );
+  const title = () => text(root.find((n) => n.localName === "h1"));
+
+  it("con artista, el título lo nombra y solo salen sus álbumes", () => {
+    draw({ type: "all", what: "albums", artist: rosalia.id });
+    expect(title()).toBe("Álbumes de ROSALÍA");
+    const all = text(root);
+    expect(all).toContain("El mal querer");
+    expect(all).toContain("Motomami");
+    expect(all).not.toContain("Un verano sin ti");
+  });
+
+  it("sin artista sigue siendo «Álbumes», con los de todos", () => {
+    draw({ type: "all", what: "albums" });
+    expect(title()).toBe("Álbumes");
+    expect(text(root)).toContain("Un verano sin ti");
+  });
+
+  it("un artista sin álbumes deja la página vacía, sin romper", () => {
+    draw({ type: "all", what: "albums", artist: "artist:nadie" });
+    expect(title()).toBe("Álbumes");
+    expect(text(root)).toContain("No hay nada que mostrar");
   });
 });

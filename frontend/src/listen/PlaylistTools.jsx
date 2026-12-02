@@ -61,11 +61,15 @@ export function FolderRow({ folders, onOpen, onNew }) {
   );
 }
 
+/* Una cabecera por tabla, con un título por columna que pinta rows.jsx.
+   `top` es la de «Lo que más escuchas» (sin verificación ni fecha). */
+const CHECKED = [[null, "Verificación"], ["duration", "Duración"]];
+const PAGE = [["title", "Título"], ["album", "Álbum"], ["added", "Añadido"], ...CHECKED];
 const HEAD = {
-  trk: [["title", "Título"], ["artist", "Artista"], ["duration", "Duración"]],
-  lst: [["title", "Título"], ["artist", "Artista"], ["duration", "Duración"]],
-  lib: [["title", "Título"], ["artist", "Artista"], ["album", "Álbum"],
-    [null, "Verificación"], ["duration", "Duración"]],
+  trk: PAGE,
+  lst: PAGE,
+  lib: [["title", "Título"], ["artist", "Artista"], ["album", "Álbum"], ...CHECKED],
+  top: [["title", "Título"], ["album", "Álbum"], ["duration", "Duración"]],
 };
 
 /* Cabecera de tabla con botones reales: aria-sort y una flecha que gira. */
@@ -91,7 +95,7 @@ export function SortableHead({ kind = "trk", sort, onSort, sticky, bulk, onSelec
         </span>
       )}
       {cols.map(([key, label]) => head(key, label))}
-      {kind === "lst" && <><span aria-hidden="true" /><span aria-hidden="true" /></>}
+      {kind === "lst" && <span aria-hidden="true" />}
       <span />
     </div>
   );
