@@ -176,13 +176,23 @@ class AndroidConnectFlow:
             self._error = None if cancelled else message
 
 
-def set_token(token: str, expires_at: float, interactive: bool = False) -> None:
+def set_token(token: str, expires_at: float, interactive: bool = False,
+              only_if_connected: bool = False) -> None:
     """Kotlin empuja un access token: se guarda y Google queda como conectado.
 
     `expires_at` es epoch en segundos. `interactive` distingue el token que sale
     del consentimiento (cambio de cuenta) del que llega por un refresco
     silencioso.
+
+    `only_if_connected` lo pasa Kotlin con los refrescos silenciosos: el boton
+    de desconectar no avisa a Kotlin, asi que una renovacion que ya estaba en
+    vuelo puede llegar despues. Si la marca ya no esta, el token se tira: ni se
+    guarda ni vuelve a dejar Google como conectado.
     """
+    if only_if_connected and not interactive and not google_connected():
+        log.info("token silencioso ignorado: Google ya no esta conectado")
+        return
+
     def store() -> None:
         android_tokens().set(token, float(expires_at))
         set_google_connected(True)

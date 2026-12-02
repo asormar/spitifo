@@ -35,8 +35,20 @@ class DriveAuth(private val activity: Activity) {
 
     private val main = Handler(Looper.getMainLooper())
 
-    /** Scheduled silent refresh, or null when there is none. */
-    private var scheduled: Runnable? = null
+    /**
+     * Every silent step (start, push, cache, timer) asks this before it acts:
+     * the Disconnect button clears the persisted flag without calling Kotlin,
+     * so the flag is the only way to learn about it.
+     */
+    private val gate = DriveRefreshGate(
+        connected = { persistedConnected(activity.applicationContext) },
+        schedule = { tick, delay -> main.postDelayed(tick, delay) },
+        unschedule = { tick -> main.removeCallbacks(tick) },
+        refresh = {
+            Log.i(TAG, "scheduled silent refresh")
+            authorize(interactive = false)
+        },
+    )
 
     /** elapsedRealtime of the last token pushed to Python, or 0. */
     @Volatile
@@ -51,9 +63,16 @@ class DriveAuth(private val activity: Activity) {
     /**
      * Silent refresh: startup, onResume and the ~50 min timer. Never prompts —
      * a consent screen popping out of nowhere is worse than an expired token,
-     * and the user can always reconnect from the dialog.
+     * and the user can always reconnect from the dialog. After a disconnect it
+     * does nothing and drops the timer.
      */
-    fun refreshSilently() = authorize(interactive = false)
+    fun refreshSilently() {
+        if (!gate.allows(interactive = false)) {
+            gate.stop()
+            return
+        }
+        authorize(interactive = false)
+    }
 
     /**
      * Pushes the token left by the previous run before the silent refresh
@@ -70,10 +89,14 @@ class DriveAuth(private val activity: Activity) {
             forgetCachedToken(activity)
             return
         }
-        thread { python("set_token", token, expires, false) }
+        thread { gate.commit(interactive = false) { python("set_token", token, expires, false, true) } }
     }
 
     fun onResume() {
+        if (!gate.allows(interactive = false)) {
+            gate.stop()
+            return
+        }
         val age = SystemClock.elapsedRealtime() - lastPushAt
         if (lastPushAt > 0 && age > RESUME_REFRESH_MS) {
             Log.i(TAG, "token pushed ${age / 60_000} min ago: refreshing silently")
@@ -107,7 +130,7 @@ class DriveAuth(private val activity: Activity) {
     /** Cancels the pending timer: the Activity (and its Handler) is going away. */
     fun onDestroy() {
         main.removeCallbacksAndMessages(null)
-        scheduled = null
+        gate.stop()
     }
 
     // ------------------------------------------------------------------ internals
@@ -119,6 +142,13 @@ class DriveAuth(private val activity: Activity) {
             .build()
         Identity.getAuthorizationClient(activity).authorize(request)
             .addOnSuccessListener { result ->
+                // A request that was already in flight when the user
+                // disconnected: its answer must not push or prompt anything.
+                if (!gate.allows(interactive)) {
+                    Log.i(TAG, "silent refresh answered after disconnect: dropped")
+                    gate.stop()
+                    return@addOnSuccessListener
+                }
                 if (result.hasResolution()) {
                     if (!interactive) {
                         Log.w(TAG, "silent refresh needs consent: not prompting")
@@ -155,14 +185,23 @@ class DriveAuth(private val activity: Activity) {
         // dies mid-flight.
         val expiresAt = System.currentTimeMillis() / 1000.0 + TOKEN_TTL_S
         thread {
-            if (python("set_token", token, expiresAt, interactive)) {
+            // The flag is read again before each irreversible step: a
+            // disconnect can land between the push and the cache write.
+            var pushed = false
+            gate.commit(interactive) {
+                // Last argument: Python re-checks the flag itself and drops a
+                // silent token if the disconnect won the race with this call.
+                pushed = python("set_token", token, expiresAt, interactive, !interactive)
+            }
+            if (!pushed) return@thread
+            val cached = gate.commit(interactive) {
                 activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
                     .putString(KEY_TOKEN, token)
                     .putString(KEY_EXPIRES, expiresAt.toString())
                     .apply()
                 lastPushAt = SystemClock.elapsedRealtime()
-                main.post { scheduleRefresh() }
             }
+            if (cached) main.post { gate.arm(REFRESH_AFTER_MS) }
         }
     }
 
@@ -199,20 +238,6 @@ class DriveAuth(private val activity: Activity) {
             if (SystemClock.elapsedRealtime() > deadline) error("Python did not start in 60 s")
             Thread.sleep(100)
         }
-    }
-
-    /**
-     * Silent refresh ~50 min after the last push, i.e. before the 55 min the
-     * token still has left. Runs on the main thread because `authorize` does.
-     */
-    private fun scheduleRefresh() {
-        scheduled?.let { main.removeCallbacks(it) }
-        val runnable = Runnable {
-            Log.i(TAG, "scheduled silent refresh")
-            refreshSilently()
-        }
-        scheduled = runnable
-        main.postDelayed(runnable, REFRESH_AFTER_MS)
     }
 
     private fun thread(block: () -> Unit) {
