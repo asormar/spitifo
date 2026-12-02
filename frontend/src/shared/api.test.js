@@ -89,3 +89,15 @@ describe("retrySwitch", () => {
     expect(f).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("retrySwitch con un Response de verdad", () => {
+  it("otro 503 vuelve tal cual: el mismo objeto, con su cuerpo y sus cabeceras", async () => {
+    const res = new Response(JSON.stringify({ code: "reconnect_required" }), {
+      status: 503, headers: { "x-prueba": "1" },
+    });
+    const got = await retrySwitch(async () => res)("/api/x");
+    expect(got).toBe(res);
+    expect(got.headers.get("x-prueba")).toBe("1");
+    expect((await got.json()).code).toBe("reconnect_required");
+  });
+});

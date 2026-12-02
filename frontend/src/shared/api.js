@@ -83,8 +83,10 @@ export const keyUrl = (key) => `${API}/audio?key=${encodeURIComponent(key)}`;
 export const retrySwitch = (f) => async (...a) => {
   const r = await f(...a);
   if (r.status !== 503) return r;
-  const d = await r.json().catch(() => ({}));
-  if (d.code !== "account_changed") return { ok: false, status: 503, json: async () => d };
+  /* Se lee una copia: otro 503 vuelve tal cual, con su cuerpo y sus cabeceras
+     (sin clone, como en algunos fetch de prueba, uno con el mismo cuerpo). */
+  const d = await (r.clone ? r.clone() : r).json().catch(() => ({}));
+  if (d.code !== "account_changed") return r.clone ? r : { ok: false, status: 503, json: async () => d };
   await new Promise((go) => setTimeout(go, 700));
   return f(...a);
 };
