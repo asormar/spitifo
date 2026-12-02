@@ -19,7 +19,8 @@ const BLOCK = /\/\*[\s\S]*?\*\//g;
 const LINE = /(^|[^:"'`\\])\/\/.*$/gm;
 const withoutComments = (code) => code.replace(BLOCK, "").replace(LINE, "$1");
 
-describe("textos visibles", () => {
+/* Recorre y lee todo src: el mismo plazo que las otras pruebas de este tipo. */
+describe("textos visibles", { timeout: 20_000 }, () => {
   it("ningun archivo del frontend dice «servidor» fuera de un comentario", () => {
     const hits = sources(SRC).flatMap((path) =>
       withoutComments(readFileSync(path, "utf8"))
