@@ -170,7 +170,7 @@ export function BulkBar({ count, shown = count > 0, onAdd, onRemove, onCancel })
 }
 
 /* Aviso ANTES de escribir: enseña qué canciones ya estaban y deja elegir. */
-export function DuplicateSheet({ name, duplicates, onSkip, onAddAll, onClose }) {
+export function DuplicateSheet({ name, duplicates, onSkip, onClose }) {
   const titleOf = (d) => d.title || d.name || "";
   return (
     <Sheet title="Canciones duplicadas" onClose={onClose} sm>
@@ -196,8 +196,8 @@ export function DuplicateSheet({ name, duplicates, onSkip, onAddAll, onClose }) 
         <button type="button" className="btn btn--acc" data-autofocus="" onClick={onSkip}>
           Omitir las {duplicates.length} duplicadas
         </button>
-        <button type="button" className="btn btn--soft" onClick={onAddAll}>
-          Añadir de todas formas
+        <button type="button" className="btn btn--soft" onClick={onClose}>
+          Cancelar
         </button>
       </div>
     </Sheet>
@@ -393,7 +393,6 @@ export function coverCandidates(entries) {
   const out = [];
   for (const entry of entries || []) {
     if (entry.thumbKey) out.push({ key: entry.thumbKey, src: keyUrl(entry.thumbKey) });
-    else if (entry.artworkUrl) out.push({ key: "", src: entry.artworkUrl });
     if (out.length === 4) break;
   }
   return out;

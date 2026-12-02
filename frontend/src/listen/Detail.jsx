@@ -420,11 +420,6 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
         setDup(null);
         ctx.show(message);
       },
-      onAddAll: () => {
-        apply(keys);
-        setDup(null);
-        ctx.show(message);
-      },
       });
     };
 
@@ -928,7 +923,7 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
       )}
       {isList && dup && (
         <DuplicateSheet name={dup.name} duplicates={dup.duplicates}
-          onSkip={dup.onSkip} onAddAll={dup.onAddAll} onClose={() => setDup(null)} />
+          onSkip={dup.onSkip} onClose={() => setDup(null)} />
       )}
     </div>
   );
