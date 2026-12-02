@@ -3,7 +3,7 @@ import { clamp } from "../shared/ui.jsx";
 import { lostCapture } from "../shared/gestures.js";
 import { HAPTIC, haptic } from "../shared/haptics.js";
 import { motion } from "../shared/motion.js";
-import { ROW_H } from "./VirtualList.jsx";
+import { useRowH } from "./VirtualList.jsx";
 
 /* ---------------------------------------------------------------------------
    REORDENAR ARRASTRANDO
@@ -35,6 +35,8 @@ export function useDragSort({ scroller, first, last, onMove, watch }) {
      los manejadores, que no pueden fiarse de un render que quiza no ha llegado
      todavia. */
   const [drag, setDrag] = useState(null);
+  /* El alto de fila de la lista virtual: 72 en el movil, 56 desde 960 px. */
+  const rowH = useRowH();
   const dragRef = useRef(null);
   const pointer = useRef(null);
   const handles = useRef(new Map());
@@ -52,7 +54,7 @@ export function useDragSort({ scroller, first, last, onMove, watch }) {
     setDrag(next);
   };
   const travelled = () => pointer.current.y - pointer.current.y0 + (scrolled() - pointer.current.s0);
-  const landing = (d) => clamp(d.from + Math.round(d.dy / ROW_H), first, last);
+  const landing = (d) => clamp(d.from + Math.round(d.dy / rowH), first, last);
 
   const dragging = drag !== null;
   const to = dragging ? landing(drag) : -1;
@@ -152,8 +154,8 @@ export function useDragSort({ scroller, first, last, onMove, watch }) {
   const transformFor = (pos) => {
     if (!drag) return undefined;
     if (pos === drag.from) return `translateY(${drag.dy}px) scale(1.035)`;
-    if (drag.from < to && pos > drag.from && pos <= to) return `translateY(${-ROW_H}px)`;
-    if (drag.from > to && pos >= to && pos < drag.from) return `translateY(${ROW_H}px)`;
+    if (drag.from < to && pos > drag.from && pos <= to) return `translateY(${-rowH}px)`;
+    if (drag.from > to && pos >= to && pos < drag.from) return `translateY(${rowH}px)`;
     return undefined;
   };
 

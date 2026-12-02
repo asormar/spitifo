@@ -8,6 +8,7 @@ import { normalizeLibrary } from "./library.js";
 import { buildIndex } from "./home.js";
 import renderToString from "preact-render-to-string";
 import ListenProvider, { useListen } from "./ListenProvider.jsx";
+import { ROW_H_PC, ROW_H_PHONE } from "./VirtualList.jsx";
 
 vi.mock("../player/engine.js", async (original) => ({ ...(await original()), prefetchKey() {} }));
 
@@ -212,14 +213,15 @@ describe("filas de «Lo que mas escuchas»", () => {
     );
     /* Pasada la cascada de entrada, las filas pierden `enter` una vez. */
     clock += 5000;
-    scroll(-280);
+    const rowH = pc ? ROW_H_PC : ROW_H_PHONE;
+    scroll(-5 * rowH);
     lists.length = 0;
     fake.painted = [];
-    scroll(-560);
+    scroll(-10 * rowH);
     expect(lists.length).toBeGreaterThan(10);
     expect(new Set(lists).size).toBe(1);
     expect(lists[0]).toHaveLength(100);
-    /* Solo se pintan las que entran en la ventana (5 filas de 56 px). */
+    /* Solo se pintan las que entran en la ventana (5 filas). */
     expect(fake.painted).toHaveLength(5);
   });
 
@@ -247,10 +249,10 @@ describe("filas de «Lo que mas escuchas»", () => {
     const index = { entries, artists: [], albums: [] };
     act(() => render(<AllPage view={{ type: "all", what: "recent" }} index={index} byKey={new Map()} r={{}} active ctx={ctx} />, root));
     clock += 5000;
-    scroll(-280);
+    scroll(-5 * ROW_H_PHONE);
     fake.painted = [];
-    scroll(-560);
-    /* Solo entran en la ventana filas nuevas (5 de 56 px): las que ya
+    scroll(-10 * ROW_H_PHONE);
+    /* Solo entran en la ventana filas nuevas (5 del movil): las que ya
        estaban no se pintan otra vez. */
     expect(fake.painted).toHaveLength(5);
   });

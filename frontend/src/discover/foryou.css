@@ -324,7 +324,8 @@
   position: relative;
   display: flex;
   align-items: center;
-  min-height: 68px;
+  /* La misma fila que la biblioteca y Buscar: 72 en el movil, 56 en PC. */
+  min-height: var(--row-h);
   padding: var(--sp-1) 0 var(--sp-1) var(--sp-2);
   border-radius: var(--r-cover);
   touch-action: pan-y;
@@ -358,7 +359,7 @@
   align-items: center;
   gap: var(--sp-3);
   min-width: 0;
-  min-height: 56px;
+  min-height: var(--hit);
   padding: 0;
   border: 0;
   background: none;
@@ -366,6 +367,15 @@
   font: inherit;
   text-align: left;
   cursor: pointer;
+}
+
+/* Presion de fila, la misma que en la biblioteca y Buscar. */
+.fy-row__main {
+  transition: var(--tr-press);
+}
+
+.fy-row__main:active {
+  transform: scale(var(--press-row));
 }
 
 .fy-row__txt {
@@ -398,18 +408,13 @@
   display: grid;
   place-items: center;
   flex: none;
-  width: 46px;
-  height: 46px;
+  width: var(--row-cover);
+  height: var(--row-cover);
   border-radius: 50%;
   background-color: color-mix(in oklab, var(--c) 84%, var(--discover-avatar-dark));
   color: var(--discover-avatar-ink);
   font: 800 var(--fs-ui) / 1 var(--font-display);
   letter-spacing: -0.04em;
-}
-
-.fy--side .fy-av {
-  width: 44px;
-  height: 44px;
 }
 
 :root[data-theme="dark"] .fy-av {
