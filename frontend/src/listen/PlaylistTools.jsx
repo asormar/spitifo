@@ -107,7 +107,7 @@ export const SORT_LABELS = {
 };
 
 /* Buscador, chips de filtro y selector de orden dentro de una lista. */
-export function PlaylistToolbar({ query, onQuery, filters, onFilter, sort, onSort, canDrag = true }) {
+export function PlaylistToolbar({ query, onQuery, filters, onFilter, sort, onSort, canDrag = true, selecting, onSelecting }) {
   return (
     <div className="ltools">
       <label className="lsearch">
@@ -131,6 +131,7 @@ export function PlaylistToolbar({ query, onQuery, filters, onFilter, sort, onSor
           );
         })}
       </div>
+      <div className="lsortrow">
       <label className="lsort">
         <Icon name="SortAscending" size="sm" />
         <span className="vh">Orden</span>
@@ -141,23 +142,24 @@ export function PlaylistToolbar({ query, onQuery, filters, onFilter, sort, onSor
           ))}
         </select>
       </label>
+      <button type="button" className={cx("chip", selecting && "is-on")} aria-pressed={selecting}
+        onClick={() => onSelecting(!selecting)}>{selecting ? "Listo" : "Seleccionar"}</button>
+      </div>
       {canDrag && !sort?.key && <p className="lhint">Arrastra el asa para reordenar.</p>}
     </div>
   );
 }
 
 /* Barra inferior de selección múltiple. */
-export function BulkBar({ count, onAdd, onFolder, onRemove, onCancel }) {
+export function BulkBar({ count, shown = count > 0, onAdd, onRemove, onCancel }) {
   return (
-    <div className={cx("bulkbar", count > 0 && "is-shown")} role="toolbar" aria-label="Selección múltiple">
+    <div className={cx("bulkbar", shown && "is-shown")} role="toolbar" aria-label="Selección múltiple">
       <span className="bulkbar__count">
         {count === 1 ? "1 seleccionada" : `${count} seleccionadas`}
       </span>
       <div className="bulkbar__acts">
         <button type="button" className="icon-btn" aria-label="Añadir a otra lista"
           disabled={!count} onClick={onAdd}><Icon name="Plus" size="md" /></button>
-        <button type="button" className="icon-btn" aria-label="Mover a una carpeta"
-          disabled={!count} onClick={onFolder}><Icon name="Folder" size="md" /></button>
         <button type="button" className="icon-btn" aria-label="Quitar de la lista"
           disabled={!count} onClick={onRemove}><Icon name="Trash" size="md" /></button>
         <button type="button" className="icon-btn" aria-label="Cancelar selección"

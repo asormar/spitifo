@@ -60,6 +60,7 @@ const LIST_ITEMS = [
   ["cover", "Image", "Cambiar portada"],
   ["import", "FileCsv", "Importar canciones"],
   ["export", "DownloadSimple", "Exportar (M3U)"],
+  ["folder", "Folder", "Mover a carpeta…"],
   ["delete", "Trash", "Borrar lista", "bad"],
 ];
 

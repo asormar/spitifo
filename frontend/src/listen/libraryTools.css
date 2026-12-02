@@ -128,11 +128,15 @@
   font: 700 var(--fs-caption) var(--font-body);
 }
 .lhint { font: 500 var(--fs-micro) var(--font-body); color: var(--dim); }
+/* El orden y «Seleccionar» comparten fila: el boton, al final. */
+.lsortrow { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.lsortrow .chip { margin-left: auto; }
 
 /* --- Selección múltiple ----------------------------------------------------- */
 .bulkbar {
   position: sticky;
-  bottom: var(--sp-2);
+  /* Por encima de la barra inferior y del mini reproductor, que son fijos. */
+  bottom: calc(var(--nav-h) + var(--sp-2));
   z-index: 5;
   display: flex;
   align-items: center;
@@ -148,6 +152,7 @@
   opacity: 0;
   transition: transform var(--t-move) var(--ease), opacity var(--t-quick) var(--ease);
 }
+body.has-mini .bulkbar { bottom: calc(var(--nav-h) + var(--mini-h) + var(--sp-2)); }
 .bulkbar.is-shown { transform: none; opacity: 1; }
 .bulkbar__count { font: 700 var(--fs-ui) var(--font-body); }
 .bulkbar__acts { display: flex; gap: var(--sp-1); }

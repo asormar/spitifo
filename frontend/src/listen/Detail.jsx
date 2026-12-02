@@ -192,6 +192,8 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
   const sort = orders[view.id] ?? null;
   const setSort = (next) => setOrders(withOrder(orders, view.id, next));
   const [picked, setPicked] = useState([]);
+  /* «Seleccionar»: las casillas salen aunque no haya nada elegido. */
+  const [selecting, setSelecting] = useState(false);
   const [sheet, setSheet] = useState(null);
   const [dup, setDup] = useState(null);
   const [descEdit, setDescEdit] = useState(false);
@@ -201,6 +203,7 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
     setQuery("");
     setFilters([]);
     setPicked([]);
+    setSelecting(false);
     setSheet(null);
     setDup(null);
     setDescEdit(false);
@@ -394,7 +397,9 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
   const togglePick = (key, on) =>
     setPicked((cur) => (on ? [...new Set([...cur, key])] : cur.filter((k) => k !== key)));
   const selectAll = (on) => setPicked(on ? shownRows.map((e) => e.key) : []);
-  const selectFor = (entry) => picked.length
+  const selectMode = selecting || picked.length > 0;
+  const endSelect = () => { setPicked([]); setSelecting(false); };
+  const selectFor = (entry) => selectMode
     ? { checked: picked.includes(entry.key), onChange: (on) => togglePick(entry.key, on) }
     : undefined;
 
@@ -504,12 +509,13 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
       filters={filters} onFilter={setFilters}
       sort={sort} onSort={onSortMenu}
       canDrag={!empty}
+      selecting={selecting} onSelecting={(on) => (on ? setSelecting(true) : endSelect())}
     />
   );
   const bulkRemove = () => {
     const before = [...pl.keys];
     const n = playlists.removeKeys(pl.id, selectedKeys);
-    setPicked([]);
+    endSelect();
     if (n) ctx.show(`${n} ${n === 1 ? "canción quitada" : "canciones quitadas"}`, {
       label: "Deshacer", run: () => playlists.replaceKeys(pl.id, before),
     });
@@ -536,7 +542,7 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
     <>
       {pc && isList && (
         <SortableHead kind="lst" sort={sort} onSort={onSortColumn} sticky
-          bulk={picked.length > 0} onSelectAll={selectAll}
+          bulk={selectMode} onSelectAll={selectAll}
           allSelected={picked.length > 0 && picked.length === shownRows.length} />
       )}
       {pc && !isList && <SortableHead kind="trk" sort={sort} onSort={onSortColumn} sticky />}
@@ -604,9 +610,8 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
         {loadingTracks && skeleton(pendingRows)}
       </div>
       {isList && (
-        <BulkBar count={picked.length} onAdd={() => setSheet("add")}
-          onFolder={() => setSheet("folder")} onRemove={bulkRemove}
-          onCancel={() => setPicked([])} />
+        <BulkBar count={picked.length} shown={selectMode} onAdd={() => setSheet("add")}
+          onRemove={bulkRemove} onCancel={endSelect} />
       )}
     </>
   );
@@ -725,13 +730,12 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
     writeWithDuplicates(target, selectedKeys,
       (keys) => playlists.addKeys(target.id, keys),
       `Añadidas a «${target.name}»`);
-    setPicked([]);
+    endSelect();
   };
   const moveToFolder = (folder) => {
     playlists.addToFolder(folder.id, [pl.id]);
     playlists.edit(pl.id, { folder_id: folder.id });
     setSheet(null);
-    setPicked([]);
     ctx.show(`«${pl.name}» movida a «${folder.name}»`);
   };
 
@@ -919,7 +923,7 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
           onPick={addToTarget} onClose={() => setSheet(null)} />
       )}
       {isList && sheet === "folder" && (
-        <PickListSheet title="Mover la lista a una carpeta" lists={lists} onlyFolders
+        <PickListSheet title="Mover a una carpeta" lists={lists} onlyFolders
           onPick={moveToFolder} onClose={() => setSheet(null)} />
       )}
       {isList && dup && (
