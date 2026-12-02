@@ -227,9 +227,10 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
      guarda en albumTracks (una vez por album y sesion) y se comparte: al
      desmontar no se aborta, solo se ignora la respuesta. */
   const tracklistId = d.state === "ok" && d.kind === "album" ? mostCommonAlbumId(d.rows) : null;
-  const [tracklist, setTracklist] = useState(null);
+  /* undefined = el pedido sigue en marcha; null = ya llego y no trajo nada. */
+  const [tracklist, setTracklist] = useState();
   useEffect(() => {
-    setTracklist(null);
+    setTracklist(undefined);
     if (!tracklistId) return undefined;
     let live = true;
     loadAlbumTracklist(tracklistId).then((data) => {
@@ -358,6 +359,10 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
   const albumRows = merged?.rows ?? null;
   const noSongs = !rows.length;
   const empty = album ? !albumRows?.length : !rows.length;
+  /* R46: mientras llega la lista del disco se reservan las filas que faltan
+     (como mucho 8; sin saber cuantas, 3). El anuncio es solo para lectores. */
+  const loadingTracks = Boolean(tracklistId) && tracklist === undefined;
+  const pendingRows = Math.min(8, Math.max(0, (view.track_count || rows.length + 3) - rows.length));
   /* Con la lista conocida, la linea de la ficha dice cuantas pistas del disco
      estan en la biblioteca, sin perder los minutos ni el veredicto. */
   const { who, much, liner: shownLiner } = detailMeta(d, storage, merged);
@@ -512,12 +517,10 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
         ) : "No hay canciones."}
       </p>
       {/* U11: el texto explica y ademas ofrece una salida real. */}
-      {isList && (
-        <button type="button" className="btn btn--acc" onClick={searchSongs}>
-          <Icon name="MagnifyingGlass" size="md" />
-          Buscar canciones
-        </button>
-      )}
+      <button type="button" className="btn btn--acc" onClick={searchSongs}>
+        <Icon name="MagnifyingGlass" size="md" />
+        Buscar canciones
+      </button>
     </div>
   ) : !shownRows.length ? (
     <p className="lnote">Ninguna canción coincide con la búsqueda o los filtros.</p>
@@ -529,7 +532,12 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
           allSelected={picked.length > 0 && picked.length === shownRows.length} />
       )}
       {pc && !isList && <SortableHead kind="trk" sort={sort} onSort={onSortColumn} sticky />}
-      <div className="tcard">
+      <div className="tcard" aria-busy={loadingTracks || undefined}>
+        {tracklistId && (
+          <p className="sr-only" aria-live="polite">
+            {loadingTracks ? "Cargando canciones…" : ""}
+          </p>
+        )}
         {isList ? (
           <PlaylistSongs
             playlist={pl}
@@ -585,6 +593,7 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
             }
           />
         )}
+        {loadingTracks && skeleton(pendingRows)}
       </div>
       {isList && (
         <BulkBar count={picked.length} onAdd={() => setSheet("add")}

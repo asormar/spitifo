@@ -4,6 +4,7 @@ import { engine } from "./engine.js";
 import { useEngine } from "./useEngine.js";
 import { isOnline, useOnline } from "../shared/online.js";
 import { offlineNotice } from "../listen/offline.js";
+import { useNav } from "../app/useNav.js";
 import "./streamErrors.css";
 
 /* ---------------------------------------------------------------------------
@@ -53,6 +54,7 @@ export default function StreamErrors() {
   const stalled = useEngine((s) => s.stalled);
   const failed = useEngine((s) => s.failed);
   const online = useOnline();
+  const nav = useNav();
 
   if (track?.kind !== "stream" || (!stalled && !failed)) return null;
 
@@ -70,7 +72,13 @@ export default function StreamErrors() {
         <span className="stream-note__card is-err" role="alert">
           <Icon name="Warning" size="md" />
           {offline ? (
-            <span>{offlineNotice({ title })}</span>
+            <>
+              <span>{offlineNotice({ title })}</span>
+              {/* Lo descargado se escucha sin red: Tu biblioteca. */}
+              <button type="button" className="stream-note__act" onClick={() => nav.goTab("library")}>
+                Ver tus descargas
+              </button>
+            </>
           ) : (
             <>
               <span>No se pudo seguir reproduciendo.</span>
