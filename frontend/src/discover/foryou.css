@@ -477,30 +477,6 @@
   transform-origin: bottom right;
 }
 
-.fy-menu button {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-3);
-  width: 100%;
-  min-height: var(--hit);
-  padding: 0 var(--sp-3);
-  border: 0;
-  border-radius: var(--r-md);
-  background: none;
-  color: inherit;
-  font: 700 var(--fs-ui) var(--font-body);
-  text-align: left;
-  cursor: pointer;
-}
-
-.fy-menu button:first-child svg {
-  color: var(--acc);
-}
-
-.fy-menu button:last-child svg {
-  color: var(--bad-t);
-}
-
 /* --- Generos -------------------------------------------------------------------- */
 
 .fy-gen {
@@ -648,7 +624,6 @@ button.fy-gen {
 
   .fy-btn:hover,
   .fy__fold:hover,
-  .fy-menu button:hover,
   .fy-ghost:hover {
     background: var(--hover);
   }
