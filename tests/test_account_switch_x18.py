@@ -63,8 +63,6 @@ def test_el_diario_antiguo_sin_dueno_conocido_se_adopta_en_la_primera_lectura(
 
 
 # ------------------------------------ 3. audio subido a la carpeta vieja, anotado tras la marca
-@pytest.mark.xfail(strict=True, reason="X18 caso 3: el arreglo es de cloud/base.py "
-                   "(put_files/_write_own), que este cambio no toca")
 def test_el_audio_subido_a_la_carpeta_vieja_no_se_indexa_en_la_nueva(
         cuentas, tmp_path):
     """La carpeta se recrea MIENTRAS una descarga sube: el audio ya esta en la
@@ -105,6 +103,56 @@ def test_el_audio_subido_a_la_carpeta_vieja_no_se_indexa_en_la_nueva(
     resto, _seq = IndexJournal(
         journal_path(tmp_path / "data", "dev", vieja)).snapshot()
     assert list(resto or {}) == ["A/en-vieja.mp3"]
+
+
+def test_sin_cambio_de_carpeta_la_descarga_se_anota_en_el_diario_de_siempre(
+        cuentas, tmp_path):
+    """Control del caso 3: la subida no mueve nada, asi que va al diario de la
+    biblioteca en uso y al indice de la nube."""
+    drive = cuentas.drives["a"]
+    storage = _storage(cuentas, tmp_path, Token())
+    storage.list()
+    biblioteca = storage._folders[""]
+
+    _bajar(storage, tmp_path, "A/normal.mp3")
+
+    resto, _seq = IndexJournal(
+        journal_path(tmp_path / "data", "dev", biblioteca)).snapshot()
+    assert list(resto or {}) == ["A/normal.mp3"]
+    storage.compact_index_journal()
+    assert cuentas.indice("a") == {"A/normal.mp3"}
+    assert all(f["parents"][0] == biblioteca for f in drive.files.values()
+               if f["name"].startswith("index-"))
+
+
+def test_el_audio_de_la_carpeta_vieja_se_indexa_cuando_esa_carpeta_vuelve(
+        cuentas, tmp_path):
+    """Lo que espera en el diario de la vieja no se pierde: vuelve con ella."""
+    drive = cuentas.drives["a"]
+    storage = _storage(cuentas, tmp_path, Token())
+    storage.list()
+    vieja = storage._folders[""]
+    escribir = storage._write_own
+
+    def recreada(*args, **kwargs):
+        drive.files[vieja]["name"] = "Spitifo (papelera)"
+        storage._forget_folders()
+        storage._folder_id("")
+        storage._write_own = escribir
+        return escribir(*args, **kwargs)
+
+    storage._write_own = recreada
+    _bajar(storage, tmp_path, "A/en-vieja.mp3")
+    nueva = storage._folders[""]
+    storage.compact_index_journal()
+    assert cuentas.indice("a") == set()
+
+    # La carpeta vieja vuelve a ser la de la cuenta.
+    drive.files[nueva]["name"] = "Spitifo (otra)"
+    drive.files[vieja]["name"] = "Spitifo"
+    de_vuelta = _storage(cuentas, tmp_path, Token())
+    assert "A/en-vieja.mp3" in _usar(de_vuelta)
+    assert "A/en-vieja.mp3" in cuentas.indice("a")
 
 
 # ------------------------------- 2. adapter retirado que no habia leido el indice (Android)

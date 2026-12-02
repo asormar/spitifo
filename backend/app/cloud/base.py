@@ -1042,6 +1042,53 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         self._journal_library = library
         self._journal_loaded = False
 
+    def _park_upload(self, library: str | None,
+                     change: Callable[[LibraryIndex], None]
+                     ) -> LibraryIndex | None:
+        """Anota en el diario de `library` lo que `change` sube a ELLA, si la
+        biblioteca en uso ya es otra (la carpeta `Spitifo` se recreo mientras
+        subia). Devuelve esas entradas si quedaron anotadas ahi (el indice en
+        memoria no se toca) y None si no hay nada que apartar.
+
+        Sin esto, la anotacion iria al diario en uso o `_bind_journal` la
+        arrastraria a el (la marca solo sabe cuando se perdio la carpeta, no
+        cuando empezo cada subida), y el indice de la carpeta nueva listaria
+        audio de la vieja. En el diario de `library` espera, como el resto de
+        lo pendiente de una carpeta perdida, a que esa biblioteca vuelva.
+
+        None tambien si no se sabe en cual se esta, si el adapter esta retirado
+        o si ese diario no se puede escribir: se anota como siempre. Nada se
+        tira: lo peor es que quede en el diario en uso.
+        """
+        with self._index_lock:
+            current = self._library_id()
+            if not library or not current or current == library:
+                return None
+            if self._journal_library == library:
+                if self._retired:
+                    return None
+                # Lo anotado hasta ahora (hasta la marca) pasa al diario nuevo
+                # ANTES de que lleguen estas lineas, que ya no se mueven.
+                self._index = None
+                self._bind_journal()
+                if self._journal_library == library:
+                    return None
+            subidas = LibraryIndex()
+            change(subidas)
+            target = shared_journal(
+                journal_path(self._journal_dir, self.device_id, library),
+                clock=self._clock)
+            try:
+                target.load()
+                target.append(list(subidas.entries.values()))
+            except OSError as exc:
+                log.warning("no se pudo anotar en el diario de la carpeta "
+                            "anterior: %s", exc)
+                return None
+            log.warning("el audio se subio a la carpeta anterior: espera en su "
+                        "diario")
+            return subidas
+
     def _check_index_target(self, name: str, library: str) -> None:
         """El proveedor lo llama antes de CREAR un archivo en `library`: un
         indice con cambios del journal solo se crea en la biblioteca de ese
@@ -1051,7 +1098,8 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
             raise LibraryChanged(f"{name} es de otra biblioteca")
 
     def _write_own(self, change: Callable[[LibraryIndex], None], *,
-                   journal: bool = False) -> LibraryIndex:
+                   journal: bool = False,
+                   library: str | None = None) -> LibraryIndex:
         """Aplica `change` al indice PROPIO y lo publica.
 
         Un solo escritor por archivo: no hace falta escritura condicional.
@@ -1075,7 +1123,15 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         tocar la memoria. Si no se puede escribir (disco lleno), el cambio se
         publica subiendo el indice en el acto: el archivo ya esta en la nube y
         no puede quedar sin indexar. Retirado no sube, asi que levanta OSError.
+
+        `library` es la biblioteca a la que se subio lo que `change` anota
+        (solo `change` que suben audio la dan). Si la en uso ya es otra, las
+        lineas van al diario de aquella y no al de la nueva (`_park_upload`);
+        se devuelve un indice con solo esas entradas.
         """
+        parked = self._park_upload(library, change) if library else None
+        if parked is not None:
+            return parked
         with self._index_lock:
             self._load_index()
             if self._own_unreadable:
@@ -2055,7 +2111,6 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         self.check_account()
         for key, _src in items:
             validate_key(key)
-
         total = 0
         for _key, raw_src in items:
             try:
@@ -2185,15 +2240,23 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
 
         mtimes: dict[str, float] = {}
         if prepared:
+            # La carpeta en que quedo el audio (una subida con el id viejo pudo
+            # pasar a la nueva por un 404, asi que se lee DESPUES de subir): si
+            # cambia antes de anotarlo, las lineas no son de la biblioteca
+            # nueva (`_park_upload`).
+            library = self._library_id()
+
             def change(index: LibraryIndex) -> None:
                 for entry, _existing, _src in prepared:
                     index.upsert(entry)
 
-            written = self._write_own(change, journal=journal)
+            written = self._write_own(change, journal=journal,
+                                      library=library)
             # La subida relee el journal y puede adelantar la hora: la mtime
-            # es la que dan `stat()` y `list()`.
+            # es la que dan `stat()` y `list()`. Sin vista (anotado en el
+            # diario de otra biblioteca), la de la propia entrada.
             with self._index_lock:
-                vista = self._index.entries
+                vista = self._index.entries if self._index is not None else {}
                 for entry, _existing, _src in prepared:
                     mtimes[entry.key] = vista.get(
                         entry.key, written.entries[entry.key]).updated_at
