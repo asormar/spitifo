@@ -511,10 +511,10 @@ export default function GenreMap({
                   {sampleStatus === "loading"
                     ? "Buscando…"
                     : sampleStatus === "empty"
-                      ? "Sin muestras"
+                      ? "Sin avances"
                       : sampleStatus === "error"
-                        ? "Reintentar muestra"
-                        : "Escuchar muestra"}
+                        ? "Reintentar avance"
+                        : "Escuchar avance"}
                 </button>
               )}
               <button type="button" className="gmap__go gmap__go--quiet" onClick={() => onSearchGenre?.(name)}>

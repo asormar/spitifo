@@ -16,8 +16,8 @@ describe("pickSamples", () => {
       key: "preview:https://p/Uno.m4a",
       src: "https://p/Uno.m4a",
       title: "Uno",
-      label: "el preview de Uno",
-      meta: "A · muestra de bebop",
+      label: "el avance de Uno",
+      meta: "A · avance de bebop",
       duration: 30,
       artwork: "https://a/Uno.jpg",
       kind: "preview",
@@ -159,7 +159,7 @@ describe("pickArtistSamples", () => {
 
   it("words the second line without a genre and keeps the order", () => {
     const [first, second] = pickArtistSamples([hit("Uno", "Duki"), hit("Dos", "Duki")], "Duki");
-    expect(first.meta).toBe("Duki · muestra");
+    expect(first.meta).toBe("Duki · avance");
     expect(second.title).toBe("Dos");
     expect(first.kind).toBe("preview");
   });

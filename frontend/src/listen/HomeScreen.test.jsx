@@ -98,8 +98,8 @@ vi.mock("../player/engine.js", () => ({
   },
 }));
 const tracks = [
-  { key: "p:1", src: "https://p/1.m4a", title: "Everlong", meta: "Foo Fighters · muestra", artwork: "https://a/1.jpg", duration: 30, kind: "preview", result: { title: "Everlong" } },
-  { key: "p:2", src: "https://p/2.m4a", title: "Natural", meta: "Imagine Dragons · muestra", artwork: "https://a/2.jpg", duration: 30, kind: "preview", result: { title: "Natural" } },
+  { key: "p:1", src: "https://p/1.m4a", title: "Everlong", meta: "Foo Fighters · avance", artwork: "https://a/1.jpg", duration: 30, kind: "preview", result: { title: "Everlong" } },
+  { key: "p:2", src: "https://p/2.m4a", title: "Natural", meta: "Imagine Dragons · avance", artwork: "https://a/2.jpg", duration: 30, kind: "preview", result: { title: "Natural" } },
 ];
 vi.mock("../discover/samples.js", () => ({
   fetchSamples: vi.fn(async () => tracks),
@@ -142,8 +142,8 @@ describe("Inicio con la biblioteca vacía", () => {
     expect(out).not.toContain("Canciones libres ya esperan en Descubrir");
     expect(out).toContain("Busca tu primera canción.");
     expect(out).toContain("Escucha algo ya");
-    expect(out).toContain("Muestras de 30 s");
-    expect(out).toContain("Reproducir una muestra");
+    expect(out).toContain("Avances de 30 s");
+    expect(out).toContain("Escuchar un avance");
   });
 
   it("con la guía visible manda la tarjeta primero y no repite el Ir a Buscar de la nota", async () => {
@@ -151,7 +151,7 @@ describe("Inicio con la biblioteca vacía", () => {
     const out = await html();
     expect(out.indexOf("Escucha algo ya")).toBeLessThan(out.indexOf("Así funciona spitifo"));
     expect(out).not.toContain("Busca tu primera canción.");
-    expect(out).toContain("Reproducir una muestra");
+    expect(out).toContain("Escuchar un avance");
   });
 });
 
@@ -181,7 +181,7 @@ describe("tarjeta de muestra", () => {
 
   it("al tocar play pide las muestras y suena la primera con toda la cola", async () => {
     await mount();
-    const play = root.byText("Reproducir una muestra");
+    const play = root.byText("Escuchar un avance");
     expect(play).toBeDefined();
     await act(async () => { await press(play); });
     expect(fetchSamples).toHaveBeenCalledWith("Rock");
@@ -215,14 +215,14 @@ describe("tarjeta de muestra", () => {
   it("dice por que no hay muestra cuando la busqueda esta vacia o falla", async () => {
     fetchSamples.mockResolvedValueOnce([]);
     await mount();
-    await act(async () => { await press(root.byText("Reproducir una muestra")); });
-    expect(show).toHaveBeenCalledWith("No hay muestras ahora. Prueba con una búsqueda.");
+    await act(async () => { await press(root.byText("Escuchar un avance")); });
+    expect(show).toHaveBeenCalledWith("No hay avances ahora. Prueba con una búsqueda.");
 
     await act(() => render(null, root));
     root = new Node(1, "div");
     fetchSamples.mockRejectedValueOnce(new Error("502"));
     await mount();
-    await act(async () => { await press(root.byText("Reproducir una muestra")); });
-    expect(show).toHaveBeenCalledWith("No se pudo cargar la muestra. Prueba con una búsqueda.");
+    await act(async () => { await press(root.byText("Escuchar un avance")); });
+    expect(show).toHaveBeenCalledWith("No se pudo cargar el avance. Prueba con una búsqueda.");
   });
 });

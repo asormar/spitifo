@@ -133,9 +133,9 @@ export default function ForYou({
     setBusy(key);
     try {
       const count = await fetcher(name);
-      if (!count) notify(`No hay muestras de ${name}.`);
+      if (!count) notify(`No hay avances de ${name}.`);
     } catch {
-      notify(`No se pudo buscar la muestra de ${name}.`);
+      notify(`No se pudo buscar el avance de ${name}.`);
     } finally {
       setBusy(null);
     }

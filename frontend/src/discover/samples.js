@@ -52,8 +52,8 @@ export function pickSamples(results, genre, n = SAMPLE_COUNT, metaOf) {
     key: `preview:${t.preview_url}`,
     src: t.preview_url,
     title: t.title || "sin título",
-    label: `el preview de ${t.title || "este resultado"}`,
-    meta: metaOf ? metaOf(t) : `${t.artist || "artista desconocido"} · muestra de ${genre}`,
+    label: `el avance de ${t.title || "este resultado"}`,
+    meta: metaOf ? metaOf(t) : `${t.artist || "artista desconocido"} · avance de ${genre}`,
     duration: 30,
     artwork: t.artwork_url,
     kind: "preview",
@@ -69,7 +69,7 @@ export function pickArtistSamples(results, artist, n = SAMPLE_COUNT) {
   const list = Array.isArray(results) ? results : [];
   const want = normalize(artist);
   const same = list.filter((t) => normalize(t?.artist) === want);
-  return pickSamples(same.length ? same : list, artist, n, (t) => `${t.artist || artist} · muestra`);
+  return pickSamples(same.length ? same : list, artist, n, (t) => `${t.artist || artist} · avance`);
 }
 
 /* Una busqueda por texto y sesion: volver a pedir la muestra no repite la red. */

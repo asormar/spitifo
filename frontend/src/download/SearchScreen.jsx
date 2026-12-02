@@ -720,7 +720,7 @@ export default function SearchScreen({
             <div className="empty">
               <h3>Ningún resultado con descarga completa</h3>
               <p>
-                Hay {results.length} resultados, pero todos son previews de 30 segundos o temas que no
+                Hay {results.length} resultados, pero todos son avances de 30 segundos o temas que no
                 coinciden con lo que buscaste. Prueba con Todas las fuentes.
               </p>
             </div>
