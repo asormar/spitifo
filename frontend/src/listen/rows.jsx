@@ -30,6 +30,15 @@ import { isPc } from "../shared/viewport.js";
 /* No hay portada por pista en la biblioteca: la inicial hace de portada. */
 export const initial = (name) => ([...String(name || "").trim()][0] || "?").toUpperCase();
 
+/* «12 nov», y con el año si no es el actual. `added`: segundos. */
+const addedOn = (seconds) => {
+  if (!(seconds > 0)) return "";
+  const d = new Date(seconds * 1000);
+  return d.toLocaleDateString("es", {
+    day: "numeric", month: "short", ...(d.getFullYear() !== new Date().getFullYear() && { year: "numeric" }),
+  });
+};
+
 /* Ecualizador de la fila actual: quieto mientras no suena (ver listen.css). */
 export const Bars = ({ on }) => (
   <span className="eq" aria-hidden="true" data-on={on ? "" : undefined}>
@@ -333,7 +342,8 @@ export const SongRow = memo(function SongRow({
       {linked && body}
       </Box>
       {lib && cell("artista", artist)}
-      {table && !page && cell("álbum", album)}
+      {table && cell("álbum", album)}
+      {page && <span className="srow__c">{addedOn(entry.added)}</span>}
       {checked && <span className="srow__v">{pill && <VerdictPill v={pill} />}</span>}
       {table && <span className="srow__c srow__d">{dur}</span>}
       {onRemove && (
@@ -365,9 +375,9 @@ export const SongRow = memo(function SongRow({
   );
 });
 
-/* Encabezado de una tabla de canciones: las mismas columnas que sus filas.
-   `lib` (titulo, artista, album...) o, sin ella, la del ranking; `sticky` lo
-   deja pegado bajo la barra de arriba. */
+/* Encabezado (sin orden) de una tabla de canciones: las mismas columnas que
+   sus filas. `lib` (titulo, artista, album...) o, sin ella, la del ranking;
+   `sticky` lo deja pegado bajo la barra de arriba. */
 export const Thead = ({ lib, kind, sticky }) => (
   <div className={cx("thd", sticky && "thd--s", lib && "thd--lib", kind && `thd--${kind}`)} aria-hidden="true">
     {kind === "lst" && <span />}

@@ -198,7 +198,7 @@ export const AllPage = memo(function AllPage({ view, index, byKey, lists, listsR
         <p className="lnote">{emptyFilterNote(download)}</p>
       ) : isSongs ? (
         <>
-          {pc && <SortableHead kind={isTop ? "trk" : "lib"} sort={colSort}
+          {pc && <SortableHead kind={isTop ? "top" : "lib"} sort={colSort}
             onSort={(key) => setColSort((cur) => cycleSort(cur, key))} sticky />}
           <VirtualList
             active={active}
