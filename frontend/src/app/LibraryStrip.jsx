@@ -3,6 +3,8 @@ import { libraryError, loadingText, okText } from "./libraryError.js";
 import { motionAfter } from "../shared/motion.js";
 import { nudge } from "../shared/nudge.js";
 
+const pendingText = "Actualizando biblioteca…";
+
 /* Estado de la biblioteca sobre las pantallas: actualizando, o sin poder
    cargar con la lista a la vista. La region viva esta siempre montada: muchos
    lectores no anuncian una que nace con el texto dentro. */
@@ -90,8 +92,23 @@ export default function LibraryStrip({ pending, error, code, onRetry, openSettin
           )}
         </div>
       )}
-      {pending && !shown && "Actualizando biblioteca…"}
+      {pending && !shown && pendingText}
     </div>
+  );
+}
+
+/* La franja vive dentro de <main>, que es inert con «Ahora suena» ampliada: ahi
+   un lector no anuncia su region. Esta, fuera de <main> y sin pintar nada,
+   dice lo mismo mientras tanto. Lo que ya estaba al ampliarse no se repite:
+   eso lo dijo la franja. El reintento no sale aqui (su boton no se alcanza). */
+export function StripAnnounce({ full, pending, error, code }) {
+  const now = pending ? pendingText : error ? libraryError(code).text : "";
+  const before = useRef(now);
+  if (!full) before.current = now;
+  return (
+    <p className="sr-only" role="status" aria-live="polite">
+      {full && now !== before.current ? now : ""}
+    </p>
   );
 }
 
