@@ -11,7 +11,7 @@ import { SortableHead } from "./PlaylistTools.jsx";
 import { cycleSort, sortRows } from "./libraryView.js";
 import { openNewList } from "./newList.js";
 import { AllSongs, Cards, DownloadChips } from "./cards.jsx";
-import { emptyFilterNote, filterByDownload } from "./library.js";
+import { artistId, emptyFilterNote, filterByDownload } from "./library.js";
 import {
   SORTS,
   TOP_ALL,
@@ -105,7 +105,8 @@ export const AllPage = memo(function AllPage({ view, index, byKey, lists, listsR
       case "r-artists":
         return r.artists;
       case "albums":
-        return index.albums;
+        /* Desde la ficha de un artista: solo sus álbumes. */
+        return view.artist ? index.albums.filter((g) => artistId(g.entries[0]) === view.artist) : index.albums;
       case "r-albums":
         return r.albums;
       case "lists":
@@ -113,11 +114,13 @@ export const AllPage = memo(function AllPage({ view, index, byKey, lists, listsR
       default:
         return r.lists;
     }
-  }, [what, index, byKey, lists, r, hist]);
+  }, [what, view.artist, index, byKey, lists, r, hist]);
   /* Artistas, albumes o listas: una tarjeta cada uno. */
   const kind = what.replace("r-", "").slice(0, -1);
   const cards = useMemo(() => items.map((item) => ({ kind, item })), [items, kind]);
 
+  const owner = what === "albums" && view.artist ? index.artists.find((a) => a.id === view.artist)?.name : null;
+  const title = owner ? `Álbumes de ${owner}` : TITLES[what];
   const isTop = what === "top";
   const isContinue = what === "continue";
   const isSongs = isTop || isContinue || what === "recent" || what === "r-songs";
@@ -160,7 +163,7 @@ export const AllPage = memo(function AllPage({ view, index, byKey, lists, listsR
     <div className="lpage">
       <div className="phead">
         <Back bref={backRef} onClick={ctx.back} label={ctx.backLabel?.()} />
-        <h1 className="phead__h">{TITLES[what]}</h1>
+        <h1 className="phead__h">{title}</h1>
         <span className="count">{isSongs ? shown.length : items.length}</span>
       </div>
 

@@ -53,6 +53,19 @@
   flex: 1;
 }
 
+/* El play de la barra fija del artista: 40 px, con zona de toque de 48. */
+.dtop .dbar__play {
+  position: relative;
+  width: 40px;
+  height: 40px;
+}
+
+.dtop .dbar__play::before {
+  content: "";
+  position: absolute;
+  inset: calc(-1 * var(--sp-1));
+}
+
 .dtop .cbtn {
   width: var(--hit);
   height: var(--hit);

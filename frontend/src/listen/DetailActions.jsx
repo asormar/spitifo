@@ -19,13 +19,14 @@ import { artistId } from "./library.js";
    bajo el titulo la linea de datos y, debajo, Reproducir y Aleatorio.
    ------------------------------------------------------------------------- */
 
-/* `back` y `slot` son botones ya hechos; `title` solo sale al bajar (tus
-   fichas). Sin `onMore` (renombrando una lista) no hay ⋯. */
-export function DetailBar({ back, title, slot, name, onShare, onMore, moreRef, className }) {
+/* `back`, `play` y `slot` son botones ya hechos; `title` solo sale al bajar
+   (tus fichas). Sin `onMore` (renombrando una lista) no hay ⋯. */
+export function DetailBar({ back, title, play, slot, name, onShare, onMore, moreRef, className }) {
   return (
     <div className={`dtop ${className}`}>
       {back}
       <span className="dbar__title">{title}</span>
+      {play}
       {slot}
       <button type="button" className="cbtn" aria-label={`Compartir ${name}`} title="Compartir" onClick={onShare}>
         <Icon name="Share" size="lg" />
