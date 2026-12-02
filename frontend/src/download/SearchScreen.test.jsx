@@ -7,7 +7,7 @@ import { NavContext } from "../app/useNav.js";
 import { searchBusy, searchDraft, searchSuggestions } from "./searchDraft.js";
 import { requestSearch, takeSearch } from "./searchRequest.js";
 import { pastedLink } from "./pasteLink.js";
-import { SHELF_FAIL } from "./searchNotices.js";
+import { DOWN, OFFLINE, SHELF_FAIL } from "./searchNotices.js";
 
 const view = vi.hoisted(() => ({ pc: false, downloads: null }));
 
@@ -193,8 +193,7 @@ describe("un solo «Reintentar» en cada estado de error", () => {
   const found = () => json({ results: [SONG], catalog: "match" });
 
   it.each([
-    ["sin red", false, down, "Sin conexión. Busca cuando vuelva la red."],
-    ["servidor caido", true, down, "El servidor no responde."],
+    ["spitifo no responde", true, down, "spitifo no responde."],
     ["YouTube caido", true, () => json({ detail: "YouTube no responde" }, false), "No se pudo buscar."],
     ["iTunes caido (canciones)", true, () => json({ detail: "iTunes no responde" }, false), "No se pudo buscar."],
   ])("%s: un boton, y repite la busqueda", async (_, onLine, fail, message) => {
@@ -211,6 +210,22 @@ describe("un solo «Reintentar» en cada estado de error", () => {
     expect(asked("/search")).toHaveLength(2);
     expect(asked("/search")[1].searchParams.get("q")).toBe("creep");
     expect(buttons("Reintentar")).toHaveLength(0);
+  });
+
+  it("sin red: una sola franja, sin segundo error ni boton de reintento", async () => {
+    navigator.onLine = false;
+    api["/search"] = down;
+    await mount();
+    await search("creep");
+    expect(shows(OFFLINE)).toBe(1);
+    expect(shows("Sin conexión")).toBe(1);
+    expect(shows(DOWN)).toBe(0);
+    expect(buttons("Reintentar")).toHaveLength(0);
+  });
+
+  it("YouTube apagado: la opcion de Fuentes dice lo mismo que el resto de la app", async () => {
+    await mount({ health: { sources: [] } });
+    expect(root.find((n) => n.attrs.title === "YouTube no está disponible aquí.")).toHaveLength(1);
   });
 
   it.each([

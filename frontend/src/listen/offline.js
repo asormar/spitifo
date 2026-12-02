@@ -5,11 +5,13 @@
    cancion guardada sin archivo no puede sonar.
    ------------------------------------------------------------------------- */
 
+import { OFFLINE_HEAD } from "../download/searchNotices.js";
+
 export const OFFLINE_EMPTY =
   "Sin conexión no hay nada descargado para escuchar aquí.";
 
 export const offlineNotice = (entry) =>
-  `Sin conexión. «${entry.title}» no está descargada.`;
+  `${OFFLINE_HEAD} «${entry.title}» no está descargada.`;
 
 export const offlineLabel = (entry) =>
   `«${entry.title}» no está descargada: sin conexión no se puede escuchar`;

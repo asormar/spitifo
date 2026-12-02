@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { API, errMsg, rowKey } from "../shared/api.js";
+import { API, errMsg, fetchErr, rowKey } from "../shared/api.js";
 import { isOnline } from "../shared/online.js";
 import { buildSearchParams, prepareTopStreams, warmTopResults } from "./api.js";
 import { mergeMatchedTracks, searchAlbums } from "./albumApi.js";
@@ -9,7 +9,7 @@ import { searchBusy, searchDraft, useSearchDraft } from "./searchDraft.js";
 import { parseUrl, planSubmit, searchSig, shouldResync, uniqueResults, urlFor } from "./searchPlan.js";
 import { subscribeSearch, takeSearch } from "./searchRequest.js";
 import { consumeWaves, createWaveQueue, fetchTrackMatch, matchState } from "./searchWaves.js";
-import { searchErrorText } from "./searchNotices.js";
+import { DOWN, SEARCH_FAIL } from "./searchNotices.js";
 import { rememberRecent } from "./recentSearches.js";
 
 /* Los adelantos dedupean por URL: llamarlos por lote no cuesta red de mas. */
@@ -237,11 +237,14 @@ export default function useSearchRun({ onRequest } = {}) {
          puede borrar resultados que el usuario ya estaba mirando. Un error de
          verdad del servidor (4xx/5xx con mensaje propio) si limpia, como antes. */
       if (/failed to fetch|networkerror|load failed/i.test(e.message || "")) {
-        setErr(isOnline() ? "El servidor no responde. Vuelve a intentarlo." : "Sin conexión. Busca cuando vuelva la red.");
+        /* Sin red ya esta la franja de Buscar: el error queda guardado (para
+           atenuar y no decir «sin resultados») pero SearchScreen no lo pinta
+           hasta que vuelva la red. */
+        setErr(isOnline() ? DOWN : SEARCH_FAIL);
       } else {
         /* fetchErr traduce el ingles crudo del fetch; el resto del mensaje del
            servidor se respeta. */
-        setErr(searchErrorText(e));
+        setErr(fetchErr(e, SEARCH_FAIL));
         setResults([]);
         setCatalog("");
         setShelves({});

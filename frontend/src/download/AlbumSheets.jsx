@@ -32,6 +32,7 @@ import { albumSaveSelection, saveNotice } from "../listen/saveLogic.js";
 import { missingSentence, OFFLINE_BANNER, ownedEntries, ownedSlots, trackSlot, trackSpec } from "./albumText.js";
 import { BUSY_STATES, groupSummary as serverSummary, queueStore, useQueueState } from "./queueStore.js";
 import QueueRow from "./QueueRow.jsx";
+import { YT_OFF_SHEET } from "./searchNotices.js";
 import "./album.css";
 
 /* ---------------------------------------------------------------------------
@@ -347,7 +348,7 @@ export function AlbumSheet({ album, query, anchor, onClose }) {
 
         <div className="als__body">
           {queue.offline && <p className="qsh__net" role="status">{OFFLINE_BANNER}</p>}
-          {ytOff && <p className="als__note">Las descargas necesitan YouTube activado en este servidor.</p>}
+          {ytOff && <p className="als__note">{YT_OFF_SHEET}</p>}
 
           {err && (
             <div className="als__err" role="alert">
