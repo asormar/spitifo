@@ -145,6 +145,9 @@ def test_x08_un_primer_escaneo_eterno_acaba_en_503_y_el_siguiente_lo_reutiliza(
             assert respuestas[0].json()["detail"] == "library_scan_slow"
             assert main.LIBRARY_PENDING_HEADER not in respuestas[0].headers
 
+            # El segundo pedido prueba que se reutiliza el escaneo, no el tope:
+            # con 0,3 s, en una maquina cargada, no le daba tiempo a publicarlo.
+            monkeypatch.setattr(main, "LIBRARY_SCAN_TIMEOUT_S", 10.0)
             soltar.set()
             siguiente = c.get("/api/library")
             assert siguiente.status_code == 200
