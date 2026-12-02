@@ -38,6 +38,7 @@ from .base import (
 )
 from .bench import _q
 from .cache import AudioCache, default_cache_dir
+from .index_journal import claim_legacy, journal_path
 from .library_index import IndexEntry
 from .oauth import OAuthError, google_provider
 from .snapshot import RemoteFile, SmallFileSnapshot, snapshot_dir
@@ -169,6 +170,13 @@ def _body(data: bytes, headers: dict[str, str],
 # ------------------------------------------------------------------- adapter
 class DriveStorage(CloudStorage):
     """`Storage` sobre Google Drive. Completa los hooks con la API v3."""
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        # El journal de la version anterior no dice de que cuenta es: es de la
+        # que la app tenia en disco al arrancar (X18).
+        claim_legacy(journal_path(self._journal_dir, self.device_id),
+                     self._library_id())
 
     # ------------------------------------------------------- errores de Drive
     def _is_retryable(self, resp: httpx.Response) -> bool:

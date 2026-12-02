@@ -409,6 +409,50 @@ describe("reintento de una respuesta pendiente", () => {
   });
 });
 
+describe("cambio de cuenta a mitad de la carga", () => {
+  const switched = () => reply({ status: 503, body: { code: "account_changed" } });
+
+  it("un 503 account_changed se repite una vez y la biblioteca llega sin error", async () => {
+    const h = setup();
+    h.next = vi.fn().mockReturnValueOnce(switched()).mockReturnValue(reply({ rows: B, etag: 'W/"b"' }));
+    await h.loader.load();
+    expect(h.requests).toHaveLength(2);
+    expect(keys(h.shown)).toEqual(["A/c.mp3"]);
+    expect(h.status).toEqual([false, null, false, false]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("si la repeticion tambien cae en el cambio, acaba en error y no repite mas", async () => {
+    const h = setup();
+    h.next = () => switched();
+    await h.loader.load();
+    expect(h.requests).toHaveLength(2);
+    expect(h.status).toEqual([true, "account_changed", false, false]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("un Reintentar posterior vuelve a tener su repeticion", async () => {
+    const h = setup();
+    h.next = () => switched();
+    await h.loader.load();
+    h.next = vi.fn().mockReturnValueOnce(switched()).mockReturnValue(reply());
+    await h.loader.load();
+    expect(h.requests).toHaveLength(4);
+    expect(h.status).toEqual([false, null, false, false]);
+  });
+
+  it("un reset() entre medias deja la repeticion sin efecto", async () => {
+    const h = setup();
+    h.next = vi.fn().mockReturnValueOnce(switched()).mockReturnValue(reply());
+    const pending = h.loader.load();
+    h.loader.reset();
+    h.shown = null;
+    await pending;
+    expect(h.shown).toBe(null);
+    expect(h.requests).toHaveLength(1);
+  });
+});
+
 describe("respuestas viejas", () => {
   /* Lo que hace App al cambiar de storage. */
   const switchStorage = (h) => {

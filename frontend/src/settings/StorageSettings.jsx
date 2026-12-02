@@ -65,12 +65,20 @@ export default function StorageSettings({ active, onChanged }) {
     }, 1500);
     return () => clearInterval(t);
   }, [active, pending, load]);
+  /* El ultimo estado visto del flujo: un consentimiento que llega tarde (tras
+     cancelar, o con la pantalla cerrada) lo pasa a "connected" sin que se haya
+     visto "pending", y la biblioteca de la cuenta nueva tambien hay que
+     recargarla. */
+  const lastState = useRef(null);
   useEffect(() => {
-    if (wasPending.current && !pending) {
+    const state = info?.connect?.state;
+    const late = lastState.current !== null && lastState.current !== "connected" && state === "connected";
+    if ((wasPending.current && !pending) || late) {
       setAuthUrl(null);
-      if (info?.connect?.state === "connected") onChanged();
+      if (state === "connected") onChanged();
     }
     wasPending.current = pending;
+    if (info) lastState.current = state ?? "idle";
   }, [pending, info, onChanged]);
 
   const post = useCallback(

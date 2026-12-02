@@ -56,7 +56,7 @@ export function createLibraryLoader({
     }, due - Date.now());
   };
 
-  const run = async (opts, retry) => {
+  const run = async (opts, retry, switched) => {
     /* El borrado confirmado suelta sus claves antes de recargar: lo que no se
        pudo borrar tiene que volver a verse. `opts` puede ser un evento. */
     if (Array.isArray(opts?.release)) deletes.release(opts.release);
@@ -83,6 +83,9 @@ export function createLibraryLoader({
         /* El 503 del token de la nube se distingue del resto: ahi hay que
            reconectar, no reintentar (ADR 0002, seccion 8). */
         const d = await r.json().catch(() => ({}));
+        /* `account_changed`: la peticion cogio el adapter de la cuenta que se
+           dejaba; repetida, ya va con la nueva. Una sola vez. */
+        if (d.code === "account_changed" && !switched && mine === turn) return run(undefined, true, true);
         fail(d.code || null);
         return;
       }
