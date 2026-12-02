@@ -46,13 +46,6 @@
 
 /* --- Fila ------------------------------------------------------------------- */
 
-/* search.css fija aun --row-h al alto de PC en .sscr (era para la lista
-   virtual, que ahora lo escribe en su caja). Aqui vuelve al token de
-   tokens.css; sobra cuando search.css deje de fijarlo. */
-:root .sscr {
-  --row-h: inherit;
-}
-
 .res {
   position: relative;
   display: flex;
