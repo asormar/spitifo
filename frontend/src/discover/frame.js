@@ -9,11 +9,13 @@
 
 /* Alto de la barra cuando la hoja esta recogida (telefono). */
 export const PEEK = 56;
-export const PANEL_W = 360;
+/* Ancho del panel lateral. ForYou.jsx lo escribe en --fy-w; el marco estatico
+   (ForYouSlot) lo lee de .fy--side en discover.css (frame.test.js). */
+export const PANEL_W = 300;
 /* Ancho que el panel quita al mapa: su ancho mas el margen a cada lado. */
 export const PANEL_ROOM = PANEL_W + 12;
 /* Bajo este ancho de mapa el panel empieza recogido: casi no dejaria mapa. */
-export const PANEL_MIN_MAP = 820;
+export const PANEL_MIN_MAP = 700;
 
 /* Los mismos ratios de sheetGeometry (gestures.js), sin importarlos: este
    modulo lo lee el mapa antes de que llegue el chunk de los gestos. */
