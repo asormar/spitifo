@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  formatForQuality, qualityHint, readDownloadFormat, readDownloadMedia,
+  QUALITY_OPTIONS, formatForQuality, qualityHint, readDownloadFormat, readDownloadMedia,
   readDownloadQuality, readDownloadRoaming, readDownloadWifiOnly,
 } from "./downloadPrefs.js";
 
@@ -35,10 +35,20 @@ describe("preferencias de descarga", () => {
   it("calidad con MB estimados por cancion", () => {
     expect(readDownloadQuality(stored({}))).toBe("normal");
     expect(readDownloadQuality(stored({ "spitifo:download-quality": "raro" }))).toBe("normal");
-    expect(qualityHint("ahorro")).toBe("Ahorro · unos 3 MB por canción");
     expect(qualityHint("normal")).toContain("4 MB");
     expect(qualityHint("alta", { video: true })).toContain("vídeo");
-    expect(formatForQuality("ahorro")).toBe("m4a");
     expect(formatForQuality("normal")).toBe("m4a");
+    expect(formatForQuality("alta")).toBe("original");
+  });
+
+  it("solo Normal y Alta: quien tenía «Ahorro» pasa a «Normal»", () => {
+    expect(QUALITY_OPTIONS).toEqual([
+      { id: "normal", label: "Normal" },
+      { id: "alta", label: "Alta" },
+    ]);
+    expect(readDownloadQuality(stored({ "spitifo:download-quality": "ahorro" }))).toBe("normal");
+    /* Un valor desconocido se trata como Normal, nunca como Alta. */
+    expect(qualityHint("ahorro")).toBe(qualityHint("normal"));
+    expect(formatForQuality("ahorro")).toBe("m4a");
   });
 });
