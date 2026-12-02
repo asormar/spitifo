@@ -544,3 +544,185 @@ def test_el_temporal_se_abre_y_se_borra_sin_el_lock(tmp_path, monkeypatch):
     _esperar(lambda: _cacheado(storage) and _sin_temporales(storage))
     assert {que for que, _ in vistos} == {"open", "unlink"}
     assert not [que for que, con_lock in vistos if con_lock]
+
+
+# ------------------------------------- los que esperan comparten el resultado
+class DriveCaido(FakeDrive):
+    """El audio entero contesta 503; la PRIMERA conexion espera a `soltar`.
+
+    `conexiones` cuenta cada `alt=media` de audio (los reintentos tambien).
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.conexiones = 0
+        self.sano = False
+        self.conectando = threading.Event()
+        self.soltar = threading.Event()
+        self._cuenta = threading.Lock()
+
+    def _download(self, request: httpx.Request,
+                  file_id: str) -> httpx.Response:
+        if self.sano or self.files[file_id]["name"].endswith(".json"):
+            return super()._download(request, file_id)
+        with self._cuenta:
+            self.conexiones += 1
+            primera = self.conexiones == 1
+        if primera:
+            self.conectando.set()
+            assert self.soltar.wait(PLAZO)
+        return httpx.Response(503)
+
+
+class CondEspia(threading.Condition):
+    """Avisa cuando alguien se queda esperando en el lock de las descargas."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.llego = threading.Event()
+
+    def wait(self, timeout=None):
+        self.llego.set()
+        return super().wait(timeout)
+
+
+def _preparar_caido(tmp_path):
+    fake = DriveCaido()
+    storage = _preparar(fake, tmp_path)
+    storage._downloads_cond = espia = CondEspia()
+    pausas: list[float] = []
+    storage.sleep = pausas.append
+    return fake, storage, espia, pausas
+
+
+def test_el_pedido_que_espera_una_conexion_fallida_no_repite_los_reintentos(
+        tmp_path):
+    fake, storage, espia, pausas = _preparar_caido(tmp_path)
+    primero = Hilo(lambda: storage.open_range(CLAVE))
+    assert fake.conectando.wait(PLAZO)
+    segundo = Hilo(lambda: storage.open_range(CLAVE))
+    assert espia.llego.wait(PLAZO), "el segundo debia quedar esperando"
+    fake.soltar.set()
+    for hilo in (primero, segundo):
+        with pytest.raises(httpx.HTTPStatusError):
+            hilo.resultado()
+    # Una sola tanda: la conexion y sus MAX_RETRIES reintentos.
+    assert fake.conexiones == 1 + base.MAX_RETRIES, \
+        f"{fake.conexiones} conexiones, {len(pausas)} pausas"
+    assert len(pausas) == base.MAX_RETRIES
+    assert not storage._downloads
+
+    # El fallo no queda pegado: con Drive de vuelta, el siguiente play baja.
+    fake.sano = True
+    assert b"".join(storage.open_range(CLAVE)) == CONTENIDO
+    _esperar(lambda: _cacheado(storage))
+
+
+def test_el_adelanto_que_espera_una_conexion_fallida_no_repite_los_reintentos(
+        tmp_path):
+    fake, storage, _espia, pausas = _preparar_caido(tmp_path)
+    stream = Hilo(lambda: storage.open_range(CLAVE))
+    assert fake.conectando.wait(PLAZO)
+    token = next(iter(storage._downloads))
+    adelanto = Hilo(lambda: storage.prefetch(CLAVE))
+    _esperar(lambda: storage._downloads[token].held)
+    fake.soltar.set()
+    for hilo in (stream, adelanto):
+        with pytest.raises(httpx.HTTPStatusError):
+            hilo.resultado()
+    assert fake.conexiones == 1 + base.MAX_RETRIES, \
+        f"{fake.conexiones} conexiones, {len(pausas)} pausas"
+    assert not storage._downloads
+
+
+# ------------------------------------ la copia a la cache no frena a los demas
+OTRA = "A/y.mp3"
+OTRO_CONTENIDO = os.urandom(4 * TROZO)
+
+
+def _dos_pistas(fake, tmp_path) -> DriveStorage:
+    for key, data in ((CLAVE, CONTENIDO), (OTRA, OTRO_CONTENIDO)):
+        src = tmp_path / f"src-{os.urandom(4).hex()}.mp3"
+        src.write_bytes(data)
+        _storage(fake).put_file(key, src)
+    storage = _storage(fake, AudioCache(tmp_path / "cache", budget_bytes=1 << 30))
+    storage.stat(CLAVE)
+    storage.stat(OTRA)
+    return storage
+
+
+def _copia_lenta(monkeypatch):
+    """`copyfile` de la cache espera a `suelta`; `copiando` avisa que empezo."""
+    from backend.app.cloud import cache as cache_mod
+
+    copiando, suelta = threading.Event(), threading.Event()
+    real = cache_mod.shutil.copyfile
+
+    def lenta(src, dst, *args, **kwargs):
+        copiando.set()
+        assert suelta.wait(PLAZO)
+        return real(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(cache_mod.shutil, "copyfile", lenta)
+    return copiando, suelta
+
+
+def test_otro_pedido_no_espera_a_la_copia_de_una_pista_a_la_cache(
+        tmp_path, monkeypatch):
+    fake = DrivePorTrozos()
+    fake.frenada = True   # sin frenar: solo se anotan las descargas
+    storage = _dos_pistas(fake, tmp_path)
+    copiando, suelta = _copia_lenta(monkeypatch)
+    primera = storage.open_range(CLAVE)
+    assert copiando.wait(PLAZO)   # la bajada acabo y la copia esta en curso
+    try:
+        antes = time.monotonic()
+        otro = Hilo(lambda: storage.open_range(OTRA))
+        otro.join(1.0)
+        espero = time.monotonic() - antes
+        libre = not otro.is_alive()
+        sondeo = Hilo(lambda: (storage.cache.has("x", "1"),
+                               storage.cache.get("x", "1")))
+        sondeo.join(1.0)
+        libre = libre and not sondeo.is_alive()
+    finally:
+        suelta.set()
+    assert libre, f"otro pedido espero {espero:.2f}s a la copia de otra pista"
+    assert b"".join(otro.resultado()) == OTRO_CONTENIDO
+    assert b"".join(primera) == CONTENIDO
+    _esperar(lambda: _cacheado(storage) and _cacheado(storage, OTRA)
+             and _sin_temporales(storage))
+
+
+def test_un_pedido_durante_la_copia_se_suma_a_la_bajada_sin_repetirla(
+        tmp_path, monkeypatch):
+    fake = DrivePorTrozos()
+    fake.frenada = True
+    storage = _dos_pistas(fake, tmp_path)
+    copiando, suelta = _copia_lenta(monkeypatch)
+    primera = storage.open_range(CLAVE)
+    assert copiando.wait(PLAZO)
+    try:
+        # La copia no esta publicada: aun no es "cache"; la bajada sigue viva.
+        assert not _cacheado(storage)
+        segunda = Hilo(lambda: storage.open_range(CLAVE, 10, 19))
+        assert Hilo(lambda: b"".join(segunda.resultado())).resultado() \
+            == CONTENIDO[10:20]
+    finally:
+        suelta.set()
+    assert b"".join(primera) == CONTENIDO
+    _esperar(lambda: _cacheado(storage) and _sin_temporales(storage))
+    assert [r for _id, r in fake.descargas] == [None]
+
+
+def test_dos_copias_a_la_vez_de_la_misma_pista_dejan_una_sola(tmp_path):
+    cache = AudioCache(tmp_path / "cache", budget_bytes=1 << 30)
+    src = tmp_path / "src.mp3"
+    src.write_bytes(CONTENIDO)
+    hilos = [Hilo(lambda: cache.put("id", "1", src, ".mp3")) for _ in range(6)]
+    for hilo in hilos:
+        hilo.resultado()
+    ruta = cache.get("id", "1")
+    assert ruta is not None and ruta.read_bytes() == CONTENIDO
+    assert sorted(p.name for p in cache.root.iterdir()
+                  if p.name != "index.json") == [ruta.name]
