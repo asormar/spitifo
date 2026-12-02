@@ -128,6 +128,17 @@ describe("perder la captura del puntero a mitad de arrastre", () => {
     expect(engine.seek).not.toHaveBeenCalled();
   });
 
+  /* X57: el dedo cae en un hijo (el relleno, el pomo); al capturar la barra,
+     el navegador suelta la captura implicita del hijo y ese aviso sube hasta
+     aqui. No es la barra la que la pierde: el arrastre sigue. */
+  it("la captura que suelta un hijo no corta el arrastre", async () => {
+    await drag();
+    await fire("lostpointercapture", { target: fill });
+    expect(slider.classList.contains("is-drag")).toBe(true);
+    await fire("pointerup", { clientX: 100 });
+    expect(engine.seek).toHaveBeenCalledExactlyOnceWith(50);
+  });
+
   it("hace lo mismo que un pointercancel", async () => {
     await drag();
     await fire("pointercancel");

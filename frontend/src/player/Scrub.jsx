@@ -5,6 +5,7 @@ import { engine } from "./engine.js";
 import { useEngineTime } from "./useEngine.js";
 import { knobOffset, minuteOf, pctFromPointer } from "./scrubMath.js";
 import { HAPTIC, haptic } from "../shared/haptics.js";
+import { lostCapture } from "../shared/gestures.js";
 
 /* ---------------------------------------------------------------------------
    BARRA DE PROGRESO
@@ -149,7 +150,7 @@ export default function Scrub({ duration, label, children }) {
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerCancel}
-        onLostPointerCapture={onPointerCancel}
+        onLostPointerCapture={lostCapture(onPointerCancel)}
         onKeyDown={disabled ? undefined : onKeyDown}
       >
         <span ref={railRef} className="scrub__rail">
