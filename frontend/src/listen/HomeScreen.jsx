@@ -1,5 +1,6 @@
 import { lazy, Suspense } from "react";
 import { useNav } from "../app/useNav.js";
+import { usePc } from "../shared/viewport.js";
 import BrandLogo from "../app/BrandLogo.jsx";
 import ChromeButtons from "../app/ChromeButtons.jsx";
 import { Icon } from "./icons.jsx";
@@ -50,15 +51,22 @@ const skelShelf = (n) => (
   </section>
 );
 
-function HomeSkeleton() {
+export function HomeSkeleton() {
+  const pc = usePc();
+  const chips = (
+    <div className="mixes" aria-hidden="true">
+      {SKEL_CHIPS.map((w, i) => (
+        <span key={i} className="hsk hsk--chip" style={{ width: w, "--i": i }} />
+      ))}
+    </div>
+  );
+  /* Como en Mezcla.jsx: en PC los chips van dentro del bloque azul. */
   return (
     <div className="hfeed" aria-busy="true" aria-label="Cargando tu música">
-      <div className="mezcla hsk hsk--hero" aria-hidden="true" />
-      <div className="mixes" aria-hidden="true">
-        {SKEL_CHIPS.map((w, i) => (
-          <span key={i} className="hsk hsk--chip" style={{ width: w, "--i": i }} />
-        ))}
+      <div className="mezcla hsk hsk--hero" aria-hidden="true">
+        {pc && chips}
       </div>
+      {!pc && chips}
       {skelShelf(4)}
       {skelShelf(4)}
     </div>

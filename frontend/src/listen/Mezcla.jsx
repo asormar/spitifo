@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { cx } from "../shared/ui.jsx";
 import { engine } from "../player/engine.js";
 import { useEngine } from "../player/useEngine.js";
+import { usePc } from "../shared/viewport.js";
 import { useHistory } from "./history.js";
 import { Icon } from "./icons.jsx";
 import { entryTone, shortcutEntries } from "./home.js";
@@ -30,6 +31,7 @@ export default function Mezcla({ entries, byKey, ctx, top, recent }) {
   const source = useEngine((s) => s.source);
   const sounding = useEngine((s) => s.playing);
   const ref = useRef(null);
+  const pc = usePc();
 
   const n = useMemo(() => mixEntries(key, entries, hist, byKey).length, [key, entries, hist, byKey]);
   const shortcuts = useMemo(() => shortcutEntries(top, recent, 8), [top, recent]);
@@ -101,6 +103,9 @@ export default function Mezcla({ entries, byKey, ctx, top, recent }) {
         <div className="mz__rec" aria-hidden="true">
           <span className="mz__spin" />
         </div>
+        {/* En PC los chips van dentro del bloque azul (home.css los coloca en su
+            esquina); en el telefono, en su propia fila bajo los atajos. */}
+        {pc && chips}
       </section>
       {shortcuts.length > 0 && (
         <div className="shortcuts" role="group" aria-label="Atajos de inicio">
@@ -118,7 +123,7 @@ export default function Mezcla({ entries, byKey, ctx, top, recent }) {
           ))}
         </div>
       )}
-      {chips}
+      {!pc && chips}
     </>
   );
 }
