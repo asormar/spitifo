@@ -349,6 +349,21 @@ describe("reintento de una respuesta pendiente", () => {
     expect(h.status).toEqual([true, code, false, true]);
   });
 
+  /* El escaneo del servidor supero su tope (X08): error visible con
+     Reintentar, nunca un esqueleto eterno ni un reintento automatico. */
+  it("un 503 library_scan_slow es un error visible sin reintento automatico", async () => {
+    const h = setup();
+    h.next = reply({ status: 503, body: { detail: "library_scan_slow", code: "library_scan_slow" } });
+    await h.loader.load();
+    expect(h.status).toEqual([true, "library_scan_slow", false, false]);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(h.shown).toBe(null);
+    h.next = reply();
+    await h.loader.load();
+    expect(h.status).toEqual([false, null, false, false]);
+    expect(keys(h.shown)).toEqual(["A/a.mp3", "A/b.mp3"]);
+  });
+
   it("un fallo ajeno del servidor corta la cadena y queda como rendida", async () => {
     const h = setup();
     h.next = forever;

@@ -2456,9 +2456,12 @@ async def download(request: Request):
             raise HTTPException(422, "esta pista no es descargable (solo preview)")
 
         try:
-            result = await download_track(track, req.fmt)
+            destino: list = []  # el storage donde quedo el archivo
+            result = await download_track(
+                track, req.fmt, on_destination=destino.append)
             await asyncio.to_thread(
-                link_saved_download, track.to_dict(), result.get("key"))
+                link_saved_download, track.to_dict(), result.get("key"),
+                destino[-1] if destino else None)
         except ValueError as e:
             raise HTTPException(422, str(e))
         except Exception as e:
@@ -2599,6 +2602,14 @@ _LIBRARY_CACHE = {"Cache-Control": "private, no-cache"}
 #: biblioteca anterior y sigue usable (P-cold-start-1). Sin instantanea, o con
 #: una vacia, no hay plazo.
 LIBRARY_SNAPSHOT_WAIT_S = 0.25
+
+#: Tope de TODA la respuesta de `/api/library`, esperas incluidas: sin
+#: instantanea (o con una vacia) la primera respuesta espera al escaneo, y uno
+#: eterno dejaba a la UI en el esqueleto para siempre. Pasado el tope, 503
+#: `library_scan_slow`, que el frontend trata como cualquier otro fallo (error
+#: con "Reintentar"). El escaneo NO se cancela: lo comparte la siguiente
+#: peticion (la tarea del estado, o el indice ya cacheado del adapter).
+LIBRARY_SCAN_TIMEOUT_S = 120.0
 
 #: Header con el que se marca una respuesta servida de la instantanea mientras
 #: el escaneo real sigue corriendo. El frontend pide de nuevo al rato.
@@ -2776,7 +2787,18 @@ async def library(request: Request):
     HTTP (ETag) de cada una es independiente.
     """
     try:
-        return await _library_response(request)
+        try:
+            async with asyncio.timeout(LIBRARY_SCAN_TIMEOUT_S) as limite:
+                return await _library_response(request)
+        except TimeoutError:
+            # Solo el tope propio: un `TimeoutError` de dentro sigue su camino.
+            if not limite.expired():
+                raise
+            log.warning("el escaneo de la biblioteca supera %.0f s",
+                        LIBRARY_SCAN_TIMEOUT_S)
+            return JSONResponse({"detail": "library_scan_slow",
+                                 "code": "library_scan_slow"},
+                                status_code=503)
     finally:
         # La primera biblioteca ya esta contestada (bien o mal): a partir de
         # aqui pueden arrancar el import de yt-dlp y la peticion a youtube.com

@@ -224,8 +224,13 @@ async def record_download(key: str, size: int, track: Track, *,
         return None
 
 
-async def download_track(t: Track, fmt: str = "original") -> dict:
+async def download_track(t: Track, fmt: str = "original",
+                         on_destination=None) -> dict:
     """Descarga la pista a la biblioteca activa. fmt: original|mp3|m4a.
+
+    `on_destination` recibe, antes de subir, el storage donde va a quedar el
+    archivo (como en la cola): su registro es el que hay que enlazar, aunque el
+    usuario pase a otro almacenamiento a media subida.
 
     Como la cola: no arranca a mitad de un cambio de cuenta y, si uno la corta,
     se repite entera con la cuenta de entonces, hasta
@@ -237,7 +242,7 @@ async def download_track(t: Track, fmt: str = "original") -> dict:
     while True:
         await downloads.wait_account_switch()
         try:
-            return await _download_once(t, fmt)
+            return await _download_once(t, fmt, on_destination)
         except Exception as exc:
             if isinstance(exc, AccountChanged):
                 cortada = True
@@ -250,7 +255,7 @@ async def download_track(t: Track, fmt: str = "original") -> dict:
             log.info("la cuenta cambio a media descarga, se repite: %s", exc)
 
 
-async def _download_once(t: Track, fmt: str) -> dict:
+async def _download_once(t: Track, fmt: str, on_destination=None) -> dict:
     """Un intento de `download_track`.
 
     "original" guarda el archivo tal cual lo publica la fuente (FLAC, OGG,
@@ -319,8 +324,11 @@ async def _download_once(t: Track, fmt: str) -> dict:
         # Por el diario, como la cola: no re-sube el indice entero.
         # `on_bytes` no informa a nadie: con el, un cambio de cuenta corta el
         # envio en el bloque siguiente en vez de mandar el archivo entero.
+        destino = get_storage()
+        if on_destination is not None:
+            on_destination(destino)
         (stored,) = await run_storage(
-            get_storage().put_files, [(key, terminado)], journal=True,
+            destino.put_files, [(key, terminado)], journal=True,
             on_bytes=lambda done, total: None)
         downloads.compact_when_due()
         size = stored.size
