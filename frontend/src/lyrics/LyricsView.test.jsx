@@ -160,7 +160,7 @@ describe("a quién se le pide la letra", () => {
 
   it.each([
     ["un preview o una muestra (artista en el resultado)", {
-      kind: "preview", meta: "ROSALÍA · preview de 30 s", result: { artist: "ROSALÍA", album: "Motomami" },
+      kind: "preview", meta: "ROSALÍA · avance de 30 s", result: { artist: "ROSALÍA", album: "Motomami" },
     }],
     ["una sesión guardada antes (artista solo en la meta)", { kind: "library", meta: "ROSALÍA · Motomami" }],
   ])("%s", async (_, extra) => {

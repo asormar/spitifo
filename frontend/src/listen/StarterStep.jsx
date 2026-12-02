@@ -33,7 +33,7 @@ export default function StarterStep() {
 
   const current = tracks.find((t) => t.key === key);
   const on = Boolean(current);
-  const title = current?.title || "Muestras de 30 s";
+  const title = current?.title || "Avances de 30 s";
   const sub = current
     ? (current.result?.artist || current.meta || "")
     : (tracks.length ? `${tracks.length} canciones, sin descargar nada` : "");
@@ -44,12 +44,12 @@ export default function StarterStep() {
     if (on) { engine.toggle(); return; }
     let list;
     try { list = await load(); } catch {
-      ctx.show("No se pudo cargar la muestra. Prueba con una búsqueda.");
+      ctx.show("No se pudo cargar el avance. Prueba con una búsqueda.");
       loadRef.current = null;
       return;
     }
     if (!list.length) {
-      ctx.show("No hay muestras ahora. Prueba con una búsqueda.");
+      ctx.show("No hay avances ahora. Prueba con una búsqueda.");
       loadRef.current = null;
       return;
     }
@@ -78,9 +78,9 @@ export default function StarterStep() {
       </div>
       <div className="smp-ctl">
         <button type="button" className="vf smp-btn" onClick={play}
-          aria-label={on ? (playing ? "Pausar la muestra" : "Reproducir la muestra") : "Reproducir una muestra"}>
+          aria-label={on ? (playing ? "Pausar el avance" : "Reproducir el avance") : "Escuchar un avance"}>
           <i className="mz__play"><Icon name={on && playing ? "Pause" : "Play"} weight="fill" size="md" /></i>
-          {!on && "Reproducir una muestra"}
+          {!on && "Escuchar un avance"}
         </button>
         {on && (
           <>
@@ -95,7 +95,7 @@ export default function StarterStep() {
         )}
       </div>
       {on && (
-        <div className="scrub__rail smp-prog" role="progressbar" aria-label="Progreso de la muestra"
+        <div className="scrub__rail smp-prog" role="progressbar" aria-label="Progreso del avance"
           aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct * 100)}>
           <span className="scrub__fill" style={{ transform: `scaleX(${pct})` }} />
         </div>

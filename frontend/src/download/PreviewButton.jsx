@@ -35,7 +35,7 @@ export default function PreviewButton({ t, text = false }) {
       disabled={failed}
       aria-pressed={playing}
       aria-busy={loading || undefined}
-      aria-label={text ? undefined : loading ? `Cargando muestra de ${title}` : `Escuchar 30 s de ${title}`}
+      aria-label={text ? undefined : loading ? `Cargando el avance de ${title}` : `Escuchar 30 s de ${title}`}
       title={text ? undefined : "Escuchar 30 s"}
       onClick={toggle}
     >
