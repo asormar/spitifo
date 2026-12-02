@@ -1,16 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { OFFLINE_TEXT, SEARCH_FAIL, SHELF_FAIL, offlineText, searchErrorText, shelfErrorText, typoHead } from "./searchNotices.js";
+import { DOWN, OFFLINE, SEARCH_FAIL, SHELF_FAIL, YT_OFF, YT_OFF_SHEET, shelfErrorText, typoHead } from "./searchNotices.js";
 
 describe("searchNotices", () => {
-  it("traduce el fallo de red por fetchErr y el resto con el texto de Buscar", () => {
-    expect(searchErrorText(new TypeError("Failed to fetch"))).toMatch(/El servidor no responde|Sin conexión/);
-    expect(searchErrorText(new Error("boom"))).toBe(SEARCH_FAIL);
-    expect(searchErrorText(new Error("iTunes no respondio"))).toBe(SEARCH_FAIL);
+  it("guarda los textos de red y de YouTube en un solo sitio", () => {
+    expect(OFFLINE).toBe("Sin conexión. Puedes escuchar lo descargado.");
+    expect(DOWN).toBe("spitifo no responde. Vuelve a intentarlo.");
+    expect(YT_OFF).toBe("YouTube no está disponible aquí.");
+    expect(YT_OFF_SHEET).toBe("Para descargar hace falta YouTube, y no está disponible aquí.");
   });
 
   it("da texto a los estados que antes callaban", () => {
     expect(shelfErrorText()).toBe(SHELF_FAIL);
-    expect(offlineText()).toBe(OFFLINE_TEXT);
+    expect(SEARCH_FAIL).toBe("No se pudo buscar. Comprueba la conexión e inténtalo de nuevo.");
     expect(typoHead("Mesmerzer")).toBe("No encontré nada para «Mesmerzer»");
   });
 });

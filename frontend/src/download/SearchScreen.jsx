@@ -22,7 +22,7 @@ import { pickBest } from "./bestPick.js";
 import { didYouMean } from "./suggestions.js";
 import { entriesFor, TYPE_CHIPS, SOURCE_CHIPS, countKind, countSource, filterEntries } from "./resultTypes.js";
 import { needsProgress, progressOf } from "./searchProgress.js";
-import { offlineText, shelfErrorText, typoBody, typoHead } from "./searchNotices.js";
+import { OFFLINE, YT_OFF, shelfErrorText, typoBody, typoHead } from "./searchNotices.js";
 import { rememberRecent } from "./recentSearches.js";
 import useLibraryHits from "./useLibraryHits.js";
 import { searchTyped } from "./searchDraft.js";
@@ -270,7 +270,7 @@ export default function SearchScreen({
 
   /* Un fallo de busqueda y uno de descarga son el mismo aviso: el ultimo. El
      de busqueda lleva salida y reintento, como los demas avisos de la app. */
-  const notice = dl.notice || (err ? noticeFromError(err) : null);
+  const notice = dl.notice || (err && online ? noticeFromError(err) : null);
 
   /* Un fallo/exito de descarga desde una tarjeta lejana pintaba el aviso bajo
      el hero, fuera de vista. Solo se hace scroll si de verdad esta fuera. */
@@ -465,7 +465,7 @@ export default function SearchScreen({
 
   const modeOptions = MODES.map((m) =>
     m.id === "ytdlp" && ytDead
-      ? { ...m, dead: true, title: "YouTube está apagado en este servidor: no devolverá resultados" }
+      ? { ...m, dead: true, title: YT_OFF }
       : m
   );
 
@@ -534,7 +534,7 @@ export default function SearchScreen({
         </Strip>
       )}
       {!online && (
-        <Strip tone="warn">{offlineText()}</Strip>
+        <Strip tone="warn">{OFFLINE}</Strip>
       )}
       {shelfFailed && (
         <Strip tone="warn">

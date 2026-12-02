@@ -1,4 +1,5 @@
 import { isOnline } from "./online.js";
+import { DOWN, OFFLINE } from "../download/searchNotices.js";
 
 export const API = "/api";
 /* El `detail` de FastAPI no siempre es un string: en un 422 es un array de
@@ -18,15 +19,13 @@ export function errMsg(d, fallback) {
 }
 /* fetch() tira TypeError con "Failed to fetch" (en ingles) cuando el server esta
    caido o se corta la red. Sin esto el usuario lee eso crudo en el aviso.
-   Sin conexion y servidor sin respuesta son casos distintos (se elige con la
+   Sin conexion y spitifo sin respuesta son casos distintos (se elige con la
    misma senal que useOnline()): con red, el backend embebido no contesto;
    sin red, no hay nada que contactar. */
 export function fetchErr(e, fallback) {
   const m = typeof e?.message === "string" ? e.message : "";
   if (/failed to fetch|networkerror|load failed/i.test(m)) {
-    return isOnline()
-      ? "El servidor no responde. Vuelve a intentarlo."
-      : "Sin conexión. Revisa tu red.";
+    return isOnline() ? DOWN : OFFLINE;
   }
   return fallback;
 }

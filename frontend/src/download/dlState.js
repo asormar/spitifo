@@ -55,7 +55,7 @@ export const dlWaiting = ({ id }) => WAITING.has(id);
 /* R05: el aviso del job vive aqui, en el chunk que ya lee el shell, para que
    la cola pueda traducir el fallo sin arrastrar searchPlan al arranque. */
 const STILL_RUNNING =
-  "Esta descarga sigue corriendo en el servidor y va a aparecer en tu biblioteca cuando termine.";
+  "Esta descarga sigue corriendo y va a aparecer en tu biblioteca cuando termine.";
 const FAIL_TEXT = {
   transient: "Problema de red. Puede resolverse solo.",
   unavailable: "Este vídeo ya no está disponible.",
