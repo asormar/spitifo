@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { API } from "../shared/api.js";
+import { API, retrySwitch } from "../shared/api.js";
 import { sameMap } from "../shared/mapEq.js";
 
 /* ---------------------------------------------------------------------------
@@ -16,7 +16,8 @@ import { sameMap } from "../shared/mapEq.js";
 const JSON_HEADERS = { "Content-Type": "application/json" };
 const EMPTY = { ready: false, error: false, byTarget: new Map() };
 
-export function createArt({ fetchFn = (...a) => fetch(...a) } = {}) {
+export function createArt({ fetchFn: raw = (...a) => fetch(...a) } = {}) {
+  const fetchFn = retrySwitch(raw);
   let state = EMPTY;
   const listeners = new Set();
   let loading = null;

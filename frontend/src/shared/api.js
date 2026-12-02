@@ -75,3 +75,16 @@ export const rowKey = (t) => (t?.source || "") + (t?.source_id || "");
    clave al mismo endpoint, que responde con Range. Un solo armador de URL para
    que no haya dos formas de pedir el mismo archivo. */
 export const keyUrl = (key) => `${API}/audio?key=${encodeURIComponent(key)}`;
+/* Mientras el backend cambia de cuenta de Drive, una peticion que cogio el
+   adapter de la cuenta que se deja recibe 503 `account_changed`; repetida ya va
+   con la nueva. Envuelve un fetch y la repite UNA vez tras una espera corta.
+   Solo para lecturas y escrituras idempotentes (un PUT entero, un borrado por
+   id). Si sigue fallando, el llamador ve el 503 de siempre, con su cuerpo. */
+export const retrySwitch = (f) => async (...a) => {
+  const r = await f(...a);
+  if (r.status !== 503) return r;
+  const d = await r.json().catch(() => ({}));
+  if (d.code !== "account_changed") return { ok: false, status: 503, json: async () => d };
+  await new Promise((go) => setTimeout(go, 700));
+  return f(...a);
+};

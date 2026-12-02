@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { API } from "../shared/api.js";
+import { API, retrySwitch } from "../shared/api.js";
 
 /* ---------------------------------------------------------------------------
    LISTAS DE REPRODUCCION
@@ -73,10 +73,11 @@ export function visibleToKeyIndex(keys, visibleKeys, from, to) {
 }
 
 export function createPlaylists({
-  fetchFn = (...a) => fetch(...a),
+  fetchFn: raw = (...a) => fetch(...a),
   now = () => Date.now() / 1000,
   uuid = () => crypto.randomUUID(),
 } = {}) {
+  const fetchFn = retrySwitch(raw);
   let state = { ready: false, error: false, errorCode: null, list: [] };
   const listeners = new Set();
   const errorListeners = new Set();
