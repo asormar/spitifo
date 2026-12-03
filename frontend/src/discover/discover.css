@@ -684,10 +684,13 @@ body.has-mini .gmap {
 }
 
 .fy--side {
+  /* PANEL_W de frame.js: ForYou.jsx lo escribe aqui; el marco estatico, que
+     llega antes, usa este (frame.test.js comprueba que son el mismo). */
+  --fy-w: 300px;
   top: var(--sp-3);
   right: var(--sp-3);
   bottom: var(--sp-3);
-  width: 360px;
+  width: var(--fy-w);
   transition: var(--tr-move), opacity var(--t-quick) var(--ease);
 }
 

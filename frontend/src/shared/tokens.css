@@ -162,6 +162,14 @@
   --press-row: 0.98;
   --row-h-phone: 64px;
   --row-h-pc: 56px;
+  /* Fila de cancion: el mismo alto y la misma caratula en la biblioteca, Buscar
+     y «Para ti» (y sus esqueletos). 72 en el movil; desde 960 px pasa a
+     --row-h-pc (56) en listen.css: un @media aqui se copiaria a cada hoja
+     (postcss-global-data, vite.config.js). DEBE coincidir con ROW_H_PHONE y
+     ROW_H_PC de VirtualList.jsx (rowTokens.test.js). --row-h-phone es el alto
+     de barras y tarjetas. */
+  --row-h: 72px;
+  --row-cover: 48px;
 
   /* Movimiento: una sola curva de entrada y una escala corta de duraciones.
      Solo se animan transform y opacity.

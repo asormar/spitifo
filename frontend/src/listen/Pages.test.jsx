@@ -1,13 +1,14 @@
 import { render } from "preact";
 import { act } from "preact/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AllPage } from "./Pages.jsx";
+import { AllPage, LibraryPage } from "./Pages.jsx";
 import { SongRow } from "./rows.jsx";
 import { NEW_LIST_VIEW, openNewList } from "./newList.js";
 import { normalizeLibrary } from "./library.js";
 import { buildIndex } from "./home.js";
 import renderToString from "preact-render-to-string";
 import ListenProvider, { useListen } from "./ListenProvider.jsx";
+import { ROW_H_PC, ROW_H_PHONE } from "./VirtualList.jsx";
 
 vi.mock("../player/engine.js", async (original) => ({ ...(await original()), prefetchKey() {} }));
 
@@ -212,14 +213,15 @@ describe("filas de «Lo que mas escuchas»", () => {
     );
     /* Pasada la cascada de entrada, las filas pierden `enter` una vez. */
     clock += 5000;
-    scroll(-280);
+    const rowH = pc ? ROW_H_PC : ROW_H_PHONE;
+    scroll(-5 * rowH);
     lists.length = 0;
     fake.painted = [];
-    scroll(-560);
+    scroll(-10 * rowH);
     expect(lists.length).toBeGreaterThan(10);
     expect(new Set(lists).size).toBe(1);
     expect(lists[0]).toHaveLength(100);
-    /* Solo se pintan las que entran en la ventana (5 filas de 56 px). */
+    /* Solo se pintan las que entran en la ventana (5 filas). */
     expect(fake.painted).toHaveLength(5);
   });
 
@@ -247,10 +249,10 @@ describe("filas de «Lo que mas escuchas»", () => {
     const index = { entries, artists: [], albums: [] };
     act(() => render(<AllPage view={{ type: "all", what: "recent" }} index={index} byKey={new Map()} r={{}} active ctx={ctx} />, root));
     clock += 5000;
-    scroll(-280);
+    scroll(-5 * ROW_H_PHONE);
     fake.painted = [];
-    scroll(-560);
-    /* Solo entran en la ventana filas nuevas (5 de 56 px): las que ya
+    scroll(-10 * ROW_H_PHONE);
+    /* Solo entran en la ventana filas nuevas (5 del movil): las que ya
        estaban no se pintan otra vez. */
     expect(fake.painted).toHaveLength(5);
   });
@@ -296,5 +298,33 @@ describe("«Álbumes de <artista>»", () => {
     draw({ type: "all", what: "albums", artist: "artist:nadie" });
     expect(title()).toBe("Álbumes");
     expect(text(root)).toContain("No hay nada que mostrar");
+  });
+});
+
+/* R70: al cruzar 960 px la lista de Todas tus canciones sigue montada. Si se
+   vuelve a montar, nace ya con el alto nuevo y no puede quedarse en la fila de
+   arriba (VirtualList lo hace en su sitio, comparando el alto de antes). */
+describe("Todas tus canciones al cruzar 960 px", () => {
+  const entries = normalizeLibrary(
+    Array.from({ length: 50 }, (_, i) => ({ key: `C/${i}.mp3`, kind: "audio", title: `T${i}`, artist: "C", album: "E" }))
+  );
+  const index = { entries, artists: [], albums: [] };
+  const ctx = { back() {}, song: () => null, playGroup() {} };
+  const draw = () =>
+    act(() =>
+      render(<LibraryPage view={{ type: "library", sort: "recent" }} index={index} storage="este dispositivo" active ctx={ctx} />, root)
+    );
+  /* La caja de la lista: la unica con el alto de todas sus filas. */
+  const box = () => root.find((n) => /^\d+px$/.test(n.style.height ?? ""));
+
+  it.each([["del movil a PC", false], ["de PC al movil", true]])("%s no la vuelve a montar", (_, pc) => {
+    fake.pc = pc;
+    draw();
+    const before = box();
+    expect(before.style.height).toBe(`${50 * (pc ? ROW_H_PC : ROW_H_PHONE)}px`);
+    fake.pc = !pc;
+    draw();
+    expect(box()).toBe(before);
+    expect(before.style.height).toBe(`${50 * (pc ? ROW_H_PHONE : ROW_H_PC)}px`);
   });
 });

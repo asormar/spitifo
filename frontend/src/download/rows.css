@@ -51,12 +51,12 @@
   display: flex;
   align-items: center;
   gap: var(--sp-1);
-  min-height: calc(var(--row-h-phone) + var(--sp-2));
+  min-height: var(--row-h);
   margin: 0 calc(var(--sp-2) * -1);
   padding: var(--sp-1) var(--sp-1) var(--sp-1) var(--sp-2);
   border-radius: var(--r-inner);
   content-visibility: auto;
-  contain-intrinsic-size: auto calc(var(--row-h-phone) + var(--sp-2));
+  contain-intrinsic-size: auto var(--row-h);
   transition: background-color var(--t-quick) var(--ease);
 }
 
@@ -87,7 +87,7 @@
 
 .res__main:active,
 .res__body:has(> .res__main:active) {
-  transform: scale(0.985);
+  transform: scale(var(--press-row));
 }
 
 /* En los resultados los enlaces se ven como el resto de la linea. */
@@ -121,22 +121,23 @@
 
 .thumb {
   flex: none;
-  width: 58px;
-  height: 58px;
+  width: var(--row-cover);
+  height: var(--row-cover);
   overflow: hidden;
   border-radius: var(--r-md);
   background: var(--s2);
 }
 
+/* Video: 16:9 a la altura de la caratula (85 x 48). */
 .thumb--wide {
-  width: 96px;
-  height: 56px;
+  width: calc(var(--row-cover) * 16 / 9);
 }
 
-/* Movil estrecho (320 px): con 96 px el artista se quedaba en unos 26 px. */
+/* Movil estrecho (320 px): el artista se quedaba en unos 26 px. Se estrecha en
+   la misma proporcion que antes (96 a 72): 85 a 64. */
 @media (max-width: 359.98px) {
   .thumb--wide {
-    width: 72px;
+    width: calc(var(--row-cover) * 4 / 3);
   }
 }
 
@@ -459,8 +460,8 @@
 
 .skel__a {
   flex: none;
-  width: 58px;
-  height: 58px;
+  width: var(--row-cover);
+  height: var(--row-cover);
   margin-right: var(--sp-2);
   border-radius: var(--r-md);
   background: var(--s2);
@@ -980,10 +981,10 @@
   }
 
   .res {
-    min-height: calc(var(--row-h-pc) + var(--sp-2));
+    min-height: var(--row-h);
     padding: 0 var(--sp-2);
     border-radius: var(--r-md);
-    contain-intrinsic-size: auto calc(var(--row-h-pc) + var(--sp-2));
+    contain-intrinsic-size: auto var(--row-h);
   }
 
   .res__n {
@@ -1024,13 +1025,13 @@
   }
 
   .thumb {
-    width: 56px;
-    height: 56px;
+    width: var(--row-cover);
+    height: var(--row-cover);
     border-radius: var(--r-sm);
   }
 
   .thumb--wide {
-    width: 100px;
+    width: calc(var(--row-cover) * 16 / 9);
   }
 
   /* El titulo arriba; debajo, la pastilla y la ficha en una linea. La fuente y

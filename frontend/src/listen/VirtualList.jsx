@@ -10,6 +10,7 @@ import {
 import { cx } from "../shared/ui.jsx";
 import { listKey } from "../shared/keyNav.js";
 import { rafThrottle } from "../shared/raf.js";
+import { usePc } from "../shared/viewport.js";
 import { visibleRange } from "./library.js";
 
 /* ---------------------------------------------------------------------------
@@ -20,7 +21,11 @@ import { visibleRange } from "./library.js";
    contenedor con scroll propio: la lista mide donde esta respecto al viewport
    y monta solo las filas que caben mas un margen.
 
-   Con alto fijo la fila i vive en i * ROW_H y no hace falta medir ninguna.
+   Con alto fijo la fila i vive en i * alto y no hace falta medir ninguna. El
+   alto depende del ancho (72 en el movil, 56 desde 960 px, como --row-h de
+   tokens.css) y la lista lo escribe en su caja (--row-h): asi una pantalla que
+   fija otro --row-h no la descuadra. Al cruzar 960 px se queda en la misma
+   fila de arriba.
    Cada fila va en una caja con translateY y su contenido dentro: asi la
    animacion de entrada (que tambien usa transform) y el desplazamiento de la
    cola al reordenar no pisan la posicion.
@@ -33,8 +38,11 @@ import { visibleRange } from "./library.js";
    mide contra su caja en vez de contra la ventana.
    ------------------------------------------------------------------------- */
 
-/* Alto de cada fila. DEBE coincidir con --row-h de listen.css. */
-export const ROW_H = 56;
+/* Alto de cada fila. DEBEN coincidir con --row-h de tokens.css. */
+export const ROW_H_PHONE = 72;
+export const ROW_H_PC = 56;
+/* El alto de ahora: cambia al cruzar 960 px (el mismo matchMedia del shell). */
+export const useRowH = () => (usePc() ? ROW_H_PC : ROW_H_PHONE);
 
 const OVERSCAN = 6;
 /* Lo que dura la cascada de entrada de la primera pintura. Pasado este margen
@@ -56,6 +64,11 @@ const VirtualList = forwardRef(function VirtualList(
   const [range, setRange] = useState({ start: 0, end: 0 });
   const intro = useRef({ until: 0, from: 0 });
   const fast = useRef({ y: 0, t: 0, id: 0 });
+  const rowH = useRowH();
+  /* measure() corre tambien desde manejadores guardados: lee el alto de aqui. */
+  const h = useRef(rowH);
+  /* Fila de arriba de la ultima medida, con el alto que tenia entonces. */
+  const topRow = useRef(0);
 
   const measure = useCallback(() => {
     const box = boxRef.current;
@@ -81,10 +94,11 @@ const VirtualList = forwardRef(function VirtualList(
       f.y = st;
       f.t = now;
     }
+    topRow.current = Math.max(0, Math.floor(st / h.current));
     const next = visibleRange({
       scrollTop: st,
       viewport: sc ? sc.clientHeight : window.innerHeight,
-      rowHeight: ROW_H,
+      rowHeight: h.current,
       count,
       overscan: OVERSCAN,
     });
@@ -124,6 +138,23 @@ const VirtualList = forwardRef(function VirtualList(
 
   useEffect(() => () => clearTimeout(fast.current.id), []);
 
+  /* Al cruzar 960 px cambia el alto: la fila que estaba arriba sigue arriba
+     (entrar en la lista = fila x alto nuevo). Con la lista aun por debajo del
+     borde no se mueve nada. */
+  useLayoutEffect(() => {
+    if (h.current === rowH) return;
+    h.current = rowH;
+    const box = boxRef.current;
+    if (!box || !active) return;
+    const sc = scroller?.current;
+    if (topRow.current > 0) {
+      const st = (sc ? sc.getBoundingClientRect().top : 0) - box.getBoundingClientRect().top;
+      const now = sc ? sc.scrollTop : window.scrollY;
+      (sc || window).scrollTo({ top: now + topRow.current * rowH - st, behavior: "instant" });
+    }
+    measure();
+  }, [rowH]); // eslint-disable-line react-hooks/exhaustive-deps
+
   /* Centra la fila en el viewport. El hueco de la cabecera pegajosa no se
      descuenta: centrada queda lejos de ella en cualquier pantalla. */
   const scrollToIndex = useCallback(
@@ -133,8 +164,8 @@ const VirtualList = forwardRef(function VirtualList(
       const reduce = instant || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
       const sc = scroller?.current;
       const top = sc
-        ? box.getBoundingClientRect().top - sc.getBoundingClientRect().top + sc.scrollTop + i * ROW_H + ROW_H / 2 - sc.clientHeight / 2
-        : box.getBoundingClientRect().top + window.scrollY + i * ROW_H + ROW_H / 2 - window.innerHeight / 2;
+        ? box.getBoundingClientRect().top - sc.getBoundingClientRect().top + sc.scrollTop + (i + 0.5) * h.current - sc.clientHeight / 2
+        : box.getBoundingClientRect().top + window.scrollY + (i + 0.5) * h.current - window.innerHeight / 2;
       (sc || window).scrollTo({ top: Math.max(0, top), behavior: reduce ? "auto" : "smooth" });
     },
     [scroller]
@@ -146,7 +177,7 @@ const VirtualList = forwardRef(function VirtualList(
      reordenar (esa ya consume el evento) ni las de un campo de texto. */
   const onKeyDown = (e) => {
     const sc = scroller?.current;
-    const page = Math.max(1, Math.floor((sc ? sc.clientHeight : window.innerHeight) / ROW_H) - 1);
+    const page = Math.max(1, Math.floor((sc ? sc.clientHeight : window.innerHeight) / rowH) - 1);
     listKey(e, ".vrow", count, page, (next) => {
       const find = () => boxRef.current?.querySelector(`[data-index="${next}"] button`);
       /* Montada: el foco nativo la trae a la vista con el desplazamiento minimo. */
@@ -187,7 +218,7 @@ const VirtualList = forwardRef(function VirtualList(
         aria-setsize={count}
         data-index={i}
         tabIndex={-1}
-        style={{ transform: `translateY(${i * ROW_H}px)` }}
+        style={{ transform: `translateY(${i * rowH}px)` }}
       >
         {renderRow(i, entering ? Math.max(0, i - intro.current.from) : undefined)}
       </div>
@@ -199,7 +230,7 @@ const VirtualList = forwardRef(function VirtualList(
       ref={boxRef}
       className={cx("vlist", className)}
       role="list"
-      style={{ height: count * ROW_H }}
+      style={{ height: count * rowH, "--row-h": `${rowH}px` }}
       onKeyDown={onKeyDown}
     >
       {rows}

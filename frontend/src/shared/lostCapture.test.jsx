@@ -16,7 +16,7 @@ import Sheet from "./Sheet.jsx";
 import PanelDivider from "../app/PanelDivider.jsx";
 import { panelSetting } from "../app/desktop.js";
 import { useDragSort } from "../listen/useDragSort.js";
-import { ROW_H } from "../listen/VirtualList.jsx";
+import { ROW_H_PHONE as ROW_H } from "../listen/VirtualList.jsx";
 
 let doc;
 let root;

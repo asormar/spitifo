@@ -4,11 +4,6 @@
    rows.css. Solo se animan transform y opacity.
    ------------------------------------------------------------------------- */
 
-.sscr {
-  /* Alto de las filas de la biblioteca (.srow): DEBE coincidir con .listen. */
-  --row-h: var(--row-h-pc);
-}
-
 .sscr__field {
   margin-bottom: var(--sp-3);
 }

@@ -53,7 +53,7 @@
   display: flex;
   align-items: center;
   gap: var(--sp-3);
-  min-height: var(--row-h-pc);
+  min-height: var(--row-h);
   padding: var(--sp-1);
   border-radius: var(--r-inner);
   background: transparent;
@@ -68,7 +68,7 @@
 .lrow:hover { background: var(--hover); }
 .lrow:active { transform: scale(var(--press-row)); }
 .lrow--playing { background: var(--sound-tint); }
-.lrow__cv { width: var(--sp-12); height: var(--sp-12); border-radius: var(--r-sm); overflow: hidden; flex: none; }
+.lrow__cv { width: var(--row-cover); height: var(--row-cover); border-radius: var(--r-sm); overflow: hidden; flex: none; }
 .lrow__cv img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .lrow__cv > .cv { width: 100%; height: 100%; }
 .lrow__tx { display: grid; min-width: 0; flex: 1; gap: var(--sp-1); }

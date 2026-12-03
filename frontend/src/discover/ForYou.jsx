@@ -17,7 +17,7 @@ import "./foryou.css";
 
    El panel de recomendaciones de Descubrir, dentro del mapa. En pantalla
    estrecha es una hoja inferior con tres paradas (barra, mitad, completa) que
-   se arrastra con dedo o raton; en ancha, un panel flotante de 360 px que se
+   se arrastra con dedo o raton; en ancha, un panel flotante de 300 px que se
    recoge a una pestana. Este archivo es el marco y sus gestos; las filas y los
    estados estan en ForYouLists.jsx y la matematica de los gestos en
    gestures.js.
@@ -608,6 +608,7 @@ export default function ForYou({
       <section
         ref={sideRef}
         className={cx("fy fy--side", collapsed && "is-collapsed")}
+        style={{ "--fy-w": `${PANEL_W}px` }}
         aria-label="Para ti"
         inert={collapsed}
         onKeyDown={onKeyDown}
