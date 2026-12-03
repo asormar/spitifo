@@ -845,6 +845,32 @@ async def health(request: Request):
     })
 
 
+#: El chequeo de internet de /api/net: el host que la app ya usa para los
+#: metadatos (ningun tercero nuevo) y un tope corto, que la UI espera la
+#: respuesta para decir «Sin conexión».
+_NET_PROBE_URL = "https://itunes.apple.com"
+_NET_PROBE_TIMEOUT_S = 3.0
+
+
+async def net_status(request: Request):
+    """GET /api/net -> {"online": bool}: ¿llega este equipo a internet?
+
+    X60: en Windows con adaptadores virtuales (WSL, Hyper-V) `navigator.onLine`
+    sigue en true sin internet. La UI pregunta aqui SOLO tras un fallo que
+    puede ser de red. Cualquier respuesta HTTP es online; un error de
+    conexion, de DNS o el tope cumplido, offline.
+    """
+    import httpx  # perezoso: como el resto de clientes (P-cold-start-5)
+    try:
+        await BY_NAME["itunes"].client.head(
+            _NET_PROBE_URL, timeout=_NET_PROBE_TIMEOUT_S,
+            follow_redirects=False)  # una redireccion ya es una respuesta
+    except httpx.HTTPError as e:
+        log.info("sin internet: %s: %s", type(e).__name__, e)
+        return JSONResponse({"online": False})
+    return JSONResponse({"online": True})
+
+
 async def release_latest(request: Request):
     """GET /api/release/latest -> {"version", "url"} de la ultima release.
 
@@ -4615,6 +4641,7 @@ class _CloudErrorMiddleware:
 # ---------------------------------------------------------------- aplicacion
 routes = [
     Route("/api/health", health),
+    Route("/api/net", net_status),
     Route("/api/release/latest", release_latest),
     Route("/api/search", search),
     Route("/api/search/suggest", search_suggest),
