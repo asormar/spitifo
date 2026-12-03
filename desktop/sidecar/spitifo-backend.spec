@@ -37,8 +37,9 @@ a = Analysis(
     hiddenimports=hiddenimports,
     # Test-only and unused heavy modules. Measured in session 20:
     # - pygments: only the httpx command-line tool imports it.
-    # - sqlite3: yt-dlp uses it only to read cookies from a browser profile;
-    #   the app passes a cookies.txt file instead.
+    # sqlite3 stays: the media cache and the library snapshot use it (it was
+    # excluded until 2026-12-03 and the backend died on start; see
+    # tests/test_sidecar_excludes.py).
     # - watchfiles, yaml, websockets, httptools, dotenv: uvicorn[standard]
     #   extras for --reload, YAML log config, WebSockets, the C HTTP parser and
     #   .env files. The app uses none of them; uvicorn falls back to h11.
@@ -51,7 +52,7 @@ a = Analysis(
     # pytest/pydoc/doctest/distutils are already absent from the PYZ, and
     # OpenSSL (libcrypto + libssl + _ssl) is required by httpx for HTTPS: there
     # is no second copy of either DLL to remove.
-    excludes=["pytest", "tkinter", "_pytest", "pygments", "sqlite3", "_sqlite3",
+    excludes=["pytest", "tkinter", "_pytest", "pygments",
               "watchfiles", "yaml", "_yaml", "websockets", "httptools",
               "dotenv", "bz2", "lzma"],
     noarchive=False,
