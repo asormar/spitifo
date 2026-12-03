@@ -10,6 +10,7 @@ import {
   panBy,
   parseMs,
   placeLabels,
+  withTop,
   related,
   releaseVelocity,
   zoomAt,
@@ -86,6 +87,8 @@ export function readTheme(el) {
    sigue activo (arrastre, pellizco, vuelo o inercia). Al soltar, el siguiente
    cuadro siempre recalcula a pleno detalle. */
 const LABEL_RELAYOUT_EVERY = 3;
+/* Géneros de más peso cuya etiqueta se intenta primero con el mapa entero. */
+const TOP_LABELS = 24;
 
 export function createMapCanvas({ canvas, host, data, onPick, onAnchor }) {
   /* Lienzo opaco (draw() pinta el fondo del tema) y sin esperar al hilo
@@ -313,6 +316,9 @@ export function createMapCanvas({ canvas, host, data, onPick, onAnchor }) {
         const moving = !!anim || !!glide || !!(gesture && (gesture.kind === "pinch" || gesture.moved));
         labelTick++;
         if (!layout || !moving || labelTick % LABEL_RELAYOUT_EVERY === 0) {
+          /* Con el mapa entero a la vista, los TOP_LABELS de más peso van
+             también primero y, si su sitio choca, prueban otros lados. */
+          const lead = view.k <= lim.min * 1.001 ? withTop(first, data.order, TOP_LABELS) : first;
           const placed = placeLabels({
             order: data.order,
             xs,
@@ -322,7 +328,8 @@ export function createMapCanvas({ canvas, host, data, onPick, onAnchor }) {
             measure,
             span,
             radius: dotR,
-            first,
+            first: lead,
+            fallback: lead === first ? 0 : lead.length,
             center: { x: cx, y: cy },
           });
           /* Guardar el desplazamiento respecto al punto, no la posicion de

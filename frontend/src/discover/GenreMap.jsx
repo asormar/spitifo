@@ -105,7 +105,7 @@ export default function GenreMap({
   const listId = useId();
 
   const results = useMemo(() => searchGenres(data, query, 8), [data, query]);
-  const legend = useMemo(() => clusterLegend(data, 7), [data]);
+  const legend = useMemo(() => clusterLegend(data, 16), [data]);
 
   /* La tarjeta sigue al punto con un transform que pone el lienzo en cada
      fotograma; en hoja inferior la fija el CSS. */
@@ -326,14 +326,10 @@ export default function GenreMap({
         tabIndex={0}
         role="group"
         aria-label="Mapa de géneros"
+        aria-describedby={`${listId}-desc`}
         onKeyDown={onViewKey}
       >
-        <canvas
-          ref={canvasRef}
-          role="img"
-          aria-label="Mapa de géneros"
-          aria-describedby={`${listId}-desc`}
-        />
+        <canvas ref={canvasRef} role="img" aria-label="Mapa de géneros" />
       </div>
 
       <div className="gmap__search" role="search">

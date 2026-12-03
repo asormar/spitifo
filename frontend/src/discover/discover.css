@@ -317,13 +317,13 @@ body.has-mini .gmap {
   bottom: var(--sp-3);
   display: grid;
   gap: var(--sp-1);
-  max-width: 190px;
+  max-width: 240px;
   padding: var(--sp-3);
   border-radius: var(--r-card);
   background: var(--s1);
   box-shadow: var(--shadow);
   color: var(--mut);
-  font: 500 var(--fs-micro) / 1.2 var(--font-body);
+  font: 500 var(--fs-read) / 1.2 var(--font-body);
 }
 
 .gmap__legend-i {
@@ -347,7 +347,7 @@ body.has-mini .gmap {
 .gmap.has-sheet .gmap__note {
   bottom: calc(var(--row-h-phone) + var(--sp-3));
   padding: var(--sp-1) var(--sp-3);
-  font-size: var(--fs-label);
+  font-size: var(--fs-caption);
 }
 
 /* --- Tarjeta del genero ---------------------------------------------------- */

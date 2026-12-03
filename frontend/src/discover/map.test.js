@@ -18,6 +18,7 @@ import {
   parseMs,
   placeCard,
   placeLabels,
+  withTop,
   related,
   releaseVelocity,
   searchGenres,
@@ -383,6 +384,45 @@ describe("placeLabels", () => {
     expect(away.length).toBe(0);
   });
 
+  it("lets the fallback labels try left, above and below before giving up", () => {
+    const top = d.order.slice(0, 24);
+    const args = { ...base, view: fit, first: top, measure: () => 70 };
+    const plain = placeLabels(args);
+    const wide = placeLabels({ ...args, fallback: top.length });
+    const count = (out) => out.filter((l) => top.includes(l.i)).length;
+    expect(count(wide)).toBeGreaterThan(count(plain));
+    expect(wide.length).toBeLessThanOrEqual(200);
+    const box = (l) => {
+      const x0 = l.left ? l.x - 70 : l.x;
+      return [x0, l.y - 7, x0 + 70, l.y + 7];
+    };
+    for (let a = 0; a < wide.length; a++) {
+      const p = box(wide[a]);
+      expect(p[0]).toBeGreaterThanOrEqual(2);
+      expect(p[2]).toBeLessThanOrEqual(SIZE.w - 2);
+      for (let b = a + 1; b < wide.length; b++) {
+        const q = box(wide[b]);
+        const apart = p[2] <= q[0] || q[2] <= p[0] || p[3] <= q[1] || q[3] <= p[1];
+        expect(apart).toBe(true);
+      }
+    }
+    /* Los demás géneros siguen el camino de siempre: con fallback 0 nada cambia. */
+    expect(placeLabels({ ...args, fallback: 0 })).toEqual(plain);
+  });
+
+  it("places a crowded fallback label above or below its dot", () => {
+    /* Cuatro puntos en el mismo sitio: derecha, izquierda, encima y debajo. */
+    const xs = new Float32Array([0.5, 0.5, 0.5, 0.5]);
+    const ys = new Float32Array([0.5, 0.5, 0.5, 0.5]);
+    const args = { ...base, xs, ys, order: [0, 1, 2, 3], first: [0, 1, 2, 3], view: { x: 0.5, y: 0.5, k: 1000 } };
+    expect(placeLabels(args)).toHaveLength(1);
+    const out = placeLabels({ ...args, fallback: 4 });
+    expect(out.map((l) => l.i)).toEqual([0, 1, 2, 3]);
+    expect(out[1].left).toBe(true);
+    expect(out[2].y).toBeLessThan(out[0].y);
+    expect(out[3].y).toBeGreaterThan(out[0].y);
+  });
+
   it("flips a label to the left at the right edge", () => {
     const xs = new Float32Array([0.5]);
     const ys = new Float32Array([0.5]);
@@ -539,6 +579,16 @@ describe("exploreGenres", () => {
     const shared = decodeMap({ ...fake(4), w: [50, 50, 40, 30], r: [[1, 2, 3], [0, 2, 3], [], []] });
     const out = exploreGenres(shared, [0, 1], 6);
     expect(out.map((x) => x.i).sort()).toEqual([2, 3]);
+  });
+});
+
+describe("withTop", () => {
+  it("appends the heaviest genres from a typed order, once each and after the priority ones", () => {
+    const order = Uint32Array.from([7, 3, 9, 1, 4]);
+    const lead = withTop([3, 5], order, 4);
+    expect(lead).toEqual([3, 5, 7, 9, 1]);
+    expect(lead.every((i) => typeof i === "number")).toBe(true);
+    expect(withTop([], order, 24)).toEqual([7, 3, 9, 1, 4]);
   });
 });
 
