@@ -393,5 +393,5 @@ export default function Overlays({ top, byKey, back, replace, goTo, show, locati
     );
   };
 
-  return <TrackMenu entry={entry} anchor={top.anchor} onClose={back} onPick={pick} closePlayer={top.closePlayer} />;
+  return <TrackMenu entry={entry} anchor={top.anchor} point={top.point} onClose={back} onPick={pick} closePlayer={top.closePlayer} />;
 }

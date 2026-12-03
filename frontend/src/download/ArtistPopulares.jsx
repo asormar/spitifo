@@ -106,7 +106,7 @@ export default function ArtistPopulares({ name, artistId, results, query = name,
     [name]
   );
   const onMenu = useCallback(
-    (one, el) => nav.open({ type: "downmenu", kind: "song", t: one, anchor: el }),
+    (one, el, point) => nav.open({ type: "downmenu", kind: "song", t: one, anchor: el, point }),
     [nav.open]
   );
   const pickSongMenu = (kind) =>
@@ -173,6 +173,7 @@ export default function ArtistPopulares({ name, artistId, results, query = name,
           groups={resultMenuGroups(menuAt.t, { fmt })}
           title={menuAt.t.title || "sin título"}
           anchor={menuAt.anchor}
+          point={menuAt.point}
           onPick={pickSongMenu}
           onClose={nav.back}
         />
