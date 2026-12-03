@@ -7,7 +7,8 @@ import { NavContext } from "../app/useNav.js";
 import { searchBusy, searchDraft, searchSuggestions } from "./searchDraft.js";
 import { requestSearch, takeSearch } from "./searchRequest.js";
 import { pastedLink } from "./pasteLink.js";
-import { DOWN, OFFLINE, SHELF_FAIL } from "./searchNotices.js";
+import { DOWN, OFFLINE, SEARCH_FAIL, SHELF_FAIL } from "./searchNotices.js";
+import { netFail } from "../shared/online.js";
 
 const view = vi.hoisted(() => ({ pc: false, downloads: null }));
 
@@ -221,6 +222,50 @@ describe("un solo «Reintentar» en cada estado de error", () => {
     expect(shows("Sin conexión")).toBe(1);
     expect(shows(DOWN)).toBe(0);
     expect(buttons("Reintentar")).toHaveLength(0);
+  });
+
+  /* X60: en Windows con adaptadores virtuales navigator.onLine sigue en true
+     sin internet. El backend local contesta 502 (iTunes no llega); el chequeo
+     /api/net dice si es falta de red. */
+  const unreachable = () => Promise.resolve({
+    ok: false, status: 502, headers: { get: () => "application/json" },
+    json: () => Promise.resolve({ detail: "cloud storage unreachable", code: "storage_unreachable" }),
+  });
+
+  it("sin internet con navigator.onLine en true: sale la franja de sin conexión", async () => {
+    navigator.onLine = true;
+    api["/search"] = unreachable;
+    api["/net"] = () => json({ online: false });
+    await mount();
+    await search("creep");
+    expect(asked("/net")).toHaveLength(1);
+    expect(shows(OFFLINE)).toBe(1);
+    expect(shows(SEARCH_FAIL)).toBe(0);
+    expect(shows(DOWN)).toBe(0);
+    expect(buttons("Reintentar")).toHaveLength(0);
+
+    /* Vuelve la red: el store se limpia (y no se arrastra a otras pruebas). */
+    api["/net"] = () => json({ online: true });
+    await act(() => netFail());
+    await flush();
+    expect(shows(OFFLINE)).toBe(0);
+  });
+
+  it("con internet, el mismo 502 sigue siendo el error de buscar", async () => {
+    api["/search"] = unreachable;
+    api["/net"] = () => json({ online: true });
+    await mount();
+    await search("creep");
+    expect(asked("/net")).toHaveLength(1);
+    expect(shows(SEARCH_FAIL)).toBe(1);
+    expect(shows(OFFLINE)).toBe(0);
+  });
+
+  it("una busqueda que va bien no pregunta por la red", async () => {
+    api["/search"] = found;
+    await mount();
+    await search("creep");
+    expect(asked("/net")).toHaveLength(0);
   });
 
   it("YouTube apagado: la opcion de Fuentes dice lo mismo que el resto de la app", async () => {

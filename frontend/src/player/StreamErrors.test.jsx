@@ -95,6 +95,8 @@ describe("un stream fallido se reintenta solo (R34)", () => {
     vi.stubGlobal("document", doc);
     vi.stubGlobal("Audio", FakeAudio);
     vi.stubGlobal("navigator", net);
+    /* Un fallo con red pregunta /api/net (X60): aqui siempre hay internet. */
+    vi.stubGlobal("fetch", () => Promise.resolve({ json: () => Promise.resolve({ online: true }) }));
     await act(() => render(<StreamErrors />, doc.body));
   });
   afterAll(async () => {
@@ -151,6 +153,31 @@ describe("un stream fallido se reintenta solo (R34)", () => {
     await fail();
     await tick();
     expect(requests).toEqual([B.src]);
+  });
+
+  /* X60: navigator.onLine en true sin internet. El fallo pregunta al backend
+     y, si no hay red, el aviso es el de «Sin conexión» y no se reintenta. */
+  it("sin internet con navigator.onLine en true: aviso de sin conexión", async () => {
+    let online = false;
+    const nets = [];
+    vi.stubGlobal("fetch", (url) => {
+      nets.push(url);
+      return Promise.resolve({ json: () => Promise.resolve({ online }) });
+    });
+    await start(stream("x"));
+    await act(() => engine.pause());
+    await fail();
+    await tick();
+    expect(nets).toEqual(["/api/net"]);
+    expect(text(doc.body)).toContain("Sin conexión. «x» no está descargada.");
+    expect(requests).toEqual([]);
+
+    /* Vuelve la red: el aviso vuelve a ofrecer «Reintentar». */
+    online = true;
+    await act(() => window.dispatchEvent(new Event("online")));
+    await tick();
+    expect(nets).toHaveLength(2);
+    expect(text(doc.body)).toContain("Reintentar");
   });
 
   it("sin red no reintenta: espera a que vuelva, y ese es el unico", async () => {

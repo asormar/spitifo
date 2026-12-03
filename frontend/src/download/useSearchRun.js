@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { API, errMsg, fetchErr, rowKey } from "../shared/api.js";
-import { isOnline } from "../shared/online.js";
+import { isOnline, netFail } from "../shared/online.js";
 import { buildSearchParams, prepareTopStreams, warmTopResults } from "./api.js";
 import { mergeMatchedTracks, searchAlbums } from "./albumApi.js";
 import { searchArtists } from "./artistApi.js";
@@ -182,7 +182,13 @@ export default function useSearchRun({ onRequest } = {}) {
     let gotShelves = false;
     try {
       const r = await fetch(`${API}/search?${params.toString()}`, { signal: ac.signal });
-      if (!r.ok) throw new Error(errMsg(await r.json().catch(() => ({})), "error de búsqueda"));
+      if (!r.ok) {
+        /* Sin internet el backend (local) contesta 502: iTunes no llega. Con
+           navigator.onLine en true (X60) se pregunta si hay red; si no la hay,
+           SearchScreen cambia el error por la franja de «Sin conexión». */
+        if (r.status > 501) netFail();
+        throw new Error(errMsg(await r.json().catch(() => ({})), "error de búsqueda"));
+      }
       /* Catalogo de la ola y JSON de siempre pintan igual: el stream solo
          adelanta ese instante y deja que los lotes reemplacen filas. */
       /* Con el catalogo en pantalla la lista deja de estar vieja: las filas

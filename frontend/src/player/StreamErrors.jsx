@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { Icon } from "../shared/icons.jsx";
 import { engine } from "./engine.js";
 import { useEngine } from "./useEngine.js";
-import { isOnline, useOnline } from "../shared/online.js";
+import { isOnline, netFail, useOnline } from "../shared/online.js";
 import { offlineNotice } from "../listen/offline.js";
 import { useNav } from "../app/useNav.js";
 import "./streamErrors.css";
@@ -31,9 +31,12 @@ function bindAutoRetry() {
     last = engine.getState();
     const { track, failed, time } = last;
     if (track?.key !== spent) spent = undefined;
-    if (!failed || was.failed || spent || track?.kind !== "stream") return;
+    if (!failed || was.failed || track?.kind !== "stream") return;
     const offline = !isOnline();
-    if (!offline && !was.playing && !was.buffering) return;
+    /* Con navigator.onLine en true puede no haber internet (X60): se pregunta
+       al backend y, si no hay, el aviso pasa al de «Sin conexión». */
+    if (!offline) netFail();
+    if (spent || (!offline && !was.playing && !was.buffering)) return;
     spent = track.key;
     if (offline) return;
     /* En otra tarea: el rechazo de play() de este mismo fallo llega antes y no
