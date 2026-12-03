@@ -32,6 +32,8 @@
   overflow: hidden;
   background: var(--player-dark);
   color: var(--player-on-dark);
+  /* El arrastre de cierre la encoge desde arriba (npGestures.js > dragLook). */
+  transform-origin: 50% 0;
 }
 
 .np :focus-visible {
@@ -217,6 +219,33 @@
 
 .np:not(.is-playing) .np__cover {
   transform: scale(0.92);
+}
+
+/* El disco Giro (telefono) asoma por la esquina de la portada, como en la
+   Mezcla de Inicio. Solo gira el brillo; en pausa se queda donde esta, sin
+   volver al angulo de inicio (DESIGN.md, The Turning Record). */
+.np__rec {
+  position: absolute;
+  right: -14%;
+  bottom: -10%;
+  width: 58%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: radial-gradient(circle, var(--pink) 0 15%, var(--listen-ink-fixed) 16% 60%, var(--listen-record-groove) 61% 63%, var(--listen-ink-fixed) 64%);
+  opacity: 0.9;
+  pointer-events: none;
+}
+
+.np__rec-spin {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: conic-gradient(from 20deg, transparent 0 12%, color-mix(in srgb, var(--listen-white) 16%, transparent) 14% 18%, transparent 20% 62%, color-mix(in srgb, var(--listen-white) 12%, transparent) 64% 68%, transparent 70%);
+  animation: spin var(--app-logo-spin) var(--ease-linear) infinite paused;
+}
+
+.np.is-playing .np__rec-spin {
+  animation-play-state: running;
 }
 
 .np__art {

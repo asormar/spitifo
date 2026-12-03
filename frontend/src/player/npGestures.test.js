@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { resistedDy, scrimOpacity, shouldDismiss, shouldSkip } from "./npGestures.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { dragLook, resistedDy, scrimOpacity, shouldDismiss, shouldSkip, unresistedDy } from "./npGestures.js";
 
 describe("resistedDy", () => {
   it("tracks the finger 1:1 before the 35% threshold", () => {
@@ -12,6 +12,40 @@ describe("resistedDy", () => {
     /* 1000 * 0.35 = 350 umbral; 150px de mas -> 50px de progreso real. */
     expect(resistedDy(500, 1000)).toBeCloseTo(400, 5);
     expect(resistedDy(1000, 1000)).toBeCloseTo(350 + 650 / 3, 5);
+  });
+});
+
+describe("unresistedDy", () => {
+  it("undoes the resistance, so a panel grabbed mid-flight does not jump", () => {
+    for (const raw of [0, 120, 350, 500, 1000]) {
+      expect(unresistedDy(resistedDy(raw, 1000), 1000)).toBeCloseTo(raw, 5);
+    }
+  });
+});
+
+describe("dragLook", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("is flat at rest and shrinks and rounds up to the 35% threshold", () => {
+    expect(dragLook(0, 1000)).toEqual({ scale: 1, radius: 0 });
+    const half = dragLook(175, 1000);
+    expect(half.scale).toBeCloseTo(0.97, 5);
+    expect(half.radius).toBeCloseTo(15, 5);
+    const full = dragLook(350, 1000);
+    expect(full.scale).toBeCloseTo(0.94, 5);
+    expect(full.radius).toBeCloseTo(30, 5);
+  });
+
+  it("stops at 0.94 and 30px past the threshold, and ignores upward drags", () => {
+    const past = dragLook(900, 1000);
+    expect(past.scale).toBeCloseTo(0.94, 5);
+    expect(past.radius).toBeCloseTo(30, 5);
+    expect(dragLook(-80, 1000)).toEqual({ scale: 1, radius: 0 });
+  });
+
+  it("with reduced motion neither shrinks nor rounds", () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: true }));
+    expect(dragLook(350, 1000)).toEqual({ scale: 1, radius: 0 });
   });
 });
 
@@ -39,6 +73,11 @@ describe("shouldDismiss", () => {
   it("commits on a fast flick before reaching the distance threshold", () => {
     expect(shouldDismiss(50, 0.6, height)).toBe(true);
     expect(shouldDismiss(50, 0.4, height)).toBe(false);
+  });
+
+  it("an upward flick brings the panel back even past the threshold", () => {
+    expect(shouldDismiss(500, -0.6, height)).toBe(false);
+    expect(shouldDismiss(500, -0.4, height)).toBe(true);
   });
 });
 
