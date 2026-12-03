@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, useEffect, useMemo, useRef, useState } from "react";
 import { cx } from "../shared/ui.jsx";
 import { usePc } from "../shared/viewport.js";
 import "../shared/pinkPlay.css";
@@ -311,7 +311,11 @@ export function LibraryPage({ view, index, storage, check, active, ctx }) {
       </div>
       <DownloadChips filter={download} onChange={setDownload} />
       {shown.length ? (
-        <>
+        /* Con clave: al pasar de PC al movil la cabecera de arriba se vuelve un
+           fragmento y, sin ella, Preact le daria ESTE (el mismo tipo) y la lista
+           se montaria de nuevo, ya con el alto nuevo: no podria quedarse en la
+           fila de arriba (VirtualList.jsx). */
+        <Fragment key="rows">
           {pc && <SortableHead kind="lib" sort={colSort}
             onSort={(key) => setColSort((cur) => cycleSort(cur, key))} sticky />}
           <VirtualList
@@ -322,7 +326,7 @@ export function LibraryPage({ view, index, storage, check, active, ctx }) {
             getKey={(i) => shown[i].key}
             renderRow={(i, enter) => ctx.song(shown[i], shown, { enter, from: "library:", table: pc && "lib" })}
           />
-        </>
+        </Fragment>
       ) : (
         <p className="lnote">{emptyFilterNote(download)}</p>
       )}
