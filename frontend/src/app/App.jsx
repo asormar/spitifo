@@ -1,4 +1,6 @@
-import React, { Suspense, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+/* `lazy` por nombre, no `React.lazy`: el objeto por defecto de preact/compat
+   arrastraba a la entrada toda la API de compat (~1,9 KB) aunque no se usara (R65). */
+import { Suspense, lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { API, keyUrl } from "../shared/api.js";
 import { afterIdle } from "../shared/raf.js";
@@ -15,7 +17,6 @@ import { panel, panelMode, usePanel } from "../player/panel.js";
 import PlayerBar from "../player/PlayerBar.jsx";
 import { useEngine } from "../player/useEngine.js";
 import { readSnapshot, writeSnapshot } from "../player/sessionSnapshot.js";
-import StreamErrors from "../player/StreamErrors.jsx";
 import { fetchMapFile } from "../discover/mapFile.js";
 import { requestReveal } from "../listen/revealRequest.js";
 import { loadArtistChunk } from "../download/artistChunk.js";
@@ -48,9 +49,7 @@ import { isPc, usePc } from "../shared/viewport.js";
 import { desktopShortcut, isSearchShortcut, isTypingTarget } from "./hotkeys.js";
 import { collapsedSetting, watchPrefs } from "./desktop.js";
 import ShortcutsSheet from "./ShortcutsSheet.jsx";
-import BulkBar from "./BulkBar.jsx";
 import { escapeSelection } from "./selection.js";
-import PanelDivider from "./PanelDivider.jsx";
 import { playlists } from "../listen/playlists.js";
 import { swapNowPlaying } from "./screenSwap.js";
 import { createPendingDeletes } from "../listen/pending.js";
@@ -113,7 +112,7 @@ const loadDiscoverView = () =>
   });
 const loadSettingsView = () => import("../settings/SettingsView.jsx");
 
-/* "Ahora suena" no usa React.lazy: abrirla es una View Transition que pinta la
+/* "Ahora suena" no usa lazy(): abrirla es una View Transition que pinta la
    vista dentro de flushSync, y un componente perezoso aun sin resolver
    suspenderia ese pintado y la foto nueva saldria vacia. Se espera al chunk
    antes de empezar y se guarda el componente en el modulo. */
@@ -123,38 +122,41 @@ const loadNowPlaying = () =>
     NowPlaying = m.default;
   });
 
-const HomeScreen = React.lazy(loadHomeScreen);
-const LibraryScreen = React.lazy(loadLibraryScreen);
-const SearchView = React.lazy(loadSearchView);
-const LazyDiscover = React.lazy(loadDiscoverView);
+const HomeScreen = lazy(loadHomeScreen);
+const LibraryScreen = lazy(loadLibraryScreen);
+const SearchView = lazy(loadSearchView);
+const LazyDiscover = lazy(loadDiscoverView);
 function DiscoverView(props) {
   /* Se elige al montar y no cambia: cambiar de tipo desmontaria la pantalla. */
   const [View] = useState(() => ReadyDiscover ?? LazyDiscover);
   return <View {...props} />;
 }
-const SettingsView = React.lazy(loadSettingsView);
+const SettingsView = lazy(loadSettingsView);
 /* El <video> y las tarjetas de progreso no pintan nada en el primer frame: el
    primero esta oculto hasta que se abre un video y las segundas solo existen
    cuando hay una descarga en curso. Van en su propio chunk, se piden al montar
    el shell y no muestran nada mientras llegan (sin spinner), asi que la primera
-   pintura queda igual. */
-const VideoHost = React.lazy(() => import("../player/VideoHost.jsx"));
-const ProgressStack = React.lazy(() =>
+   pintura queda igual. El <video> comparte chunk con ShellExtras (ver ese
+   archivo): el aviso de streaming, el asa del panel y la barra de seleccion. */
+const loadShell = () => import("./ShellExtras.jsx");
+const VideoHost = lazy(() => loadShell().then((m) => ({ default: m.VideoHost })));
+const ProgressStack = lazy(() =>
   import("../download/progress.jsx").then((m) => ({ default: m.ProgressStack }))
 );
 /* La pildora llega con el espejo de la cola, no con el shell: hasta que el
    usuario descarga algo o el sondeo de entrada encuentra trabajo, no se carga. */
-const QueuePill = React.lazy(() => import("../download/QueuePill.jsx"));
+const QueuePill = lazy(() => import("../download/QueuePill.jsx"));
 /* Las paginas de la pila de Buscar (Explorar la biblioteca, «Ver las N canciones»). */
-const SearchPage = React.lazy(() => import("../download/SearchPage.jsx"));
+const SearchPage = lazy(() => import("../download/SearchPage.jsx"));
 /* La hoja de Descargas comparte chunk con la ficha del album; se adelanta al
    enfocar la pildora o una tarjeta de album. */
-const QueueSheet = React.lazy(() => loadAlbumChunk().then((m) => ({ default: m.QueueSheet })));
+const QueueSheet = lazy(() => loadAlbumChunk().then((m) => ({ default: m.QueueSheet })));
 /* El menu del riel reusa el de listas de la biblioteca (mismo MenuSurface). */
-const RailListMenu = React.lazy(() => loadOverlays().then((m) => ({ default: m.ListMenu })));
+const RailListMenu = lazy(() => loadOverlays().then((m) => ({ default: m.ListMenu })));
 /* La ficha del album que abre una fila que falta en Escuchar. Buscar pinta la
    suya; esta sirve en cualquier pestana, como la hoja de Descargas. */
-const ListenAlbumSheet = React.lazy(() => loadAlbumChunk().then((m) => ({ default: m.AlbumSheet })));
+const ListenAlbumSheet = lazy(() => loadAlbumChunk().then((m) => ({ default: m.AlbumSheet })));
+const ShellExtras = lazy(loadShell);
 
 /* Mientras la pantalla esta oculta no se reconcilia su arbol: los cambios de
    pestana y de "Ahora suena" no recorren las cuatro pantallas que no se ven. Lo
@@ -1032,9 +1034,9 @@ export default function App() {
         restoreFiles={restoreFiles}
       >
         <QueueHooks onLibrary={loadLib} onReady={onQueueReadyPill} />
-        <StreamErrors />
-        <PanelDivider active={pc && mode === "docked"} />
-        <BulkBar view={viewId} />
+        <Suspense fallback={null}>
+          <ShellExtras view={viewId} divider={pc && mode === "docked"} />
+        </Suspense>
         <main className="app" inert={full}>
           {/* Un solo juego de chrome a la vez: el menu lateral y la barra de
               arriba en escritorio; la barra inferior y la pastilla, en telefono. */}
