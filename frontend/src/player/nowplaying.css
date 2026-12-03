@@ -8,9 +8,6 @@
    ------------------------------------------------------------------------- */
 
 .np {
-  /* Alto de fila de la cola: DEBE coincidir con ROW_H de VirtualList.jsx (en
-     las pantallas de la biblioteca lo definen en .listen). */
-  --row-h: var(--row-h-pc);
   --ink: var(--player-on-dark);
   --on: var(--player-ink);
   --mut: color-mix(in srgb, var(--player-on-dark) 90%, transparent);
