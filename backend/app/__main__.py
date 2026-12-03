@@ -81,8 +81,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     # bloquea: todo log va a stderr.
     log_config = copy.deepcopy(uvicorn.config.LOGGING_CONFIG)
     log_config["handlers"]["access"]["stream"] = "ext://sys.stderr"
+    # La app no usa WebSockets y el sidecar de escritorio excluye websockets y
+    # httptools (desktop/sidecar/spitifo-backend.spec): con "auto", uvicorn
+    # 0.54 importa su implementacion de websockets y el backend se cae al
+    # iniciar. Se fijan los dos protocolos.
     config = uvicorn.Config(app, host=args.host, port=args.port,
-                            log_level="info", log_config=log_config)
+                            log_level="info", log_config=log_config,
+                            http="h11", ws="none")
     _ReadyServer(config).run()
     return 0
 
