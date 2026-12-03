@@ -103,6 +103,23 @@ describe("riel desplegado", () => {
   });
 });
 
+describe("«?» del riel", () => {
+  it("abre la guía entre Ajustes y Colapsar, con su nombre también plegado", async () => {
+    for (const collapsed of [false, true]) {
+      collapsedSetting.set(collapsed);
+      const html = await renderToStringAsync(<LeftNav />);
+      const guide = html.match(/<button[^>]*aria-label="Abrir la guía"[^>]*>.*?<\/button>/)?.[0];
+      expect(guide).toBeTruthy();
+      expect(guide).toContain("leftnav__item rail__tip");
+      expect(guide).toContain('data-tip="Abrir la guía"');
+      expect(guide).toContain('<span class="leftnav__label">Guía</span>');
+      const at = html.indexOf(guide);
+      expect(html.indexOf('aria-label="Ajustes"')).toBeLessThan(at);
+      expect(html.indexOf("class=\"rail__collapse\"")).toBeGreaterThan(at);
+    }
+  });
+});
+
 describe("divisor del riel · perder la captura a mitad del arrastre", () => {
   async function mount() {
     const doc = fakeDocument();

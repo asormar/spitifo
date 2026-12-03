@@ -51,7 +51,7 @@
   grid-column: 2;
   overflow-wrap: anywhere;
   color: var(--mut);
-  font: 500 var(--fs-body) / 1.45 var(--font-body);
+  font: 500 var(--fs-read) / 1.45 var(--font-body);
 }
 
 /* Una accion real por paso. Cobalto: abrir Buscar o Ajustes no es sonido. */
@@ -76,6 +76,19 @@
 .fr__act:focus-visible {
   outline: 2px solid var(--action);
   outline-offset: 2px;
+}
+
+/* Que es cada una de las cuatro pestanas, bajo los pasos. */
+.fr__map {
+  margin: var(--sp-4) 0 0;
+  padding-top: var(--sp-3);
+  border-top: 1px solid var(--s2);
+  color: var(--mut);
+  font: 500 var(--fs-read) / 1.45 var(--font-body);
+}
+
+.fr__map b {
+  color: var(--ink);
 }
 
 .fr__f {

@@ -43,6 +43,7 @@ describe("pedido de busqueda", () => {
       "listen/LibraryScreen.jsx": [true],
       "listen/ListenProvider.jsx": [false],
       "listen/SearchResults.jsx": [true],
+      "onboarding/FirstRunCard.jsx": [false],
       "player/NowCards.jsx": [false],
     });
   }, 20_000); // recorre y lee todo src: con la maquina cargada pasaba de 5 s
