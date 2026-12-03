@@ -120,7 +120,8 @@ button.allsongs__main:active {
   --hero: var(--listen-mezcla-blue);
 }
 
-/* La pildora de mezcla: 48 px de alto, el minimo de toque. */
+/* La pildora de mezcla: el boton rosa (48 px, el minimo de toque) va dentro,
+   con 4 px de aire alrededor y su curva concentrica con la de la pildora. */
 .mz__pill {
   position: relative;
   z-index: 1;
@@ -129,8 +130,8 @@ button.allsongs__main:active {
   justify-content: space-between;
   gap: var(--sp-3);
   width: 100%;
-  height: var(--hit);
-  padding: 0 var(--sp-3);
+  height: calc(var(--hit) + var(--sp-2));
+  padding: 0 var(--sp-1) 0 var(--sp-4);
   border-radius: var(--r-pill);
   background: color-mix(in srgb, var(--listen-white) 18%, transparent);
 }
