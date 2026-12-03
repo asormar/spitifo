@@ -63,6 +63,12 @@ describe("cada fila lee los tokens", () => {
     expect(tools).toMatch(/\.lrow__cv\s*\{[^}]*width:\s*var\(--row-cover\)/);
   });
 
+  it("biblioteca en PC: la tabla (.srow--t) usa la misma caratula", () => {
+    const home = read("./home.css");
+    expect(decl(rule(home, ".srow--t .art"), "width")).toBe("var(--row-cover)");
+    expect(decl(rule(home, ".srow--t .art"), "height")).toBe("var(--row-cover)");
+  });
+
   it("Buscar: .res, su caratula y su esqueleto, en el movil y en PC", () => {
     expect(decl(rule(rows, ".res"), "min-height")).toBe("var(--row-h)");
     expect(decl(rule(rows, ".res"), "contain-intrinsic-size")).toBe("auto var(--row-h)");

@@ -653,9 +653,10 @@ button.allsongs__main:active {
   padding: 0;
 }
 
+/* La misma caratula que en el movil y en el resto de filas (tokens.css). */
 .srow--t .art {
-  width: 44px;
-  height: 44px;
+  width: var(--row-cover);
+  height: var(--row-cover);
   border-radius: var(--r-sm);
 }
 
