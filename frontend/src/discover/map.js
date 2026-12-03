@@ -278,6 +278,15 @@ export function hitTest(grid, xs, ys, wx, wy, radius) {
 
 /* --- Etiquetas con nivel de detalle ---------------------------------------- */
 
+/* `first` más los `n` primeros de `order` que no estén ya, en ese orden.
+   `order` puede ser un Uint32Array: concat lo metería entero como un elemento. */
+export function withTop(first, order, n) {
+  const lead = first.slice();
+  const seen = new Set(first);
+  for (let p = 0; p < n && p < order.length; p++) if (!seen.has(order[p])) lead.push(order[p]);
+  return lead;
+}
+
 /* Recorre los géneros del más al menos central y coloca la etiqueta a la derecha
    del punto (o a la izquierda si no cabe). Una rejilla de pantalla rechaza las
    que chocan con una ya colocada, así que el detalle crece solo al acercar:
@@ -289,6 +298,8 @@ export function hitTest(grid, xs, ys, wx, wy, radius) {
    el mínimo ya choca con una etiqueta colocada y el máximo no obliga a pasar a
    la izquierda, el género se descarta sin medir (medir es lo caro). El
    resultado es el mismo con o sin `span`.
+   `fallback` (un número): los `fallback` primeros de `first`, si no caben en
+   su sitio, prueban además a la izquierda, encima y debajo del punto.
    Devuelve [{ i, x, y, left }]: x es el borde donde empieza el texto. */
 export function placeLabels({
   order,
@@ -300,6 +311,7 @@ export function placeLabels({
   span,
   radius,
   first = [],
+  fallback = 0,
   max = MAX_LABELS,
   height = 14,
   gap = 4,
@@ -334,12 +346,31 @@ export function placeLabels({
     return false;
   };
 
-  const tryPlace = (i) => {
+  /* Coloca el texto en [x0, x0 + w] centrado en y si no choca con nada. */
+  const put = (i, x0, w, y, left) => {
+    const y0 = y - half;
+    const x1 = x0 + w;
+    const y1 = y + half;
+    if (hits(x0, y0, x1, y1)) return false;
+    const c0 = Math.floor(x0 / cell);
+    const c1 = Math.min(gw - 1, Math.floor(x1 / cell));
+    const r0 = Math.max(0, Math.floor(y0 / cell));
+    const r1 = Math.min(gh - 1, Math.floor(y1 / cell));
+    const id = rects.length;
+    rects.push([x0, y0, x1, y1]);
+    for (let cy = r0; cy <= r1; cy++) {
+      for (let cx = c0; cx <= c1; cx++) (bins[cy * gw + cx] ||= []).push(id);
+    }
+    out.push({ i, x: left ? x1 : x0, y, left });
+    return true;
+  };
+
+  const tryPlace = (i, more) => {
     const sx = xs[i] * view.k + ox;
     const sy = ys[i] * view.k + oy;
     if (sx < 0 || sx > size.w || sy < half || sy > size.h - half) return false;
     const r = radius(i) + gap;
-    if (span) {
+    if (span && !more) {
       const [lo, hi] = span(i);
       const px = sx + r;
       if (px + hi <= size.w - 2 && hits(px, sy - half, px + lo, sy + half)) return false;
@@ -351,25 +382,20 @@ export function placeLabels({
       left = true;
       x0 = sx - r - w;
     }
-    if (x0 < 2) return false;
-    const y0 = sy - half;
-    const x1 = x0 + w;
-    const y1 = sy + half;
-    if (hits(x0, y0, x1, y1)) return false;
-    const c0 = Math.floor(x0 / cell);
-    const c1 = Math.min(gw - 1, Math.floor(x1 / cell));
-    const r0 = Math.max(0, Math.floor(y0 / cell));
-    const r1 = Math.min(gh - 1, Math.floor(y1 / cell));
-    const id = rects.length;
-    rects.push([x0, y0, x1, y1]);
-    for (let cy = r0; cy <= r1; cy++) {
-      for (let cx = c0; cx <= c1; cx++) (bins[cy * gw + cx] ||= []).push(id);
+    if (x0 >= 2 && put(i, x0, w, sy, left)) return true;
+    if (!more) return false;
+    /* Izquierda (si no se probó ya), encima y debajo, centrado en el punto. */
+    const lx = sx - r - w;
+    if (!left && lx >= 2 && put(i, lx, w, sy, true)) return true;
+    const cx = Math.max(2, Math.min(size.w - 2 - w, sx - w / 2));
+    if (cx < 2) return false;
+    for (const y of [sy - r - half, sy + r + half]) {
+      if (y >= half && y <= size.h - half && put(i, cx, w, y, false)) return true;
     }
-    out.push({ i, x: left ? x1 : x0, y: sy, left });
-    return true;
+    return false;
   };
 
-  for (const i of first) tryPlace(i);
+  first.forEach((i, n) => tryPlace(i, n < fallback));
   const taken = new Set(first);
   for (let p = 0; p < order.length && out.length < max; p++) {
     const i = order[p];
