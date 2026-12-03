@@ -263,7 +263,7 @@ def test_loopback_entrega_el_code():
         assert recv.redirect_uri.startswith("http://127.0.0.1:")
         resp = _get(recv.redirect_uri + "?state=st&code=AUTHCODE")
         assert resp.status_code == 200
-        assert "Spitifo" in resp.text
+        assert "spitifo" in resp.text
         assert recv.wait("st", timeout=5.0) == "AUTHCODE"
 
 
@@ -313,3 +313,11 @@ def test_los_valores_se_recortan(monkeypatch):
     p = oauth.google_provider()
     assert p.client_id == "gid.apps.googleusercontent.com"
     assert p.client_secret == "gsecret"
+
+
+def test_ok_page_writes_the_name_in_lowercase():
+    """R80: la app se llama «spitifo» en minúscula en todo lo que se ve."""
+    from backend.app.cloud.oauth import _OK_PAGE
+
+    assert "Spitifo" not in _OK_PAGE
+    assert "<title>spitifo</title>" in _OK_PAGE
