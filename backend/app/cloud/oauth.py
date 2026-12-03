@@ -309,9 +309,9 @@ def _token_set(provider: Provider, payload: dict, now, previous: str | None) -> 
 #: Pagina que ve el usuario en el navegador al volver del consentimiento.
 _OK_PAGE = (
     "<!doctype html><html><head><meta charset=\"utf-8\">"
-    "<title>Spitifo</title></head><body>"
+    "<title>spitifo</title></head><body>"
     "<h1>Sign-in complete</h1>"
-    "<p>You can close this tab and return to Spitifo.</p>"
+    "<p>You can close this tab and return to spitifo.</p>"
     "</body></html>"
 )
 
