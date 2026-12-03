@@ -146,3 +146,54 @@ describe("Buscar portadas: falla la búsqueda en iTunes", () => {
     expect(document.activeElement).toBe(tag("h1")[0]);
   });
 });
+
+describe("Buscar portadas: guardar", () => {
+  const cand = { title: "Tema uno", artist: "Alguien", artwork_url: "https://art.example/1.jpg" };
+  const notice = "La búsqueda caducó: estas son las portadas otra vez. Elige una y guarda.";
+  const pick = () => press(root.find((n) => n.attrs.role === "radio")[0]);
+  const saveBtn = () => tag("button").find((n) => n.textContent === "Guardar portada");
+  const applies = () => fetch.mock.calls.filter(([url]) => url.endsWith("/covers/apply"));
+  /* La cola y despues las candidatas. */
+  const ready = async () => {
+    await open();
+    await settle();
+  };
+
+  it("si la búsqueda caducó, el aviso se queda encima de las portadas nuevas, sin botón", async () => {
+    replies = [
+      reply(200, { items: [track] }),
+      reply(200, { candidates: [cand] }),
+      reply(400, {}),
+      reply(200, { candidates: [cand] }),
+    ];
+    await ready();
+    await pick();
+    await press(saveBtn());
+    await settle();
+
+    expect(fetch).toHaveBeenCalledTimes(4);
+    expect(root.textContent).toContain(notice);
+    expect(root.find((n) => n.attrs.role === "radio")).toHaveLength(1);
+    expect(retry()).toBeUndefined();
+
+    /* Elegir una portada lo quita. */
+    await pick();
+    expect(root.textContent).not.toContain(notice);
+  });
+
+  it.each([
+    ["sin red", offline],
+    ["con error del servidor", reply(500, { detail: "Drive no responde" })],
+  ])("si falla %s, «Reintentar» vuelve a guardar la misma portada", async (_name, failure) => {
+    replies = [reply(200, { items: [track] }), reply(200, { candidates: [cand] }), failure, never];
+    await ready();
+    await pick();
+    await press(saveBtn());
+    await settle();
+    await press(retry());
+
+    expect(applies()).toHaveLength(2);
+    expect(JSON.parse(applies()[1][1].body)).toEqual({ key: "k1", artwork_url: cand.artwork_url });
+    expect(fetch.mock.calls.filter(([url]) => url.includes("/covers/candidates"))).toHaveLength(1);
+  });
+});

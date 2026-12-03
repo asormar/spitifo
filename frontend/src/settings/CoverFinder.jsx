@@ -3,6 +3,7 @@ import { Icon } from "./icons.jsx";
 import { API, errMsg, fetchErr } from "../shared/api.js";
 import { candidateMeta, finderReducer, initialFinder, previewUrl } from "./coverFinder.js";
 import SettingsSkeleton from "./SettingsSkeleton.jsx";
+import RetryError from "./RetryError.jsx";
 import "./coverFinder.css";
 
 /* ---------------------------------------------------------------------------
@@ -46,18 +47,6 @@ function Candidate({ c, on, onPick }) {
       <span className="cf__ct">{c.title}</span>
       <span className="cf__cm">{candidateMeta(c)}</span>
     </button>
-  );
-}
-
-function RetryError({ text, onRetry }) {
-  return (
-    <p className="settings__err" role="alert">
-      {text}
-      <br />
-      <button type="button" className="settings__act" onClick={onRetry}>
-        Reintentar
-      </button>
-    </p>
   );
 }
 
@@ -115,7 +104,11 @@ function Finder({ onClose, onSaved, onReload }) {
   const [cands, setCands] = useState(null); // null: buscando
   const [picked, setPicked] = useState(null);
   const [saving, setSaving] = useState(false);
+  /* { text, from }: "save" o "search", lo que repite su «Reintentar». */
   const [err, setErr] = useState(null);
+  /* El aviso de que la busqueda caduco: sobrevive a la busqueda que la
+     repone y se quita al elegir portada, buscar o guardar. */
+  const [notice, setNotice] = useState(null);
   const searchRef = useRef(null);
   const headRef = useRef(null);
   const item = st.status === "ready" ? st.items[st.idx] : null;
@@ -160,7 +153,7 @@ function Finder({ onClose, onSaved, onReload }) {
     } catch (e) {
       if (e.name === "AbortError") return;
       setCands([]);
-      setErr(fetchErr(e, e.message || "iTunes no respondió. Prueba de nuevo."));
+      setErr({ text: fetchErr(e, e.message || "iTunes no respondió. Prueba de nuevo."), from: "search" });
     }
   }, []);
 
@@ -168,6 +161,7 @@ function Finder({ onClose, onSaved, onReload }) {
   useEffect(() => {
     if (!item) return;
     setQuery(item.query);
+    setNotice(null);
     search(item.key, item.query);
   }, [item, search]);
 
@@ -176,19 +170,28 @@ function Finder({ onClose, onSaved, onReload }) {
   const onSearch = (e) => {
     e.preventDefault();
     const q = query.trim();
-    if (item && q) search(item.key, q);
+    if (!item || !q) return;
+    setNotice(null);
+    search(item.key, q);
   };
 
   /* El boton desaparece al buscar: el foco pasa al titulo, no a `body`. */
   const retrySearch = () => {
     headRef.current?.focus({ preventScroll: true });
+    setNotice(null);
     search(item.key, query.trim() || item.query);
+  };
+
+  const pick = (url) => {
+    setPicked(url);
+    setNotice(null);
   };
 
   const save = async () => {
     if (!item || !picked || saving) return;
     setSaving(true);
     setErr(null);
+    setNotice(null);
     try {
       const r = await fetch(`${API}/covers/apply`, {
         method: "POST",
@@ -203,15 +206,21 @@ function Finder({ onClose, onSaved, onReload }) {
       if (r.status === 409) return dispatch({ type: "taken" });
       /* La oferta vencio (paso mucho rato): se vuelve a buscar lo mismo. */
       if (r.status === 400) {
-        setErr("La búsqueda caducó. Vuelve a elegir la portada.");
+        setNotice("La búsqueda caducó: estas son las portadas otra vez. Elige una y guarda.");
         return search(item.key, query.trim() || item.query);
       }
-      setErr(errMsg(d, "No se pudo guardar la portada."));
+      setErr({ text: errMsg(d, "No se pudo guardar la portada."), from: "save" });
     } catch (e) {
-      setErr(fetchErr(e, "No se pudo guardar la portada."));
+      setErr({ text: fetchErr(e, "No se pudo guardar la portada."), from: "save" });
     } finally {
       setSaving(false);
     }
+  };
+
+  /* Repite el guardado con la misma portada; el foco, como en retrySearch. */
+  const retrySave = () => {
+    headRef.current?.focus({ preventScroll: true });
+    save();
   };
 
   const total = st.items.length;
@@ -287,6 +296,12 @@ function Finder({ onClose, onSaved, onReload }) {
             </button>
           </form>
 
+          {notice && (
+            <p className="settings__err" role="alert">
+              {notice}
+            </p>
+          )}
+
           {cands === null ? (
             <div className="cf__grid" aria-busy="true" aria-label="Buscando en iTunes">
               {[0, 1, 2].map((n) => (
@@ -304,7 +319,7 @@ function Finder({ onClose, onSaved, onReload }) {
                     key={c.artwork_url}
                     c={c}
                     on={picked === c.artwork_url}
-                    onPick={setPicked}
+                    onPick={pick}
                   />
                 ))}
               </div>
@@ -318,7 +333,7 @@ function Finder({ onClose, onSaved, onReload }) {
             )
           )}
 
-          {err && <RetryError text={err} onRetry={retrySearch} />}
+          {err && <RetryError text={err.text} onRetry={err.from === "save" ? retrySave : retrySearch} />}
 
           <div className="cf__acts cf__acts--sticky">
             <button

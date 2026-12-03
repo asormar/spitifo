@@ -3,6 +3,7 @@ import { Icon } from "./icons.jsx";
 import { API, errMsg, fetchErr } from "../shared/api.js";
 import { cookieStatus } from "./storageInfo.js";
 import SettingsSkeleton from "./SettingsSkeleton.jsx";
+import RetryError from "./RetryError.jsx";
 
 /* ---------------------------------------------------------------------------
    COOKIES DE YOUTUBE (ultimo recurso)
@@ -167,10 +168,15 @@ export default function YouTubeCookies({ focus }) {
           secundaria.
         </p>
       </details>
-      {err && (
-        <p className="settings__err" role="alert">
-          {err}
-        </p>
+      {/* Sin estado leido, el error es de la carga: se puede reintentar. */}
+      {!info && err ? (
+        <RetryError text={err} onRetry={load} />
+      ) : (
+        err && (
+          <p className="settings__err" role="alert">
+            {err}
+          </p>
+        )
       )}
     </div>
   );

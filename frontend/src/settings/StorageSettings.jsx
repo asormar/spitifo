@@ -5,6 +5,7 @@ import { connectErrorText, driveSub } from "./storageInfo.js";
 import { isBackgrounded } from "../shared/screenState.js";
 import QuotaBar from "./QuotaBar.jsx";
 import SettingsSkeleton from "./SettingsSkeleton.jsx";
+import RetryError from "./RetryError.jsx";
 
 const IS_ANDROID = /android/i.test(navigator.userAgent);
 /* Cuerpo de la seccion Almacenamiento. Era un <dialog>; ahora es una seccion
@@ -291,10 +292,15 @@ export default function StorageSettings({ active, onChanged }) {
           La ubicación de tu música la fijó quien configuró la app. No se puede cambiar desde aquí.
         </p>
       )}
-      {(err || connectErr) && (
-        <p className="settings__err" role="alert">
-          {err || connectErr}
-        </p>
+      {/* Sin estado leido, el error es de la carga: se puede reintentar. */}
+      {!info && err ? (
+        <RetryError text={err} onRetry={load} />
+      ) : (
+        (err || connectErr) && (
+          <p className="settings__err" role="alert">
+            {err || connectErr}
+          </p>
+        )
       )}
 
       {google?.connected && !locked && (

@@ -139,3 +139,26 @@ describe("un consentimiento que llega tarde", () => {
     expect(onChanged).not.toHaveBeenCalled();
   });
 });
+
+describe("si no se puede leer el almacenamiento", () => {
+  const alert = () => dom.root.find((n) => n.attrs.role === "alert")[0];
+
+  it("el error lleva «Reintentar», que vuelve a leerlo", async () => {
+    await act(() => render(<StorageSettings active onChanged={onChanged} />, dom.root));
+    await answer(gets()[0], 500, {});
+    expect(alert().textContent).toContain("No se pudo leer dónde está tu biblioteca.");
+    await act(() => tap(button("Reintentar")));
+    expect(gets()).toHaveLength(2);
+    await answer(gets()[1], 200, info(false));
+    expect(alert()).toBeUndefined();
+    expect(button("Google Drive")).toBeDefined();
+  });
+
+  it("un error al conectar no lleva «Reintentar»", async () => {
+    await open(info(false));
+    await act(() => tap(button("Google Drive")));
+    await answer(posts("connect")[0], 500, {});
+    expect(alert()).toBeDefined();
+    expect(button("Reintentar")).toBeUndefined();
+  });
+});

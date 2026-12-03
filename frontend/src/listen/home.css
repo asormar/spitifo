@@ -41,12 +41,6 @@
   position: relative;
 }
 
-/* Presion de 150 ms del mejor resultado. */
-.best__main {
-  transition: var(--tr-press);
-}
-
-.best__main:active,
 .xcard:active,
 button.allsongs__main:active {
   transform: scale(var(--press-row));
@@ -569,9 +563,8 @@ button.allsongs__main:active {
   transform: none;
 }
 
-/* La tarjeta ancha: Explorar la biblioteca (un boton) y el mejor resultado. */
-.xcard,
-.best {
+/* La tarjeta ancha: Explorar la biblioteca (un boton). */
+.xcard {
   display: flex;
   align-items: center;
   gap: var(--sp-3);
@@ -579,9 +572,6 @@ button.allsongs__main:active {
   border-radius: var(--r-field);
   background: var(--s1);
   box-shadow: var(--shadow);
-}
-
-.xcard {
   width: 100%;
   margin-top: var(--sp-6);
   border: 0;
@@ -835,51 +825,6 @@ button.allsongs__main {
 .hnone .lbtn {
   margin-top: var(--sp-4);
   font-weight: 800;
-}
-
-/* El mejor resultado: portada, nombre y tipo, y el rosa de reproducir. */
-.best__main {
-  display: flex;
-  flex: 1;
-  align-items: center;
-  gap: var(--sp-3);
-  min-width: 0;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.best__cv {
-  border-radius: var(--r-cover);
-}
-
-.best__txt {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: var(--sp-1);
-  min-width: 0;
-}
-
-.best__name,
-.best__sub {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.best__name {
-  font-size: var(--fs-title);
-  font-weight: 700;
-}
-
-.best__sub {
-  color: var(--mut);
-  font-size: var(--fs-caption);
 }
 
 /* --- Escritorio: dos columnas ------------------------------------------------------------------------------- */

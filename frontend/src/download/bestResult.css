@@ -1,7 +1,6 @@
 /* ---------------------------------------------------------------------------
-   MEJOR RESULTADO (Buscar)
-   Solo transform y opacity; colores de tokens.css. Prefijo propio para no
-   chocar con .best, que es la tarjeta de la biblioteca (home.css).
+   MEJOR RESULTADO (Buscar y la biblioteca, BestCard.jsx)
+   Solo transform y opacity; colores de tokens.css.
    ------------------------------------------------------------------------- */
 
 .bestsec {

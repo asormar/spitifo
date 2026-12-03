@@ -18,12 +18,13 @@ export const DEFAULT_WIFI_ONLY = false;
 export const DEFAULT_ROAMING_ALLOWED = true;
 export const DEFAULT_QUALITY = "normal";
 
-/* [id, etiqueta, formato, MB estimados por tema] */
+/* [id, etiqueta, formato, MB estimados por tema]. «Ahorro» bajaba lo mismo
+   que Normal y se quito (R78): un «ahorro» guardado se lee como Normal. */
 const QUALITY = [
-  ["ahorro", "Ahorro", "m4a", 3],
   ["normal", "Normal", "m4a", 4],
   ["alta", "Alta", "original", 7],
 ];
+const quality = (id) => QUALITY.find((x) => x[0] === id) || QUALITY[0];
 export const QUALITY_OPTIONS = QUALITY.map(([id, label]) => ({ id, label }));
 
 const FMT_IDS = FORMATS.map((f) => f.value);
@@ -54,14 +55,14 @@ export function readDownloadQuality(storage = _store()) {
   return QUALITY_IDS.includes(v) ? v : DEFAULT_QUALITY;
 }
 
-export function qualityHint(quality, { video = false } = {}) {
-  const q = QUALITY.find((x) => x[0] === quality) || QUALITY[1];
+export function qualityHint(id, { video = false } = {}) {
+  const q = quality(id);
   return video ? `${q[1]} · el vídeo ocupa bastante más` : `${q[1]} · unos ${q[3]} MB por canción`;
 }
 
 /* La calidad elegida manda sobre el picker para que el estimador no mienta. */
-export function formatForQuality(quality) {
-  return (QUALITY.find((x) => x[0] === quality) || QUALITY[1])[2];
+export function formatForQuality(id) {
+  return quality(id)[2];
 }
 
 export const downloadFormat = localSetting(DOWNLOAD_FMT_KEY, DEFAULT_FMT, {
