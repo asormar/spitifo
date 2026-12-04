@@ -339,7 +339,9 @@ describe("la seleccion se borra al navegar y con Escape", () => {
 
   it("App pasa la vista a la barra y consulta Escape antes de volver atras", () => {
     const app = read("app/App.jsx");
-    expect(app).toContain("<BulkBar view={viewId} />");
+    /* La barra llega por ShellExtras (fuera del chunk de entrada, R65). */
+    expect(app).toMatch(/<ShellExtras view=\{viewId\}/);
+    expect(read("app/ShellExtras.jsx")).toContain("<BulkBar view={view} />");
     expect(app).toMatch(/if \(escapeNp\(\)\) return;\s*if \(escapeSelection\(e, nav\.getStack\(\)\)\) return;/);
   });
 });

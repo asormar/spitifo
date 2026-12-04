@@ -32,6 +32,8 @@ open to DevTools); everything else comes from the published files.
 | Frames while the map pans and zooms, and "Para ti" opens and closes | no frame over 2 refreshes | same | — | — | 60 fps, longest 17–33 ms ✅ | `ui.mjs`, by hand |
 | JavaScript bundle (raw, all `.js`) | — | 555,000 B | 314,126 B (gzip 88,464 B) | same file | 369,716 B | CI, `test.yml` |
 | CSS bundle (raw, all `.css`) | — | 197,000 B | 52,787 B (gzip 11,115 B) | same file | 102,395 B | CI, `test.yml` |
+| Entry chunk JS (what `index.html` loads: its script and modulepreloads) | — | 191,000 B | — | — | 189,926 B (gzip 67,683 B, R65) | CI, `test.yml` |
+| Entry chunk CSS (the stylesheets `index.html` links) | — | 61,000 B | — | — | 59,854 B (gzip 13,157 B, R65) | CI, `test.yml` |
 | Windows installer | — | 24,000,000 B | 22,707,225 B | — | 19,952,579 B (local build) | CI, `release.yml` |
 | Android APK | — | 31,000,000 B | — | 29,451,010 B | — | CI, `release.yml` |
 
@@ -199,6 +201,32 @@ open to DevTools); everything else comes from the published files.
   - Review leftovers X21, X24 and X25: JS +45 B and CSS +595 B.
   - R43, the detail page actions and the header colour from the cover: JS
     about +2,649 B and CSS about +1,400 B.
+- **2026-12-03 (R65, entry chunk)**: the totals above say nothing about what
+  the first paint waits for, so `check_size.mjs bundle` now also measures the
+  entry chunk on its own (the script, `modulepreload` and stylesheet tags of
+  `index.html`) against `budgets.json` → `entry`. Measured on `main`
+  (e4b8c57): entry JS 196,338 B (gzip 69,375 B) and CSS 61,424 B (gzip
+  13,396 B); total JS 566,297 B. After R65: entry JS **189,926 B** (gzip
+  67,683 B, −6,412 B) and CSS **59,854 B** (gzip 13,157 B, −1,570 B); total JS
+  **564,680 B (−1,617 B)**, total CSS does not move. What moved:
+  - `App.jsx` imports `lazy` by name instead of using `React.lazy`: the default
+    export of `preact/compat` is an object holding the whole compat API, and
+    using it kept all of it in the entry. About −1,950 B of JS, entry and total.
+  - The stream error notice, the «Ahora suena» panel divider and the
+    multi-selection bar (and their CSS) now come with the video host's chunk
+    (`app/ShellExtras.jsx`), which the shell already requests on mount. None
+    of them paints in the first frame (the notice exists only after a failure,
+    the divider is transparent until hovered, the bar mounts closed and
+    hidden). A chunk of their own cost about 200 B each in import headers and
+    dependency maps; sharing the existing chunk costs about +330 B in total.
+  - Not moved: the `?` shortcut sheet is what keeps `shared/Sheet.jsx` in the
+    entry, and 15 lazy chunks import Sheet; splitting it out cost +1.8 KiB of
+    total JS for every sheet in the app.
+  The limits are the measured entry plus about 0.6 % (JS) and 1.9 % (CSS),
+  rounded up to the next 1,000 B, so a small change fits but a whole module
+  slipping into the entry (an `import` where an `import()` was meant) fails
+  CI. Same policy as the totals: raising either one goes in its own entry here
+  with the measured growth.
 - The speed numbers are medians of several runs (see each section). The PC
   figures were taken with nothing else running: a compile in the background
   made every start-up number about 20% worse.
@@ -1248,6 +1276,9 @@ The same commands run in CI: the bundle check in the `frontend` job of
 `test.yml` (every pull request), the installer and APK checks in the `windows`
 and `android` jobs of `release.yml`. Each one prints a table to the job summary
 and fails the job when a size is over its limit in `scripts/perf/budgets.json`.
+`bundle` prints four rows: all `.js`, all `.css`, and the entry chunk's JS and
+CSS, read from the `<script src>`, `<link rel="modulepreload">` and
+`<link rel="stylesheet">` tags of `frontend/dist/index.html`.
 
 ### A library to measure with
 

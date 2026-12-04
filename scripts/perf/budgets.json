@@ -1,5 +1,9 @@
 {
-  "_comment": "Size budgets in bytes, checked by scripts/perf/check_size.mjs in CI. Baselines measured on v0.3.0 (docs/performance.md). Raising a budget is a deliberate, reviewed change: say why in the pull request.",
+  "_comment": "Size budgets in bytes, checked by scripts/perf/check_size.mjs in CI. Baselines measured on v0.3.0 (docs/performance.md); the entry chunk (what index.html loads before the first paint) since R65, 2026-12-03. Raising a budget is a deliberate, reviewed change: say why in the pull request.",
+  "entry": {
+    "js": { "budget": 191000, "baseline": 189926 },
+    "css": { "budget": 61000, "baseline": 59854 }
+  },
   "bundle": {
     "js": { "budget": 570000, "baseline": 314126 },
     "css": { "budget": 204000, "baseline": 52787 }

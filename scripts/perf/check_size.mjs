@@ -6,7 +6,9 @@
 //   node scripts/perf/check_size.mjs apk dist/spitifo-X.Y.Z-android.apk
 //
 // `bundle` adds up every .js and every .css file under the folder (raw bytes:
-// what the WebView parses; gzip is printed for reference only). The result also
+// what the WebView parses; gzip is printed for reference only), and then the
+// entry chunk on its own: the script, modulepreload and stylesheet tags of the
+// folder's index.html, which is what the first paint waits for. The result also
 // goes to the job summary when GITHUB_STEP_SUMMARY is set. No dependencies.
 
 import { appendFileSync, readdirSync, readFileSync, statSync } from "node:fs";
@@ -22,16 +24,41 @@ function files(dir) {
   );
 }
 
+function sizes(name, list, budget) {
+  const bytes = list.reduce((n, f) => n + statSync(f).size, 0);
+  const gzip = list.reduce((n, f) => n + gzipSync(readFileSync(f), { level: 9 }).length, 0);
+  return { name: `${name} (${list.length} files)`, bytes, gzip, ...budget };
+}
+
+/* The files index.html loads up front: <script src>, <link rel=modulepreload>
+   and <link rel=stylesheet>, local ones only (an absolute "/assets/x" is under
+   the folder). */
+function entryFiles(dir) {
+  const html = readFileSync(join(dir, "index.html"), "utf8");
+  const found = { js: [], css: [] };
+  for (const [tag] of html.matchAll(/<(?:script|link)\b[^>]*>/gi)) {
+    const url = /\b(?:src|href)="([^"]+)"/i.exec(tag)?.[1];
+    if (!url || /^[a-z]+:|^\/\//i.test(url)) continue;
+    const kind = /^<script/i.test(tag) || /rel="modulepreload"/i.test(tag) ? "js" : /rel="stylesheet"/i.test(tag) ? "css" : null;
+    if (kind) found[kind].push(join(dir, url.replace(/^\//, "")));
+  }
+  return found;
+}
+
 function measure() {
   if (kind === "bundle") {
     const all = files(target);
-    return Object.keys(budgets.bundle).map((ext) => {
+    const rows = Object.keys(budgets.bundle).map((ext) => {
       const mine = all.filter((f) => f.endsWith(`.${ext}`));
       if (mine.length === 0) throw new Error(`no .${ext} files under ${target}`);
-      const bytes = mine.reduce((n, f) => n + statSync(f).size, 0);
-      const gzip = mine.reduce((n, f) => n + gzipSync(readFileSync(f), { level: 9 }).length, 0);
-      return { name: `${ext.toUpperCase()} bundle (${mine.length} files)`, bytes, gzip, ...budgets.bundle[ext] };
+      return sizes(`${ext.toUpperCase()} bundle`, mine, budgets.bundle[ext]);
     });
+    const entry = entryFiles(target);
+    for (const ext of Object.keys(budgets.entry)) {
+      if (entry[ext].length === 0) throw new Error(`index.html under ${target} loads no .${ext} file`);
+      rows.push(sizes(`Entry ${ext.toUpperCase()}`, entry[ext], budgets.entry[ext]));
+    }
+    return rows;
   }
   if (kind === "installer" || kind === "apk") {
     return [{ name: kind === "apk" ? "APK" : "Windows installer", bytes: statSync(target).size, ...budgets[kind] }];
