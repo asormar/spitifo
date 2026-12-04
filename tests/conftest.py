@@ -17,15 +17,24 @@ test_*.py marcados con `@pytest.mark.integration` y llevan timeout explícito.
 from __future__ import annotations
 
 import asyncio
+import atexit
 import io
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 import pytest
+
+# El temp REAL del sistema, leido antes de que nada lo cambie: el lifespan del
+# backend (`runtime.setup_temp_dir`) deja `tempfile.tempdir` apuntando a
+# `SPITIFO_TEMP_DIR`, que es una subcarpeta de la sesion.
+TEMP_DEL_SISTEMA = Path(tempfile.gettempdir())
+_TEMPDIR_ORIGINAL = tempfile.tempdir
 
 # --- 1) la raiz del repo tiene que ser importable -----------------------------
 RAIZ = Path(__file__).resolve().parents[1]
@@ -55,6 +64,137 @@ for _var in ("SPITIFO_STORAGE", "SPITIFO_GOOGLE_CLIENT_ID",
              "SPITIFO_GOOGLE_CLIENT_SECRET", "SPITIFO_YTDLP_DIR",
              "SPITIFO_YTDLP_AUTOUPDATE"):
     os.environ.pop(_var, None)
+
+
+# --- 2c) limpieza de las carpetas temporales -----------------------------------
+# Cada ejecucion deja dos carpetas en el %TEMP% real (la de datos con ~2.200
+# archivos: journals, cola, `tmp/partial-*` y el `tmp_path` de pytest, que cae
+# ahi porque el lifespan redirige `tempfile`). El servicio de perfiles de
+# Windows recorre %TEMP% en cada inicio de sesion: con ~1.000 carpetas el login
+# tardaba de 8 a 20 minutos (2026-12-03). Se borran al terminar la sesion y,
+# al empezar, las de ejecuciones cortadas (Ctrl+C, proceso matado) con mas de
+# un dia: el umbral es lo que impide borrar las de otra ejecucion viva (otra
+# terminal, o un worker de pytest-xdist; hoy xdist no esta instalado, pero si
+# se instala cada worker importa este conftest, crea sus propias carpetas y las
+# borra en su propio `pytest_sessionfinish`/`atexit`).
+PREFIJO_TEMPORALES = "spitifo-tests-"
+EDAD_SOBRANTES = 24 * 3600  # segundos
+
+
+def _reintentar_sin_solo_lectura(func, path, exc) -> None:
+    """Manejador de `shutil.rmtree`: en Windows `unlink` falla con
+    PermissionError si el archivo es de solo lectura. Le quita el atributo y
+    reintenta; cualquier otro error se propaga (no se oculta)."""
+    if isinstance(exc, tuple):  # `onerror` (Python < 3.12) pasa exc_info
+        exc = exc[1]
+    if isinstance(exc, FileNotFoundError):
+        return  # otro proceso ya lo borro
+    if not isinstance(exc, PermissionError):
+        raise exc
+    os.chmod(path, stat.S_IWRITE)
+    func(path)
+
+
+def borrar_carpeta(carpeta: Path, intentos: int = 3) -> str | None:
+    """Borra `carpeta` entera. Devuelve None si quedo borrada o el error si no.
+
+    Reintenta un par de veces: en Windows un hilo de fondo que todavia cierra
+    un archivo da un PermissionError pasajero."""
+    error = None
+    for intento in range(intentos):
+        try:
+            if sys.version_info >= (3, 12):
+                shutil.rmtree(carpeta, onexc=_reintentar_sin_solo_lectura)
+            else:  # pragma: no cover - el .venv es 3.12
+                shutil.rmtree(carpeta, onerror=_reintentar_sin_solo_lectura)
+            return None
+        except FileNotFoundError:
+            return None
+        except OSError as exc:
+            error = f"{type(exc).__name__}: {exc}"
+            if intento + 1 < intentos:
+                time.sleep(0.5)
+    return error
+
+
+def borrar_sobrantes(base: Path, edad: float = EDAD_SOBRANTES,
+                     ahora: float | None = None,
+                     excluir: tuple[Path, ...] = ()
+                     ) -> tuple[list[Path], list[tuple[Path, str]]]:
+    """Borra en `base` SOLO las carpetas `spitifo-tests-*` con mas de `edad`
+    segundos sin modificar. Devuelve (borradas, [(carpeta, error)])."""
+    ahora = time.time() if ahora is None else ahora
+    excluidas = {os.path.normcase(str(p)) for p in excluir}
+    borradas: list[Path] = []
+    fallos: list[tuple[Path, str]] = []
+    try:
+        entradas = list(os.scandir(base))
+    except OSError as exc:
+        return borradas, [(base, f"{type(exc).__name__}: {exc}")]
+    for entrada in entradas:
+        if not entrada.name.startswith(PREFIJO_TEMPORALES):
+            continue
+        carpeta = Path(entrada.path)
+        if os.path.normcase(str(carpeta)) in excluidas:
+            continue
+        try:
+            if entrada.is_symlink() or not entrada.is_dir(follow_symlinks=False):
+                continue
+            if ahora - entrada.stat(follow_symlinks=False).st_mtime <= edad:
+                continue
+        except OSError:
+            continue  # desaparecio mientras se listaba
+        error = borrar_carpeta(carpeta)
+        if error is None:
+            borradas.append(carpeta)
+        else:
+            fallos.append((carpeta, error))
+    return borradas, fallos
+
+
+def _avisar(config, mensaje: str) -> None:
+    """Se ve en la salida pero no hace fallar la sesion."""
+    reporter = config.pluginmanager.get_plugin("terminalreporter") if config else None
+    if reporter is not None:
+        reporter.write_line(mensaje, yellow=True)
+    else:
+        print(mensaje, file=sys.stderr)
+
+
+def _limpiar_carpetas_de_la_sesion(config=None) -> None:
+    # `tempfile` puede seguir apuntando adentro de la carpeta que se borra.
+    tempfile.tempdir = _TEMPDIR_ORIGINAL
+    for carpeta in (DATOS_TEMPORALES, LIBRARY_TEMPORAL):
+        if not carpeta.exists():
+            continue
+        error = borrar_carpeta(carpeta)
+        if error is not None:
+            _avisar(config, f"spitifo: no se pudo borrar {carpeta}: {error}")
+
+
+# Respaldo por si la sesion no llega a `pytest_sessionfinish` (error interno,
+# `pytest.exit`, o un hilo de fondo que vuelve a escribir despues). No cubre
+# un proceso matado: eso lo recoge `borrar_sobrantes` en la proxima ejecucion.
+atexit.register(_limpiar_carpetas_de_la_sesion)
+
+
+def pytest_sessionstart(session):
+    # Con xdist solo el proceso principal barre: los workers arrancan a la vez y
+    # se pisarian borrando las mismas carpetas viejas.
+    if os.environ.get("PYTEST_XDIST_WORKER"):
+        return
+    _, fallos = borrar_sobrantes(
+        TEMP_DEL_SISTEMA, excluir=(LIBRARY_TEMPORAL, DATOS_TEMPORALES))
+    for carpeta, error in fallos:
+        _avisar(session.config,
+                f"spitifo: no se pudo borrar el sobrante {carpeta}: {error}")
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_sessionfinish(session, exitstatus):
+    # `trylast`: despues de que el plugin tmpdir de pytest mire su basetemp
+    # (vive adentro de DATOS_TEMPORALES/tmp).
+    _limpiar_carpetas_de_la_sesion(session.config)
 
 
 @pytest.fixture(autouse=True)
