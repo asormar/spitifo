@@ -343,8 +343,8 @@ export const SongRow = memo(function SongRow({
       </Box>
       {lib && cell("artista", artist)}
       {table && cell("álbum", album)}
-      {page && <span className="srow__c">{addedOn(entry.added)}</span>}
-      {checked && <span className="srow__v">{pill && <VerdictPill v={pill} />}</span>}
+      {page && <span className="srow__c c-add">{addedOn(entry.added)}</span>}
+      {checked && <span className="srow__v c-ver">{pill && <VerdictPill v={pill} />}</span>}
       {table && <span className="srow__c srow__d">{dur}</span>}
       {onRemove && (
         <button

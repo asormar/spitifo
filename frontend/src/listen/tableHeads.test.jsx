@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { render } from "preact";
 import { act } from "preact/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -187,4 +188,81 @@ describe("lo guardado en localStorage", () => {
     await act(() => tap(dom.root.tags("button").find((b) => b.textContent.trim() === "Añadido")));
     expect(JSON.parse(stored.get("spitifo.library.order"))).toEqual({ p1: { key: "added", dir: 1 } });
   });
+});
+
+/* T58: en una ventana de PC estrecha la portada de 280 px al lado dejaba el
+   título de cada canción en 0 px. La ficha (.dpage) y su tabla (.dmain) son
+   contenedores: por debajo de 980 px la portada pasa encima, y la tabla quita
+   «Verificación» por debajo de 760 px y también «Añadido» por debajo de 620. */
+describe("la tabla de la ficha se estrecha sin aplastar el título", () => {
+  const css = readFileSync(new URL("./pages.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+
+  /* El cuerpo de `@container <name> (max-width: <px>px) { ... }`. */
+  const container = (name, px) => {
+    const at = css.indexOf(`@container ${name} (max-width: ${px}px) {`);
+    if (at < 0) return null;
+    let depth = 0;
+    for (let i = css.indexOf("{", at); i < css.length; i++) {
+      if (css[i] === "{") depth++;
+      else if (css[i] === "}" && --depth === 0) return css.slice(css.indexOf("{", at) + 1, i);
+    }
+    return null;
+  };
+  const colsOf = (body, kind) =>
+    body?.match(new RegExp(`\\.thd--${kind},\\s*\\.srow--${kind}\\s*\\{[^}]*--cols:\\s*([^;]+);`))?.[1];
+  /* Pistas de la rejilla: palabras de primer nivel (minmax(0, 2fr) es una). */
+  const tracks = (cols) => cols.replace(/\([^)]*\)/g, "()").trim().split(/\s+/).length;
+  const hides = (body) => [...(body || "").matchAll(/\.dmain \.(c-[a-z]+)\s*\{\s*display:\s*none;?\s*\}/g)].map((m) => m[1]);
+
+  /* Cada tramo: el corte, las columnas que se van y las --cols que mandan. */
+  const TRAMOS = [[null, []], ["759.98", ["c-ver"]], ["619.98", ["c-ver", "c-add"]]];
+  const cuts = TRAMOS.filter(([px]) => px).map(([px]) => px);
+  const hiddenAt = (px) => cuts.filter((c) => px && Number(c) >= Number(px)).flatMap((c) => hides(container("dtable", c)));
+  const colsAt = (kind, px) =>
+    [...cuts].filter((c) => px && Number(c) >= Number(px)).sort((a, b) => a - b)
+      .map((c) => colsOf(container("dtable", c), kind)).find(Boolean) || colsOf(css, kind);
+
+  const visible = async (node, px) => {
+    await act(() => render(node, dom.root));
+    const hidden = hiddenAt(px);
+    const n = dom.root.childNodes[0].childNodes.filter((c) => !hidden.some((h) => c.has?.(h))).length;
+    await act(() => render(null, dom.root));
+    return n;
+  };
+
+  it("la ficha y la tabla son contenedores y la portada pasa encima por debajo de 980 px", () => {
+    expect(css).toMatch(/\.dpage\s*\{[^}]*container:\s*dpage \/ inline-size;/);
+    expect(css).toMatch(/\.dmain\s*\{[^}]*container:\s*dtable \/ inline-size;/);
+    expect(container("dpage", "979.98")).toMatch(/\.dgrid\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\);/);
+  });
+
+  it.each(TRAMOS)("por debajo de %s px se van %j, y el título y el álbum se quedan", (px, gone) => {
+    expect(hiddenAt(px).sort()).toEqual([...gone].sort());
+  });
+
+  it("las celdas que se esconden llevan su clase en la cabecera y en cada fila", async () => {
+    const classes = async (node) => {
+      await act(() => render(node, dom.root));
+      const out = dom.root.childNodes[0].childNodes.map((c) => ["c-add", "c-ver"].filter((k) => c.has?.(k)).join(""));
+      await act(() => render(null, dom.root));
+      return out;
+    };
+    for (const kind of ["trk", "lst"]) {
+      const head = await classes(<SortableHead kind={kind} sort={null} onSort={noop} />);
+      expect(head.filter(Boolean)).toEqual(["c-add", "c-ver"]);
+      expect(await classes(ROWS[kind]())).toEqual(head);
+    }
+    expect(await classes(<MissingRow num={3} title="Candy" table="trk" />))
+      .toEqual(await classes(<SortableHead kind="trk" sort={null} onSort={noop} />));
+  });
+
+  it.each(TRAMOS.flatMap(([px]) => ["trk", "lst"].map((kind) => [kind, px])))(
+    "%s por debajo de %s px: cabecera y filas pintan tantas celdas como columnas",
+    async (kind, px) => {
+      const cols = tracks(colsAt(kind, px));
+      expect(await visible(<SortableHead kind={kind} sort={null} onSort={noop} />, px)).toBe(cols);
+      expect(await visible(ROWS[kind](), px)).toBe(cols);
+      if (kind === "trk") expect(await visible(<MissingRow num={3} title="Candy" table="trk" />, px)).toBe(cols);
+    }
+  );
 });
