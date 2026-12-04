@@ -196,7 +196,7 @@ export function AlbumSheet({ album, query, anchor, onClose }) {
      por cada actualizacion de la hoja (lotes del match, cola, avisos...). */
   const onDl = useCallback((one) => queueStore.enqueue({ items: [spec(one)] }), [spec]);
   const onMenu = useCallback(
-    (one, el) => nav.open({ type: "downmenu", kind: "song", t: one, anchor: el }),
+    (one, el, point) => nav.open({ type: "downmenu", kind: "song", t: one, anchor: el, point }),
     [nav.open]
   );
 
@@ -425,6 +425,7 @@ export function AlbumSheet({ album, query, anchor, onClose }) {
         groups={songGroups(menuAt.t)}
         title={menuAt.t.title || "sin título"}
         anchor={menuAt.anchor}
+        point={menuAt.point}
         onPick={pickSong}
         onClose={nav.back}
       />
