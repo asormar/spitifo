@@ -416,6 +416,87 @@
   .dalb {
     margin-top: var(--sp-5);
   }
+
+  /* T58: la ficha y su tabla miden su propio ancho, no el de la ventana (el
+     carril y la cola tambien lo gastan). Las reglas @container van abajo. */
+  .dpage {
+    container: dpage / inline-size;
+  }
+
+  .dmain {
+    container: dtable / inline-size;
+  }
+}
+
+/* Ficha estrecha: la portada no cabe al lado de la tabla sin dejar el titulo
+   de cada cancion en nada. Pasa encima, a 180 px, con el nombre, los datos y
+   los botones a su derecha y alineados abajo. */
+@container dpage (max-width: 979.98px) {
+  .dgrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .dhero {
+    --hero-h: 180px;
+    --hero-title: var(--fs-page);
+    position: relative;
+    top: auto;
+    flex-direction: row;
+    align-items: flex-end;
+    gap: 0 var(--sp-6);
+    margin-bottom: var(--sp-5);
+  }
+
+  .dhero__art {
+    flex: none;
+  }
+
+  .dhero__body {
+    flex: 1;
+    align-self: auto;
+  }
+
+  /* Reproducir y Aleatorio, a la izquierda y del ancho que tienen al lado de
+     la portada (la columna de 240 px de .dgrid), no estirados a 480. */
+  .dhero .dplay {
+    max-width: 240px;
+    margin-inline: 0;
+  }
+}
+
+/* Tabla estrecha: primero se va «Verificacion» y despues «Añadido», de
+   --cols y de cabecera y filas (clases c-ver y c-add). Titulo y album se
+   quedan siempre. */
+@container dtable (max-width: 759.98px) {
+  .thd--trk,
+  .srow--trk {
+    --cols: 36px minmax(0, 2fr) minmax(0, 1.1fr) 96px 64px 40px;
+  }
+
+  .thd--lst,
+  .srow--lst {
+    --cols: 28px 36px minmax(0, 2fr) minmax(0, 1.1fr) 96px 64px 40px 40px;
+  }
+
+  .dmain .c-ver {
+    display: none;
+  }
+}
+
+@container dtable (max-width: 619.98px) {
+  .thd--trk,
+  .srow--trk {
+    --cols: 36px minmax(0, 2fr) minmax(0, 1.1fr) 64px 40px;
+  }
+
+  .thd--lst,
+  .srow--lst {
+    --cols: 28px 36px minmax(0, 2fr) minmax(0, 1.1fr) 64px 40px 40px;
+  }
+
+  .dmain .c-add {
+    display: none;
+  }
 }
 
 @media (hover: hover) and (pointer: fine) {

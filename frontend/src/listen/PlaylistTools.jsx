@@ -62,9 +62,11 @@ export function FolderRow({ folders, onOpen, onNew }) {
 }
 
 /* Una cabecera por tabla, con un título por columna que pinta rows.jsx.
-   `top` es la de «Lo que más escuchas» (sin verificación ni fecha). */
-const CHECKED = [[null, "Verificación"], ["duration", "Duración"]];
-const PAGE = [["title", "Título"], ["album", "Álbum"], ["added", "Añadido"], ...CHECKED];
+   `top` es la de «Lo que más escuchas» (sin verificación ni fecha). La clase
+   c-ver o c-add es la de la celda de la fila: pages.css las esconde en una
+   ficha estrecha. */
+const CHECKED = [[null, "Verificación", "c-ver"], ["duration", "Duración"]];
+const PAGE = [["title", "Título"], ["album", "Álbum"], ["added", "Añadido", "c-add"], ...CHECKED];
 const HEAD = {
   trk: PAGE,
   lst: PAGE,
@@ -75,14 +77,14 @@ const HEAD = {
 /* Cabecera de tabla con botones reales: aria-sort y una flecha que gira. */
 export function SortableHead({ kind = "trk", sort, onSort, sticky, bulk, onSelectAll, allSelected }) {
   const cols = HEAD[kind] || HEAD.trk;
-  const head = (key, label) => key
+  const head = (key, label, col) => key
     ? (
-      <button key={key} type="button" aria-sort={ariaSortOf(sort, key)}
+      <button key={key} type="button" className={col} aria-sort={ariaSortOf(sort, key)}
         onClick={() => onSort(key)}>
         {label}
         <Icon name="CaretDown" size="sm" className="thd__caret" />
       </button>
-    ) : <span key={label}>{label}</span>;
+    ) : <span key={label} className={col}>{label}</span>;
 
   return (
     <div className={cx("thd", "thd--sort", sticky && "thd--s", `thd--${kind}`)} role="row">
@@ -94,7 +96,7 @@ export function SortableHead({ kind = "trk", sort, onSort, sticky, bulk, onSelec
             checked={Boolean(allSelected)} onChange={(e) => onSelectAll(e.target.checked)} />
         </span>
       )}
-      {cols.map(([key, label]) => head(key, label))}
+      {cols.map(([key, label, col]) => head(key, label, col))}
       {kind === "lst" && <span aria-hidden="true" />}
       <span />
     </div>
