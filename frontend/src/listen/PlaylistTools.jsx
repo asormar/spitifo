@@ -112,7 +112,7 @@ export function PlaylistToolbar({ query, onQuery, filters, onFilter, sort, onSor
     <div className="ltools">
       <label className="lsearch">
         <Icon name="MagnifyingGlass" size="sm" />
-        <span className="vh">Buscar en esta lista</span>
+        <span className="sr-only">Buscar en esta lista</span>
         <input type="search" value={query} placeholder="Buscar en esta lista"
           autoComplete="off" onChange={(e) => onQuery(e.target.value)} />
       </label>
@@ -134,7 +134,7 @@ export function PlaylistToolbar({ query, onQuery, filters, onFilter, sort, onSor
       <div className="lsortrow">
       <label className="lsort">
         <Icon name="SortAscending" size="sm" />
-        <span className="vh">Orden</span>
+        <span className="sr-only">Orden</span>
         <select value={sort?.key || "custom"} onChange={(e) => onSort(e.target.value)}>
           <option value="custom">Orden personalizado</option>
           {["title", "artist", "album", "duration", "added"].map((k) => (
@@ -304,7 +304,7 @@ export function ImportSheet({ onClose, onImport, entries, onFind }) {
           ? "Sube el CSV de tu propia cuenta (p. ej. de Exportify). No necesitas claves de Spotify."
           : "Sube un archivo .m3u o .m3u8 con tus canciones."}
       </p>
-      <input ref={fileRef} className="vh" type="file"
+      <input ref={fileRef} className="sr-only" type="file"
         accept={source === "csv" ? ".csv,text/csv" : ".m3u,.m3u8,audio/x-mpegurl"}
         onChange={choose} aria-label="Elegir archivo" />
       <button type="button" className="dropzone" onClick={() => fileRef.current?.click()}>
@@ -351,7 +351,7 @@ export function DescriptionField({ value, onSubmit, onCancel }) {
   const [text, setValue] = useState(value || "");
   return (
     <form className="ldesc" onSubmit={(e) => { e.preventDefault(); onSubmit(text.trim()); }}>
-      <label className="vh" htmlFor="l-desc">Descripción de la lista</label>
+      <label className="sr-only" htmlFor="l-desc">Descripción de la lista</label>
       <input id="l-desc" autoFocus value={text} maxLength={500}
         placeholder="Descripción de la lista" autoComplete="off"
         onChange={(e) => setValue(e.target.value)}

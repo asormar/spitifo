@@ -28,3 +28,14 @@ describe("clases btn--*", () => {
     expect(missing).toEqual([]);
   });
 });
+
+/* Ocultar a la vista y dejarlo para el lector de pantalla es .sr-only
+   (motion.css). Una clase «vh» no existe: el texto salia en pantalla, y la
+   etiqueta del buscador de la lista repetia «Buscar en esta lista» (T18). */
+describe("texto solo para lectores de pantalla", () => {
+  it("usa .sr-only, que existe, y ninguna clase vh", () => {
+    expect(read(".css").some(([, css]) => /(?<![\w-])\.sr-only\b/.test(css))).toBe(true);
+    const vh = read(".jsx").filter(([, src]) => /className="(?:[^"]*\s)?vh(?:\s[^"]*)?"/.test(src)).map(([f]) => f);
+    expect(vh).toEqual([]);
+  });
+});
