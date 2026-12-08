@@ -2269,7 +2269,9 @@ async def download_warm(request: Request):
     reutiliza, asi la descarga se ahorra ~3 s. Solo acepta enlaces de VIDEO de
     YouTube: este endpoint no puede hacer que yt-dlp abra cualquier URL.
     204 si yt-dlp esta desactivado (no hay nada que adelantar).
+    429 si no quedan plazas y este video se pierde: la UI lo repite una vez.
     """
+    from . import ytdlp_source as ys
     from .ytdlp_source import parse_youtube_url, warm
     body = await _json_body(request)
     url = body.get("url")
@@ -2279,7 +2281,11 @@ async def download_warm(request: Request):
     ysrc = BY_NAME.get("ytdlp")
     if not ysrc or not ysrc.available():
         return Response(status_code=204)
-    return JSONResponse({"warming": warm(canon)}, status_code=202)
+    descartado = (canon not in ys._WARM_TASKS
+                  and len(ys._WARM_TASKS) >= ys.WARM_PARALLEL
+                  and ys._warm_get(canon) is None)
+    return JSONResponse({"warming": warm(canon)},
+                        status_code=429 if descartado else 202)
 
 
 async def stream_audio(request: Request):
@@ -4491,6 +4497,11 @@ async def prefetch(request: Request):
     La UI lo dispara al empezar un tema, con la clave del SIGUIENTE. La respuesta
     no espera la descarga: se encola y vuelve ya. Un almacenamiento sin cache
     (disco local) contesta 204: no hay nada que adelantar.
+
+    `keep` (opcional) trae las ya pedidas que siguen siendo las siguientes. Un
+    adelanto se puede perder despues del 202 (cola llena, la bajada falla, la
+    cache lo expulsa), asi que se encolan otra vez, delante de `key`; la que
+    siga en cache no gasta red.
     """
     body = await _json_body(request)
     key = body.get("key")
@@ -4505,6 +4516,13 @@ async def prefetch(request: Request):
     fn = getattr(storage, "prefetch", None)
     if fn is None:
         return Response(status_code=204)
+    keep = body.get("keep")
+    if isinstance(keep, list):
+        for otra in keep[:_PREFETCH_PENDIENTES_MAX - 1]:
+            # Sin `stat`: `prefetch` ya ignora la clave que no existe.
+            if (isinstance(otra, str) and otra != key
+                    and Path(otra).suffix.lower() in _PREFETCH_EXTS):
+                _prefetch_submit(fn, otra)
     _prefetch_submit(fn, key)
     return JSONResponse({"key": key}, status_code=202)
 

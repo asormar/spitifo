@@ -279,8 +279,8 @@ describe("prefetch", () => {
     expect(fetches.map((f) => f.url)).toEqual(["/api/prefetch", "/api/prefetch"]);
     expect(fetches.map((f) => f.init.method)).toEqual(["POST", "POST"]);
     expect(fetches.map((f) => JSON.parse(f.init.body))).toEqual([
-      { key: B.key },
-      { key: C.key },
+      { key: B.key, keep: [] },
+      { key: C.key, keep: [] },
     ]);
   });
 
@@ -313,6 +313,30 @@ describe("prefetch", () => {
     fetches.length = 0;
     engine.playAt(0);
     expect(fetches.map((f) => JSON.parse(f.init.body).key)).toEqual([B.key]);
+  });
+
+  /* X39: el backend puede perder una clave despues del 202 (cola llena, fallo
+     en segundo plano, cache llena). La que sigue entre las siguientes viaja en
+     `keep` con la nueva, sin peticiones de mas. */
+  it("sends the keys still ahead along with the new one", () => {
+    const { engine, fetches } = setup();
+    engine.play(A, { queue: [A, B, C, D] });
+    fetches.length = 0;
+    engine.next();
+    expect(fetches.map((f) => JSON.parse(f.init.body))).toEqual([
+      { key: D.key, keep: [C.key] },
+    ]);
+  });
+
+  it("makes the same requests as before while the queue plays through", () => {
+    const { engine, fetches } = setup();
+    engine.play(A, { queue: [A, B, C, D] });
+    for (let i = 0; i < 3; i += 1) {
+      engine.pause();
+      engine.resume();
+      engine.next();
+    }
+    expect(fetches.map((f) => JSON.parse(f.init.body).key)).toEqual([B.key, C.key, D.key]);
   });
 
   /* X01: una clave que fallo se pide UNA vez mas, no queda como pedida. */

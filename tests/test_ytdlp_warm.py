@@ -174,6 +174,26 @@ def test_warm_acepta_un_video_y_lo_pasa_canonico(cliente, monkeypatch):
         assert vistos == [URL]
 
 
+@pytest.mark.parametrize("en_curso, guardada, codigo", [
+    # Sin plazas la pista se pierde: un codigo de error hace que la UI repita.
+    (["a", "b", "c"], False, 429),
+    # Ya se esta extrayendo o ya esta guardada: no hay nada que repetir.
+    ([URL, "b", "c"], False, 202),
+    (["a", "b", "c"], True, 202),
+])
+def test_warm_avisa_cuando_lo_descarta_por_falta_de_plazas(
+        cliente, monkeypatch, en_curso, guardada, codigo):
+    from backend.app import ytdlp_source as ys
+    from backend.app.main import BY_NAME
+    monkeypatch.setattr(BY_NAME["ytdlp"], "available", lambda: True)
+    monkeypatch.setattr(ys, "_WARM_TASKS", dict.fromkeys(en_curso))
+    if guardada:
+        ys._warm_put(URL, {"id": "x"})
+    r = cliente.post("/api/download/warm", json={"url": URL})
+    assert r.status_code == codigo
+    assert r.json() == {"warming": False}
+
+
 def test_sin_adelantar_un_audio_usa_la_extraccion_rapida(yt, tmp_path, storage_temporal, monkeypatch):
     from backend.app import stream
     from backend.app.ytdlp_source import YtDlpSource
