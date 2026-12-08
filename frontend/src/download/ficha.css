@@ -1,4 +1,4 @@
-﻿/* ---------------------------------------------------------------------------
+/* ---------------------------------------------------------------------------
    FICHA DE UN RESULTADO (Ficha.jsx), dentro de shared/Sheet.
    ------------------------------------------------------------------------- */
 
@@ -172,7 +172,8 @@
     width: 106px;
   }
 
-  .fb {
+  /* Dos clases: gana a .sheet-body (shared/card.css) cargue antes o despues. */
+  .sheet-body.fb {
     padding: 0 var(--sp-6) var(--sp-6);
   }
 }
