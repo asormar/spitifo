@@ -67,6 +67,17 @@ export function driveSub(info, { pending = false, viaAndroid = false } = {}) {
   return { text: "Conecta tu cuenta", state: null };
 }
 
+export const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/* «12 canciones, 2 listas y 3 guardadas», sin las partes que valgan 0. */
+export function mergeCounts({ songs, playlists, saved }) {
+  return [[songs, "canción", "canciones"], [playlists, "lista"], [saved, "guardada"]]
+    .filter(([n]) => n)
+    .map((part) => plural(...part))
+    .join(", ")
+    .replace(/, ([^,]*)$/, " y $1");
+}
+
 /* El estado de las cookies de YouTube. `fmtDate` entra por parametro para que la
    prueba no dependa del reloj ni del locale del que corre. */
 export function cookieStatus(info, fmtDate) {

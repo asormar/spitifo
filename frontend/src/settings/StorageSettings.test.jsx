@@ -162,3 +162,139 @@ describe("si no se puede leer el almacenamiento", () => {
     expect(button("Reintentar")).toBeUndefined();
   });
 });
+
+describe("dos carpetas «Spitifo» en Drive", () => {
+  const counts = { songs: 12, playlists: 2, saved: 3, repeated: 0, moved: 0, total: 0, error: null };
+  const drive = (merge) => ({ ...info(true, "google"), merge: merge && { ...counts, ...merge } });
+  const card = () => dom.root.find((n) => n.has("merge"))[0];
+  const text = () => card().textContent;
+  const heading = () => card().tags("h3")[0].textContent;
+  const press = (name) => act(() => tap(button(name)));
+  const reread = async (state) => {
+    await act(() => new Promise((done) => setTimeout(done, 1600)));
+    await answer(gets().at(-1), 200, state);
+  };
+
+  it("sin división no hay aviso, ni con otro almacenamiento activo", async () => {
+    await open(drive(null));
+    expect(card()).toBeUndefined();
+    await act(() => render(null, dom.root));
+    calls = [];
+    await open({ ...drive({ state: "split" }), active: "local" });
+    expect(card()).toBeUndefined();
+  });
+
+  it("el aviso cuenta lo que no se ve y «Ahora no» vuelve a él", async () => {
+    await open(drive({ state: "split" }));
+    expect(heading()).toBe("Tienes dos carpetas «Spitifo» en Drive");
+    expect(text()).toContain(
+      "Parte de tu música está en una carpeta que este dispositivo ya no usa: 12 canciones, 2 listas y 3 guardadas no se ven aquí. Puedes juntarlo todo en una sola carpeta."
+    );
+    expect(card().tags("b")[0].textContent).toBe("12 canciones, 2 listas y 3 guardadas");
+
+    await press("Juntar carpetas");
+    expect(heading()).toBe("¿Juntar las dos carpetas?");
+    expect(text()).toContain(
+      "Se moverá todo a la carpeta que ya usas. No se borra nada: la carpeta vieja, vacía, irá a la papelera de Drive, donde puedes recuperarla durante 30 días."
+    );
+    expect(text()).toContain("Antes, abre spitifo en tus otros dispositivos para que se actualicen.");
+    await press("Ahora no");
+    expect(heading()).toBe("Tienes dos carpetas «Spitifo» en Drive");
+    expect(posts("merge")).toHaveLength(0);
+  });
+
+  it.each([
+    [{ songs: 1, playlists: 0, saved: 0 }, "1 canción no se ve aquí"],
+    [{ songs: 0, playlists: 1, saved: 1 }, "1 lista y 1 guardada no se ven aquí"],
+    [{ songs: 2, playlists: 0, saved: 1 }, "2 canciones y 1 guardada no se ven aquí"],
+    [{ songs: 0, playlists: 0, saved: 4 }, "4 guardadas no se ven aquí"],
+  ])("plurales y sin las partes que valen 0: %o", async (given, expected) => {
+    await open(drive({ state: "split", ...given }));
+    expect(text()).toContain(expected);
+  });
+
+  it("«Juntar» manda un solo POST, muestra el avance y al terminar recarga la biblioteca", async () => {
+    await open(drive({ state: "split" }));
+    await press("Juntar carpetas");
+    await act(() => {
+      const go = dom.root.tags("button").find((b) => b.textContent === "Juntar");
+      tap(go);
+      tap(go);
+    });
+    expect(posts("merge")).toHaveLength(1);
+    await answer(posts("merge")[0], 202, {});
+    await answer(gets()[1], 200, drive({ state: "running", moved: 3, total: 40 }));
+
+    expect(heading()).toBe("Juntando carpetas…");
+    expect(spinners(card())).toBe(1);
+    expect(text()).toContain("3 de 40 archivos. Puedes seguir usando la app; si la cierras, seguirá la próxima vez.");
+    const bar = card().find((n) => n.attrs.role === "progressbar")[0];
+    expect([bar.attrs["aria-valuenow"], bar.attrs["aria-valuemax"]].map(Number)).toEqual([3, 40]);
+    expect(onChanged).not.toHaveBeenCalled();
+
+    await reread(drive({ state: "done", moved: 40, total: 40 }));
+    expect(onChanged.mock.calls).toEqual([[{ sameStorage: true }]]);
+    expect(heading()).toBe("✓Listo: todo está en una sola carpeta");
+    expect(text()).toContain(
+      "Ya ves aquí 12 canciones, 2 listas y 3 guardadas. La carpeta vieja está en la papelera de Drive durante 30 días."
+    );
+
+    await press("Entendido");
+    await answer(posts("merge/dismiss")[0], 200, {});
+    await answer(gets().at(-1), 200, drive(null));
+    expect(card()).toBeUndefined();
+    expect(onChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it("contando todavía no hay cifras de archivos", async () => {
+    await open(drive({ state: "running" }));
+    expect(text()).toContain("Puedes seguir usando la app; si la cierras, seguirá la próxima vez.");
+    expect(text()).not.toContain("0 de 0");
+  });
+
+  it.each([
+    [1, "1 canción estaba en las dos carpetas"],
+    [5, "5 canciones estaban en las dos carpetas"],
+  ])("con %i repetidas, en vez de la papelera se dice dónde sigue la copia", async (repeated, first) => {
+    await open(drive({ state: "done", repeated }));
+    expect(card().tags("b")[0].textContent).toBe(first);
+    expect(text()).toContain(
+      `${first}: se usa una y la otra copia sigue en tu Drive, en la carpeta «Spitifo», por si la quieres borrar.`
+    );
+    expect(text()).not.toContain("papelera");
+  });
+
+  it("hecho sin nada que contar no deja la frase a medias", async () => {
+    await open(drive({ state: "done", songs: 0, playlists: 0, saved: 0 }));
+    expect(text()).not.toContain("Ya ves aquí");
+    expect(text()).toContain("La carpeta vieja está en la papelera de Drive durante 30 días.");
+  });
+
+  it.each([
+    [{ moved: 3, total: 40 }, "Faltan 37 archivos."],
+    [{ moved: 39, total: 40 }, "Falta 1 archivo."],
+  ])("si se corta, dice cuánto falta y deja seguir: %o", async (given, left) => {
+    await open(drive({ state: "error", error: "offline", ...given }));
+    expect(heading()).toBe("!No se pudo terminar");
+    expect(card().has("merge--bad")).toBe(true);
+    expect(card().attrs.role).toBe("alert");
+    expect(text()).toContain(
+      `Se perdió la conexión con Drive a mitad. Lo ya movido está a salvo y no hay nada repetido. ${left}`
+    );
+    await press("Seguir juntando");
+    expect(posts("merge")).toHaveLength(1);
+  });
+
+  it("cortado antes de contar no dice «Faltan 0»", async () => {
+    await open(drive({ state: "error", error: "offline" }));
+    expect(text()).not.toContain("Falta");
+  });
+
+  it("otro error lleva el mensaje habitual de Ajustes", async () => {
+    await open(drive({ state: "error", error: "other", moved: 3, total: 40 }));
+    expect(heading()).toBe("!No se pudo terminar");
+    expect(text()).toContain("No se pudo completar. Vuelve a intentarlo.");
+    expect(text()).not.toContain("Se perdió");
+    expect(button("Seguir juntando")).toBeDefined();
+  });
+});
