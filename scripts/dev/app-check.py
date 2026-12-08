@@ -140,6 +140,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--selector", action="append", default=[], metavar="CSS",
                    help="selector CSS a medir, repetible (p. ej. \".srow\": las filas "
                         "de canciones)")
+    p.add_argument("--pulsar", action="append", default=[], metavar="BOTON",
+                   help="antes de la captura, pulsa el boton con ese nombre accesible, "
+                        "repetible y en orden (p. ej. \"Seleccionar\")")
     p.add_argument("--anchos", default=DEFAULT_WIDTHS,
                    help=f"anchos de ventana separados por coma (default: {DEFAULT_WIDTHS})")
     p.add_argument("--tema", choices=["claro", "oscuro"],
@@ -404,7 +407,7 @@ def _measure(page, selectors: list[str]) -> list[dict]:
 def navigate_and_capture(*, base_url: str, token: str, screen: str,
                          playlist: tuple[str, str] | None, selectors: list[str],
                          widths: list[int], theme: str | None, output_dir: Path,
-                         timeout: float) -> list[dict]:
+                         timeout: float, clicks: list[str] = ()) -> list[dict]:
     sync_playwright = _require_playwright()
     timeout_ms = int(timeout * 1000)
     captures = []
@@ -427,6 +430,13 @@ def navigate_and_capture(*, base_url: str, token: str, screen: str,
                 except Exception:
                     pass
                 page.wait_for_timeout(1000)  # las animaciones de entrada
+                for name in clicks:
+                    button = page.get_by_role("button", name=name).first
+                    try:
+                        button.click(timeout=min(timeout_ms, 10000))
+                    except Exception as exc:
+                        raise RuntimeError(f"no encuentro el boton «{name}» en {page.url}") from exc
+                    page.wait_for_timeout(500)
 
                 shot = output_dir / f"{screen}-{width}.png"
                 page.screenshot(path=str(shot))
@@ -462,7 +472,7 @@ def run(args: argparse.Namespace) -> dict:
             captures = navigate_and_capture(
                 base_url=base_url, token=token, screen=args.pantalla, playlist=playlist,
                 selectors=args.selector, widths=widths, theme=args.tema,
-                output_dir=out_dir, timeout=args.timeout,
+                output_dir=out_dir, timeout=args.timeout, clicks=args.pulsar,
             )
     return {
         "screen": args.pantalla,
