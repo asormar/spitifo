@@ -884,10 +884,30 @@ button.allsongs__main {
     --a2: 7%;
   }
 
+  /* En PC cada atajo es una ficha (portada pequena y titulo en una linea), en
+     cuatro columnas de lado a lado del bloque azul. */
   .shortcuts {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    max-width: 640px;
+    position: relative; /* por encima de la sombra del bloque azul */
     margin-inline: 0;
+  }
+
+  .shortcut {
+    flex-direction: row;
+    gap: var(--sp-3);
+    padding: var(--sp-2);
+    border-radius: var(--r-inner);
+    background: var(--s1);
+    text-align: left;
+  }
+
+  .shortcut .cv {
+    --s: var(--sp-10);
+    border-radius: var(--r-sm);
+  }
+
+  .shortcut__t {
+    min-width: 0;
+    font-weight: 700;
   }
 
   .sec {

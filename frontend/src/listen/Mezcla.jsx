@@ -34,7 +34,11 @@ export default function Mezcla({ entries, byKey, ctx, top, recent }) {
   const pc = usePc();
 
   const n = useMemo(() => mixEntries(key, entries, hist, byKey).length, [key, entries, hist, byKey]);
-  const shortcuts = useMemo(() => shortcutEntries(top, recent, 8), [top, recent]);
+  /* En PC, solo filas completas de cuatro: 8 si los hay, si no 4. */
+  const shortcuts = useMemo(() => {
+    const all = shortcutEntries(top, recent, 8);
+    return pc && all.length < 8 ? all.slice(0, 4) : all;
+  }, [top, recent, pc]);
   const mine = source === `mix:${key}`;
   const on = mine && sounding;
   const name = mixName(key);

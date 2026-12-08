@@ -9,9 +9,9 @@ import { canStream, previewTrack, streamTrack } from "./streamTrack.js";
 import { useListen } from "../listen/ListenProvider.jsx";
 import { useShow } from "../listen/Notice.jsx";
 import { coverTone } from "../shared/cover.js";
-import { Cover, Mosaic } from "../listen/cards.jsx";
+import { Cover, Mosaic, NowBadge } from "../listen/cards.jsx";
 import { mosaicTones } from "../listen/home.js";
-import { artistId, artistSource, sameSource } from "../listen/library.js";
+import { albumSource, artistId, artistSource, sameSource } from "../listen/library.js";
 import { mosaicSources } from "../listen/libraryView.js";
 import { keyUrl } from "../shared/api.js";
 import { cx } from "../shared/ui.jsx";
@@ -224,6 +224,9 @@ export function ArtistPage({ view, active }) {
     return out;
   }, [data, model.entries]);
   const hero = useMemo(() => (data ? artistHero(data, data.name, model.entries) : ""), [data, model.entries]);
+  /* El disco puesto va en rosa en su tarjeta, como en el resto de la app. */
+  const queued = useEngine((s) => s.source);
+  const sounding = useEngine((s) => s.playing);
   const playRef = useRef(null);
   const titleRef = useRef(null);
   const menuAt = nav.stack.at(-1)?.type === "downmenu" ? nav.stack.at(-1) : null;
@@ -366,10 +369,11 @@ export function ArtistPage({ view, active }) {
           <div className="apgrid">
             {g.items.map((r) => {
               const own = owns.get(r.id);
+              const cur = sameSource(queued, albumSource(r.artist || data.name, r.title));
               return (
                 <button
                   type="button"
-                  className="apcard"
+                  className={cx("apcard", cur && "is-current")}
                   key={r.id}
                   onPointerEnter={loadAlbumChunk}
                   onFocus={loadAlbumChunk}
@@ -381,7 +385,9 @@ export function ArtistPage({ view, active }) {
                     label={r.artist || data.name}
                     src={r.artwork_url ? thumbUrl(r.artwork_url) : undefined}
                     className="acv apcard__cv"
-                  />
+                  >
+                    {cur && <NowBadge on={sounding} />}
+                  </Cover>
                   <b className="apcard__t">{r.title}</b>
                   {own.label ? (
                     <span className={cx("apcard__pill", own.full && "is-full")}>{own.label}</span>

@@ -5,7 +5,7 @@ import { ArtistPage } from "./ArtistChunk.jsx";
 import { groupArtists, normalizeLibrary } from "../listen/library.js";
 
 /* Sin jsdom: el DOM minimo para montar la pagina del artista de catalogo. */
-const fake = vi.hoisted(() => ({ entries: [], opened: [] }));
+const fake = vi.hoisted(() => ({ entries: [], opened: [], source: null }));
 
 vi.mock("../app/useNav.js", () => ({
   useNav: () => ({ stack: [], open: (view) => fake.opened.push(view), back: () => {} }),
@@ -19,8 +19,11 @@ vi.mock("../listen/ListenProvider.jsx", () => ({
     },
   }),
 }));
+vi.mock("../player/engine.js", () => ({
+  engine: { subscribeState: () => () => {}, getState: () => ({ source: fake.source, playing: false }) },
+}));
 vi.mock("../listen/Notice.jsx", () => ({ useShow: () => () => {} }));
-vi.mock("../listen/cards.jsx", () => ({ Cover: () => null, Mosaic: () => null }));
+vi.mock("../listen/cards.jsx", () => ({ Cover: () => null, Mosaic: () => null, NowBadge: () => null }));
 vi.mock("../shared/Sheet.jsx", () => ({ default: () => null }));
 vi.mock("./icons.jsx", () => ({ Icon: () => null }));
 vi.mock("./ArtistPopulares.jsx", () => ({ default: () => null }));
@@ -78,6 +81,7 @@ const own = () => root.find((n) => n.localName === "button" && n.text.startsWith
 beforeEach(() => {
   fake.entries = [];
   fake.opened = [];
+  fake.source = null;
   vi.stubGlobal("requestAnimationFrame", () => 0);
   vi.stubGlobal("cancelAnimationFrame", () => {});
   vi.stubGlobal("document", {
@@ -108,5 +112,22 @@ describe("artista de catálogo que tienes", () => {
     await mount();
     expect(root.text).toContain("Motomami");
     expect(own()).toHaveLength(0);
+  });
+});
+
+describe("discografía: el disco que suena", () => {
+  const marked = async (source) => {
+    fake.source = source;
+    await mount();
+    return root.find((n) => n.localName === "button" && n.className.split(" ").includes("is-current"));
+  };
+
+  it("marca su tarjeta, sin contar mayúsculas ni tildes", async () => {
+    const found = await marked("album:Rosalia|MOTOMAMI");
+    expect(found.map((n) => n.className)).toEqual(["apcard is-current"]);
+  });
+
+  it.each([null, "artist:ROSALÍA", "album:Otro|Motomami"])("con «%s» no marca ninguna", async (source) => {
+    expect(await marked(source)).toHaveLength(0);
   });
 });

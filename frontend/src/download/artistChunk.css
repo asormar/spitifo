@@ -167,6 +167,9 @@
   overflow-wrap: anywhere;
 }
 
+.apcard.is-current .apcard__cv { box-shadow: 0 0 0 2px var(--sound); }
+.apcard.is-current .apcard__t { color: var(--sound); }
+
 .apcard__m {
   color: var(--mut);
   font-size: var(--fs-label);

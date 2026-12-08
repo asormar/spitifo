@@ -51,3 +51,27 @@ describe("chips de la Mezcla", () => {
     expect(phone).toContain('class="mixes"');
   });
 });
+
+/* X63: en PC solo filas completas de cuatro (8 si los hay, si no 4); el
+   telefono enseña todos, hasta 8. */
+describe("atajos de Inicio", () => {
+  const many = (n) => Array.from({ length: n }, (_, i) => song(`T${i}`));
+  const count = async (n) => {
+    const list = many(n);
+    const html = await renderToStringAsync(
+      <Mezcla entries={list} byKey={new Map(list.map((e) => [e.key, e]))} ctx={{}} top={list} recent={[]} />
+    );
+    return html.split('class="shortcut"').length - 1;
+  };
+
+  it.each([[3, 3], [4, 4], [5, 4], [7, 4], [8, 8], [12, 8]])("en PC, con %i salen %i", async (n, shown) => {
+    pc = true;
+    expect(await count(n)).toBe(shown);
+  });
+
+  it("en el teléfono salen todos, hasta 8", async () => {
+    pc = false;
+    expect(await count(5)).toBe(5);
+    expect(await count(12)).toBe(8);
+  });
+});

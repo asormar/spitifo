@@ -1,6 +1,9 @@
 import { useState } from "react";
 import { coverOwner, coverTone, toneClass, toneVars } from "../shared/cover.js";
 import { cx } from "../shared/ui.jsx";
+import { albumSource, sameSource } from "../listen/library.js";
+import { Bars } from "../listen/rows.jsx";
+import { useEngine } from "../player/useEngine.js";
 import { shelfThumbUrl } from "./artwork.js";
 import { loadAlbumChunk } from "./albumChunk.js";
 import "./albumShelf.css";
@@ -18,7 +21,7 @@ const initial = (label) => (String(label || "").trim()[0] || "?").toUpperCase();
 
 /* La portada de iTunes; sin ella (o si no carga) el tono generado, igual que
    Thumb. Cuadrada, como la de un disco. */
-function AlbumCover({ album }) {
+function AlbumCover({ album, children }) {
   const [broken, setBroken] = useState(false);
   const tone = coverTone(album.artist, album.title);
   return (
@@ -36,21 +39,27 @@ function AlbumCover({ album }) {
           onError={() => setBroken(true)}
         />
       )}
+      {children}
     </span>
   );
 }
 
 export function AlbumCard({ album, onOpen }) {
+  /* Lo puesto, aunque este en pausa, va en rosa como las demas tarjetas. */
+  const current = useEngine((s) => sameSource(s.source, albumSource(album.artist, album.title)));
+  const playing = useEngine((s) => current && s.playing);
   return (
     <button
       type="button"
-      className="alcard"
+      className={cx("alcard", current && "is-current")}
       aria-label={`Abrir el álbum ${album.title}`}
       onPointerEnter={loadAlbumChunk}
       onFocus={loadAlbumChunk}
       onClick={(e) => onOpen(album, e.currentTarget)}
     >
-      <AlbumCover album={album} />
+      <AlbumCover album={album}>
+        {current && <span className="cv__now"><Bars on={playing} /></span>}
+      </AlbumCover>
       <b className="alcard__t">{album.title || "sin título"}</b>
       <span className="alcard__m">Álbum · {album.year || "—"}</span>
     </button>
