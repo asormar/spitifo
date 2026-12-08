@@ -20,7 +20,7 @@ import PlaylistPicker from "./PlaylistPicker.jsx";
 import ArtSheet from "./ArtSheet.jsx";
 import { songTarget } from "./artLogic.js";
 import { useNav } from "../app/useNav.js";
-import { ITEMS } from "../app/navigation.js";
+import { ITEMS } from "../app/Nav.jsx";
 import { closePlayer } from "../player/useDock.js";
 import { MenuBody, MenuSurface } from "../download/ResultMenu.jsx";
 import { goToArtistWhenCurrent, pickResultAction } from "../download/resultMenuActions.js";
