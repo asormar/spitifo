@@ -204,8 +204,9 @@ export function createEngine({
      saltos llegaban frios. Ahora se arma tambien al cargar. Los previews (30 s
      remotos) no se tocan; el guardia evita repetir una clave ya pedida (si la
      peticion fallo, se repite una vez) y la olvida al dejar de ser de las
-     siguientes: el backend descarta claves con la cola llena y hay que poder
-     pedirlas otra vez. */
+     siguientes. El backend puede perderla despues del 202 (cola llena, bajada
+     fallida, cache llena): las que siguen por delante viajan en `keep` con la
+     proxima peticion, sin peticiones de mas. */
   const PREFETCH_AHEAD = 2;
   const prefetchNext = () => {
     const candidates = state.queue.slice(
@@ -225,13 +226,15 @@ export function createEngine({
     for (const key of prefetched.keys()) {
       if (!candidates.some((t) => t.key === key)) prefetched.delete(key);
     }
+    /* Las marcas que quedan; el backend ignora la propia clave. */
+    const keep = [...prefetched.keys()];
     for (const candidate of candidates) {
       if (candidate?.kind !== "library" || !candidate.key) continue;
       askOnce(prefetched, candidate.key, () =>
         fetchFn(`${API}/prefetch`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ key: candidate.key }),
+          body: JSON.stringify({ key: candidate.key, keep }),
         })
       );
     }
