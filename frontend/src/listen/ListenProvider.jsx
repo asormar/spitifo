@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useRef } from "react";
 import { isOverlay } from "../app/navigation.js";
-import { backToLabel, crossGo } from "../app/crossMode.js";
+import { backToLabel, crossGo, crossTarget } from "../app/crossMode.js";
 import { requestSearch } from "../download/searchRequest.js";
 import { albumView, artistView } from "./entityLinks.js";
 import { keyUrl } from "../shared/api.js";
@@ -54,6 +54,10 @@ export default function ListenProvider({ files, nav, leaveNp, locationToken, sto
   /* Solo se leen las acciones (estables): depender de `nav` entero
      reconstruiria el contexto en cada cambio de pestana. */
   const { open: navOpen, back: navBack, replace: navReplace, getStack } = nav;
+  /* Ref actualizada en cada render: permite leer la pestaña/pila vigente desde
+     callbacks del contexto sin recrear el contexto en cada render. */
+  const navRef = useRef(nav);
+  navRef.current = nav;
   const [noticeNode, show] = useNotice();
   /* Aperturas de pagina o de menu: solo vale la ultima si el chunk aun no ha
      llegado. */
@@ -213,11 +217,12 @@ export default function ListenProvider({ files, nav, leaveNp, locationToken, sto
        esta en la biblioteca se cae a la busqueda, que es lo unico honesto
        mientras no haya un id de catalogo resuelto. */
     const openEntity = (kind, name, entry) => {
+      const cur = navRef.current;
       const view = kind === "artista" ? artistView(name, model.entries) : albumView(entry.artist, name);
-      if (view) crossGo(nav, view, { tab: nav.tab, label: name });
+      if (view) crossGo(cur, view, { tab: cur.tab, label: name });
       else {
         requestSearch(name);
-        nav.goTab("search", { root: true });
+        cur.goTab("search", { root: true });
       }
     };
 
@@ -234,7 +239,7 @@ export default function ListenProvider({ files, nav, leaveNp, locationToken, sto
       openMenu,
       show,
       /* «Volver a…»: el nombre de donde se cierra, no un generico. */
-      backLabel: () => backToLabel(nav),
+      backLabel: () => backToLabel(navRef.current),
       /* Token del sitio actual: las acciones que esperan la red lo guardan al
          empezar y solo actuan si sigue igual al resolverse. */
       locationToken,
@@ -269,6 +274,17 @@ export default function ListenProvider({ files, nav, leaveNp, locationToken, sto
           if (leaveNp?.(() => navOpen(v))) return;
           navReplace(v);
         }),
+      /* Igual que goTo, pero para destinos que pueden saltar de pestaña
+         (catálogo): conserva la migaja de origen. */
+      goToCross: (v, origin) =>
+        whenReady(pageReady, loadPageHost, () => {
+          const doGo = () => crossGo(navRef.current, v, origin);
+          if (leaveNp?.(() => { doGo(); })) return;
+          const target = crossTarget(v, origin);
+          if (!target) return;
+          if (target.kind === "open" || navRef.current.tab === "search") navReplace(target.view);
+          else navRef.current.goTo("search", target.view);
+        }),
       back: navBack,
       song: (entry, list, extra) => (
         <SongRow
@@ -299,9 +315,11 @@ export default function ListenProvider({ files, nav, leaveNp, locationToken, sto
           <LazyOverlays
             top={overlay}
             byKey={model.byKey}
+            entries={model.entries}
             back={navBack}
             replace={navReplace}
             goTo={value.ctx.goTo}
+            goToCross={value.ctx.goToCross}
             show={show}
             locationToken={locationToken}
             storage={model.storage}
