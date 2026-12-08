@@ -70,7 +70,7 @@ function LibraryRow({ list, byKey, savedById, ctx }) {
     : `Lista · ${songs(total)}`;
   return (
     <Row name={list.name} sub={sub} playing={playing}
-      onClick={() => ctx.open({ type: "list", id: list.id })}
+      onClick={() => ctx.open({ type: "list", id: list.id, name: list.name })}
       cover={srcs.length ? <img src={srcs[0]} alt="" loading="lazy" decoding="async" />
         : <span className="cv" aria-hidden="true">
           {list.is_folder ? <Icon name="Folder" weight="fill" size="lg" /> : <Icon name="MusicNotes" size="lg" />}
@@ -99,7 +99,7 @@ function Rows({ cards, model, savedById, ctx, heads }) {
             ) : (
               <Row name={item.name}
                 sub={artist ? `Artista · ${songs(item.entries.length)}` : `Álbum · ${item.artist}`}
-                onClick={() => ctx.open({ type: kind, id: item.id })}
+                onClick={() => ctx.open({ type: kind, id: item.id, name: item.name })}
                 cover={<Cover size={48} round={artist} label={item.name} target={item.id}
                   tone={artist ? toneOf(item.name) : albumTone(item.artist, item.name)}
                   src={coverOf(item.entries)} />} />
@@ -149,7 +149,7 @@ export default function LibraryHome({ model, ctx }) {
   };
 
   const folderRow = (
-    <FolderRow folders={folders} onOpen={(f) => ctx.open({ type: "list", id: f.id })}
+    <FolderRow folders={folders} onOpen={(f) => ctx.open({ type: "list", id: f.id, name: f.name })}
       onNew={() => setNaming(true)} />
   );
   const folderField = naming && (

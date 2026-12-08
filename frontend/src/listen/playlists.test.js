@@ -128,6 +128,30 @@ describe("editing", () => {
     expect(calls[1].body.keys).toEqual(["k1", "k2", "k3"]);
   });
 
+  it("addKeys revierte solo esa operación si el guardado falla", async () => {
+    const { store, calls, errors } = await loaded([P("a", "A", ["k1"])]);
+    expect(store.addKeys("a", ["k2"])).toBe(1);
+    expect(store.getState().list[0].keys).toEqual(["k1", "k2"]);
+    await tick();
+    calls[1].resolve(json(503, { code: "nope" }));
+    await tick();
+    expect(store.getState().list[0].keys).toEqual(["k1"]);
+    expect(errors).toHaveLength(1);
+  });
+
+  it("addKeys no pisa un cambio posterior al revertir un fallo", async () => {
+    const { store, calls, errors } = await loaded([P("a", "A", ["k1"])]);
+    store.addKeys("a", ["k2"]);
+    store.addKeys("a", ["k3"]);
+    expect(store.getState().list[0].keys).toEqual(["k1", "k2", "k3"]);
+    await tick();
+    // falla el guardado de k2; k3 (cambio posterior) no se pisa
+    calls[1].resolve(json(503, { code: "nope" }));
+    await tick();
+    expect(store.getState().list[0].keys).toEqual(["k1", "k3"]);
+    expect(errors).toHaveLength(1);
+  });
+
   it("removeKey and move change the order and send the result", async () => {
     const { store, calls } = await loaded([P("a", "A", ["x", "y", "z"])]);
     expect(store.move("a", 0, 2)).toBe(true);
@@ -206,7 +230,7 @@ describe("failures", () => {
     expect(store.getState().list[0].name).toBe("Alfa");
   });
 
-  it("discards the writes queued behind a failed one", async () => {
+  it("keeps later local changes when an earlier save fails", async () => {
     const { store, calls, errors } = await loaded([P("a", "Alfa", ["k1"])]);
     store.addKeys("a", ["k2"]);
     store.addKeys("a", ["k3"]);
@@ -215,7 +239,7 @@ describe("failures", () => {
     await tick();
     expect(calls).toHaveLength(2);
     expect(errors).toHaveLength(1);
-    expect(store.getState().list[0].keys).toEqual(["k1"]);
+    expect(store.getState().list[0].keys).toEqual(["k1", "k3"]);
   });
 
   it("a change made after the failure is sent normally", async () => {

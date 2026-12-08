@@ -108,7 +108,8 @@ describe("vista de lista de Tu biblioteca en escritorio", () => {
     const row = all("lrow")[0];
     expect(all("cv--round", row)).toHaveLength(1);
     await press(row);
-    expect(open).toHaveBeenCalledWith({ type: "artist", id: model.index.artists.find((a) => a.name === "Imagine Dragons").id });
+    const artist = model.index.artists.find((a) => a.name === "Imagine Dragons");
+    expect(open).toHaveBeenCalledWith({ type: "artist", id: artist.id, name: artist.name });
   });
 
   it("la fila de un álbum lleva portada cuadrada y abre su ficha", async () => {
@@ -117,7 +118,8 @@ describe("vista de lista de Tu biblioteca en escritorio", () => {
     expect(all("cv", row)).toHaveLength(1);
     expect(all("cv--round", row)).toHaveLength(0);
     await press(row);
-    expect(open).toHaveBeenCalledWith({ type: "album", id: model.index.albums[0].id });
+    const album = model.index.albums[0];
+    expect(open).toHaveBeenCalledWith({ type: "album", id: album.id, name: album.name });
   });
 });
 

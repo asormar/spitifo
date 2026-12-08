@@ -26,6 +26,11 @@ describe("sourceCaption", () => {
     expect(sourceCaption("list:Para correr", track)).toEqual({ head, name: "Para correr" });
   });
 
+  it("shows the album of an artist|album source as written (X45)", () => {
+    expect(sourceCaption("album:Nick Cave|Skeleton Tree", track)).toEqual({ head, name: "Skeleton Tree" });
+    expect(sourceCaption("artist:Nick Cave & Warren Ellis", track)).toEqual({ head, name: "Nick Cave & Warren Ellis" });
+  });
+
   it("keeps colons inside the name", () => {
     expect(sourceCaption("album:Vol. 2: Live", track).name).toBe("Vol. 2: Live");
   });

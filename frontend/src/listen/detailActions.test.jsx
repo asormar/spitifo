@@ -105,7 +105,7 @@ const HEADERS = {
     html: () => own({ type: "list", id: "p1" }),
   },
   "tu álbum": {
-    source: "album:El mal querer",
+    source: "album:ROSALÍA|El mal querer",
     buttons: async () => fromHtml(own({ type: "album", id: index.albums[0].id })),
     top: ["Volver", "Compartir El mal querer", "Más opciones de El mal querer"],
     line: "ROSALÍA · 2 canciones, 31 min",
@@ -119,7 +119,7 @@ const HEADERS = {
     html: () => own({ type: "artist", id: index.artists[0].id }),
   },
   "álbum del catálogo": {
-    source: "album:MOTOMAMI",
+    source: "album:rosalia|motomami",
     buttons: async () => fromHtml(toString(<AlbumSheet album={DETAIL.album} onClose={() => {}} />)),
     top: ["Cerrar el álbum", "Guardar el álbum", "Compartir MOTOMAMI", "Más opciones de MOTOMAMI"],
     line: "ROSALÍA · 2022 · 2 canciones",

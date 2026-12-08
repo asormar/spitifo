@@ -6,7 +6,7 @@ import { Icon } from "./icons.jsx";
 import { Bars, initial } from "./rows.jsx";
 import { openNewList } from "./newList.js";
 import { albumTone, mosaicTones, songs, toneOf } from "./home.js";
-import { DOWNLOAD_FILTERS, rowArt } from "./library.js";
+import { DOWNLOAD_FILTERS, albumSource, artistSource, rowArt, sameSource } from "./library.js";
 import { useMore } from "./useMore.js";
 import { useSaved } from "./saved.js";
 import { useArtRecord } from "./art.js";
@@ -141,8 +141,8 @@ export function Card({ cover, title, sub, round, current, playing = current, lab
    `source` es el origen que ponen a la cola las fichas y los resultados al
    reproducirlo ("album:X"). Las barras van sobre su portada. */
 function GroupCard({ source, cover, ...card }) {
-  const current = useEngine((s) => s.source === source);
-  const playing = useEngine((s) => s.source === source && s.playing);
+  const current = useEngine((s) => sameSource(s.source, source));
+  const playing = useEngine((s) => sameSource(s.source, source) && s.playing);
   return (
     <Card
       {...card}
@@ -157,10 +157,10 @@ function GroupCard({ source, cover, ...card }) {
    los resultados y las paginas "Ver todo". `sub` solo si la vista lo pide. */
 export const ArtistCard = ({ g, ctx, sub }) => (
   <GroupCard
-    source={`artist:${g.name}`}
+    source={artistSource(g.name)}
     round
     label={`Abrir artista ${g.name}`}
-    onClick={() => ctx.open({ type: "artist", id: g.id })}
+    onClick={() => ctx.open({ type: "artist", id: g.id, name: g.name })}
     cover={<Cover tone={toneOf(g.name)} label={g.name} src={coverOf(g.entries)} target={g.id} round />}
     title={g.name}
     sub={sub}
@@ -169,9 +169,9 @@ export const ArtistCard = ({ g, ctx, sub }) => (
 
 export const AlbumCard = ({ g, ctx, sub = g.artist }) => (
   <GroupCard
-    source={`album:${g.name}`}
+    source={albumSource(g.artist, g.name)}
     label={`Abrir álbum ${g.name}, ${g.artist}`}
-    onClick={() => ctx.open({ type: "album", id: g.id })}
+    onClick={() => ctx.open({ type: "album", id: g.id, name: g.name })}
     cover={<Cover tone={albumTone(g.artist, g.name)} label={g.name} src={coverOf(g.entries)} target={g.id} />}
     title={g.name}
     sub={sub}
@@ -197,7 +197,7 @@ export function ListCard({ list, byKey, ctx, sub }) {
     <GroupCard
       source={`list:${list.name}`}
       label={`${list.is_folder ? "Carpeta" : "Lista"} ${list.name}, ${text}`}
-      onClick={() => ctx.open({ type: "list", id: list.id })}
+      onClick={() => ctx.open({ type: "list", id: list.id, name: list.name })}
       cover={
         list.cover_key
           ? <Cover tone={tones[0]} label={list.name} src={keyUrl(list.cover_key)} />

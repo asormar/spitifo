@@ -10,10 +10,10 @@ vi.mock("../player/engine.js", () => ({
 import { AlbumCard, ArtistCard, Card, ListCard } from "./cards.jsx";
 
 const entries = [{ key: "k1", artist: "ROSALÍA", album: "EL MAL QUERER" }];
-const album = { id: "album:a", name: "EL MAL QUERER", artist: "ROSALÍA", entries };
-const other = { id: "album:b", name: "MOTOMAMI", artist: "ROSALÍA", entries };
-const artist = { id: "artist:a", name: "ROSALÍA", entries };
-const otherArtist = { id: "artist:b", name: "Bad Gyal", entries };
+const album = { id: "album:rosalia|el mal querer", name: "EL MAL QUERER", artist: "ROSALÍA", entries };
+const other = { id: "album:rosalia|motomami", name: "MOTOMAMI", artist: "ROSALÍA", entries };
+const artist = { id: "artist:rosalia", name: "ROSALÍA", entries };
+const otherArtist = { id: "artist:bad gyal", name: "Bad Gyal", entries };
 const list = { id: "l1", name: "Verano", keys: ["k1"] };
 const otherList = { id: "l2", name: "Invierno", keys: ["k1"] };
 const ctx = { open: () => {} };
@@ -30,8 +30,8 @@ async function paint(node) {
 }
 
 const CARDS = {
-  album: [<AlbumCard g={album} ctx={ctx} />, "album:EL MAL QUERER"],
-  artist: [<ArtistCard g={artist} ctx={ctx} />, "artist:ROSALÍA"],
+  album: [<AlbumCard g={album} ctx={ctx} />, album.id],
+  artist: [<ArtistCard g={artist} ctx={ctx} />, artist.id],
   list: [<ListCard list={list} byKey={byKey} ctx={ctx} />, "list:Verano"],
 };
 const OTHERS = [
@@ -70,6 +70,28 @@ describe.each(Object.entries(CARDS))("tarjeta de %s", (kind, [card, source]) => 
   });
 });
 
+describe("X45/X46 origen de álbum/artista", () => {
+  it("no marca dos álbumes con el mismo nombre de artistas distintos", async () => {
+    const a = { id: "album:artista a|grandes exitos", name: "Grandes Éxitos", artist: "Artista A", entries };
+    const b = { id: "album:artista b|grandes exitos", name: "Grandes Éxitos", artist: "Artista B", entries };
+    Object.assign(state, { source: a.id, playing: true });
+    expect((await paint(<AlbumCard g={a} ctx={ctx} />)).classes).toContain("is-current");
+    expect((await paint(<AlbumCard g={b} ctx={ctx} />)).classes).not.toContain("is-current");
+  });
+
+  it("marca el artista aunque el nombre lleve otras mayúsculas o tildes", async () => {
+    const g = { id: "artist:rosalia", name: "ROSALÍA", entries };
+    Object.assign(state, { source: "artist:rosalia", playing: true });
+    expect((await paint(<ArtistCard g={g} ctx={ctx} />)).classes).toContain("is-current");
+  });
+
+  it("marca el álbum aunque el origen llegue con mayúsculas/tildes distintas", async () => {
+    const g = { id: "album:rosalia|el mal querer", name: "EL MAL QUERER", artist: "ROSALÍA", entries };
+    Object.assign(state, { source: "album:rosalia|el mal querer", playing: true });
+    expect((await paint(<AlbumCard g={g} ctx={ctx} />)).classes).toContain("is-current");
+  });
+});
+
 describe("lista con portada propia", () => {
   it("pone las barras sobre la portada", async () => {
     Object.assign(state, { source: "list:Verano", playing: true });
@@ -78,7 +100,7 @@ describe("lista con portada propia", () => {
   });
 });
 
-/* Las tarjetas de cancion de Inicio solo pasan `current`: no cambian. */
+/* Las tarjetas de canción de Inicio solo pasan `current`: no cambian. */
 describe("Card sin `playing`", () => {
   it("sigue a `current`", async () => {
     const on = await paint(<Card current title="x" />);

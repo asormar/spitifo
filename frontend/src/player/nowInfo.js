@@ -35,14 +35,17 @@ export function sourceCaption(source, track) {
 
   const at = typeof source === "string" ? source.indexOf(":") : -1;
   const kind = at < 0 ? "" : source.slice(0, at);
-  const name = at < 0 ? "" : source.slice(at + 1).trim();
+  const raw = at < 0 ? "" : source.slice(at + 1).trim();
 
-  if (kind === "library") return { head: HEAD, name: name || "Tu biblioteca" };
-  if (kind === "mix" && name) return { head: HEAD, name: `Mezcla · ${mixName(name)}` };
-  if (kind === "search" && name) return { head: HEAD, name: `Resultados de «${name}»` };
-  if ((kind === "album" || kind === "artist" || kind === "list") && name) {
-    return { head: HEAD, name };
+  if (kind === "library") return { head: HEAD, name: raw || "Tu biblioteca" };
+  if (kind === "mix" && raw) return { head: HEAD, name: `Mezcla · ${mixName(raw)}` };
+  if (kind === "search" && raw) return { head: HEAD, name: `Resultados de «${raw}»` };
+  /* `album:<artista>|<album>` (albumSource) o, de antes, `album:<album>`. */
+  if (kind === "album" && raw) {
+    const bar = raw.indexOf("|");
+    return { head: HEAD, name: (bar >= 0 ? raw.slice(bar + 1).trim() : raw) || album };
   }
+  if ((kind === "artist" || kind === "list") && raw) return { head: HEAD, name: raw };
   return { head: HEAD, name: album || artist };
 }
 

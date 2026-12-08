@@ -24,7 +24,7 @@ import "./rows.css";
 import { engine } from "../player/engine.js";
 import { useEngine } from "../player/useEngine.js";
 import { previewTrack, streamTrack } from "./streamTrack.js";
-import { toTrack } from "../listen/library.js";
+import { albumSource, sameSource, toTrack } from "../listen/library.js";
 import { songFromResult } from "../shared/songId.js";
 import { saved, useSaved } from "../listen/saved.js";
 import { maybeAutoDownloadMany } from "../listen/saveSong.js";
@@ -77,7 +77,7 @@ export function AlbumSheet({ album, query, anchor, onClose }) {
   const missing = tracks.filter((t) => t.extra?.has_full === false && !isOwned(t));
   const full = fullTracks.length;
   const ask = query || `${album.artist} ${album.title}`;
-  const source = useMemo(() => `album:${album.title}`, [album.title]);
+  const source = useMemo(() => albumSource(album.artist, album.title), [album.artist, album.title]);
   const nav = useNav();
   const [fmt] = useDownloadFormat();
   const menuAt = nav.stack.at(-1)?.type === "downmenu" ? nav.stack.at(-1) : null;
@@ -135,7 +135,7 @@ export function AlbumSheet({ album, query, anchor, onClose }) {
     }),
     [playable, mine, source]
   );
-  const onAir = useEngine((s) => s.source === source && s.playing);
+  const onAir = useEngine((s) => sameSource(s.source, source) && s.playing);
   const escuchar = () => {
     if (!lista.length) return;
     engine.play(lista[0], { queue: lista, index: 0, source });

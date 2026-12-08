@@ -120,6 +120,14 @@ export const emptyFilterNote = (filter) =>
 /* Los ids de las paginas de artista y album: los de groupArtists y
    groupAlbums, para ir de una cancion a su album o su artista sin agrupar. */
 export const artistId = (entry) => `artist:${fold(entry.artist)}`;
+/* El origen de lo que suena (la cola y la marca de «sonando»): legible, porque
+   «Sonando desde» lo enseña tal cual, y con el artista dentro del de un album,
+   porque dos albumes pueden llamarse igual (X45). Se compara con `sameSource`,
+   que pliega mayusculas y tildes (X46). */
+export const albumSource = (artist, album) => `album:${artist ?? ""}|${album ?? ""}`;
+export const artistSource = (artist) => `artist:${artist ?? ""}`;
+export const sameSource = (a, b) => a != null && b != null && fold(a) === fold(b);
+
 export const albumId = (entry) => (entry.album ? `album:${fold(entry.artist)}|${fold(entry.album)}` : null);
 
 export function groupArtists(entries) {

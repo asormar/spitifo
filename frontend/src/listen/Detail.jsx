@@ -12,6 +12,7 @@ import { useNav } from "../app/useNav.js";
 import { keyUrl } from "../shared/api.js";
 import { crossGo } from "../app/crossMode.js";
 import { artistView, fetchArtistGenres, relatedArtists } from "./entityLinks.js";
+import { albumSource, artistSource, sameSource } from "./library.js";
 import { useReco } from "../discover/reco.js";
 import { AlbumCard, Cover, ListCard, Mosaic, SectionHead, Shelf, coverOf } from "./cards.jsx";
 import { detailMeta, detailOf } from "./detail.js";
@@ -342,7 +343,11 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
 
   const found = d.state === "ok";
   /* «Pausar» mientras suena lo de esta ficha: su origen en la cola. */
-  const onAir = useEngine((s) => found && s.playing && s.source === `${d.kind}:${d.name}`);
+  const source = !found ? null
+    : d.kind === "list" ? `list:${d.name}`
+    : d.kind === "album" ? albumSource(d.artist, d.name)
+    : artistSource(d.name);
+  const onAir = useEngine((s) => found && s.playing && sameSource(s.source, source));
   /* El color sale de la portada que se ve; en una lista sin portada propia, de
      la primera del mosaico. */
   const tint = useHeaderTint(
@@ -373,7 +378,7 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
   const { who, much, liner: shownLiner } = detailMeta(d, storage, merged);
 
   /* Origen de la cola: "Sonando desde" el album, el artista o la lista. */
-  const from = `${kind}:${name}`;
+  const from = source;
   const play = () => (onAir ? engine.toggle() : ctx.playGroup(shownSongs.length ? shownSongs : rows, false, from));
   const shuffle = () => ctx.playGroup(shownSongs.length ? shownSongs : rows, true, from);
 
