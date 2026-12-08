@@ -14,7 +14,7 @@ import pytest
 from starlette.testclient import TestClient
 
 from backend.app import main
-from backend.app.cloud.cache import AudioCache
+from backend.app.cloud.cache import INDEX_NAME, AudioCache
 from backend.app.cloud.drive import DriveStorage
 from backend.app.main import create_app
 from backend.app.storage import set_storage
@@ -100,8 +100,11 @@ CLAVES = [f"A/A - {i}.mp3" for i in range(6)]
 
 def _vaciar(cache):
     """Como una expulsion del LRU: el audio ya no esta en el disco."""
-    for archivo in cache.root.glob("*.mp3"):
-        archivo.unlink()
+    # Sin filtrar por extension: la cache la guarda en mayusculas (`.MP3`) y
+    # un `glob("*.mp3")` solo la encuentra donde el disco no las distingue.
+    for archivo in cache.root.iterdir():
+        if archivo.name != INDEX_NAME:
+            archivo.unlink()
 
 
 @pytest.fixture
