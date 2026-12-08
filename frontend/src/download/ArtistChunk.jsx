@@ -11,7 +11,7 @@ import { useShow } from "../listen/Notice.jsx";
 import { coverTone } from "../shared/cover.js";
 import { Cover, Mosaic } from "../listen/cards.jsx";
 import { mosaicTones } from "../listen/home.js";
-import { artistId } from "../listen/library.js";
+import { artistId, artistSource, sameSource } from "../listen/library.js";
 import { mosaicSources } from "../listen/libraryView.js";
 import { keyUrl } from "../shared/api.js";
 import { cx } from "../shared/ui.jsx";
@@ -60,9 +60,9 @@ const SECTIONS = [
    filas; Aleatorio, esa cola barajada. Envuelve el hook aparte para poder
    montarlo solo si hay canciones. */
 function ArtistPlay({ songs, name, query, btnRef }) {
-  const source = artistId({ artist: name });
+  const source = artistSource(name);
   const { play, isCurrent, playing } = useResultPlayback({ t: songs[0], query, queue: songs, source });
-  const onAir = useEngine((s) => s.source === source && s.playing);
+  const onAir = useEngine((s) => sameSource(s.source, source) && s.playing);
   /* La cola de la hoja del album: entera si hay video, si no el avance. */
   const shuffle = () => {
     const queue = songs

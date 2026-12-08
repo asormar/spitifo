@@ -6,7 +6,7 @@ import { Icon } from "./icons.jsx";
 import { Bars, initial } from "./rows.jsx";
 import { openNewList } from "./newList.js";
 import { albumTone, mosaicTones, songs, toneOf } from "./home.js";
-import { DOWNLOAD_FILTERS, rowArt } from "./library.js";
+import { DOWNLOAD_FILTERS, albumSource, artistSource, rowArt, sameSource } from "./library.js";
 import { useMore } from "./useMore.js";
 import { useSaved } from "./saved.js";
 import { useArtRecord } from "./art.js";
@@ -141,8 +141,8 @@ export function Card({ cover, title, sub, round, current, playing = current, lab
    `source` es el origen que ponen a la cola las fichas y los resultados al
    reproducirlo ("album:X"). Las barras van sobre su portada. */
 function GroupCard({ source, cover, ...card }) {
-  const current = useEngine((s) => s.source === source);
-  const playing = useEngine((s) => s.source === source && s.playing);
+  const current = useEngine((s) => sameSource(s.source, source));
+  const playing = useEngine((s) => sameSource(s.source, source) && s.playing);
   return (
     <Card
       {...card}
@@ -157,7 +157,7 @@ function GroupCard({ source, cover, ...card }) {
    los resultados y las paginas "Ver todo". `sub` solo si la vista lo pide. */
 export const ArtistCard = ({ g, ctx, sub }) => (
   <GroupCard
-    source={g.id}
+    source={artistSource(g.name)}
     round
     label={`Abrir artista ${g.name}`}
     onClick={() => ctx.open({ type: "artist", id: g.id, name: g.name })}
@@ -169,7 +169,7 @@ export const ArtistCard = ({ g, ctx, sub }) => (
 
 export const AlbumCard = ({ g, ctx, sub = g.artist }) => (
   <GroupCard
-    source={g.id}
+    source={albumSource(g.artist, g.name)}
     label={`Abrir álbum ${g.name}, ${g.artist}`}
     onClick={() => ctx.open({ type: "album", id: g.id, name: g.name })}
     cover={<Cover tone={albumTone(g.artist, g.name)} label={g.name} src={coverOf(g.entries)} target={g.id} />}

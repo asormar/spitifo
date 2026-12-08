@@ -26,9 +26,9 @@ describe("sourceCaption", () => {
     expect(sourceCaption("list:Para correr", track)).toEqual({ head, name: "Para correr" });
   });
 
-  it("reads canonical album/artist ids without showing the folded id", () => {
-    expect(sourceCaption("album:nick cave|skeleton tree", track)).toEqual({ head, name: "Skeleton Tree" });
-    expect(sourceCaption("artist:nick cave", track)).toEqual({ head, name: "Nick Cave" });
+  it("shows the album of an artist|album source as written (X45)", () => {
+    expect(sourceCaption("album:Nick Cave|Skeleton Tree", track)).toEqual({ head, name: "Skeleton Tree" });
+    expect(sourceCaption("artist:Nick Cave & Warren Ellis", track)).toEqual({ head, name: "Nick Cave & Warren Ellis" });
   });
 
   it("keeps colons inside the name", () => {

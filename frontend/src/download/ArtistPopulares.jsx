@@ -15,7 +15,7 @@ import { rowKey } from "../shared/api.js";
 import { songIdOf } from "../shared/songId.js";
 import { useShow } from "../listen/Notice.jsx";
 import { useListen } from "../listen/ListenProvider.jsx";
-import { artistId as artistSource } from "../listen/library.js";
+import { artistSource } from "../listen/library.js";
 import "./rows.css";
 import "./artistChunk.css";
 
@@ -158,7 +158,7 @@ export default function ArtistPopulares({ name, artistId, results, query = name,
                   i={i}
                   query={query}
                   queue={songs}
-                  source={artistSource({ artist: name })}
+                  source={artistSource(name)}
                   variant="popular"
                   downloaded={downloadedIds.has(songIdOf(t))}
                   onDl={onDl}

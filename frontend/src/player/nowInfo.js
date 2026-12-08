@@ -40,17 +40,12 @@ export function sourceCaption(source, track) {
   if (kind === "library") return { head: HEAD, name: raw || "Tu biblioteca" };
   if (kind === "mix" && raw) return { head: HEAD, name: `Mezcla · ${mixName(raw)}` };
   if (kind === "search" && raw) return { head: HEAD, name: `Resultados de «${raw}»` };
+  /* `album:<artista>|<album>` (albumSource) o, de antes, `album:<album>`. */
   if (kind === "album" && raw) {
     const bar = raw.indexOf("|");
-    const name = bar >= 0 ? (album || raw.slice(bar + 1).trim()) : raw;
-    return { head: HEAD, name };
+    return { head: HEAD, name: (bar >= 0 ? raw.slice(bar + 1).trim() : raw) || album };
   }
-  if (kind === "artist" && raw) {
-    return { head: HEAD, name: artist || raw };
-  }
-  if (kind === "list" && raw) {
-    return { head: HEAD, name: raw };
-  }
+  if ((kind === "artist" || kind === "list") && raw) return { head: HEAD, name: raw };
   return { head: HEAD, name: album || artist };
 }
 

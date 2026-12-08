@@ -105,14 +105,14 @@ const HEADERS = {
     html: () => own({ type: "list", id: "p1" }),
   },
   "tu álbum": {
-    source: "album:rosalia|el mal querer",
+    source: "album:ROSALÍA|El mal querer",
     buttons: async () => fromHtml(own({ type: "album", id: index.albums[0].id })),
     top: ["Volver", "Compartir El mal querer", "Más opciones de El mal querer"],
     line: "ROSALÍA · 2 canciones, 31 min",
     html: () => own({ type: "album", id: index.albums[0].id }),
   },
   "tu artista": {
-    source: "artist:rosalia",
+    source: "artist:ROSALÍA",
     buttons: async () => fromHtml(own({ type: "artist", id: index.artists[0].id })),
     top: ["Volver", "Compartir ROSALÍA", "Más opciones de ROSALÍA"],
     line: "Artista · 1 álbum · 2 canciones, 31 min",
@@ -126,7 +126,7 @@ const HEADERS = {
     html: () => toString(<AlbumSheet album={DETAIL.album} onClose={() => {}} />),
   },
   "artista del catálogo": {
-    source: "artist:rosalia",
+    source: "artist:ROSALÍA",
     buttons: catalogArtist,
     top: ["Volver", "Compartir ROSALÍA", "Más opciones de ROSALÍA"],
   },
@@ -177,11 +177,11 @@ describe("Aleatorio y Pausar", () => {
     await catalogArtist();
     await press("Aleatorio");
     expect(engine.setShuffle).toHaveBeenCalledWith(true);
-    expect(engine.play.mock.calls[0][1]).toMatchObject({ source: "artist:rosalia", restart: true });
+    expect(engine.play.mock.calls[0][1]).toMatchObject({ source: "artist:ROSALÍA", restart: true });
   });
 
   it("encendido y sonando esta ficha, Aleatorio apaga el modo y no cambia la cola", async () => {
-    fake.engine = { ...fake.engine, shuffle: true, source: "artist:rosalia", playing: true };
+    fake.engine = { ...fake.engine, shuffle: true, source: "artist:ROSALÍA", playing: true };
     await catalogArtist();
     await press("Aleatorio");
     expect(engine.setShuffle).toHaveBeenCalledWith(false);
@@ -193,11 +193,11 @@ describe("Aleatorio y Pausar", () => {
     await catalogArtist();
     await press("Aleatorio");
     expect(engine.setShuffle).toHaveBeenCalledWith(true);
-    expect(engine.play.mock.calls[0][1]).toMatchObject({ source: "artist:rosalia", restart: true });
+    expect(engine.play.mock.calls[0][1]).toMatchObject({ source: "artist:ROSALÍA", restart: true });
   });
 
   it("«Pausar» pausa sin empezar de nuevo", async () => {
-    fake.engine = { ...fake.engine, source: "artist:rosalia", playing: true };
+    fake.engine = { ...fake.engine, source: "artist:ROSALÍA", playing: true };
     await catalogArtist();
     await press("Pausar");
     expect(engine.toggle).toHaveBeenCalled();
