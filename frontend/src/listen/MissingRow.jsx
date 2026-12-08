@@ -1,7 +1,7 @@
 import { cx } from "../shared/ui.jsx";
 
-/* Aparte de rows.jsx: rows.jsx tambien lo usa Buscar y viaja en el arranque;
-   esta fila solo la pinta la ficha de un album (chunk de paginas). */
+/* Aparte de rows.jsx: esta fila solo la pinta la ficha de un album (chunk de
+   paginas), asi que viaja con el y no con el chunk de filas adelantado. */
 
 /* Fila de una pista que no esta en la biblioteca. Ocupa la misma caja y las
    mismas columnas que una cancion, pero el titulo no es un boton: no suena, no

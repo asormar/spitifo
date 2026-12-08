@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useRef } from "react";
+import { createContext, lazy, memo, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { isOverlay } from "../app/navigation.js";
 import { backToLabel, crossGo, crossTarget } from "../app/crossMode.js";
 import { requestSearch } from "../download/searchRequest.js";
@@ -17,9 +17,28 @@ import { playlists, usePlaylists } from "./playlists.js";
 import { useSaved } from "./saved.js";
 import { tracksFor } from "../player/savedTrack.js";
 import { useNotice, NoticeProvider } from "./Notice.jsx";
-import { SongRow } from "./rows.jsx";
+import { loadRowsChunk } from "./rowsChunk.js";
 import { useOnline } from "../shared/online.js";
 import { allBlocked, OFFLINE_EMPTY, playableEntries, rowState } from "./offline.js";
+
+/* SongRow viaja en su propio chunk (rowsChunk.js): no pinta nada del shell y
+   las pantallas que la muestran ya llegan perezosas y con el chunk adelantado
+   (App lo pide al arrancar en Inicio/Buscar/Tu biblioteca y ocioso en el
+   resto). Como en pageLoader.jsx: una vez resuelto se guarda el componente y
+   abrir una pantalla no pasa por Suspense; si una fila se monta antes de que
+   llegue, el slot la espera sin repintar las demas (memo, como SongRow). */
+let ReadySongRow = null;
+export const loadSongRow = () =>
+  loadRowsChunk().then((m) => {
+    ReadySongRow = m.SongRow;
+    return m;
+  });
+const LazySongRow = lazy(() => loadSongRow().then(() => ({ default: ReadySongRow })));
+const SongRowSlot = memo(function SongRowSlot(props) {
+  /* Se elige al montar y no cambia: cambiar de tipo desmontaria la fila. */
+  const [View] = useState(() => ReadySongRow ?? LazySongRow);
+  return <View {...props} />;
+});
 
 /* ---------------------------------------------------------------------------
    LO QUE COMPARTEN LAS PANTALLAS DE LA BIBLIOTECA
@@ -287,7 +306,7 @@ export default function ListenProvider({ files, nav, leaveNp, locationToken, sto
         }),
       back: navBack,
       song: (entry, list, extra) => (
-        <SongRow
+        <SongRowSlot
           key={entry.key}
           entry={entry}
           list={list}

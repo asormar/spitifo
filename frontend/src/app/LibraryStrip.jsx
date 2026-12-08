@@ -1,4 +1,4 @@
-import React, { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { libraryError, loadingText, okText } from "./libraryError.js";
 import { motionAfter } from "../shared/motion.js";
 import { nudge } from "../shared/nudge.js";

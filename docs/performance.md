@@ -227,6 +227,33 @@ open to DevTools); everything else comes from the published files.
   slipping into the entry (an `import` where an `import()` was meant) fails
   CI. Same policy as the totals: raising either one goes in its own entry here
   with the measured growth.
+- **2026-12-09 (entry headroom)**: the entry JS had reached 190,941 B of its
+  191,000 B limit (59 B left) on `main` (0a59e2c), with total JS at 567,454 B.
+  After: entry JS **175,454 B** (gzip 62,376 B, −15,487 B; 15,546 B under the
+  limit) and total JS **568,127 B (+673 B)**. No limit moves. What moved:
+  - `listen/rows.jsx` (SongRow and QueueRow, Thead, Bars, linkProps) now
+    travels in its own chunk (`listen/rowsChunk.js`), loaded by
+    `ListenProvider` with the same ready-slot pattern as `pageLoader.jsx`.
+    None of it paints in the shell's first frame: the rows only appear inside
+    screens that are already lazy, and `App` requests the chunk at boot on
+    Inicio, Buscar and Tu biblioteca (in parallel with the boot screen's own
+    chunk) and when the app goes idle everywhere else. Leaving the entry with
+    it went `listen/icons.jsx` and `shared/viewIcons.js`, which only `rows.jsx`
+    pulled into the entry. The cover initial moved to `shared/ui.jsx` so the
+    player bar does not drag the rows chunk back in.
+  - Three icon paths with no use anywhere (`ShareNetwork`, `CaretUp` in
+    listen, `Gauge` in settings) are gone, the unused default `React` import
+    in `LibraryStrip.jsx` is gone (it cost nothing: the bundler already shook
+    it), and five paths written twice (`ListPlus`, `Clock`, `UploadSimple`,
+    `ArrowSquareOut`, and `CaretRight`, which was already in `BASE`) now live
+    once in `shared/viewIcons.js`. That offsets most of the new chunk's import
+    headers: the rows chunk alone measured +2,629 B of total JS.
+  - Not moved, again: `shared/Sheet.jsx` stays in the entry with the `?`
+    shortcut sheet (see R65 above); the split costs more total JS than the
+    icons and dead code saved here.
+  `entryChunk.test.js` guards the new shape (no static `rows.jsx` import from
+  the provider or the shell, the boot and idle preloads, and one home for
+  every shared icon path).
 - The speed numbers are medians of several runs (see each section). The PC
   figures were taken with nothing else running: a compile in the background
   made every start-up number about 20% worse.

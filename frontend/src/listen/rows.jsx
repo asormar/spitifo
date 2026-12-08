@@ -1,5 +1,5 @@
 import { Fragment, memo } from "react";
-import { cx } from "../shared/ui.jsx";
+import { cx, initial } from "../shared/ui.jsx";
 import { keyUrl } from "../shared/api.js";
 import { addBoundedSet } from "../shared/bounded.js";
 import { clock } from "../shared/format.js";
@@ -27,8 +27,9 @@ import { isPc } from "../shared/viewport.js";
    por segundo.
    ------------------------------------------------------------------------- */
 
-/* No hay portada por pista en la biblioteca: la inicial hace de portada. */
-export const initial = (name) => ([...String(name || "").trim()][0] || "?").toUpperCase();
+/* La inicial vive en shared/ui.jsx: la portada del reproductor la usa en el
+   shell y rows.jsx viaja en su propio chunk (ver rowsChunk.js). */
+export { initial };
 
 /* «12 nov», y con el año si no es el actual. `added`: segundos. */
 const addedOn = (seconds) => {

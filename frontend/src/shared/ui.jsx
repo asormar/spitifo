@@ -16,3 +16,6 @@ export function ExtLink({ url, className, children }) {
 }
 export const cx = (...parts) => parts.filter(Boolean).join(" ");
 export const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
+/* La inicial de una portada sin foto: aqui y no en listen/rows.jsx para que
+   la fila del reproductor (shell) no arrastre el chunk de las filas. */
+export const initial = (name) => ([...String(name || "").trim()][0] || "?").toUpperCase();
