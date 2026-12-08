@@ -349,10 +349,17 @@
     margin-top: var(--sp-1);
   }
 
+  /* X62: la portada mide lo mismo que su columna (240 px) y el titulo va
+     16 px debajo. Sin esto manda el --hero-h base (280 px), la portada se
+     centra en la columna y desborda 20 px a cada lado del titulo, los
+     botones y el borde del contenido. En ficha estrecha manda la regla
+     @container de abajo (180 px en fila, titulo a la derecha). */
   .dhero {
+    --hero-h: 240px;
     --hero-title: var(--fs-display-xl);
     position: sticky;
     top: calc(var(--top-h) + var(--sp-1));
+    gap: var(--sp-4);
     padding: 0;
   }
 
