@@ -5,6 +5,8 @@ relativo a `root`, que es exactamente lo que venia haciendo el downloader.
 """
 from __future__ import annotations
 
+import errno
+import errno
 import hashlib
 import logging
 import os
@@ -80,6 +82,16 @@ def _tag(audio, name: str) -> str | None:
         return None
     text = str(value[0]).strip()
     return text or None
+
+
+def _cross_device_error(exc: OSError) -> bool:
+    # Windows: ERROR_NOT_SAME_DEVICE; POSIX: EXDEV.
+    return exc.errno == errno.EXDEV or getattr(exc, "winerror", None) == 17
+
+
+def _cross_device_error(exc: OSError) -> bool:
+    # Windows: ERROR_NOT_SAME_DEVICE; POSIX: EXDEV.
+    return exc.errno == errno.EXDEV or getattr(exc, "winerror", None) == 17
 
 
 def _media_info(p: Path) -> tuple[float | None, str | None, str | None,
@@ -385,13 +397,48 @@ class LocalStorage(ListensStorageMixin, ArtistInfoStorageMixin,
                 yield chunk
 
     def put_file(self, key: str, src: Path) -> StoredFile:
-        """Mueve `src` a `key`, creando carpetas y sobreescribiendo lo que hubiera."""
+        """Mueve `src` a `key`, creando carpetas y sobreescribiendo lo que hubiera.
+
+        Mismo filesystem: `os.replace` atomico. Otro filesystem: copia a un
+        temporal oculto en la misma carpeta de destino y luego `os.replace` al
+        nombre final, para no dejar nunca un archivo a medio copiar en la
+        biblioteca. Si falla, borra el temporal y relanza.
+        """
         p = self._path(key)
         p.parent.mkdir(parents=True, exist_ok=True)
-        # shutil.move y no os.replace: sobreescribe el destino y ademas cruza
-        # filesystems (EXDEV) si el temporal esta en otra particion.
-        shutil.move(str(src), str(p))
+        try:
+            same_fs = os.stat(src).st_dev == os.stat(p.parent).st_dev
+        except OSError:
+            same_fs = False
+        if same_fs:
+            try:
+                os.replace(str(src), str(p))
+            except OSError as exc:
+                if not _cross_device_error(exc):
+                    raise
+                self._move_cross_fs(Path(src), p)
+        else:
+            self._move_cross_fs(Path(src), p)
         return self._stored(p, key)
+
+    def _move_cross_fs(self, src: Path, dst: Path) -> None:
+        fd, tmp = tempfile.mkstemp(
+            dir=dst.parent, prefix=f".{dst.name}.part-", suffix=".tmp")
+        tmp_path = Path(tmp)
+        try:
+            with os.fdopen(fd, "wb") as out, open(src, "rb") as inp:
+                shutil.copyfileobj(inp, out)
+            os.replace(str(tmp_path), str(dst))
+            try:
+                os.unlink(src)
+            except OSError:
+                pass
+        except BaseException:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+            raise
 
     def put_files(self, items: list[tuple[str, Path]], *,
                   journal: bool = False,
