@@ -755,6 +755,41 @@ def compact_when_due(*, leftover: bool = False, reset: bool = False) -> None:
             _COMPACT_WAKE.set()
 
 
+async def _download_archive(item: dict, cancel: threading.Event) -> tuple[dict, list]:
+    """Descarga una pista de Internet Archive por la ruta directa (resolve +
+    descarga a la biblioteca). La cola solo orquesta el turno y el estado."""
+    from .downloader import download_track
+    from .sources import BY_NAME
+
+    track = _to_track(item)
+    src = BY_NAME.get(item.get("source") or "")
+    if src is None:
+        raise ValueError(f"fuente desconocida: {item.get('source')}")
+    if not src.available():
+        raise ValueError(f"la fuente {item.get('source')} esta desactivada")
+
+    if not track.audio_url and track.extra.get("needs_resolve"):
+        if cancel.is_set():
+            raise asyncio.CancelledError()
+        track = await src.resolve(track, query=item.get("query"))
+
+    if cancel.is_set():
+        raise asyncio.CancelledError()
+    if not track.audio_url:
+        raise ValueError("esta pista no es descargable (solo preview)")
+
+    destino: list = []
+    result = await download_track(track, item.get("fmt") or "original",
+                                  on_destination=destino.append)
+    result = {
+        **(result or {}),
+        "match": track.extra.get("match"),
+        "match_label": track.extra.get("match_label"),
+        "real_title": track.extra.get("real_title"),
+    }
+    return result, destino
+
+
 async def _worker(item_id: str, cancel: threading.Event | None = None,
                   hecho: asyncio.Event | None = None) -> None:
     """Corre un intento de un item: espera red si hace falta, reserva la fase de
@@ -814,16 +849,21 @@ async def _worker(item_id: str, cancel: threading.Event | None = None,
             if grupo:
                 tanda = await run_storage(_group_batch_enter, grupo)
 
-            async def _download():
-                return await ys.YtDlpSource().download(
-                    _to_track(item), fmt, job_id=item_id,
-                    query=item.get("query"), media=media,
-                    height=item.get("height"), cancel=cancel, on_progress=cb,
-                    on_destination=destino.append)
+            if item.get("source") == "archive":
+                resultado, destino = await _download_archive(item, cancel)
+                _update(item_id, result=resultado, status="done", phase=None,
+                        progress=100.0, save=False, intento=cancel)
+            else:
+                async def _download():
+                    return await ys.YtDlpSource().download(
+                        _to_track(item), fmt, job_id=item_id,
+                        query=item.get("query"), media=media,
+                        height=item.get("height"), cancel=cancel, on_progress=cb,
+                        on_destination=destino.append)
 
-            resultado = (await (_download() if cpu is None else _con_cpu(
-                cpu, _download)))
-            _update(item_id, result=resultado, save=False, intento=cancel)
+                resultado = (await (_download() if cpu is None else _con_cpu(
+                    cpu, _download)))
+                _update(item_id, result=resultado, save=False, intento=cancel)
             # La descarga ya esta en la biblioteca: si corresponde a una cancion
             # guardada, se enlaza con UNA escritura del registro.
             key = (resultado or {}).get("key") if isinstance(resultado, dict) else None
@@ -858,8 +898,11 @@ async def _worker(item_id: str, cancel: threading.Event | None = None,
             if vigente:
                 # El job es la verdad del estado final y de los campos de
                 # resultado.
-                _sync_from_job(item_id, ys.get_job(item_id) or {}, save=True,
-                               intento=cancel)
+                if item.get("source") != "archive":
+                    _sync_from_job(item_id, ys.get_job(item_id) or {}, save=True,
+                                   intento=cancel)
+                else:
+                    _save()
                 _CANCELS.pop(item_id, None)
             _finish_task(hecho)
             if (cortado and vigente and not cancel.is_set()

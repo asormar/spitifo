@@ -4,15 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /* Sin jsdom: lo minimo que Preact toca para montar de verdad. El boton lleva
    `nudge` de verdad, asi que la caja necesita classList y offsetWidth. */
-const fake = vi.hoisted(() => ({ enqueue: null, direct: null }));
+const fake = vi.hoisted(() => ({ enqueue: null }));
 
 vi.mock("../download/queueStore.js", async (original) => {
   const mod = await original();
   return { ...mod, queueStore: { ...mod.queueStore, enqueue: (...args) => fake.enqueue(...args) } };
-});
-vi.mock("../download/downloadTrack.js", async (original) => {
-  const mod = await original();
-  return { ...mod, downloadTrack: (...args) => fake.direct(...args) };
 });
 
 import { ListDownload } from "./Detail.jsx";
@@ -77,7 +73,8 @@ class Node {
 
 const rows = [
   { key: "a", song: { id: "yt:abc", title: "Uno", artist: "Banda" }, title: "Uno", artist: "Banda" },
-  { key: "b", song: { id: "ia:item/02 Dos.mp3", title: "Dos", artist: "Banda" }, title: "Dos", artist: "Banda" },
+  { key: "b", song: { id: "yt:def", title: "Dos", artist: "Banda" }, title: "Dos", artist: "Banda" },
+  { key: "c", song: { id: "ia:item/03 Tres.mp3", title: "Tres", artist: "Banda" }, title: "Tres", artist: "Banda" },
 ];
 const pl = { id: "p1", name: "Mi lista" };
 const ctx = { show: vi.fn() };
@@ -92,15 +89,13 @@ const click = async () => {
 };
 
 beforeEach(async () => {
-  fake.enqueue = vi.fn(async () => [{ id: "1" }]);
-  fake.direct = vi.fn(async () => ({ filename: "Dos.mp3" }));
+  fake.enqueue = vi.fn(async () => [{ id: "1" }, { id: "2" }, { id: "3" }]);
   vi.stubGlobal("document", {
     createElement: (name) => new Node(1, name),
     createElementNS: (_ns, name) => new Node(1, name),
     createTextNode: (data) => new Node(3, "", String(data)),
   });
   root = new Node(1, "div");
-  await act(() => render(h(ListDownload, { rows, pl, ctx }), root));
 });
 
 afterEach(async () => {
@@ -110,20 +105,36 @@ afterEach(async () => {
 });
 
 describe("Descargar lista", () => {
-  it("manda las ia: por downloadTrack y deja la cola solo para yt-dlp", async () => {
+  it("una lista con 2 normales y 1 ia entra completa en un solo grupo de la cola (aviso de 3)", async () => {
+    await act(() => render(h(ListDownload, { rows, pl, ctx }), root));
     await click();
 
     expect(fake.enqueue).toHaveBeenCalledTimes(1);
-    const { items } = fake.enqueue.mock.calls[0][0];
-    expect(items).toHaveLength(1);
-    expect(items[0].source).toBe("ytdlp");
-    expect(fake.direct).toHaveBeenCalledTimes(1);
-    expect(fake.direct.mock.calls[0][0].source).toBe("archive");
-    expect(fake.direct.mock.calls[0][0].extra.filename).toBe("02 Dos.mp3");
+    const arg = fake.enqueue.mock.calls[0][0];
+    expect(arg.items).toHaveLength(3);
+    expect(arg.items.map((i) => i.source)).toEqual(["ytdlp", "ytdlp", "archive"]);
+    expect(arg.items[2].track.extra.filename).toBe("03 Tres.mp3");
+    expect(arg.group).toEqual({ id: "playlist:p1", title: "Mi lista", artwork_url: null });
+  });
+
+  it("una lista solo con ia: tambien se encola en grupo y da su aviso", async () => {
+    const onlyIa = [
+      { key: "c", song: { id: "ia:item/03 Tres.mp3", title: "Tres", artist: "Banda" }, title: "Tres", artist: "Banda" },
+      { key: "d", song: { id: "ia:item/04 Cuatro.mp3", title: "Cuatro", artist: "Banda" }, title: "Cuatro", artist: "Banda" },
+    ];
+    await act(() => render(h(ListDownload, { rows: onlyIa, pl, ctx }), root));
+    await click();
+
+    expect(fake.enqueue).toHaveBeenCalledTimes(1);
+    const arg = fake.enqueue.mock.calls[0][0];
+    expect(arg.items).toHaveLength(2);
+    expect(arg.items.every((i) => i.source === "archive")).toBe(true);
+    expect(arg.group.id).toBe("playlist:p1");
   });
 
   it("un fallo al encolar menea el boton y pinta el texto aprobado debajo", async () => {
     fake.enqueue.mockRejectedValueOnce(new Error("sin red"));
+    await act(() => render(h(ListDownload, { rows, pl, ctx }), root));
 
     await click();
 
@@ -133,8 +144,9 @@ describe("Descargar lista", () => {
     expect(button().attrs["aria-busy"]).toBeUndefined();
   });
 
-  it("reintentar quita el aviso y un éxito deja el boton normal", async () => {
+  it("reintentar quita el aviso y un Ǹxito deja el boton normal", async () => {
     fake.enqueue.mockRejectedValueOnce(new Error("sin red"));
+    await act(() => render(h(ListDownload, { rows, pl, ctx }), root));
     await click();
     expect(help()?.textContent).toBe(MSG);
 
@@ -145,9 +157,10 @@ describe("Descargar lista", () => {
     expect(fake.enqueue).toHaveBeenCalledTimes(2);
   });
 
-  it("con movimiento reducido no menea: el aviso sale sin animación", async () => {
+  it("con movimiento reducido no menea: el aviso sale sin animaci��n", async () => {
     vi.stubGlobal("matchMedia", () => ({ matches: true }));
     fake.enqueue.mockRejectedValueOnce(new Error("sin red"));
+    await act(() => render(h(ListDownload, { rows, pl, ctx }), root));
 
     await click();
 
