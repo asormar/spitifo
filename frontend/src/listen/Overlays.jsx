@@ -27,6 +27,7 @@ import { npLinks } from "../player/npLinks.js";
 import { npMenuGroups } from "../download/npResultGroups.js";
 import { loadAlbumChunk } from "../download/albumChunk.js";
 import { loadArtistChunk } from "../download/artistChunk.js";
+import "../shared/card.css";
 import "./menus.css";
 
 /* ---------------------------------------------------------------------------

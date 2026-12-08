@@ -1,0 +1,44 @@
+﻿/* Primitivos compartidos de fichas y hojas: cuerpo con scroll, tarjeta de
+   veredicto y pares dato/valor. Los usan Ficha.jsx y FileSheet.jsx. */
+
+.sheet-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 0 var(--sp-4);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.vcard {
+  padding: var(--sp-4);
+  border-radius: var(--r-field);
+  background: var(--s2);
+}
+
+.vcard .vb--mute {
+  background: var(--s1);
+}
+
+.vcard p {
+  margin: var(--sp-2) 0 0;
+  color: var(--mut);
+  font-size: var(--fs-ui);
+  line-height: 1.45;
+}
+
+.facts,
+.dfacts {
+  display: grid;
+}
+
+.facts dt,
+.dfacts dt {
+  color: var(--mut);
+}
+
+.facts dd,
+.dfacts dd {
+  margin: 0;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
