@@ -186,7 +186,7 @@ export default function LibraryHome({ model, ctx }) {
       : cards, kind === "all")
   ) : (
     <div className={pc ? "grid grid--6" : "grid"}>
-      {filter === "lists" && listsReady && !cards.length && <NewListCard ctx={ctx} />}
+      {(kind === "lists" || kind === "all") && none && <NewListCard ctx={ctx} />}
       <Cards key={filter} cards={cards} byKey={model.byKey} ctx={ctx} tag />
     </div>
   );
