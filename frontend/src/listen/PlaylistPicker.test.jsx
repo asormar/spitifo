@@ -253,4 +253,11 @@ describe("la hoja de la selección usa la hoja de PlaylistPicker", () => {
     expect(selection.get()).toHaveLength(0);
     expect(row("Dos")).toBeUndefined();
   });
+
+  it("con varias canciones el aviso va en plural", async () => {
+    await open({ songKey: undefined, songKeys: ["k1", "k9"], heading: "Añadir a una lista" });
+    await twice("Dos");
+    await wait(500);
+    expect(onNotice.mock.calls).toEqual([["Añadidas a «Dos»"]]);
+  });
 });

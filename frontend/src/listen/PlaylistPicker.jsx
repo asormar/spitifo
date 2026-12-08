@@ -131,6 +131,8 @@ export default function PlaylistPicker({ songKey, songKeys, title, heading, onCl
      es lo único que cambia, la hoja es la misma. `heading` sustituye el
      «Añadir «titulo» a…» cuando no hay una canción que nombrar. */
   const keys = songKeys ?? (songKey ? [songKey] : []);
+  /* Varias canciones: el aviso va en plural («Añadidas a…»). */
+  const many = keys.length > 1;
   const label = heading ?? `Añadir «${title}» a…`;
 
   useEffect(() => {
@@ -183,13 +185,13 @@ export default function PlaylistPicker({ songKey, songKeys, title, heading, onCl
   const add = (p) => pick(
     p.id,
     () => playlists.addKeys(p.id, keys),
-    (added) => (added ? `Añadida a «${p.name}»` : `Ya estaba en «${p.name}»`)
+    (added) => (added ? `${many ? "Añadidas" : "Añadida"} a «${p.name}»` : `${many ? "Ya estaban" : "Ya estaba"} en «${p.name}»`)
   );
 
   const create = (name) => pick(
     "new",
     () => playlists.create(name, keys),
-    () => `Añadida a «${name}»`
+    () => `${many ? "Añadidas" : "Añadida"} a «${name}»`
   );
 
   return (
