@@ -1,10 +1,12 @@
 /* Marca "Disco": la palabra "spitif" y un disco de vinilo como "o" final.
    El disco lee los colores del tema (tinta, rosa, superficie), asi que no
-   lleva colores propios. `spinning` lo hace girar (mientras suena audio). */
+   lleva colores propios. `spinning` lo hace girar (mientras suena audio).
+   Con el riel plegado, desktop.css esconde la palabra (`.logo__word`) y
+   queda solo el disco centrado; el nombre accesible no cambia. */
 export default function Logo({ spinning = false }) {
   return (
     <span className="logo" role="img" aria-label="spitifo">
-      <span aria-hidden="true">spitif</span>
+      <span className="logo__word" aria-hidden="true">spitif</span>
       <svg className={spinning ? "logo__o is-spin" : "logo__o"} viewBox="0 0 100 100" aria-hidden="true">
         <circle className="logo__rec" cx="50" cy="50" r="50" />
         <circle className="logo__gr" cx="50" cy="50" r="36.8" strokeWidth="1.4" />

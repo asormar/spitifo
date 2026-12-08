@@ -21,7 +21,9 @@ const DONE_MS = 500;
    abajo en telefono; desde 960 px, tarjeta centrada de 400). La misma desde el
    menu de una fila (la biblioteca, donde vive en la pila de navegacion y la
    cierra nav.back) y desde "Ahora suena", que la abre con su propio estado.
-   Las dos pasan `byKey` (el mapa de la biblioteca) para los mosaicos.
+   La barra de selección de PC (app/BulkBar.jsx) la abre con `songKeys`
+   (todas las elegidas) y `heading`, sin canción que nombrar en el titulo.
+   Todas pasan `byKey` (el mapa de la biblioteca) para los mosaicos.
 
    No guarda nada propio: elige con playlists.addKeys / playlists.create y
    avisa al que la abrio (`onNotice`) para que lo diga en SU aviso, porque el
@@ -114,7 +116,7 @@ function Row({ p, byKey, wait, onPick }) {
   );
 }
 
-export default function PlaylistPicker({ songKey, title, onClose, onNotice, anchor, byKey, savedRecord = null }) {
+export default function PlaylistPicker({ songKey, songKeys, title, heading, onClose, onNotice, anchor, byKey, savedRecord = null }) {
   const list = usePlaylists((s) => s.list);
   const ready = usePlaylists((s) => s.ready);
   const error = usePlaylists((s) => s.error);
@@ -125,7 +127,11 @@ export default function PlaylistPicker({ songKey, title, onClose, onNotice, anch
      que puede llegar antes del repintado. */
   const [wait, setWait] = useState(null);
   const taken = useRef(false);
-  const label = `Añadir «${title}» a…`;
+  /* Una canción (`songKey`) o la selección entera (`songKeys`, barra de PC):
+     es lo único que cambia, la hoja es la misma. `heading` sustituye el
+     «Añadir «titulo» a…» cuando no hay una canción que nombrar. */
+  const keys = songKeys ?? (songKey ? [songKey] : []);
+  const label = heading ?? `Añadir «${title}» a…`;
 
   useEffect(() => {
     playlists.load();
@@ -176,13 +182,13 @@ export default function PlaylistPicker({ songKey, title, onClose, onNotice, anch
 
   const add = (p) => pick(
     p.id,
-    () => playlists.addKeys(p.id, [songKey]),
+    () => playlists.addKeys(p.id, keys),
     (added) => (added ? `Añadida a «${p.name}»` : `Ya estaba en «${p.name}»`)
   );
 
   const create = (name) => pick(
     "new",
-    () => playlists.create(name, [songKey]),
+    () => playlists.create(name, keys),
     () => `Añadida a «${name}»`
   );
 
