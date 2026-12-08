@@ -5,7 +5,7 @@ import { ArtistPage } from "./ArtistChunk.jsx";
 import { groupArtists, normalizeLibrary } from "../listen/library.js";
 
 /* Sin jsdom: el DOM minimo para montar la pagina del artista de catalogo. */
-const fake = vi.hoisted(() => ({ entries: [], opened: [], source: null }));
+const fake = vi.hoisted(() => ({ entries: [], opened: [], source: null, playing: false }));
 
 vi.mock("../app/useNav.js", () => ({
   useNav: () => ({ stack: [], open: (view) => fake.opened.push(view), back: () => {} }),
@@ -20,10 +20,17 @@ vi.mock("../listen/ListenProvider.jsx", () => ({
   }),
 }));
 vi.mock("../player/engine.js", () => ({
-  engine: { subscribeState: () => () => {}, getState: () => ({ source: fake.source, playing: false }) },
+  engine: { subscribeState: () => () => {}, getState: () => ({ source: fake.source, playing: fake.playing }) },
 }));
 vi.mock("../listen/Notice.jsx", () => ({ useShow: () => () => {} }));
-vi.mock("../listen/cards.jsx", () => ({ Cover: () => null, Mosaic: () => null, NowBadge: () => null }));
+/* La portada pinta sus hijos para ver la pastilla de lo que suena. Este DOM
+   mínimo no guarda atributos: la pastilla se distingue por su etiqueta
+   (<ins> sonando, <del> en pausa). */
+vi.mock("../listen/cards.jsx", () => ({
+  Cover: ({ children }) => <span>{children}</span>,
+  Mosaic: () => null,
+  NowBadge: ({ on }) => (on ? <ins /> : <del />),
+}));
 vi.mock("../shared/Sheet.jsx", () => ({ default: () => null }));
 vi.mock("./icons.jsx", () => ({ Icon: () => null }));
 vi.mock("./ArtistPopulares.jsx", () => ({ default: () => null }));
@@ -129,5 +136,21 @@ describe("discografía: el disco que suena", () => {
 
   it.each([null, "artist:ROSALÍA", "album:Otro|Motomami"])("con «%s» no marca ninguna", async (source) => {
     expect(await marked(source)).toHaveLength(0);
+  });
+
+  it("lleva el ecualizador sobre la portada, quieto en pausa", async () => {
+    const badges = async (playing) => {
+      fake.playing = playing;
+      const [card] = await marked("album:ROSALÍA|MOTOMAMI");
+      return card.find((n) => n.localName === "ins" || n.localName === "del").map((n) => n.localName);
+    };
+    expect(await badges(true)).toEqual(["ins"]);
+    expect(await badges(false)).toEqual(["del"]);
+    fake.playing = false;
+  });
+
+  it("las demás tarjetas no llevan ecualizador", async () => {
+    await marked(null);
+    expect(root.find((n) => n.localName === "ins" || n.localName === "del")).toHaveLength(0);
   });
 });
