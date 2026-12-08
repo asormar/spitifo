@@ -136,7 +136,7 @@ export function Controls({ dock = false }) {
 
 /* Silencio y deslizador: solo con sitio (desde 960 px); en el telefono manda
    el volumen del propio telefono. */
-export function Volume({ className = "np__vol" }) {
+export function Volume({ className = "dock__vol" }) {
   const volume = useEngine((s) => s.volume);
   const muted = useEngine((s) => s.muted);
   const quiet = muted || volume === 0;

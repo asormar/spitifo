@@ -87,7 +87,7 @@ export function SortableHead({ kind = "trk", sort, onSort, sticky, bulk, onSelec
     ) : <span key={label} className={col}>{label}</span>;
 
   return (
-    <div className={cx("thd", "thd--sort", sticky && "thd--s", `thd--${kind}`)} role="row">
+    <div className={cx("thd", "thd--sort", sticky && "thd--s", `thd--${kind}`, bulk && "thd--selecting")} role="row">
       {kind === "lst" && <span aria-hidden="true" />}
       {kind !== "lib" && <span className="ra" aria-hidden="true">#</span>}
       {bulk && (

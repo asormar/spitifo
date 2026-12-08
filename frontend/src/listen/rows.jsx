@@ -263,7 +263,8 @@ export const SongRow = memo(function SongRow({
         selected && "is-selected",
         drag?.dragging && "is-drag",
         state.blocked && "is-locked",
-        enter != null && "is-in"
+        enter != null && "is-in",
+        select && "srow--selecting"
       )}
       style={enter != null || drag?.transform ? { "--i": enter, transform: drag?.transform } : undefined}
       data-song-key={key}

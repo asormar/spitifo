@@ -313,6 +313,12 @@
   --cols: 28px 36px minmax(0, 2fr) minmax(0, 1.1fr) 96px 112px 64px 40px 40px;
 }
 
+/* Selección activa: la casilla ocupa su propia columna entre # y Título. */
+.thd--lst.thd--selecting,
+.srow--lst.srow--selecting {
+  --cols: 28px 36px 40px minmax(0, 2fr) minmax(0, 1.1fr) 96px 112px 64px 40px 40px;
+}
+
 /* La columna Verificacion: la pastilla de cada archivo con registro. */
 .srow__v {
   min-width: 0;
@@ -478,6 +484,11 @@
     --cols: 28px 36px minmax(0, 2fr) minmax(0, 1.1fr) 96px 64px 40px 40px;
   }
 
+  .thd--lst.thd--selecting,
+  .srow--lst.srow--selecting {
+    --cols: 28px 36px 40px minmax(0, 2fr) minmax(0, 1.1fr) 96px 64px 40px 40px;
+  }
+
   .dmain .c-ver {
     display: none;
   }
@@ -492,6 +503,11 @@
   .thd--lst,
   .srow--lst {
     --cols: 28px 36px minmax(0, 2fr) minmax(0, 1.1fr) 64px 40px 40px;
+  }
+
+  .thd--lst.thd--selecting,
+  .srow--lst.srow--selecting {
+    --cols: 28px 36px 40px minmax(0, 2fr) minmax(0, 1.1fr) 64px 40px 40px;
   }
 
   .dmain .c-add {
