@@ -6,6 +6,8 @@ their own device by default and can connect their own cloud storage.
 
 Decided on 2026-10-15.
 
+> **History up to #55.** The session-by-session plan below stops at session 30 (#55, first run). Later work is recorded in the [pull requests](https://github.com/asormar/spitifo/pulls?q=is%3Apr+is%3Amerged) and in the [release notes](https://github.com/asormar/spitifo/releases); this file is not updated with it.
+
 ## Guiding decision: one backend everywhere
 
 The engine (FastAPI + yt-dlp + ffmpeg) is Python and cannot run inside a browser
