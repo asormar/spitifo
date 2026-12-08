@@ -14,7 +14,7 @@ import { crossGo } from "../app/crossMode.js";
 import { artistView, fetchArtistGenres, relatedArtists } from "./entityLinks.js";
 import { albumSource, artistSource, sameSource } from "./library.js";
 import { useReco } from "../discover/reco.js";
-import { AlbumCard, Cover, ListCard, Mosaic, SectionHead, Shelf, coverOf } from "./cards.jsx";
+import { AlbumCard, Cover, ListCard, Mosaic, SectionHead, Shelf, coverOf, distinctCovers } from "./cards.jsx";
 import { detailMeta, detailOf } from "./detail.js";
 import { ArtistAvatar, DetailBar, MetaLine, PlayActions, useHeaderTint } from "./DetailActions.jsx";
 import { engine } from "../player/engine.js";
@@ -805,11 +805,18 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
   }
 
   const coverSources = isList ? mosaicSources(pl.keys, byKey, savedById, keyUrl) : [];
+  /* X37: una sola portada a tamaño completo hasta tener cuatro distintas;
+     sin ninguna, el mosaico de tonos de siempre. */
+  const covers = distinctCovers(coverSources);
   const art = isList ? (
     pl.is_folder ? (
       <span className="dcv dcv--folder" aria-hidden="true"><Icon name="Folder" weight="fill" size="xl" /></span>
     ) : pl.cover_key ? (
       <span className="dcv dcv--cover"><img src={keyUrl(pl.cover_key)} alt="" /></span>
+    ) : covers.length >= 4 ? (
+      <Mosaic tones={mosaicTones(pl.keys, byKey)} srcs={covers} className="dcv" />
+    ) : covers[0] ? (
+      <span className="dcv dcv--cover"><img src={covers[0]} alt="" /></span>
     ) : (
       <Mosaic tones={mosaicTones(pl.keys, byKey)} srcs={coverSources} className="dcv" />
     )
