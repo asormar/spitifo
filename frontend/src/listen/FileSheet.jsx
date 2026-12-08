@@ -8,6 +8,7 @@ import { Cover } from "./cards.jsx";
 import { filePill } from "./fileCheck.js";
 import { checkText } from "./fileText.js";
 import { rowArt } from "./library.js";
+import "../shared/card.css";
 
 /* ---------------------------------------------------------------------------
    FICHA DEL ARCHIVO (hoja del menu de una cancion)
@@ -35,8 +36,8 @@ export default function FileSheet({ entry, storage, anchor, onClose }) {
           <Icon name="X" size="md" />
         </button>
       </div>
-      <div className="fsheet__b">
-        <div className="fvcard">
+      <div className="sheet-body">
+        <div className="vcard">
           <VerdictPill v={v} />
           <p>{checkText(entry)}</p>
         </div>

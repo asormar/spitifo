@@ -14,6 +14,7 @@ import { VerdictPill } from "../shared/Verdict.jsx";
 import { Thumb, factsOf } from "./ResultRow.jsx";
 import { dlText, dlWaiting } from "./searchPlan.js";
 import { useVerdict, verdictKey, verdictOf, verdictStore, vText } from "./verdict.js";
+import "../shared/card.css";
 import "./ficha.css";
 
 /* ---------------------------------------------------------------------------
@@ -123,7 +124,7 @@ export default function Ficha({ t, query, busy, downloaded, onDl, onClose, ancho
           <Icon name="X" size="md" />
         </button>
       </div>
-      <div className="fb">
+      <div className="sheet-body fb">
         {v && (
           <div className="vcard">
             <VerdictPill v={v} />

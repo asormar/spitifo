@@ -149,34 +149,9 @@
   overflow-wrap: anywhere;
 }
 
-.fsheet__b {
-  flex: 1 1 auto;
-  min-height: 0;
-  padding: 0 var(--sp-4);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
+/* Tarjeta de veredicto y pares dato/valor: base en shared/card.css. */
 
-.fvcard {
-  padding: var(--sp-4);
-  border-radius: var(--r-field);
-  background: var(--s2);
-}
-
-.fvcard .vb--mute {
-  background: var(--s1);
-}
-
-.fvcard p {
-  margin: var(--sp-2) 0 0;
-  color: var(--mut);
-  font-size: var(--fs-ui);
-  line-height: 1.45;
-}
-
-/* Los datos del archivo (la hoja y la tarjeta de Ahora suena). */
 .dfacts {
-  display: grid;
   gap: var(--sp-2);
   margin: 0;
 }
@@ -185,16 +160,6 @@
   display: grid;
   grid-template-columns: 96px minmax(0, 1fr);
   gap: var(--sp-3);
-}
-
-.dfacts dt {
-  color: var(--mut);
-}
-
-.dfacts dd {
-  margin: 0;
-  font-weight: 700;
-  overflow-wrap: anywhere;
 }
 
 .dfacts dd.is-mono {

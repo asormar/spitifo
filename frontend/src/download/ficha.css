@@ -40,55 +40,25 @@
   overflow-wrap: anywhere;
 }
 
-.fb {
-  flex: 1 1 auto;
-  min-height: 0;
-  padding: 0 var(--sp-4);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
+/* Veredicto y datos: la base vive en shared/card.css. */
 
-/* Veredicto: la pastilla y lo que significa. */
-.vcard {
-  padding: var(--sp-4);
-  border-radius: var(--r-field);
-  background: var(--s2);
-}
-
-/* La pastilla neutra se perderia sobre el mismo gris. */
-.vcard .vb--mute {
-  background: var(--s1);
-}
-
-.vcard p {
-  margin: var(--sp-2) 0 0;
-  color: var(--mut);
-  font-size: var(--fs-ui);
-  line-height: 1.45;
+.vcard + .facts {
+  margin-top: var(--sp-3);
 }
 
 .facts {
-  display: grid;
   grid-template-columns: auto 1fr;
   gap: var(--sp-2) var(--sp-4);
   margin: var(--sp-3) 0 0;
   font-size: var(--fs-ui);
 }
 
-.vcard + .facts {
-  margin-top: var(--sp-3);
-}
-
 .facts dt {
-  color: var(--mut);
   font-weight: 600;
 }
 
 .facts dd {
   min-width: 0;
-  margin: 0;
-  font-weight: 700;
-  overflow-wrap: anywhere;
 }
 
 .facts .mono {
@@ -202,7 +172,8 @@
     width: 106px;
   }
 
-  .fb {
+  /* Dos clases: gana a .sheet-body (shared/card.css) cargue antes o despues. */
+  .sheet-body.fb {
     padding: 0 var(--sp-6) var(--sp-6);
   }
 }
