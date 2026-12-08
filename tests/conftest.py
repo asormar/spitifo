@@ -178,6 +178,15 @@ def _limpiar_carpetas_de_la_sesion(config=None) -> None:
 atexit.register(_limpiar_carpetas_de_la_sesion)
 
 
+def pytest_configure(config):
+    # El `tmp_path` de pytest solo cae dentro de DATOS_TEMPORALES cuando algun
+    # test arranca el backend (su lifespan redirige `tempfile`). Una suite que
+    # no lo arranca (p. ej. tests/test_app_check.py) dejaba `pytest-of-<usuario>`
+    # en el %TEMP% real: la base va siempre a la carpeta de la sesion.
+    if not config.option.basetemp:
+        config.option.basetemp = str(DATOS_TEMPORALES / "pytest")
+
+
 def pytest_sessionstart(session):
     # Con xdist solo el proceso principal barre: los workers arrancan a la vez y
     # se pisarian borrando las mismas carpetas viejas.
