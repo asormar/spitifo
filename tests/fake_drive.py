@@ -3,8 +3,10 @@
 Es un handler de `httpx.MockTransport`: se construye un `FakeDrive` y se pasa
 `httpx.MockTransport(fake)`. Cubre solo lo que el adapter toca: `files.list` con
 las formas de `q` que arma, creacion de carpetas, subida `multipart`, subida
-resumable (`308` y despues `200`), actualizacion de media y metadata, y descarga
-con `Range`. Lleva contadores por endpoint para probar que `stat` no golpea la
+resumable (`308` y despues `200`), actualizacion de media y metadata, mover
+(`addParents`/`removeParents`) y descarga
+con `Range`. Como en Drive, lo que cuelga de una carpeta en la papelera tambien
+esta en la papelera. Lleva contadores por endpoint para probar que `stat` no golpea la
 red, y permite inyectar 401, 429 (`Retry-After`) y 403 `storageQuotaExceeded`.
 """
 from __future__ import annotations
@@ -154,6 +156,8 @@ class FakeDrive:
         self.list_queries: list[str] = []
         #: Como `on_download`, pero para cada `files.list` (recibe el `q`).
         self.on_list = None
+        #: `(file_id, destino)` de cada movimiento hecho.
+        self.moves: list[tuple[str, str]] = []
 
     # ------------------------------------------------------------- utilidades
     @property
@@ -198,7 +202,7 @@ class FakeDrive:
             "version": str(f["version"]),
             "modifiedTime": _iso(f["modifiedTime"]),
             "createdTime": _iso_ms(f["createdTime"]),
-            "trashed": bool(f["trashed"]),
+            "trashed": self._is_trashed(f),
         }
         if not fields:
             return data
@@ -206,8 +210,14 @@ class FakeDrive:
                  .split(",") if p.strip()}
         return {k: v for k, v in data.items() if k in asked}
 
-    @staticmethod
-    def _match(f: dict, terms: list[tuple[str, object]]) -> bool:
+    def _is_trashed(self, f: dict) -> bool:
+        while not f["trashed"]:
+            f = self.files.get(f["parents"][0])
+            if f is None:
+                return False
+        return True
+
+    def _match(self, f: dict, terms: list[tuple[str, object]]) -> bool:
         for kind, value in terms:
             if kind == "name" and f["name"] != value:
                 return False
@@ -220,7 +230,7 @@ class FakeDrive:
                 return False
             if kind == "parent" and value not in f["parents"]:
                 return False
-            if kind == "trashed" and bool(f["trashed"]) != value:
+            if kind == "trashed" and self._is_trashed(f) != value:
                 return False
         return True
 
@@ -340,6 +350,19 @@ class FakeDrive:
                         file_id: str) -> httpx.Response:
         f = self.files[file_id]
         body = json.loads(request.content or b"{}")
+        add = request.url.params.get("addParents")
+        remove = request.url.params.get("removeParents")
+        if add or remove:
+            # Estricto a proposito: quitar un padre que no es, o quedar con
+            # otra cantidad que uno, es un error.
+            self._require_parents([add])
+            if f["parents"] != [remove] or not add:
+                return httpx.Response(403, json={"error": {
+                    "code": 403, "errors": [{"reason": "cannotAddParent"}]}})
+            if add == file_id:
+                return httpx.Response(400, json={"error": {"code": 400}})
+            f["parents"] = [add]
+            self.moves.append((file_id, add))
         if "trashed" in body:
             f["trashed"] = bool(body["trashed"])
         if "name" in body:
