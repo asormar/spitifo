@@ -1,5 +1,4 @@
 import { Fragment, useMemo, useState } from "react";
-import { keyUrl } from "../shared/api.js";
 import { cx } from "../shared/ui.jsx";
 import { usePc } from "../shared/viewport.js";
 import { useNav } from "../app/useNav.js";
@@ -7,12 +6,14 @@ import { useEngine } from "../player/useEngine.js";
 import { Icon } from "./icons.jsx";
 import { Bars } from "./rows.jsx";
 import { AlbumCard, AllSongs, ArtistCard, Cards, Cover, NewListCard, SectionHead, Shelf, coverOf } from "./cards.jsx";
-import { albumTone, libraryCounts, libraryGrid, plural, songs, toggleFilter, toneOf, topArtists } from "./home.js";
+import { albumTone, libraryCounts, libraryGrid, mosaicTones, plural, songs, toggleFilter, toneOf, topArtists } from "./home.js";
+import { albumSource, artistSource, sameSource } from "./library.js";
+import { openNewList } from "./newList.js";
 import { useMore } from "./useMore.js";
-import { libraryView, viewOf, withView, foldersOf, looseOf, mosaicSources } from "./libraryView.js";
+import { libraryView, viewOf, withView, foldersOf, looseOf } from "./libraryView.js";
 import { playlists } from "./playlists.js";
 import { useSaved } from "./saved.js";
-import { NameField } from "./PlaylistPicker.jsx";
+import { ListMosaic, NameField } from "./PlaylistPicker.jsx";
 import { FolderRow, ViewSwitch } from "./PlaylistTools.jsx";
 import "../shared/chips.css";
 import "./home.css";
@@ -43,40 +44,46 @@ const Tile = ({ n, icon, label, onClick }) => (
   </button>
 );
 
-/* Fila densa de la vista de lista: portada de 48 px, nombre y subtitulo. */
-const Row = ({ cover, name, sub, playing, children, onClick }) => (
-  <button type="button" className={cx("lrow", playing && "lrow--playing")}
-    aria-label={`Abrir ${name}, ${sub}`} onClick={onClick}>
-    <span className="lrow__cv">{cover}</span>
-    <span className="lrow__tx">
-      <span className="lrow__t">{name}</span>
-      <span className="lrow__s">{sub}</span>
-    </span>
-    {children}
-    <span className="lrow__more" aria-hidden="true"><Icon name="CaretRight" size="md" /></span>
+/* Fila densa de la vista de lista: portada de 48 px, nombre y subtitulo.
+   `source` es el origen de la cola al reproducirlo: si es lo puesto, la fila va
+   en rosa con las barras (quietas en pausa), como las tarjetas. */
+function Row({ cover, name, sub, source, onClick }) {
+  const current = useEngine((s) => sameSource(s.source, source));
+  const playing = useEngine((s) => sameSource(s.source, source) && s.playing);
+  return (
+    <button type="button" className={cx("lrow", current && "lrow--playing")}
+      aria-label={`Abrir ${name}, ${sub}`} onClick={onClick}>
+      <span className="lrow__cv">{cover}</span>
+      <span className="lrow__tx">
+        <span className="lrow__t">{name}</span>
+        <span className="lrow__s">{sub}</span>
+      </span>
+      {current && <Bars on={playing} />}
+      <span className="lrow__more" aria-hidden="true"><Icon name="CaretRight" size="md" /></span>
+    </button>
+  );
+}
+
+/* Sin ninguna lista: la fila que invita a crear la primera, como NewListCard. */
+const NEW_LIST = { kind: "list", item: { id: "new-list", create: true } };
+const NewListRow = ({ ctx }) => (
+  <button type="button" className="lrow lrow--new" onClick={() => openNewList(null, ctx)}>
+    <span className="lrow__cv"><Icon name="Plus" size="lg" /></span>
+    <span className="lrow__tx"><span className="lrow__t">Crear tu primera lista</span></span>
   </button>
 );
 
 function LibraryRow({ list, byKey, savedById, ctx }) {
-  const srcs = list.is_folder
-    ? []
-    : mosaicSources(list.keys, byKey, savedById, keyUrl);
-  const source = useEngine((s) => s.source);
-  const playing = source === `list:${list.name}`;
-  const playingNow = useEngine((s) => playing && s.playing);
   const total = list.keys.filter((k) => byKey.has(k) || savedById.has(k)).length;
   const sub = list.is_folder
     ? `Carpeta · ${plural(list.keys.length, "lista", "listas")}`
     : `Lista · ${songs(total)}`;
   return (
-    <Row name={list.name} sub={sub} playing={playing}
+    <Row name={list.name} sub={sub} source={list.is_folder ? null : `list:${list.name}`}
       onClick={() => ctx.open({ type: "list", id: list.id, name: list.name })}
-      cover={srcs.length ? <img src={srcs[0]} alt="" loading="lazy" decoding="async" />
-        : <span className="cv" aria-hidden="true">
-          {list.is_folder ? <Icon name="Folder" weight="fill" size="lg" /> : <Icon name="MusicNotes" size="lg" />}
-        </span>}>
-      {playing && <Bars on={playingNow} />}
-    </Row>
+      cover={list.is_folder
+        ? <span className="cv" aria-hidden="true"><Icon name="Folder" weight="fill" size="lg" /></span>
+        : <ListMosaic p={list} byKey={byKey} tones={mosaicTones(list.keys, byKey)} />} />
   );
 }
 
@@ -94,11 +101,14 @@ function Rows({ cards, model, savedById, ctx, heads }) {
         return (
           <Fragment key={item.id}>
             {heads && kind !== cards[i - 1]?.kind && <SectionHead title={TITLES[kind]} />}
-            {kind === "list" ? (
+            {item.create ? (
+              <NewListRow ctx={ctx} />
+            ) : kind === "list" ? (
               <LibraryRow list={item} byKey={model.byKey} savedById={savedById} ctx={ctx} />
             ) : (
               <Row name={item.name}
                 sub={artist ? `Artista · ${songs(item.entries.length)}` : `Álbum · ${item.artist}`}
+                source={artist ? artistSource(item.name) : albumSource(item.artist, item.name)}
                 onClick={() => ctx.open({ type: kind, id: item.id, name: item.name })}
                 cover={<Cover size={48} round={artist} label={item.name} target={item.id}
                   tone={artist ? toneOf(item.name) : albumTone(item.artist, item.name)}
@@ -169,8 +179,11 @@ export default function LibraryHome({ model, ctx }) {
     <Rows key={kind} cards={of} model={model} savedById={savedById} ctx={ctx} heads={heads} />
   );
   /* Las carpetas abren las filas; en la cuadricula van arriba, en su fila. */
+  const none = listsReady && !lists.some((l) => !l.is_folder);
   const items = list ? (
-    rows(kind === "all" || kind === "lists" ? [...asCards("list", folders), ...cards] : cards, kind === "all")
+    rows(kind === "all" || kind === "lists"
+      ? [...asCards("list", folders), ...(none ? [NEW_LIST] : []), ...cards]
+      : cards, kind === "all")
   ) : (
     <div className={pc ? "grid grid--6" : "grid"}>
       {filter === "lists" && listsReady && !cards.length && <NewListCard ctx={ctx} />}

@@ -15,17 +15,24 @@ vi.mock("./libraryView.js", async (importOriginal) => ({
   libraryView: { use: () => [{ library: view }, () => {}] },
 }));
 vi.mock("./PlaylistTools.jsx", () => ({ FolderRow: () => null, ViewSwitch: () => null }));
-vi.mock("./PlaylistPicker.jsx", () => ({ NameField: () => null }));
+vi.mock("./PlaylistPicker.jsx", async (importOriginal) => ({
+  ...await importOriginal(),
+  NameField: () => null,
+}));
+const openNewList = vi.fn();
+vi.mock("./newList.js", () => ({ openNewList: (...args) => openNewList(...args) }));
 vi.mock("./playlists.js", () => ({ playlists: {} }));
 vi.mock("./art.js", () => ({ useArtRecord: () => null }));
 const savedState = { byId: new Map() };
 vi.mock("./saved.js", () => ({ useSaved: (selector) => selector(savedState) }));
+let sounding = { source: null, playing: false };
 vi.mock("../player/engine.js", () => ({
-  engine: { subscribeState: () => () => {}, getState: () => ({ source: null, playing: false }) },
+  engine: { subscribeState: () => () => {}, getState: () => sounding },
 }));
 
 import LibraryHome from "./LibraryHome.jsx";
 import { buildIndex } from "./home.js";
+import { albumSource, artistSource } from "./library.js";
 
 const song = (artist, album, title, added) => ({
   key: `${artist}/${album}/${title}.mp3`, artist, album, title, added,
@@ -55,6 +62,8 @@ beforeEach(() => {
   pc = true;
   view = "list";
   open.mockClear();
+  openNewList.mockClear();
+  sounding = { source: null, playing: false };
   const dom = fakeDom();
   vi.stubGlobal("document", dom.document);
   root = dom.root;
@@ -66,10 +75,10 @@ afterEach(async () => {
 
 const all = (name, from = root) => from.find((n) => n.has(name));
 const press = (button) => act(() => tap(button));
-const mount = async (nextView, filter) => {
+const mount = async (nextView, filter, using = model) => {
   view = nextView;
   await act(() => render(null, root));
-  await act(() => render(<LibraryHome model={model} ctx={ctx} />, root));
+  await act(() => render(<LibraryHome model={using} ctx={ctx} />, root));
   if (filter && filter !== "Todo") {
     await press(all("chip").find((c) => c.textContent.startsWith(filter)));
   }
@@ -137,5 +146,113 @@ describe("estantes de Tu biblioteca en el teléfono", () => {
     await mount("grid");
     expect(rows()).toEqual([]);
     expect(texts("card__t")).toEqual([...LISTS, ...ARTISTS, ...AZ_ALBUMS].map((r) => r[0]));
+  });
+});
+
+const createRow = () => all("lrow").filter((r) => r.textContent === "Crear tu primera lista");
+const without = (more) => ({ ...model, lists: [], ...more });
+
+describe("vista de lista sin listas: «Crear tu primera lista»", () => {
+  it.each([
+    ["escritorio, «Todo»", true, "Todo"],
+    ["escritorio, «Listas»", true, "Listas"],
+    ["teléfono", false, undefined],
+  ])("en %s la ofrece y abre la misma acción que la cuadrícula", async (_, onPc, filter) => {
+    pc = onPc;
+    await mount("list", filter, without());
+    expect(createRow()).toHaveLength(1);
+    await press(createRow()[0]);
+    expect(openNewList).toHaveBeenCalledWith(null, ctx);
+  });
+
+  it("en «Todo» va bajo el título «Listas», antes de artistas y álbumes", async () => {
+    await mount("list", "Todo", without());
+    expect(texts("sh2")).toEqual(["Listas", "Artistas", "Álbumes"]);
+    expect(all("lrow")[0].textContent).toBe("Crear tu primera lista");
+  });
+
+  it.each(["Artistas", "Álbumes"])("con «%s» no sale", async (filter) => {
+    await mount("list", filter, without());
+    expect(createRow()).toHaveLength(0);
+  });
+
+  it("con alguna lista, aunque esté en una carpeta, no sale", async () => {
+    await mount("list", "Todo");
+    expect(createRow()).toHaveLength(0);
+    await mount("list", "Todo", without({ lists: [lists[0], { ...lists[1], folder_id: "f1" }] }));
+    expect(createRow()).toHaveLength(0);
+  });
+
+  it("con las listas aún cargando no sale", async () => {
+    await mount("list", "Todo", without({ listsReady: false }));
+    expect(createRow()).toHaveLength(0);
+  });
+});
+
+describe("vista de lista: la marca de lo que suena", () => {
+  const marked = () => all("lrow--playing").map((r) => all("lrow__t", r)[0].textContent);
+  const bars = () => all("lrow--playing").flatMap((r) => all("eq", r));
+  const cases = [
+    ["un álbum", albumSource("ROSALÍA", "MOTOMAMI"), "MOTOMAMI"],
+    ["un álbum con otras mayúsculas y tildes", albumSource("Rosalia", "Motomami"), "MOTOMAMI"],
+    ["un artista", artistSource("Imagine Dragons"), "Imagine Dragons"],
+    ["una lista", "list:Verano", "Verano"],
+  ];
+
+  it.each(cases)("marca %s, con las barras en marcha", async (_, source, name) => {
+    sounding = { source, playing: true };
+    await mount("list", "Todo");
+    expect(marked()).toEqual([name]);
+    expect(bars()).toHaveLength(1);
+    expect(bars()[0].attrs["data-on"]).toBeDefined();
+  });
+
+  it.each(cases)("en pausa, %s sigue marcado con las barras quietas", async (_, source, name) => {
+    sounding = { source, playing: false };
+    await mount("list", "Todo");
+    expect(marked()).toEqual([name]);
+    expect(bars()[0].attrs["data-on"]).toBeUndefined();
+  });
+
+  it("también en el teléfono", async () => {
+    pc = false;
+    sounding = { source: albumSource("ROSALÍA", "MOTOMAMI"), playing: true };
+    await mount("list");
+    expect(marked()).toEqual(["MOTOMAMI"]);
+  });
+
+  it("un álbum del mismo nombre de otro artista no se marca", async () => {
+    sounding = { source: albumSource("Otro", "MOTOMAMI"), playing: true };
+    await mount("list", "Todo");
+    expect(marked()).toEqual([]);
+  });
+});
+
+describe("vista de lista: la portada de una lista es la de la cuadrícula", () => {
+  const covers = [1, 2, 3, 4].map((n) => ({ ...song("A", "B", `c${n}`, n), thumbKey: `c${n}.jpg` }));
+  const withCovers = (list) => ({
+    ...model,
+    lists: [{ id: "p9", name: "Mosaico", keys: covers.map((e) => e.key), ...list }],
+    byKey: new Map(covers.map((e) => [e.key, e])),
+  });
+  const imgs = async (list) => {
+    await mount("list", "Listas", withCovers(list));
+    const row = all("lrow")[0];
+    expect(all("mos", row)).toHaveLength(1);
+    return row.tags("img").map((i) => i.src || i.attrs.src);
+  };
+
+  it("con cuatro portadas, las cuatro", async () => {
+    expect(await imgs()).toHaveLength(4);
+  });
+
+  it("con menos de cuatro, una sola", async () => {
+    expect(await imgs({ keys: covers.slice(0, 2).map((e) => e.key) })).toHaveLength(1);
+  });
+
+  it("con portada elegida, esa", async () => {
+    const found = await imgs({ cover_key: "elegida.jpg" });
+    expect(found).toHaveLength(1);
+    expect(found[0]).toContain("elegida.jpg");
   });
 });
