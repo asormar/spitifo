@@ -177,6 +177,8 @@ class DriveStorage(CloudStorage):
         # que la app tenia en disco al arrancar (X18).
         claim_legacy(journal_path(self._journal_dir, self.device_id),
                      self._library_id())
+        # Un `Spitifo` que viene del disco se vuelve a buscar una vez (X43).
+        self._root_unchecked = bool(self._folders.get(""))
 
     # ------------------------------------------------------- errores de Drive
     def _is_retryable(self, resp: httpx.Response) -> bool:
@@ -206,22 +208,25 @@ class DriveStorage(CloudStorage):
             "fields": "nextPageToken,files(id)", "pageSize": 1}),
             None) is not None
 
-    def _find_child(self, parent_id: str, name: str) -> str | None:
-        """Id de la carpeta `name` dentro de `parent_id`, o None.
-
-        Drive admite varias con el mismo nombre (dos dispositivos que la crean a
-        la vez). Todos eligen la misma: la mas vieja (`createdTime`, luego id)
-        entre las que tienen algo; si ninguna tiene, la mas vieja. Las demas no
-        se tocan.
-        """
+    def _folders_named(self, parent_id: str, name: str) -> list[str]:
+        """Ids de las carpetas `name` de `parent_id`, de la mas vieja a la mas
+        nueva (`createdTime`, luego id)."""
         found = sorted(self._listed({
             "q": _folder_query(parent_id, name),
             "fields": "nextPageToken,files(id,createdTime)",
             "pageSize": LIST_PAGE_SIZE}),
             key=lambda f: (str(f.get("createdTime", "")), str(f["id"])))
-        ids = [str(f["id"]) for f in found]
+        return [str(f["id"]) for f in found]
+
+    def _pick_folder(self, ids: list[str], name: str) -> str:
+        """La que se usa de `ids` (carpetas homonimas, la mas vieja primero).
+
+        Drive admite varias con el mismo nombre (dos dispositivos que la crean a
+        la vez). Todos eligen la misma: la mas vieja entre las que tienen algo;
+        si ninguna tiene, la mas vieja. Las demas no se tocan.
+        """
         if len(ids) < 2:
-            return ids[0] if ids else None
+            return ids[0]
         used = [i for i in ids if self._has_children(i)]
         chosen = used[0] if used else ids[0]
         log.warning(
@@ -230,6 +235,11 @@ class DriveStorage(CloudStorage):
             ", ".join(i for i in ids if i != chosen),
             ", ".join(i for i in used if i != chosen) or "ninguna de ellas")
         return chosen
+
+    def _find_child(self, parent_id: str, name: str) -> str | None:
+        """Id de la carpeta `name` dentro de `parent_id`, o None."""
+        ids = self._folders_named(parent_id, name)
+        return self._pick_folder(ids, name) if ids else None
 
     def _create_folder(self, parent_id: str, name: str) -> str:
         resp = self._request("POST", DRIVE_FILES, json={
@@ -244,11 +254,42 @@ class DriveStorage(CloudStorage):
         lee sin el: `_load_index` lista con el lock tomado y los demas
         listados no tienen por que esperarlo.
         """
+        if self._root_unchecked:
+            self._check_cached_root()
         cached = self._folders.get(rel)
         if cached:
             return cached
         with self._lock:
             return self._folder_id_locked(rel)
+
+    def _check_cached_root(self) -> None:
+        """Antes de usar ningun id del disco, una vez por sesion: ¿`Spitifo` es
+        la que elegiria un dispositivo sin nada guardado? (X43)
+
+        Solo cambia si la guardada esta entre las de la raiz y la regla elige
+        otra. Si no aparece (movida, renombrada, borrada) se deja: de eso se
+        ocupan el 404 y el listado vacio. En la vieja no se toca nada. Si la
+        busqueda falla, se repite en el proximo uso; mientras tanto los demas
+        hilos esperan en el lock.
+        """
+        with self._lock:
+            if not self._root_unchecked:
+                return
+            cached = self._folders.get("")
+            ids = (self._folders_named("root", self.folder_name)
+                   if cached else [])
+            if cached in ids:
+                chosen = self._pick_folder(ids, self.folder_name)
+                if chosen != cached:
+                    log.warning(
+                        "la carpeta %r guardada era %s: desde ahora se usa %s. "
+                        "No se mueve ni se borra nada; lo de %s queda para "
+                        "fusionarlo", self.folder_name, cached, chosen, cached)
+                    self._forget_folders()
+                    self._folders[""] = chosen
+                    self._persist_folders()
+                self._folders_from_disk = False
+            self._root_unchecked = False
 
     def _folder_id_locked(self, rel: str) -> str:
         cached = self._folders.get(rel)

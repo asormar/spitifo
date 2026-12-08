@@ -27,6 +27,8 @@ from fake_drive import FakeDrive
 #: pedido, asi que el indice, las guardadas, las fichas, los descartes y los
 #: meses/agregados de escucha salen de ese mismo listado, no de uno cada uno.
 COLD_LISTINGS = 1
+#: Y la busqueda de la carpeta `Spitifo` guardada, una por sesion (X43).
+ROOT_CHECK = 1
 
 
 class _Tokens:
@@ -111,7 +113,7 @@ def test_el_get_frio_lista_cada_prefijo_una_sola_vez(launch, monkeypatch):
         body = client.get("/api/discover").json()
 
     assert _artists(body) == ["X"]  # Y esta descartado
-    assert len(fake.list_queries) == COLD_LISTINGS
+    assert len(fake.list_queries) == COLD_LISTINGS + ROOT_CHECK
     listed = " | ".join(fake.list_queries)
     for prefix in ("index-", "library-", "artistinfo-", "discover-",
                    "listens-", "listenagg-"):
@@ -155,7 +157,7 @@ def test_el_enricher_no_vuelve_a_listar_lo_que_leyo_el_get(launch,
         assert not enricher.status()["running"]
 
     # Las fichas, las escuchas y los descartes salieron de la cache del GET.
-    assert len(fake.list_queries) == COLD_LISTINGS
+    assert len(fake.list_queries) == COLD_LISTINGS + ROOT_CHECK
     assert enricher.records() is not None
 
 
