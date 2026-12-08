@@ -26,6 +26,12 @@ import "../shared/pinkPlay.css";
    pinta (home.css).
    ------------------------------------------------------------------------- */
 
+/* Portadas distintas en orden de aparición, sin huecos. X37: con menos de
+   cuatro se enseña solo la primera a tamaño completo; el mosaico de cuatro
+   solo sale cuando hay cuatro distintas (varias canciones del mismo disco
+   comparten portada y cuentan una vez). */
+export const distinctCovers = (srcs) => [...new Set((srcs || []).filter(Boolean))];
+
 /* La primera portada real de un grupo de canciones, o null. Una guardada sin
    archivo trae la portada de la fuente en `artworkUrl`: rowArt la resuelve. */
 export const coverOf = (entries) => {
@@ -193,6 +199,8 @@ export function ListCard({ list, byKey, ctx, sub }) {
   const text = list.is_folder
     ? `${list.keys.length} ${list.keys.length === 1 ? "lista" : "listas"}`
     : songs(count);
+  /* X37: una sola portada (`Cover`) hasta tener cuatro distintas. */
+  const covers = distinctCovers(srcs);
   return (
     <GroupCard
       source={`list:${list.name}`}
@@ -201,7 +209,11 @@ export function ListCard({ list, byKey, ctx, sub }) {
       cover={
         list.cover_key
           ? <Cover tone={tones[0]} label={list.name} src={keyUrl(list.cover_key)} />
-          : <Mosaic tones={tones} srcs={srcs} />
+          : covers.length >= 4
+            ? <Mosaic tones={tones} srcs={covers} />
+            : covers[0]
+              ? <Cover tone={tones[0]} label={list.name} src={covers[0]} />
+              : <Mosaic tones={tones} srcs={srcs} />
       }
       title={list.name}
       sub={sub ? `${sub} · ${text}` : text}

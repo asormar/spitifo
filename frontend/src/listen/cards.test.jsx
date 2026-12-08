@@ -100,6 +100,55 @@ describe("lista con portada propia", () => {
   });
 });
 
+/* X37: una lista enseña una sola portada a tamaño completo hasta tener
+   cuatro distintas; con cuatro o más, el mosaico de cuatro. Las portadas
+   repetidas (varias canciones del mismo disco) cuentan una sola vez. */
+describe("X37 portada única hasta tener cuatro", () => {
+  const imgsOf = async (covers) => {
+    const entries = covers.map((thumbKey, i) => ({
+      key: `k${i + 1}`,
+      artist: `Artista ${i + 1}`,
+      album: `Disco ${i + 1}`,
+      thumbKey,
+    }));
+    const byKeyX = new Map(entries.map((e) => [e.key, e]));
+    const card = { id: "lx", name: "Mixta", keys: entries.map((e) => e.key) };
+    const html = await renderToStringAsync(<ListCard list={card} byKey={byKeyX} ctx={ctx} />);
+    return {
+      html,
+      imgs: [...html.matchAll(/<img[^>]*src="([^"]*)"/g)].map((m) => m[1]),
+    };
+  };
+
+  it("con 1, 2 o 3 portadas distintas, solo la primera y sin mosaico", async () => {
+    for (const covers of [["c1.jpg"], ["c1.jpg", "c2.jpg"], ["c1.jpg", "c2.jpg", "c3.jpg"]]) {
+      const { html, imgs } = await imgsOf(covers);
+      expect(imgs).toHaveLength(1);
+      expect(imgs[0]).toContain("c1.jpg");
+      expect(html).not.toContain('class="mos');
+    }
+  });
+
+  it("con portadas repetidas que suman menos de cuatro distintas, solo la primera", async () => {
+    const { imgs } = await imgsOf(["c1.jpg", "c1.jpg", "c2.jpg", "c2.jpg"]);
+    expect(imgs).toHaveLength(1);
+    expect(imgs[0]).toContain("c1.jpg");
+  });
+
+  it("con cuatro portadas distintas, el mosaico de cuatro", async () => {
+    const { html, imgs } = await imgsOf(["c1.jpg", "c2.jpg", "c3.jpg", "c4.jpg"]);
+    expect(html).toContain('class="mos"');
+    expect(imgs).toHaveLength(4);
+    expect(imgs.map((s) => /c\d\.jpg/.exec(s)?.[0])).toEqual(["c1.jpg", "c2.jpg", "c3.jpg", "c4.jpg"]);
+  });
+
+  it("sin ninguna portada, el mosaico de tonos de siempre", async () => {
+    const { html, imgs } = await imgsOf([null, null]);
+    expect(imgs).toHaveLength(0);
+    expect(html).toContain('class="mos"');
+  });
+});
+
 /* Las tarjetas de canción de Inicio solo pasan `current`: no cambian. */
 describe("Card sin `playing`", () => {
   it("sigue a `current`", async () => {
