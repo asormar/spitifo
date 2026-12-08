@@ -189,6 +189,36 @@ describe("vista de lista sin listas: «Crear tu primera lista»", () => {
   });
 });
 
+/* La cuadrícula ofrece lo mismo que la lista: en el teléfono (su rejilla es la
+   de «Tus listas») y en PC con «Todo» o «Listas». */
+describe("cuadrícula sin listas: «Crear tu primera lista»", () => {
+  const createCard = () => all("card").filter((c) => c.textContent.includes("Crear tu primera lista"));
+
+  it.each([
+    ["escritorio, «Todo»", true, "Todo"],
+    ["escritorio, «Listas»", true, "Listas"],
+    ["teléfono", false, undefined],
+  ])("en %s la ofrece", async (_, onPc, filter) => {
+    pc = onPc;
+    await mount("grid", filter, without());
+    expect(createCard()).toHaveLength(1);
+  });
+
+  it.each(["Artistas", "Álbumes"])("con «%s» no sale", async (filter) => {
+    pc = true;
+    await mount("grid", filter, without());
+    expect(createCard()).toHaveLength(0);
+  });
+
+  it("con alguna lista o con las listas cargando no sale", async () => {
+    pc = false;
+    await mount("grid");
+    expect(createCard()).toHaveLength(0);
+    await mount("grid", undefined, without({ listsReady: false }));
+    expect(createCard()).toHaveLength(0);
+  });
+});
+
 describe("vista de lista: la marca de lo que suena", () => {
   const marked = () => all("lrow--playing").map((r) => all("lrow__t", r)[0].textContent);
   const bars = () => all("lrow--playing").flatMap((r) => all("eq", r));
