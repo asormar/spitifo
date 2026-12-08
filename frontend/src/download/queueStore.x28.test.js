@@ -1,4 +1,4 @@
-﻿import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { groupItems, groupSummary } from "./queueStore.js";
 
 const track = (n) => ({ source: "itunes", source_id: `t${n}`, title: `Canción ${n}` });

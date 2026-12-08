@@ -1,4 +1,4 @@
-﻿"""X28: volver a bajar un álbum no debe mezclar avisos de la tanda vieja."""
+"""X28: volver a bajar un álbum no debe mezclar avisos de la tanda vieja."""
 from __future__ import annotations
 
 import threading
@@ -57,5 +57,27 @@ def test_reenqueue_album_group_ignores_old_finished_batch(monkeypatch):
         # solo la tanda nueva (2 items), no los 2 viejos
         assert len(group_items) == 2
         assert sorted(it["status"] for it in group_items) == ["queued", "queued"]
+    finally:
+        downloads.reset_for_tests()
+
+
+def test_reenqueue_moves_a_busy_item_of_the_group_to_the_new_batch(monkeypatch):
+    """Una pista de la tanda vieja que sigue bajando cuenta en la nueva."""
+    downloads.reset_for_tests()
+    monkeypatch.setattr(downloads, "_save", lambda: None)
+    try:
+        group = {"id": "album:42", "title": "Dynamo", "artwork_url": "u"}
+        spec = {"source": "itunes", "track": {"title": "A", "source_id": "1"},
+                "fmt": "m4a", "media": "audio", "key_base": "Soda/A.m4a"}
+        primero = downloads.enqueue([spec], group=group)[0]["id"]
+        with downloads._LOCK:
+            downloads._QUEUE[primero]["status"] = "downloading"
+            viejo = downloads._QUEUE[primero]["group"]["batch"]
+        time.sleep(0.001)
+        segundo = downloads.enqueue([spec], group=group)[0]["id"]
+        assert segundo == primero
+        with downloads._LOCK:
+            nuevo = downloads._QUEUE[primero]["group"]["batch"]
+        assert nuevo != viejo
     finally:
         downloads.reset_for_tests()

@@ -550,6 +550,12 @@ def enqueue(specs: list[dict], group: dict | None = None) -> list[dict]:
                  if it.get("key_base") == key and it.get("status") in BUSY_STATES),
                 None)
             if existente is not None:
+                # Sigue en curso de la tanda anterior del mismo grupo: pasa a la
+                # nueva, o el aviso del grupo (que cuenta la ultima) la perderia.
+                viejo = existente.get("group")
+                if (group_payload and isinstance(viejo, dict)
+                        and viejo.get("id") == group_payload.get("id")):
+                    existente["group"] = dict(group_payload)
                 salida.append({"id": existente["id"], "key": key})
                 continue
 

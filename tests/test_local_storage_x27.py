@@ -1,4 +1,4 @@
-﻿"""X27: put_file no debe dejar archivos parciales en la biblioteca.
+"""X27: put_file no debe dejar archivos parciales en la biblioteca.
 
 Si mover entre filesystems falla a mitad de copia, el destino no puede quedar
 con un parcial ni con el temporal oculto.

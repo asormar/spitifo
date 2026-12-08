@@ -62,13 +62,16 @@ export function normalizeItem(raw) {
 }
 
 /* Los items sin grupo son su propio grupo de una pista. El id del grupo (el del
-   trabajo) es estable entre sondeos, asi que la hoja no pierde la fila. */
+   trabajo) es estable entre sondeos, asi que la hoja no pierde la fila. Si el
+   mismo grupo se vuelve a bajar, solo cuenta la tanda mas nueva (`batch`, que
+   el backend pone al encolar): los terminados de la vieja no inflan el aviso. */
 export function groupItems(items = []) {
   const groups = [];
   const byId = new Map();
   for (const it of items) {
     const g = it.group;
     if (g && g.id) {
+      const batch = g.batch || "";
       let group = byId.get(g.id);
       if (!group) {
         group = {
@@ -76,10 +79,16 @@ export function groupItems(items = []) {
           title: g.title || g.id,
           artwork_url: g.artwork_url || null,
           single: false,
+          batch,
           items: [],
         };
         byId.set(g.id, group);
         groups.push(group);
+      } else if (batch !== group.batch) {
+        /* `batch` es time_ns en texto: a igual longitud, el orden de texto es el temporal. */
+        if (batch.length < group.batch.length || (batch.length === group.batch.length && batch < group.batch)) continue;
+        group.batch = batch;
+        group.items = [];
       }
       group.items.push(it);
     } else {
@@ -145,8 +154,8 @@ export function jobPatch(it) {
         title,
       };
     case "done":
-      /* `fileKey` deja que la tarjeta de progreso ofrezca "Ver en biblioteca". */
-      return { status: "done", phase: null, progress: 100, title, fileKey: it.key };
+      /* `key` deja que la tarjeta de progreso ofrezca "Ver en biblioteca". */
+      return { status: "done", phase: null, progress: 100, title, key: it.key };
     case "error":
       return { status: "error", phase: null, progress: pct, title, error: it.error, error_code: it.error_code };
     case "cancelled":

@@ -6,7 +6,6 @@ relativo a `root`, que es exactamente lo que venia haciendo el downloader.
 from __future__ import annotations
 
 import errno
-import errno
 import hashlib
 import logging
 import os
@@ -82,11 +81,6 @@ def _tag(audio, name: str) -> str | None:
         return None
     text = str(value[0]).strip()
     return text or None
-
-
-def _cross_device_error(exc: OSError) -> bool:
-    # Windows: ERROR_NOT_SAME_DEVICE; POSIX: EXDEV.
-    return exc.errno == errno.EXDEV or getattr(exc, "winerror", None) == 17
 
 
 def _cross_device_error(exc: OSError) -> bool:
