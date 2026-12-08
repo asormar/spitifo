@@ -26,6 +26,7 @@ import { saved } from "../listen/saved.js";
 import { art } from "../listen/art.js";
 import { artSrc, songTarget } from "../listen/artLogic.js";
 import { loadOverlays, loadPageHost } from "../listen/pageLoader.jsx";
+import { loadRowsChunk } from "../listen/rowsChunk.js";
 import {
   TABS,
   aboveNp,
@@ -204,6 +205,10 @@ const MODE_LOADERS = {
 };
 const bootView = readView(window.location.search);
 MODE_LOADERS[bootView.tab]();
+/* Las filas de SongRow viajan en su chunk: en las pestanas que las muestran se
+   pide en el mismo gesto que el de la pantalla, para que no espere al chunk
+   ni se vea el hueco; en Descubrir y Ajustes espera a la app ociosa. */
+if (bootView.tab === "home" || bootView.tab === "search" || bootView.tab === "library") loadRowsChunk();
 
 /* El mapa de generos se pide en el mismo gesto que abre Descubrir, en paralelo
    con su chunk, y nunca antes: ni al arrancar ni cuando la app esta ociosa. Si
@@ -937,6 +942,7 @@ export default function App() {
       loadNowPlaying();
       loadPageHost();
       loadOverlays();
+      loadRowsChunk();
       MODE_LOADERS[nextGuess(tab)]?.();
       loadDiscoverView();
     };

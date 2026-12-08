@@ -1,7 +1,6 @@
 import { Icon } from "../shared/icons.jsx";
-import { cx } from "../shared/ui.jsx";
+import { cx, initial } from "../shared/ui.jsx";
 import { coverTone, toneClass, toneVars } from "../shared/cover.js";
-import { initial } from "../listen/rows.jsx";
 import { engine } from "./engine.js";
 import { useEngine } from "./useEngine.js";
 import { panel } from "./panel.js";

@@ -7,7 +7,7 @@ import { NEW_LIST_VIEW, openNewList } from "./newList.js";
 import { normalizeLibrary } from "./library.js";
 import { buildIndex } from "./home.js";
 import renderToString from "preact-render-to-string";
-import ListenProvider, { useListen } from "./ListenProvider.jsx";
+import ListenProvider, { loadSongRow, useListen } from "./ListenProvider.jsx";
 import { ROW_H_PC, ROW_H_PHONE } from "./VirtualList.jsx";
 
 vi.mock("../player/engine.js", async (original) => ({ ...(await original()), prefetchKey() {} }));
@@ -227,7 +227,9 @@ describe("filas de «Lo que mas escuchas»", () => {
 
   /* El `ctx` verdadero del proveedor, no una copia: `onEntity` de cada fila
      tiene que ser la misma funcion en cada llamada. */
-  it("con el ctx del proveedor, al desplazar no se repinta ninguna fila ya montada", () => {
+  it("con el ctx del proveedor, al desplazar no se repinta ninguna fila ya montada", async () => {
+    /* SongRow viaja en su chunk: se adelanta como en App al arrancar. */
+    await loadSongRow();
     fake.pc = false;
     const files = entries.map((e) => ({ key: e.key, kind: "audio", title: e.title, artist: e.artist, album: e.album }));
     let ctx;

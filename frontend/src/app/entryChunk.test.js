@@ -91,3 +91,62 @@ describe("App: lo que no pinta en el primer cuadro no va en la entrada", () => {
     expect(app).not.toMatch(/\bReact\.\w+\(/);
   });
 });
+
+describe("App: las filas de Escuchar viajan en su chunk, no en la entrada", () => {
+  const read = (f) => readFileSync(fileURLToPath(new URL(f, import.meta.url)), "utf8");
+  const app = read("./App.jsx");
+  const provider = read("../listen/ListenProvider.jsx");
+  const controls = read("../player/controls.jsx");
+  const strip = read("./LibraryStrip.jsx");
+  const staticImport = (src, path) => new RegExp(`^import [^;]*"${path.replace(/[.]/g, "\\.")}"`, "m").test(src);
+
+  it("ListenProvider pide SongRow con import() (rowsChunk), no estatico", () => {
+    expect(staticImport(provider, "./rows.jsx")).toBe(false);
+    expect(provider).toContain("loadRowsChunk");
+    expect(provider).toContain("m.SongRow");
+  });
+
+  it("App adelanta el chunk de filas al arrancar y con la app ociosa", () => {
+    expect(app.match(/loadRowsChunk\(\)/g)).toHaveLength(2);
+  });
+
+  it("el shell no importa rows.jsx ni para la inicial de la portada", () => {
+    expect(staticImport(controls, "../listen/rows.jsx")).toBe(false);
+    expect(controls).toContain('from "../shared/ui.jsx"');
+  });
+
+  it("LibraryStrip tampoco usa el objeto React por defecto", () => {
+    expect(strip).not.toMatch(/^import React\b/m);
+  });
+});
+
+describe("iconos: sin rutas muertas ni repetidas entre vistas", () => {
+  const read = (f) => readFileSync(fileURLToPath(new URL(f, import.meta.url)), "utf8");
+  const view = read("../shared/viewIcons.js");
+  const listen = read("../listen/icons.jsx");
+  const download = read("../download/icons.jsx");
+  const settings = read("../settings/icons.jsx");
+  const defines = (src, key) => new RegExp(`^\\s*"?${key}"?:`, "m").test(src);
+
+  it("los iconos de dos o mas vistas viven una sola vez en viewIcons", () => {
+    for (const key of ["ListPlus", "Clock", "UploadSimple", "ArrowSquareOut"]) {
+      expect(defines(view, key), key).toBe(true);
+    }
+    for (const key of ["ListPlus", "Clock", "UploadSimple"]) {
+      expect(defines(listen, key), `listen ${key}`).toBe(false);
+      expect(defines(download, key), `download ${key}`).toBe(false);
+    }
+    expect(defines(download, "ArrowSquareOut")).toBe(false);
+    expect(defines(settings, "ArrowSquareOut")).toBe(false);
+    /* CaretRight ya esta en BASE (shared/icons.jsx): repetirla en viewIcons
+       pagaba la ruta dos veces. */
+    expect(defines(view, "CaretRight")).toBe(false);
+  });
+
+  it("ningun modulo de iconos guarda rutas sin uso en ninguna vista", () => {
+    const base = read("../shared/icons.jsx");
+    for (const key of ["ShareNetwork", "CaretUp", "Gauge"]) {
+      expect([base, view, listen, download, settings].some((s) => defines(s, key)), key).toBe(false);
+    }
+  });
+});
