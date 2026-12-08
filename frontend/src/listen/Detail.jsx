@@ -37,7 +37,6 @@ import VirtualList from "./VirtualList.jsx";
 import { playlists, usePlaylists } from "./playlists.js";
 import { downloadPlaylist } from "./playlistExport.js";
 import { queueStore } from "../download/queueStore.js";
-import { downloadTrack } from "../download/downloadTrack.js";
 import { nudge } from "../shared/nudge.js";
 import { trackSpec } from "../download/albumText.js";
 import { resultOf } from "../player/savedTrack.js";
@@ -122,9 +121,8 @@ function Gone({ d, backRef, ctx, nav, pc }) {
     </div>
   );
 }
-
-/* «Descargar lista»: yt-dlp entra en un solo grupo; las pistas ia: no tienen
-   webpage_url y van por la ruta directa. Un fallo se queda en el botón. */
+/* "Descargar lista": todas las pistas (yt-dlp e Internet Archive) entran en
+   un solo grupo de la cola, asi el aviso cuenta la tanda completa. */
 export function ListDownload({ rows, pl, ctx, disabled }) {
   const [phase, setPhase] = useState("");
   const btn = useRef(null);
@@ -133,30 +131,23 @@ export function ListDownload({ rows, pl, ctx, disabled }) {
     setPhase("busy");
     btn.current?.classList.remove("nudge");
     const fmt = formatForQuality(readDownloadQuality());
-    const items = [], direct = [];
+    const items = [];
     for (const r of rows) {
       const s = r.song;
       if (!s || s.file_key) continue;
       const q = `${s.title || ""} ${s.artist || ""}`.trim();
-      const t = resultOf(s);
-      /* Internet Archive no pasa por yt-dlp: no tiene webpage_url. */
-      s.id.startsWith("ia:") ? direct.push([t, q]) : items.push(trackSpec(t, q, fmt));
+      items.push(trackSpec(resultOf(s), q, fmt));
     }
-    if (!items.length && !direct.length) {
+    if (!items.length) {
       setPhase("");
       ctx.show("Todas las canciones de esta lista ya están descargadas");
       return;
     }
-    /* Las directas bajan enteras: no se esperan aqui. Su fallo lo publica la
-       cola en su fila (downloadTrack lo anota antes de lanzar). */
-    for (const [t, q] of direct) downloadTrack(t, { query: q, fmt }).catch(() => {});
     try {
-      if (items.length) {
-        await queueStore.enqueue({
-          items,
-          group: { id: `playlist:${pl.id}`, title: pl.name, artwork_url: null },
-        });
-      }
+      await queueStore.enqueue({
+        items,
+        group: { id: `playlist:${pl.id}`, title: pl.name, artwork_url: null },
+      });
       setPhase("");
     } catch {
       nudge(btn.current);
