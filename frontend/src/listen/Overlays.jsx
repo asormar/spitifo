@@ -8,6 +8,7 @@ import { engine } from "../player/engine.js";
 import { Cover } from "./cards.jsx";
 import FileSheet from "./FileSheet.jsx";
 import { albumId, artistId, rowArt } from "./library.js";
+import { artistView } from "./entityLinks.js";
 import { useSaved } from "./saved.js";
 import { deferredDelete } from "./deleteSong.js";
 import { songMenuGroups } from "./songMenu.js";
@@ -19,6 +20,7 @@ import PlaylistPicker from "./PlaylistPicker.jsx";
 import ArtSheet from "./ArtSheet.jsx";
 import { songTarget } from "./artLogic.js";
 import { useNav } from "../app/useNav.js";
+import { ITEMS } from "../app/navigation.js";
 import { closePlayer } from "../player/useDock.js";
 import { MenuBody, MenuSurface } from "../download/ResultMenu.jsx";
 import { goToArtistWhenCurrent, pickResultAction } from "../download/resultMenuActions.js";
@@ -176,7 +178,7 @@ export function ListMenu({ name, anchor, point, onClose, onPick }) {
 /* Menu ⋯ de "Ahora suena" cuando la pista es un stream que aun no se puede abrir
    como cancion de la biblioteca: los grupos de Buscar y, al final, cerrar el
    reproductor (la misma accion que la X de la pastilla). */
-function NpResultMenu({ top, back, show, goTo, replace, locationToken }) {
+function NpResultMenu({ top, back, show, goTo, goToCross, replace, locationToken, entries }) {
   const nav = useNav();
   const fmt = readDownloadFormat();
   const groups = npMenuGroups(top.t, { fmt });
@@ -219,14 +221,20 @@ function NpResultMenu({ top, back, show, goTo, replace, locationToken }) {
           goTo({ ...npLinks({ result: t }, null).album.sheet, anchor });
         },
         onArtist: (t) => {
+          const name = (t.artist || "").trim();
+          const origin = { tab: nav.tab, label: ITEMS.find((i) => i.id === nav.tab)?.label ?? "" };
+          /* Si el artista ya está en la biblioteca, abre su ficha local
+             (como «Ir al artista» de una canción de la biblioteca); si no,
+             la del catálogo. */
+          const local = artistView(name, entries || []);
+          if (local) return goTo(local);
           const link = npLinks({ result: t }, null).artist;
-          if (link?.view) return goTo(link.view);
-          const name = link?.name || t.artist;
+          if (link?.view) return goToCross ? goToCross(link.view, origin) : goTo(link.view);
           /* Sin id hay que buscar el nombre: mientras llega, un atras desmonta
              este menu. El token del padre (no un ref de aqui) dice si seguimos
              en el mismo sitio antes de navegar o de mostrar el aviso. */
           return goToArtistWhenCurrent({
-            name,
+            name: link?.name || name,
             entries: [{ artist: name, artist_id: t.extra?.artist_id }],
             resolve: async (who, list) => {
               loadArtistChunk();
@@ -234,7 +242,7 @@ function NpResultMenu({ top, back, show, goTo, replace, locationToken }) {
               return resolveArtistLink(who, list);
             },
             locationToken,
-            onView: (view) => goTo(view),
+            onView: (view) => (goToCross ? goToCross(view, origin) : goTo(view)),
             onMiss: (who) => show?.(`No se encontró la página de ${who}`),
           });
         },
@@ -263,7 +271,7 @@ function NpResultMenu({ top, back, show, goTo, replace, locationToken }) {
 /* El menu de una cancion, la hoja de listas o la ficha del archivo de la
    entrada de arriba de la pila. `back` cierra (nav.back), `replace` cambia el
    menu por otra cosa y `goTo` por una pagina (ListenProvider). */
-export default function Overlays({ top, byKey, back, replace, goTo, show, locationToken, storage, hideKeys, restoreFiles, refresh }) {
+export default function Overlays({ top, byKey, entries, back, replace, goTo, goToCross, show, locationToken, storage, hideKeys, restoreFiles, refresh }) {
   const savedById = useSaved((s) => s.byId);
   /* La hoja de foto y el menu de un stream suelto no necesitan entrada de la
      biblioteca: en el segundo lo que viaja es el resultado de Buscar. */
@@ -287,7 +295,7 @@ export default function Overlays({ top, byKey, back, replace, goTo, show, locati
       />
     );
   }
-  if (top.type === "npmenu") return <NpResultMenu top={top} back={back} show={show} goTo={goTo} replace={replace} locationToken={locationToken} />;
+  if (top.type === "npmenu") return <NpResultMenu top={top} back={back} show={show} goTo={goTo} goToCross={goToCross} replace={replace} locationToken={locationToken} entries={entries} />;
   if (!entry) return null;
 
   if (top.type === "picker") {

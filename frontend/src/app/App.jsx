@@ -1003,7 +1003,7 @@ export default function App() {
       };
       if (!leaveNp(go)) go();
     },
-    [leaveNp, nav.open, nav.goTo, nav.goTab]
+    [leaveNp, nav.open, nav.goTo, nav.goTab, nav.tab]
   );
 
   const libFiles = useMemo(() => lib || [], [lib]);
