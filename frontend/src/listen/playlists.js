@@ -107,8 +107,14 @@ export function createPlaylists({
     emit({ list: (playlist ? [...rest, playlist] : rest).sort(byName) });
   };
 
-  const fail = (id, verb, name, code) => {
-    place(id, confirmed.get(id) || null);
+  const fail = (id, verb, name, code, undo) => {
+    if (undo) {
+      const cur = find(id);
+      if (cur) place(id, undo(cur));
+      else place(id, confirmed.get(id) || null);
+    } else {
+      place(id, confirmed.get(id) || null);
+    }
     const msg =
       code === "reconnect_required"
         ? "Tu sesión de Google Drive ha caducado."
@@ -117,7 +123,7 @@ export function createPlaylists({
   };
 
   /* Encadena una escritura: PUT con `body`, o DELETE si es null. */
-  const send = (id, body, name) => {
+  const send = (id, body, name, undo) => {
     const chain = chains.get(id) || { tail: Promise.resolve(), epoch: 0 };
     chains.set(id, chain);
     const epoch = chain.epoch;
@@ -136,16 +142,16 @@ export function createPlaylists({
         else confirmed.delete(id);
       } catch (e) {
         chain.epoch += 1;
-        fail(id, body ? "guardar" : "borrar", name, e.code);
+        fail(id, body ? "guardar" : "borrar", name, e.code, undo);
       }
     });
   };
 
   /* Aplica el cambio a la foto y lo manda. `next` es la lista ya cambiada. */
-  const write = (next) => {
+  const write = (next, undo) => {
     const playlist = { ...next, updated_at: now() };
     place(playlist.id, playlist);
-    send(playlist.id, payloadOf(playlist), playlist.name);
+    send(playlist.id, payloadOf(playlist), playlist.name, undo);
   };
 
   const load = (force = false) => {
@@ -197,7 +203,13 @@ export function createPlaylists({
     if (!p) return 0;
     const have = new Set(p.keys);
     const fresh = [...new Set(keys)].filter((k) => !have.has(k));
-    if (fresh.length) write({ ...p, keys: [...p.keys, ...fresh] });
+    if (fresh.length) {
+      const added = new Set(fresh);
+      write({ ...p, keys: [...p.keys, ...fresh] }, (cur) => ({
+        ...cur,
+        keys: cur.keys.filter((k) => !added.has(k)),
+      }));
+    }
     return fresh.length;
   };
 
