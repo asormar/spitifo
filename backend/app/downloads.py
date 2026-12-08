@@ -528,7 +528,21 @@ def enqueue(specs: list[dict], group: dict | None = None) -> list[dict]:
     now = time.time()
     salida: list[dict] = []
     nuevos: list[str] = []
+    group_payload = dict(group) if isinstance(group, dict) else None
     with _LOCK:
+        if group_payload and group_payload.get("id"):
+            # Cada tanda queda distinguible: al volver a bajar el mismo grupo se
+            # descartan solo los terminados de ese grupo (la tanda vieja), sin
+            # tocar items en curso ni nada fuera de este grupo.
+            group_payload["batch"] = str(time.time_ns())
+            gid = group_payload["id"]
+            stale = [i for i, it in _QUEUE.items()
+                     if it.get("status") in FINISHED
+                     and isinstance(it.get("group"), dict)
+                     and it["group"].get("id") == gid]
+            for i in stale:
+                _QUEUE.pop(i, None)
+                _REQUEUED.pop(i, None)
         for spec in specs:
             key = spec.get("key_base") or ""
             existente = next(
@@ -536,6 +550,12 @@ def enqueue(specs: list[dict], group: dict | None = None) -> list[dict]:
                  if it.get("key_base") == key and it.get("status") in BUSY_STATES),
                 None)
             if existente is not None:
+                # Sigue en curso de la tanda anterior del mismo grupo: pasa a la
+                # nueva, o el aviso del grupo (que cuenta la ultima) la perderia.
+                viejo = existente.get("group")
+                if (group_payload and isinstance(viejo, dict)
+                        and viejo.get("id") == group_payload.get("id")):
+                    existente["group"] = dict(group_payload)
                 salida.append({"id": existente["id"], "key": key})
                 continue
 
@@ -551,7 +571,7 @@ def enqueue(specs: list[dict], group: dict | None = None) -> list[dict]:
                 "query": spec.get("query"),
                 "key_base": key,
                 "ident": dict(spec.get("ident") or {}),
-                "group": dict(group) if isinstance(group, dict) else None,
+                "group": dict(group_payload) if group_payload else None,
                 "status": QUEUED,
                 "phase": None,
                 "progress": 0.0,
