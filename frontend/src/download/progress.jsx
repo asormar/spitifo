@@ -22,7 +22,8 @@ export function revealTarget(job) {
    `inline`: en escritorio las mismas tarjetas van dentro del menu lateral, sin
    flotar. */
 export function ProgressStack({ inline = false }) {
-  const lista = Object.values(useJobs()).filter((j) => !j.cardGone && !j.grouped);
+  /* Una cancelada la quito tu: su tarjeta sale en el acto, sin texto que explicar. */
+  const lista = Object.values(useJobs()).filter((j) => !j.cardGone && !j.grouped && j.status !== "cancelled");
   const varios = lista.length > 1;
   /* Siempre montado: una region viva que aparece junto con su contenido no se
      anuncia de forma fiable. Vacia no pinta nada. */
@@ -43,11 +44,11 @@ export function ProgressBar({ job }) {
   useEffect(() => {
     if (done) haptic(HAPTIC.CONFIRM);
   }, [done]);
-  if (!job) return null;
+  if (!job || job.status === "cancelled") return null;
   const failed = job.status === "error";
-  /* El tope de espera se vencio, el job ya no existe o lo cancelaron: no fallo,
-     pero tampoco se puede seguir mirando. No es "descargando". */
-  const halted = job.status === "timeout" || job.status === "gone" || job.status === "cancelled";
+  /* El tope de espera se vencio o el job ya no existe: no fallo, pero tampoco
+     se puede seguir mirando. No es "descargando" porque ya no lo sabemos. */
+  const halted = job.status === "timeout" || job.status === "gone";
   const shown = done ? 100 : Math.max(pct, 2);
   /* La unica superficie autorizada para anunciar que termino: 5 s, una accion.
      El toast global y el aviso de pantalla no repiten lo mismo. */
@@ -86,7 +87,7 @@ export function ProgressBar({ job }) {
             : done
             ? "Listo, está en tu biblioteca"
             : halted
-            ? job.status === "gone" || job.status === "cancelled"
+            ? job.status === "gone"
               ? "Ya no podemos seguir la descarga. Puede que aparezca en tu biblioteca cuando termine."
               : "La descarga sigue en segundo plano."
             : dlText(dlState({ busy: true, job }))}

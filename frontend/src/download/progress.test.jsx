@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { JOB_DISMISS_MS } from "./constants.js";
 import { dismissJob, jobsStore } from "./jobsStore.js";
-import { ProgressStack, revealTarget } from "./progress.jsx";
+import { ProgressBar, ProgressStack, revealTarget } from "./progress.jsx";
 
 const clearJobs = () => {
   for (const key of Object.keys(jobsStore.getJobs())) {
@@ -54,14 +54,12 @@ describe("ProgressStack con una descarga fallida", () => {
     expect(html).not.toContain("Listo, está en tu biblioteca");
   });
 
-  it("una descarga cancelada se ve como retirada, no como en curso (X31)", () => {
+  it("una descarga cancelada quita su tarjeta, no la deja como en curso (X31)", () => {
     jobsStore.setJobFor("c", { status: "cancelled", title: "Cancelada", progress: 10 });
     const html = renderToStaticMarkup(<ProgressStack />);
-    expect(html).toContain("Cancelada");
-    expect(html).toContain("is-failed");
-    expect(html).not.toContain('class="sp"');
+    expect(html).not.toContain("Cancelada");
     expect(html).not.toContain("Descargando");
-    expect(html).toContain("Ya no podemos seguir la descarga");
+    expect(renderToStaticMarkup(<ProgressBar job={{ key: "c", status: "cancelled", title: "Cancelada" }} />)).toBe("");
   });
 
   it("usa la clave del archivo para Ver en biblioteca, no la de la fila (X30)", async () => {
