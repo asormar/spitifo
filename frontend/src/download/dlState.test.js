@@ -25,4 +25,10 @@ describe("estado de una fila", () => {
     expect(dlState({ job: { status: "processing", phase: "saving" } }))
       .toEqual({ id: "save", pct: 100 });
   });
+
+  it("cancelled es un estado final aunque se consulte como ocupado (X31)", () => {
+    const st = dlState({ busy: true, job: { status: "cancelled", progress: 10 } });
+    expect(dlWaiting(st)).toBe(false);
+    expect(["down", "direct", "queued", "prep", "proc", "upload", "save", "waitwifi", "waitroam", "waitnet"]).not.toContain(st.id);
+  });
 });

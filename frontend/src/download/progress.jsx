@@ -8,6 +8,11 @@ import { JOB_DISMISS_MS } from "./constants.js";
 import { useJobs } from "./jobsStore.js";
 import { dlState, dlText } from "./dlState.js";
 
+/* La clave del archivo guardado (fileKey) manda; la de la fila es respaldo. */
+export function revealTarget(job) {
+  return job?.fileKey || job?.key || null;
+}
+
 /* Un toast por descarga suelta y uno por grupo ya cerrado (las pistas de un
    grupo no tienen tarjeta). Con dos a la vez se apilan en columna: el
    primero se apila pegado al borde inferior. Cada uno se retira solo a los 5 s
@@ -17,7 +22,8 @@ import { dlState, dlText } from "./dlState.js";
    `inline`: en escritorio las mismas tarjetas van dentro del menu lateral, sin
    flotar. */
 export function ProgressStack({ inline = false }) {
-  const lista = Object.values(useJobs()).filter((j) => !j.cardGone && !j.grouped);
+  /* Una cancelada la quito tu: su tarjeta sale en el acto, sin texto que explicar. */
+  const lista = Object.values(useJobs()).filter((j) => !j.cardGone && !j.grouped && j.status !== "cancelled");
   const varios = lista.length > 1;
   /* Siempre montado: una region viva que aparece junto con su contenido no se
      anuncia de forma fiable. Vacia no pinta nada. */
@@ -38,7 +44,7 @@ export function ProgressBar({ job }) {
   useEffect(() => {
     if (done) haptic(HAPTIC.CONFIRM);
   }, [done]);
-  if (!job) return null;
+  if (!job || job.status === "cancelled") return null;
   const failed = job.status === "error";
   /* El tope de espera se vencio o el job ya no existe: no fallo, pero tampoco
      se puede seguir mirando. No es "descargando" porque ya no lo sabemos. */
@@ -47,7 +53,8 @@ export function ProgressBar({ job }) {
   /* La unica superficie autorizada para anunciar que termino: 5 s, una accion.
      El toast global y el aviso de pantalla no repiten lo mismo. */
   const revealInLibrary = () => {
-    if (job.key) requestReveal(job.key);
+    const target = revealTarget(job);
+    if (target) requestReveal(target);
     nav.goTo("library", { type: "library", sort: "recent" });
   };
   return (
