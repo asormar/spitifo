@@ -87,15 +87,16 @@ export function SortableHead({ kind = "trk", sort, onSort, sticky, bulk, onSelec
     ) : <span key={label} className={col}>{label}</span>;
 
   return (
-    <div className={cx("thd", "thd--sort", sticky && "thd--s", `thd--${kind}`)} role="row">
+    <div className={cx("thd", "thd--sort", sticky && "thd--s", `thd--${kind}`, bulk && "thd--selecting")} role="row">
       {kind === "lst" && <span aria-hidden="true" />}
-      {kind !== "lib" && <span className="ra" aria-hidden="true">#</span>}
+      {/* Mismo orden que las filas (SongRow): casilla y despues numero. */}
       {bulk && (
         <span className="thd__check">
           <input type="checkbox" aria-label="Seleccionar todas las canciones"
             checked={Boolean(allSelected)} onChange={(e) => onSelectAll(e.target.checked)} />
         </span>
       )}
+      {kind !== "lib" && <span className="ra" aria-hidden="true">#</span>}
       {cols.map(([key, label, col]) => head(key, label, col))}
       {kind === "lst" && <span aria-hidden="true" />}
       <span />

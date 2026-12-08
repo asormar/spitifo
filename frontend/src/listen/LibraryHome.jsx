@@ -158,7 +158,7 @@ export default function LibraryHome({ model, ctx }) {
   );
 
   const head = (title) => (
-    <div className="scr__head">
+    <div className="shead">
       <h3>{title}</h3>
       <ViewSwitch view={view} onChange={setView} />
     </div>
