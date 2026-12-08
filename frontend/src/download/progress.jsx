@@ -8,6 +8,11 @@ import { JOB_DISMISS_MS } from "./constants.js";
 import { useJobs } from "./jobsStore.js";
 import { dlState, dlText } from "./dlState.js";
 
+/* La clave del archivo guardado (fileKey) manda; la de la fila es respaldo. */
+export function revealTarget(job) {
+  return job?.fileKey || job?.key || null;
+}
+
 /* Un toast por descarga suelta y uno por grupo ya cerrado (las pistas de un
    grupo no tienen tarjeta). Con dos a la vez se apilan en columna: el
    primero se apila pegado al borde inferior. Cada uno se retira solo a los 5 s
@@ -40,14 +45,15 @@ export function ProgressBar({ job }) {
   }, [done]);
   if (!job) return null;
   const failed = job.status === "error";
-  /* El tope de espera se vencio o el job ya no existe: no fallo, pero tampoco
-     se puede seguir mirando. No es "descargando" porque ya no lo sabemos. */
-  const halted = job.status === "timeout" || job.status === "gone";
+  /* El tope de espera se vencio, el job ya no existe o lo cancelaron: no fallo,
+     pero tampoco se puede seguir mirando. No es "descargando". */
+  const halted = job.status === "timeout" || job.status === "gone" || job.status === "cancelled";
   const shown = done ? 100 : Math.max(pct, 2);
   /* La unica superficie autorizada para anunciar que termino: 5 s, una accion.
      El toast global y el aviso de pantalla no repiten lo mismo. */
   const revealInLibrary = () => {
-    if (job.key) requestReveal(job.key);
+    const target = revealTarget(job);
+    if (target) requestReveal(target);
     nav.goTo("library", { type: "library", sort: "recent" });
   };
   return (
@@ -80,7 +86,7 @@ export function ProgressBar({ job }) {
             : done
             ? "Listo, está en tu biblioteca"
             : halted
-            ? job.status === "gone"
+            ? job.status === "gone" || job.status === "cancelled"
               ? "Ya no podemos seguir la descarga. Puede que aparezca en tu biblioteca cuando termine."
               : "La descarga sigue en segundo plano."
             : dlText(dlState({ busy: true, job }))}

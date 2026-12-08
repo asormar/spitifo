@@ -42,6 +42,8 @@ export function dlState({ busy = false, job, downloaded = false }) {
     return { id: job.phase === "saving" ? "save" : "proc", pct: 100 };
   }
   if (s === "done" || (!busy && downloaded)) return { id: "done", pct: 100 };
+  /* Cancelada / retirada / tiempo agotado: estados finales, no "en curso". */
+  if (s === "cancelled" || s === "gone" || s === "timeout") return { id: "idle", pct: 0 };
   return busy ? { id: "direct", pct: 0 } : { id: "idle", pct: 0 };
 }
 
