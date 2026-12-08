@@ -23,7 +23,7 @@ vi.mock("../player/engine.js", () => ({
   engine: { subscribeState: () => () => {}, getState: () => ({ source: fake.source, playing: false }) },
 }));
 vi.mock("../listen/Notice.jsx", () => ({ useShow: () => () => {} }));
-vi.mock("../listen/cards.jsx", () => ({ Cover: () => null, Mosaic: () => null }));
+vi.mock("../listen/cards.jsx", () => ({ Cover: () => null, Mosaic: () => null, NowBadge: () => null }));
 vi.mock("../shared/Sheet.jsx", () => ({ default: () => null }));
 vi.mock("./icons.jsx", () => ({ Icon: () => null }));
 vi.mock("./ArtistPopulares.jsx", () => ({ default: () => null }));

@@ -43,6 +43,15 @@ describe("discografía: el álbum que suena", () => {
     expect(await marked(albumSource("Rosalia", "motomami"), false)).toEqual(["MOTOMAMI"]);
   });
 
+  it("lleva el ecualizador sobre la portada, quieto en pausa", async () => {
+    const eq = async (playing) => {
+      await marked(albumSource("ROSALÍA", "MOTOMAMI"), playing);
+      return root.find((n) => n.has("cv__now")).map((n) => "data-on" in n.find((c) => c.has("eq"))[0].attrs);
+    };
+    expect(await eq(true)).toEqual([true]);
+    expect(await eq(false)).toEqual([false]);
+  });
+
   it.each([null, "library:", albumSource("Otro", "MOTOMAMI")])("con «%s» no marca ninguna", async (source) => {
     expect(await marked(source)).toEqual([]);
   });
