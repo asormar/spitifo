@@ -83,8 +83,8 @@ def test_un_proceso_nuevo_no_baja_lo_que_no_cambio(tmp_path):
     fake.reset_calls()
     assert [f.key for f in segundo.list()] == keys
     assert _downloads(fake) == [], "nada cambio: ni un solo indice se vuelve a bajar"
-    # Solo queda el listado: ni siquiera se busca de nuevo la carpeta Spitifo.
-    assert fake.calls == [("GET", "/drive/v3/files")]
+    # El listado y la comprobacion de `Spitifo`, una por sesion (X43).
+    assert fake.calls == [("GET", "/drive/v3/files")] * 2
 
 
 def test_un_modifiedtime_nuevo_baja_solo_ese_archivo(tmp_path):
@@ -203,8 +203,9 @@ def test_la_carpeta_cacheada_se_reusa_en_el_proceso_siguiente(tmp_path):
     b = _storage(fake, snap, "devA")
     fake.reset_calls()
     b.list()
-    # El id de `Spitifo` no se busca: un solo GET (el listado de indices).
-    assert fake.calls == [("GET", "/drive/v3/files")]
+    # La comprobacion de `Spitifo` (una por sesion, X43) y el listado de
+    # indices; las subcarpetas no se buscan.
+    assert fake.calls == [("GET", "/drive/v3/files")] * 2
 
 
 def test_carpeta_cacheada_con_404_se_busca_de_nuevo(tmp_path):
@@ -222,8 +223,9 @@ def test_carpeta_cacheada_con_404_se_busca_de_nuevo(tmp_path):
     proceso = _storage(fake, snap, "devA")
     fake.reset_calls()
     assert [f.key for f in proceso.list()] == ["A/uno.mp3"]
+    # comprobacion de la sesion (X43: no esta la vieja, no cambia nada),
     # listado con el id viejo (404), busqueda de la carpeta, listado bueno.
-    assert fake.counters["GET /drive/v3/files"] == 3
+    assert fake.counters["GET /drive/v3/files"] == 4
     state = json.loads((snap / "state.json").read_text("utf-8"))
     assert state["folders"][""] == new_root, "el id nuevo reemplaza al viejo"
     assert "A" not in state["folders"], "los ids de subcarpeta viejos se olvidan"
