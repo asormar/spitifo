@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { coverOwner, coverTone, toneClass, toneVars } from "../shared/cover.js";
 import { cx } from "../shared/ui.jsx";
+import { albumSource, sameSource } from "../listen/library.js";
+import { useEngine } from "../player/useEngine.js";
 import { shelfThumbUrl } from "./artwork.js";
 import { loadAlbumChunk } from "./albumChunk.js";
 import "./albumShelf.css";
@@ -41,10 +43,12 @@ function AlbumCover({ album }) {
 }
 
 export function AlbumCard({ album, onOpen }) {
+  /* Lo puesto, aunque este en pausa, va en rosa como las demas tarjetas. */
+  const current = useEngine((s) => sameSource(s.source, albumSource(album.artist, album.title)));
   return (
     <button
       type="button"
-      className="alcard"
+      className={cx("alcard", current && "is-current")}
       aria-label={`Abrir el álbum ${album.title}`}
       onPointerEnter={loadAlbumChunk}
       onFocus={loadAlbumChunk}

@@ -148,3 +148,6 @@
   }
 }
 
+/* El disco que suena: aro y titulo rosa, como .card.is-current (home.css). */
+.alcard.is-current .alcard__cv { box-shadow: 0 0 0 2px var(--sound); }
+.alcard.is-current .alcard__t { color: var(--sound); }
