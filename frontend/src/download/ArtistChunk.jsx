@@ -11,7 +11,7 @@ import { useShow } from "../listen/Notice.jsx";
 import { coverTone } from "../shared/cover.js";
 import { Cover, Mosaic } from "../listen/cards.jsx";
 import { mosaicTones } from "../listen/home.js";
-import { artistId, artistSource, sameSource } from "../listen/library.js";
+import { albumSource, artistId, artistSource, sameSource } from "../listen/library.js";
 import { mosaicSources } from "../listen/libraryView.js";
 import { keyUrl } from "../shared/api.js";
 import { cx } from "../shared/ui.jsx";
@@ -224,6 +224,8 @@ export function ArtistPage({ view, active }) {
     return out;
   }, [data, model.entries]);
   const hero = useMemo(() => (data ? artistHero(data, data.name, model.entries) : ""), [data, model.entries]);
+  /* El disco puesto va en rosa en su tarjeta, como en el resto de la app. */
+  const queued = useEngine((s) => s.source);
   const playRef = useRef(null);
   const titleRef = useRef(null);
   const menuAt = nav.stack.at(-1)?.type === "downmenu" ? nav.stack.at(-1) : null;
@@ -369,7 +371,7 @@ export function ArtistPage({ view, active }) {
               return (
                 <button
                   type="button"
-                  className="apcard"
+                  className={cx("apcard", sameSource(queued, albumSource(r.artist || data.name, r.title)) && "is-current")}
                   key={r.id}
                   onPointerEnter={loadAlbumChunk}
                   onFocus={loadAlbumChunk}
