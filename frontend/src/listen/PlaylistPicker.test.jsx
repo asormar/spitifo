@@ -3,14 +3,20 @@ import { act } from "preact/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import PlaylistPicker from "./PlaylistPicker.jsx";
 import { PickListSheet } from "./PlaylistTools.jsx";
+import BulkBar from "../app/BulkBar.jsx";
+import { selection } from "../app/selection.js";
+import { songs } from "./home.js";
 import { playlists } from "./playlists.js";
 import { deferred, fakeDom, json, tap } from "../shared/fakeDom.testkit.js";
 
 /* La hoja solo envuelve: sin portal ni gestos. */
-vi.mock("../shared/Sheet.jsx", () => ({ default: ({ children }) => <div>{children}</div> }));
+vi.mock("../shared/Sheet.jsx", () => ({
+  default: ({ children }) => <div>{children}</div>,
+  SheetBar: ({ title }) => <div>{title}</div>,
+}));
 vi.mock("./saveSong.js", () => ({ maybeAutoDownload: vi.fn() }));
 const library = vi.hoisted(() => ({ byKey: new Map() }));
-vi.mock("./ListenProvider.jsx", () => ({ useListen: () => ({ model: library }) }));
+vi.mock("./ListenProvider.jsx", () => ({ useListen: () => ({ ctx: {}, model: library }) }));
 
 const song = (n) => [`k${n}`, { key: `k${n}`, artist: `A${n}`, album: `D${n}`, thumbKey: `k${n}.jpg` }];
 library.byKey = new Map([
@@ -75,6 +81,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  selection.clear();
   await act(() => render(null, dom.root));
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -209,5 +216,48 @@ describe("mosaicos de portadas reales", () => {
     expect(cells(row("Dos"))).toBe(1);
     expectImages(row("Portada propia"), ["elegida.jpg"]);
     expect(row("Sin portadas").find((n) => n.has("mos--empty"))).toHaveLength(1);
+  });
+});
+
+/* X36: la selección de PC abre la misma hoja que el menú de una canción. */
+describe("la hoja de la selección usa la hoja de PlaylistPicker", () => {
+  it("mosaico, nombre y número de canciones; al elegir, ✓ y todas las claves una sola vez", async () => {
+    const add = vi.spyOn(playlists, "addKeys");
+    dom.document.body.classList = { toggle() {}, remove() {} };
+    selection.toggle({ key: "k1" });
+    selection.toggle({ key: "k2" });
+    await act(() => render(<BulkBar view="library" />, dom.root));
+    await settle();
+
+    const addToList = dom.root.tags("button").find((b) => b.textContent.includes("Añadir a playlist"));
+    await act(() => tap(addToList));
+    await settle();
+
+    expect(dom.root.textContent).toContain("Añadir a una lista");
+    const found = images(row("Cuatro"));
+    expect(found).toHaveLength(4);
+    ["k1.jpg", "k2.jpg", "k3.jpg", "k4.jpg"].forEach((name, i) => expect(found[i]).toContain(name));
+    expect(cells(row("Cuatro"))).toBe(4);
+    expect(row("Cuatro").textContent).toContain(songs(5));
+    expect(row("Dos").textContent).toContain(songs(2));
+
+    await twice("Dos");
+    expect(add).toHaveBeenCalledTimes(1);
+    expect(add).toHaveBeenCalledWith("two", ["k1", "k2"]);
+    expect(checks(row("Dos"))).toBe(1);
+    expect(spinners(dom.root)).toBe(0);
+    /* Con el ✓ a la vista la selección sigue; al cerrarse la hoja se limpia. */
+    expect(selection.get()).toHaveLength(2);
+
+    await wait(500);
+    expect(selection.get()).toHaveLength(0);
+    expect(row("Dos")).toBeUndefined();
+  });
+
+  it("con varias canciones el aviso va en plural", async () => {
+    await open({ songKey: undefined, songKeys: ["k1", "k9"], heading: "Añadir a una lista" });
+    await twice("Dos");
+    await wait(500);
+    expect(onNotice.mock.calls).toEqual([["Añadidas a «Dos»"]]);
   });
 });

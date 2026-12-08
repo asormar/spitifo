@@ -31,6 +31,7 @@ body.rail-collapsed .nlist {
 
 body.rail-collapsed .leftnav__label,
 body.rail-collapsed .leftnav__head h2,
+body.rail-collapsed .logo__word,
 body.rail-collapsed .nlist > :not(.nlist__art),
 body.rail-collapsed .nlist__empty,
 body.rail-collapsed .rail__collapse span {
@@ -45,6 +46,12 @@ body.rail-collapsed .leftnav__head {
 body.rail-collapsed .leftnav__brand {
   justify-content: center;
   padding: 0;
+}
+
+/* Plegado, la marca es solo el disco en el centro del riel: sin la palabra
+   ya no hace el hueco que el disco lleva pegado a la «o» (nav.css). */
+body.rail-collapsed .logo__o {
+  margin: 0;
 }
 
 /* Heredero del nombre cuando solo queda el icono. */
@@ -478,32 +485,6 @@ body.has-sel.has-queue .stream-note {
     clip-path: inset(50%);
     white-space: nowrap;
   }
-}
-
-.bulk__picker {
-  display: grid;
-  gap: var(--sp-2);
-}
-
-.bulk__pl {
-  min-height: var(--btn-h);
-  padding: 0 var(--sp-4);
-  border: 0;
-  border-radius: var(--r-inner);
-  background: var(--s2);
-  color: var(--ink);
-  font: 700 var(--fs-ui) var(--font-body);
-  text-align: left;
-  cursor: pointer;
-}
-
-.bulk__pl:hover {
-  background: var(--hover);
-}
-
-.bulk__empty {
-  color: var(--mut);
-  font-size: var(--fs-caption);
 }
 
 @media (prefers-reduced-motion: reduce) {

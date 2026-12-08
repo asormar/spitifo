@@ -1,10 +1,9 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { keyUrl } from "../shared/api.js";
 import { Icon } from "../shared/icons.jsx";
-import Sheet, { SheetBar } from "../shared/Sheet.jsx";
 import { engine } from "../player/engine.js";
 import { tracksFor } from "../player/savedTrack.js";
-import { playlists, usePlaylists } from "../listen/playlists.js";
+import PlaylistPicker from "../listen/PlaylistPicker.jsx";
 import { useListen } from "../listen/ListenProvider.jsx";
 import { selection, useSelection } from "./selection.js";
 import "./selbar.css";
@@ -18,25 +17,10 @@ import "./selbar.css";
    se anima y el lector tiene desde el principio donde oir cuantas hay.
    ------------------------------------------------------------------------- */
 
-function PlaylistPicker({ onClose, onPick }) {
-  const list = usePlaylists((s) => s.list);
-  return (
-    <Sheet title="Añadir a una lista" onClose={onClose}>
-      <SheetBar title="Añadir a una lista" onClose={onClose} />
-      <div className="bulk__picker">
-        {list.length ? (
-          list.map((p) => (
-            <button key={p.id} type="button" className="bulk__pl" onClick={() => onPick(p)}>
-              {p.name}
-            </button>
-          ))
-        ) : (
-          <p className="bulk__empty">Todavía no tienes listas.</p>
-        )}
-      </div>
-    </Sheet>
-  );
-}
+/* La hoja de listas es la del menu de una cancion (listen/PlaylistPicker.jsx):
+   mosaico, nombre, numero de canciones y rueda que acaba en check. Aqui se
+   abre con todas las claves elegidas (`songKeys`); el aviso lo da ella y la
+   seleccion se limpia al cerrarse tras guardar, no al cerrar a mano. */
 
 /* `view` es la vista a la vista (viewKey): otra pestana, otra pagina o volver
    atras borran la seleccion. */
@@ -44,6 +28,8 @@ export default function BulkBar({ view }) {
   const picked = useSelection();
   const { ctx, model } = useListen();
   const [picking, setPicking] = useState(false);
+  /* Ya guardada la selección en una lista: al cerrar la hoja se limpia. */
+  const added = useRef(false);
   /* La cuenta se conserva mientras la barra sale. */
   const count = useRef(0);
   if (picked.length) count.current = picked.length;
@@ -62,23 +48,14 @@ export default function BulkBar({ view }) {
     return () => document.body.classList.remove("has-sel");
   }, [open]);
 
-  /* El selector de listas no vive en la pila de navegacion: Escape lo cierra
-     aqui, antes de que App lo lea como "limpiar" o "atras". */
+  /* Escape lo cierra la propia hoja (PlaylistPicker: en captura y antes que
+     App lea "limpiar" o "atras"). Sin selección, la hoja no queda abierta
+     para la siguiente tanda. */
   useLayoutEffect(() => {
-    if (!picking) return undefined;
-    if (!open) {
-      setPicking(false);
-      return undefined;
-    }
-    const onKey = (e) => {
-      if (e.key !== "Escape") return;
-      e.preventDefault();
-      e.stopPropagation();
-      setPicking(false);
-    };
-    document.addEventListener("keydown", onKey, true);
-    return () => document.removeEventListener("keydown", onKey, true);
-  }, [picking, open]);
+    if (open) return;
+    setPicking(false);
+    added.current = false;
+  }, [open]);
 
   const keys = picked.map((e) => e.key);
   const n = count.current;
@@ -120,11 +97,19 @@ export default function BulkBar({ view }) {
       </div>
       {picking && open && (
         <PlaylistPicker
-          onClose={() => setPicking(false)}
-          onPick={(p) => {
-            playlists.addKeys(p.id, keys);
+          heading="Añadir a una lista"
+          songKeys={keys}
+          byKey={model.byKey}
+          onNotice={(msg) => {
+            added.current = true;
+            ctx.show?.(msg);
+          }}
+          onClose={() => {
             setPicking(false);
-            done(`Añadidas a ${p.name}`);
+            if (added.current) {
+              added.current = false;
+              selection.clear();
+            }
           }}
         />
       )}
