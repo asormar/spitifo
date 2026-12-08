@@ -60,7 +60,7 @@ const SECTIONS = [
    filas; Aleatorio, esa cola barajada. Envuelve el hook aparte para poder
    montarlo solo si hay canciones. */
 function ArtistPlay({ songs, name, query, btnRef }) {
-  const source = `artist:${name}`;
+  const source = artistId({ artist: name });
   const { play, isCurrent, playing } = useResultPlayback({ t: songs[0], query, queue: songs, source });
   const onAir = useEngine((s) => s.source === source && s.playing);
   /* La cola de la hoja del album: entera si hay video, si no el avance. */

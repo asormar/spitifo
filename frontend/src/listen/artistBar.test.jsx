@@ -95,7 +95,7 @@ describe("la ficha de artista tiene barra fija con play", () => {
     fake.playGroup.mockClear();
     act(() => tap(buttons().find((b) => b.textContent.trim() === "Reproducir")));
     expect(fake.playGroup.mock.calls.at(-1)).toEqual(bar);
-    expect(bar[2]).toBe("artist:ROSALÍA");
+    expect(bar[2]).toBe("artist:rosalia");
   });
 
   it("al volver arriba el play de la barra se va", async () => {

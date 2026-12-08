@@ -26,6 +26,11 @@ describe("sourceCaption", () => {
     expect(sourceCaption("list:Para correr", track)).toEqual({ head, name: "Para correr" });
   });
 
+  it("reads canonical album/artist ids without showing the folded id", () => {
+    expect(sourceCaption("album:nick cave|skeleton tree", track)).toEqual({ head, name: "Skeleton Tree" });
+    expect(sourceCaption("artist:nick cave", track)).toEqual({ head, name: "Nick Cave" });
+  });
+
   it("keeps colons inside the name", () => {
     expect(sourceCaption("album:Vol. 2: Live", track).name).toBe("Vol. 2: Live");
   });

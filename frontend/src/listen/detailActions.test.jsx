@@ -105,28 +105,28 @@ const HEADERS = {
     html: () => own({ type: "list", id: "p1" }),
   },
   "tu álbum": {
-    source: "album:El mal querer",
+    source: "album:rosalia|el mal querer",
     buttons: async () => fromHtml(own({ type: "album", id: index.albums[0].id })),
     top: ["Volver", "Compartir El mal querer", "Más opciones de El mal querer"],
     line: "ROSALÍA · 2 canciones, 31 min",
     html: () => own({ type: "album", id: index.albums[0].id }),
   },
   "tu artista": {
-    source: "artist:ROSALÍA",
+    source: "artist:rosalia",
     buttons: async () => fromHtml(own({ type: "artist", id: index.artists[0].id })),
     top: ["Volver", "Compartir ROSALÍA", "Más opciones de ROSALÍA"],
     line: "Artista · 1 álbum · 2 canciones, 31 min",
     html: () => own({ type: "artist", id: index.artists[0].id }),
   },
   "álbum del catálogo": {
-    source: "album:MOTOMAMI",
+    source: "album:rosalia|motomami",
     buttons: async () => fromHtml(toString(<AlbumSheet album={DETAIL.album} onClose={() => {}} />)),
     top: ["Cerrar el álbum", "Guardar el álbum", "Compartir MOTOMAMI", "Más opciones de MOTOMAMI"],
     line: "ROSALÍA · 2022 · 2 canciones",
     html: () => toString(<AlbumSheet album={DETAIL.album} onClose={() => {}} />),
   },
   "artista del catálogo": {
-    source: "artist:ROSALÍA",
+    source: "artist:rosalia",
     buttons: catalogArtist,
     top: ["Volver", "Compartir ROSALÍA", "Más opciones de ROSALÍA"],
   },
@@ -177,11 +177,11 @@ describe("Aleatorio y Pausar", () => {
     await catalogArtist();
     await press("Aleatorio");
     expect(engine.setShuffle).toHaveBeenCalledWith(true);
-    expect(engine.play.mock.calls[0][1]).toMatchObject({ source: "artist:ROSALÍA", restart: true });
+    expect(engine.play.mock.calls[0][1]).toMatchObject({ source: "artist:rosalia", restart: true });
   });
 
   it("encendido y sonando esta ficha, Aleatorio apaga el modo y no cambia la cola", async () => {
-    fake.engine = { ...fake.engine, shuffle: true, source: "artist:ROSALÍA", playing: true };
+    fake.engine = { ...fake.engine, shuffle: true, source: "artist:rosalia", playing: true };
     await catalogArtist();
     await press("Aleatorio");
     expect(engine.setShuffle).toHaveBeenCalledWith(false);
@@ -193,11 +193,11 @@ describe("Aleatorio y Pausar", () => {
     await catalogArtist();
     await press("Aleatorio");
     expect(engine.setShuffle).toHaveBeenCalledWith(true);
-    expect(engine.play.mock.calls[0][1]).toMatchObject({ source: "artist:ROSALÍA", restart: true });
+    expect(engine.play.mock.calls[0][1]).toMatchObject({ source: "artist:rosalia", restart: true });
   });
 
   it("«Pausar» pausa sin empezar de nuevo", async () => {
-    fake.engine = { ...fake.engine, source: "artist:ROSALÍA", playing: true };
+    fake.engine = { ...fake.engine, source: "artist:rosalia", playing: true };
     await catalogArtist();
     await press("Pausar");
     expect(engine.toggle).toHaveBeenCalled();
