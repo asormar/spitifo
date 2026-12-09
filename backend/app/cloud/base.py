@@ -71,6 +71,39 @@ SMALL_PREFIXES = (INDEX_PREFIX, PLAYLIST_PREFIX, LIBRARY_PREFIX, ART_PREFIX,
 #: Cuantos archivos chicos se bajan a la vez al cargar el indice y compania.
 SMALL_FILE_WORKERS = 4
 
+#: Candados de la lectura-modificacion-escritura de cada libro chico propio,
+#: COMPARTIDOS entre adapters del proceso. Al cambiar de cuenta o de
+#: almacenamiento se crea un adapter nuevo para el mismo dispositivo y la
+#: misma carpeta mientras el viejo puede tener una escritura en vuelo
+#: (`retire` solo espera la del indice): con un candado por adapter, el nuevo
+#: leia "no existe", creaba su archivo y el viejo, al terminar, creaba OTRO
+#: con el mismo nombre. El indice ya se protegia asi con el `upload_lock`
+#: del journal compartido; estos hacen lo mismo para el resto de prefijos.
+_PLAYLISTS_LOCK = threading.RLock()
+_SAVED_LOCK = threading.RLock()
+_ART_LOCK = threading.RLock()
+
+#: Generacion global de escrituras de archivos chicos en este proceso: cada
+#: `_store_small`/`_forget_small` la sube, y un adapter solo reusa su listado
+#: combinado en cache (`_small_warm`) o se cuelga de un listado en curso si su
+#: generacion sigue siendo la vigente. Sin esto, el adapter nuevo servia el
+#: listado de su arranque ("no existe todavia") aunque el viejo hubiera
+#: terminado de crear el archivo entre tanto, y volvia a crearlo.
+_small_write_lock = threading.Lock()
+_small_write_gen = 0
+
+
+def _small_write_gen_now() -> int:
+    with _small_write_lock:
+        return _small_write_gen
+
+
+def _bump_small_write_gen() -> int:
+    global _small_write_gen
+    with _small_write_lock:
+        _small_write_gen += 1
+        return _small_write_gen
+
 #: Tamano de cada lectura de `open_range`, igual que el adapter local.
 CHUNK = 64 * 1024
 
@@ -362,10 +395,16 @@ class _Blob(NamedTuple):
 
 
 class _Listing(NamedTuple):
-    """Un listado de archivos chicos en curso: que pidio y donde deja lo visto."""
+    """Un listado de archivos chicos en curso: que pidio y donde deja lo visto.
+
+    `write_gen` es la generacion global de escrituras chicas al salir: si otro
+    adapter escribe mientras tanto, este listado puede no verlo y nadie debe
+    reusarlo ni colgarse de el.
+    """
 
     prefixes: frozenset[str]
     result: Future
+    write_gen: int = -1
 
 
 def default_device_id(data_dir: Path) -> str:
@@ -441,9 +480,12 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         # abajo): cargar uno no espera a que termine de cargar otro.
         self._lock = threading.RLock()
         self._index_lock = threading.RLock()
-        self._playlists_lock = threading.RLock()
-        self._saved_lock = threading.RLock()
-        self._art_lock = threading.RLock()
+        # Compartidos entre adapters (ver `_PLAYLISTS_LOCK`): un adapter nuevo
+        # no puede leer-modificar-escribir el mismo libro mientras el retirado
+        # tiene su escritura en vuelo.
+        self._playlists_lock = _PLAYLISTS_LOCK
+        self._saved_lock = _SAVED_LOCK
+        self._art_lock = _ART_LOCK
         # Ids de carpeta del proveedor ya resueltos, por ruta relativa ("" es la
         # raiz de la biblioteca): la logica de carpetas vive en cada adapter.
         self._folders: dict[str, str] = {}
@@ -459,6 +501,9 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         # guardadas, imagenes, escuchas, artistinfo, descartes, fileinfo).
         self._small_warm: list[RemoteFile] | None = None
         self._small_warm_at = float("-inf")
+        # Generacion global de escrituras chicas de cuando salio `_small_warm`:
+        # si otro adapter escribio despues, ese listado ya no sirve.
+        self._small_warm_gen = -1
         # Claves que el ultimo listado forzado confirmo ausentes, con cuando:
         # una descarga nueva pregunta por audio + portadas, tres claves nuevas
         # que de otro modo forzarian tres relecturas completas del indice.
@@ -673,20 +718,26 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         with self._small_lock:
             warm, warm_at = self._small_warm, self._small_warm_at
             gen = self._small_gen
+            write_gen = _small_write_gen_now()
             if (not fresh and warm is not None
+                    and self._small_warm_gen == write_gen
                     and (self._clock() - warm_at) < INDEX_TTL):
                 return [rf for rf in warm if rf.name.startswith(prefixes)]
             if not fresh:
+                # Uno en curso sirve solo si salio despues de la ultima
+                # escritura de cualquier adapter: si no, puede no ver un
+                # archivo recien creado y el llamador lo volveria a crear.
                 running = next((item for item in reversed(self._listings)
-                                if item.prefixes.issuperset(prefixes)), None)
+                                if item.prefixes.issuperset(prefixes)
+                                and item.write_gen == write_gen), None)
             if running is None:
-                mine = _Listing(frozenset(prefixes), Future())
+                mine = _Listing(frozenset(prefixes), Future(), write_gen)
                 self._listings.append(mine)
         if running is not None:
             return [rf for rf in self._wait_listing(running)
                     if rf.name.startswith(prefixes)]
         try:
-            files = self._run_listing(prefixes, fresh, gen)
+            files = self._run_listing(prefixes, fresh, gen, write_gen)
         except BaseException as exc:
             self._end_listing(mine)
             mine.result.set_exception(exc)
@@ -705,12 +756,15 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
                 self._listings.remove(listing)
 
     def _run_listing(self, prefixes: tuple[str, ...], fresh: bool,
-                     gen: int) -> list[RemoteFile]:
+                     gen: int, write_gen: int = -1) -> list[RemoteFile]:
         """Pide el listado a la nube: la unica entrada a `_list_small_files`.
 
         Deja lo que dijo (para decidir despues si la copia local sirve) y saca
         de la copia local lo que ya no existe en la nube. `gen` es el
-        `_small_gen` de antes de pedirlo.
+        `_small_gen` de antes de pedirlo y `write_gen` la generacion global de
+        escrituras chicas de antes de pedirlo: si otro adapter escribio en
+        medio, lo visto puede ser mas viejo que su escritura y no se guarda
+        como listado combinado fresco.
         """
         files = list(self._list_small_files(prefixes))
         by_prefix: dict[str, set[str]] = {prefix: set() for prefix in prefixes}
@@ -719,13 +773,17 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
                 prefix = _prefix_of(rf.name, prefixes)
                 by_prefix[prefix].add(rf.remote_id)
                 self._small[rf.remote_id] = (rf.name, rf.stamp, prefix)
-            if set(prefixes) == set(SMALL_PREFIXES) and gen == self._small_gen:
+            if (set(prefixes) == set(SMALL_PREFIXES)
+                    and gen == self._small_gen
+                    and write_gen == _small_write_gen_now()):
                 self._small_warm = files
                 self._small_warm_at = self._clock()
+                self._small_warm_gen = write_gen
             elif fresh:
                 # Lo que se acaba de ver es mas nuevo que el listado
                 # combinado: este ya no sirve para ningun prefijo.
                 self._small_warm = None
+                self._small_warm_gen = -1
         if self._snap is not None:
             for prefix, keep in by_prefix.items():
                 self._snap.prune(prefix, keep)
@@ -851,6 +909,7 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
     def _drop_warm_locked(self) -> None:
         """Un archivo chico nuevo o borrado deja viejo el listado combinado."""
         self._small_warm = None
+        self._small_warm_gen = -1
         self._small_gen += 1
         self._listings.clear()
 
@@ -858,6 +917,9 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         with self._small_lock:
             self._small.pop(remote_id, None)
             self._drop_warm_locked()
+            # Otro adapter con este archivo en su listado en cache tiene que
+            # volver a listar: tambien para no resucitarlo al escribir.
+            _bump_small_write_gen()
         if self._snap is not None:
             self._snap.discard(remote_id)
             self._snap.save()
@@ -870,13 +932,18 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
             remote_id = ref
             with self._small_lock:
                 # El listado combinado sigue valiendo (mismos archivos), pero
-                # uno en curso puede traer la version anterior.
+                # uno en curso puede traer la version anterior. La generacion
+                # global sube igual (otro adapter no debe reusar un listado
+                # en curso suyo) y la de este queda al dia: su cache sigue
+                # nombrando los mismos archivos.
                 self._listings.clear()
+                self._small_warm_gen = _bump_small_write_gen()
         else:
             meta = self._create_file(name, data)
             remote_id = str(meta["id"])
             with self._small_lock:
                 self._drop_warm_locked()
+                _bump_small_write_gen()
         self._remember_small(remote_id, name, self._stamp_of(meta), data)
         return remote_id
 
@@ -969,8 +1036,12 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
                     continue
                 merged = merged.merge(parsed)
                 if name == self._own_name():
+                    # Duplicados ya existentes con este nombre (X44): el
+                    # libro PROPIO es el merge de todos, no el ultimo leido.
+                    # No se borra ninguno; la proxima escritura reemplaza
+                    # uno con todo junto y el lector sigue mergeando el otro.
+                    own = parsed if own_id is None else own.merge(parsed)
                     own_id = remote_id
-                    own = parsed
             # Antes de poner nada local encima: de que biblioteca es esto.
             self._bind_journal()
             if self._own_dirty:
@@ -1494,8 +1565,10 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
                     continue
                 merged = merged.merge(parsed)
                 if name == self._own_playlists_name():
+                    # Duplicados ya existentes (X44): el libro PROPIO es el
+                    # merge de todos, no el ultimo leido. No se borra ninguno.
+                    own = parsed if own_id is None else own.merge(parsed)
                     own_id = remote_id
-                    own = parsed
             self._playlists = merged
             self._playlists_at = self._clock()
             self._own_playlists_id = own_id
@@ -1565,8 +1638,10 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
                     continue
                 merged = merged.merge(parsed)
                 if name == self._own_saved_name():
+                    # Duplicados ya existentes (X44): el libro PROPIO es el
+                    # merge de todos, no el ultimo leido. No se borra ninguno.
+                    own = parsed if own_id is None else own.merge(parsed)
                     own_id = remote_id
-                    own = parsed
             self._saved = merged
             self._saved_at = self._clock()
             self._own_saved_id = own_id
@@ -1635,8 +1710,10 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
                     continue
                 merged = merged.merge(parsed)
                 if name == self._own_art_name():
+                    # Duplicados ya existentes (X44): el libro PROPIO es el
+                    # merge de todos, no el ultimo leido. No se borra ninguno.
+                    own = parsed if own_id is None else own.merge(parsed)
                     own_id = remote_id
-                    own = parsed
             self._art = merged
             self._art_at = self._clock()
             self._own_art_id = own_id

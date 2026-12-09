@@ -25,6 +25,11 @@ log = logging.getLogger(__name__)
 VERSION = 1
 
 DISCOVER_PREFIX = "discover-"
+
+#: Un unico candado de leer-modificar-escribir para todo el proceso (no por
+#: adapter): asi un adapter retirado con la subida en vuelo no puede crear un
+#: segundo `discover-<device>.json` mientras el nuevo escribe el suyo.
+_LOCK = threading.RLock()
 _DISCOVER_FILE_RE = re.compile(
     r"^" + re.escape(DISCOVER_PREFIX) + r"(?P<dev>.+)\.json$")
 
@@ -132,11 +137,7 @@ class DiscoverStorageMixin:
 
     # ------------------------------------------------------------ internos
     def _discover_lock(self) -> threading.RLock:
-        lock = getattr(self, "_discover_mutex", None)
-        if lock is None:
-            lock = threading.RLock()
-            self._discover_mutex = lock
-        return lock
+        return _LOCK
 
     def _read_own_discover(self, ref: str | None) -> DiscoverBook:
         if ref is None:

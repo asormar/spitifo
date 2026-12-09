@@ -33,6 +33,11 @@ log = logging.getLogger(__name__)
 VERSION = 1
 
 ARTISTINFO_PREFIX = "artistinfo-"
+
+#: Un unico candado de leer-modificar-escribir para todo el proceso (no por
+#: adapter): asi un adapter retirado con la subida en vuelo no puede crear un
+#: segundo `artistinfo-<device>.json` mientras el nuevo escribe el suyo.
+_LOCK = threading.RLock()
 _ARTISTINFO_FILE_RE = re.compile(
     r"^" + re.escape(ARTISTINFO_PREFIX) + r"(?P<dev>.+)\.json$")
 
@@ -586,11 +591,7 @@ class ArtistInfoStorageMixin:
 
     # ------------------------------------------------------------ internos
     def _artistinfo_lock(self) -> threading.RLock:
-        lock = getattr(self, "_artistinfo_mutex", None)
-        if lock is None:
-            lock = threading.RLock()
-            self._artistinfo_mutex = lock
-        return lock
+        return _LOCK
 
     def _read_own_artistinfo(self, ref: str | None) -> ArtistInfoBook:
         if ref is None:
