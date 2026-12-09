@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { API, retrySwitch } from "../shared/api.js";
+import { API, JSON_HEADERS, retrySwitch } from "../shared/api.js";
 
 /* ---------------------------------------------------------------------------
    LISTAS DE REPRODUCCION
@@ -27,7 +27,6 @@ const byName = (a, b) => collator.compare(a.name, b.name);
 
 const MAX_NAME = 100;
 const MAX_DESC = 500;
-const JSON_HEADERS = { "Content-Type": "application/json" };
 
 /* El cuerpo del PUT lleva TODOS los campos que conoce esta version. Los que
    no conoce viajan en `extra` (un cliente mas nuevo pudo escribirlos) y se

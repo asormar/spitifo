@@ -254,6 +254,42 @@ open to DevTools); everything else comes from the published files.
   `entryChunk.test.js` guards the new shape (no static `rows.jsx` import from
   the provider or the shell, the boot and idle preloads, and one home for
   every shared icon path).
+- **2026-12-09 (total headroom)**: total JS had reached 568,130 B of its
+  570,000 B limit (1,870 B left) on `main` (e74f710), with entry JS at
+  175,454 B. After: total JS **565,266 B (−2,864 B)** and entry JS
+  **174,063 B (−1,391 B**, gzip 62,551 B). No limit moves and the entry does
+  not grow. Three things were written once instead of several times, each
+  measured on its own build:
+  - The sheet header drawn by hand in five sheets (`listen/ArtSheet.jsx`,
+    `listen/PlaylistPicker.jsx` and the three of `listen/PlaylistTools.jsx`:
+    pick a list, import and cover) is now `SheetBar` (`shared/Sheet.jsx`),
+    which renders the same bar (title and «Cerrar» button). −869 B of total
+    JS; the entry does not move, as `SheetBar` was already in it.
+  - `JSON_HEADERS` lives once in `shared/api.js`: gone are the five local
+    copies (`discover/reco.js`, `listen/art.js`, `listen/playlists.js`,
+    `listen/saved.js`, `player/listens.js`) and nine inline
+    `{"Content-Type": "application/json"}` literals. `fetch` does not mutate
+    the headers object it is handed, and those five modules already reused
+    one object across calls. −399 B more of total JS and −135 B of entry.
+  - Stretches shared by sibling icon paths are written once, as `REPEAT`
+    already was for Repeat/RepeatOnce: in `shared/icons.jsx`, `BOOKS_HEAD`
+    and `BOOKS_SEG` (Books and Books:fill), `GEAR_A`, `GEAR_B` and `GEAR_C`
+    (GearSix and GearSix:fill), `SPK_HEAD` (SpeakerHigh and SpeakerLow),
+    `SPK_TAIL` (SpeakerHigh and SpeakerSlash) and `VINYL_HEAD` (VinylRecord
+    and its fill); in `shared/viewIcons.js`, `TRAY` (DownloadSimple and
+    UploadSimple), `LIST_HEAD` (Playlist and ListPlus) and `CIRCLE`
+    (Prohibit and Clock); in `listen/icons.jsx`, `FOLDER_HEAD` (Folder and
+    FolderPlus). −1,596 B more of total JS and −1,256 B of entry.
+  Every factored path still matches `@phosphor-icons/core` byte for byte:
+  `icons.test.jsx` now resolves the concatenations as well as the plain
+  literals, and a render of every icon and weight in every view, captured
+  before the change, is identical after it. No text, style or behaviour
+  changes; the only other test change is one `Sheet` mock gaining the
+  `SheetBar` its sheet now renders.
+  Checked and left alone: exports used only by tests (Rollup already shakes
+  them out of the bundle, so removing the `export` would save nothing),
+  duplicated function bodies (none, exact or renamed) and `manualChunks`
+  (already measured worse, see R65).
 - The speed numbers are medians of several runs (see each section). The PC
   figures were taken with nothing else running: a compile in the background
   made every start-up number about 20% worse.

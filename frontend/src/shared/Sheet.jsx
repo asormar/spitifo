@@ -36,7 +36,9 @@ const ENTER_MS = 240;
 let latestSheet = 0;
 
 /* Cabecera de las hojas de menu: titulo y cierre. La comparten el menu de
-   resultados y el de resoluciones, asi que el texto y el boton no se repiten. */
+   resultados y el de resoluciones, las hojas de listas (elegir, importar y
+   portada), la de la foto y la de atajos, asi que el texto y el boton no se
+   repiten en cada hoja. */
 /* `quiet`: el titulo solo para el lector, cuando debajo ya hay una cabecera
    que dice lo mismo (la portada y el nombre de la cancion). */
 export function SheetBar({ title, onClose, quiet }) {

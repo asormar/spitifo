@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { API, retrySwitch } from "../shared/api.js";
+import { API, JSON_HEADERS, retrySwitch } from "../shared/api.js";
 import { sameMap } from "../shared/mapEq.js";
 
 /* ---------------------------------------------------------------------------
@@ -13,7 +13,6 @@ import { sameMap } from "../shared/mapEq.js";
    para los tests del almacen.
    ------------------------------------------------------------------------- */
 
-const JSON_HEADERS = { "Content-Type": "application/json" };
 const EMPTY = { ready: false, error: false, byTarget: new Map() };
 
 export function createArt({ fetchFn: raw = (...a) => fetch(...a) } = {}) {

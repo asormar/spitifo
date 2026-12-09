@@ -35,6 +35,7 @@ vi.mock("../download/ArtistPopulares.jsx", () => ({ default: () => null }));
 vi.mock("../shared/Sheet.jsx", () => ({
   default: ({ children }) => <div>{children}</div>,
   Popover: ({ children }) => <div>{children}</div>,
+  SheetBar: ({ title }) => <div>{title}</div>,
 }));
 /* Una casilla por fila: solo existe si `selectFor` la da. */
 vi.mock("./PlaylistSongs.jsx", () => ({

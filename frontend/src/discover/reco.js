@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { API } from "../shared/api.js";
+import { API, JSON_HEADERS } from "../shared/api.js";
 
 /* ---------------------------------------------------------------------------
    RECOMENDACIONES ("PARA TI")
@@ -23,7 +23,6 @@ import { API } from "../shared/api.js";
    ------------------------------------------------------------------------- */
 
 export const POLL_MS = 4000;
-const JSON_HEADERS = { "Content-Type": "application/json" };
 const CACHE_KEY = "spitifo:reco";
 
 const IDLE = Object.freeze({ done: 0, total: 0, running: false, offline: false });

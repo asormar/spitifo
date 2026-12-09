@@ -101,21 +101,39 @@ describe("un solo sistema de iconos", { timeout: 20_000 }, () => {
   });
 
   it("toda ruta de los modulos de iconos es, byte a byte, la del paquete @phosphor-icons/core", () => {
-    /* "Nombre" o "Nombre:peso" seguido de un literal de cadena: una ruta de
-       icono escrita a mano en uno de los modulos de iconos. */
-    const NAME_RE = /(?:^|\n)\s*(?:"([A-Za-z]+:[a-z]+)"|([A-Za-z]+))\s*:\s*\n?\s*"([^"]+)"/g;
+    /* "Nombre" o "Nombre:peso" seguido de un literal de cadena o de una
+       concatenacion de literales y tramos `const` del mismo modulo (los
+       tramos repetidos entre iconos hermanos se escriben una sola vez, como
+       REPEAT): una ruta de icono escrita a mano en uno de los modulos. */
+    const NAME_RE =
+      /(?:^|\n)\s*(?:"([A-Za-z]+:[a-z]+)"|([A-Za-z]+))\s*:\s*\n?\s*((?:"[^"]+"|[A-Z_][A-Z0-9_]*)(?:\s*\+\s*(?:"[^"]+"|[A-Z_][A-Z0-9_]*))*)/g;
+    const FRAG_RE = /const\s+([A-Z_][A-Z0-9_]*)\s*=\s*"([^"]+)"/g;
     const toSlug = (name) => name.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase();
 
     let checked = 0;
     for (const mod of ICON_MODULES) {
       const text = readFileSync(join(SRC, mod), "utf8");
+      const frags = Object.fromEntries([...text.matchAll(FRAG_RE)].map((f) => [f[1], f[2]]));
       let m;
       while ((m = NAME_RE.exec(text))) {
         const key = m[1] || m[2];
-        const ours = m[3];
         /* REPEAT es una constante auxiliar (se concatena en RepeatOnce), no un
            nombre de icono por si mismo. */
         if (key === "REPEAT") continue;
+        /* La ruta escrita: literales unidos y tramos resueltos desde sus
+           `const`. Las rutas no contienen «+», asi que partir por el signo
+           entre tokens no corta ningun literal. */
+        let ours = "";
+        let resolved = true;
+        for (const token of m[3].split("+").map((t) => t.trim())) {
+          if (token.startsWith('"')) ours += token.slice(1, -1);
+          else if (token in frags) ours += frags[token];
+          else {
+            resolved = false;
+            break;
+          }
+        }
+        if (!resolved) continue;
         const [name, weight = "regular"] = key.split(":");
         const slug = toSlug(name);
         const file = join(

@@ -1,4 +1,4 @@
-import { API, errMsg } from "../shared/api.js";
+import { API, JSON_HEADERS, errMsg } from "../shared/api.js";
 
 /* ---------------------------------------------------------------------------
    RESOLUCION DE UN RESULTADO
@@ -28,7 +28,7 @@ export async function resolveResult(t, query = "", fetchFn = (...a) => fetch(...
   if (!needsResolve(t)) return t;
   const r = await fetchFn(`${API}/resolve?query=${encodeURIComponent(query || "")}`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: JSON_HEADERS,
     body: JSON.stringify(t),
   });
   if (!r.ok) {

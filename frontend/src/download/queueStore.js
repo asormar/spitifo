@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { API, errMsg, rowKey } from "../shared/api.js";
+import { API, JSON_HEADERS, errMsg, rowKey } from "../shared/api.js";
 import { dismissJob, setJobFor } from "./jobsStore.js";
 import { verdictStore } from "./verdict.js";
 import { groupToast, reattachText } from "./albumText.js";
@@ -198,7 +198,7 @@ async function reportNetwork(fetchImpl) {
   try {
     await fetchImpl(`${API}/downloads/network`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: JSON_HEADERS,
       body: JSON.stringify(networkPayload()),
     });
   } catch { /* sin red, la cola sigue con el ultimo estado */ }
@@ -546,7 +546,7 @@ export function createQueueStore(fetchImpl = defaultFetch) {
     try {
       const r = await fetchImpl(`${API}/downloads`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: JSON_HEADERS,
         body: JSON.stringify({ items, ...(group ? { group } : {}) }),
       });
       const d = await r.json().catch(() => ({}));
@@ -569,7 +569,7 @@ export function createQueueStore(fetchImpl = defaultFetch) {
   const cancelGroup = (groupId) =>
     request(`${API}/downloads/cancel`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: JSON_HEADERS,
       body: JSON.stringify({ group_id: groupId }),
     });
 
