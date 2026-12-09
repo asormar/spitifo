@@ -174,16 +174,23 @@ function pageKit() {
    *  the next task already follows its paint; a DOM change needs the next frame. */
   k.painted = (kind) => (kind === "draw" ? k.task() : k.frame());
 
-  // Counts the map's redraws: draw() in mapCanvas.js calls clearRect once.
+  // Counts the map's redraws: draw() in mapCanvas.js paints the background
+  // once with fillRect(0, 0, w, h) (an opaque canvas since 08593b3; before,
+  // clearRect). Other fills in the map never start at the origin.
   const watchers = new Set();
-  const clear = CanvasRenderingContext2D.prototype.clearRect;
-  CanvasRenderingContext2D.prototype.clearRect = function (...a) {
-    if (this.canvas?.closest?.(".gmap__view")) {
-      k.draws++;
-      watchers.forEach((f) => f("draw"));
-    }
-    return clear.apply(this, a);
+  const counted = (name, first) => {
+    const proto = CanvasRenderingContext2D.prototype;
+    const orig = proto[name];
+    proto[name] = function (...a) {
+      if ((!first || (a[0] === 0 && a[1] === 0)) && this.canvas?.closest?.(".gmap__view")) {
+        k.draws++;
+        watchers.forEach((f) => f("draw"));
+      }
+      return orig.apply(this, a);
+    };
   };
+  counted("clearRect", false);
+  counted("fillRect", true);
 
   // Times the body read + JSON.parse of genre-map.json (decodeMap runs after).
   const json = Response.prototype.json;
@@ -512,8 +519,8 @@ async function pageCloseLibrary() {
   const k = window.__k;
   const root = k.q('[data-screen="home"]:not([hidden])', "the Inicio screen");
   const bar = [...document.querySelectorAll('.topbar [aria-label="Volver"]')].find((b) => b.getClientRects().length > 0);
-  const back = bar || root.querySelector('.lpage .vback, .lpage [aria-label="Volver"]');
-  if (!back) throw new Error('missing selector: .topbar [aria-label="Volver"] or [data-screen="home"] .lpage [aria-label="Volver"]');
+  const back = bar || root.querySelector('.lpage .vback, .lpage .hback, .lpage [aria-label="Volver"], .lpage [aria-label^="Volver a"]');
+  if (!back) throw new Error('missing selector: .topbar [aria-label="Volver"] or [data-screen="home"] .lpage .hback');
   back.click();
   await k.waitFor(() => root.querySelector(".hfeed"), 'the Inicio feed (.hfeed) after "Volver"');
   await k.frame();
