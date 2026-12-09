@@ -1,4 +1,4 @@
-"""Los avisos de red de Android tienen que llegar al hilo principal.
+"""Comprobaciones del codigo de la actividad de Android (la CI no compila el Kotlin en los PR).
 
 Sin `Handler`, `ConnectivityManager` llama al callback en `ConnectivityThread`;
 desde ahi `evaluateJavascript` mata la app al arrancar ("All WebView methods
@@ -27,3 +27,13 @@ def test_cada_callback_de_red_va_al_hilo_principal():
     assert calls, "no se encontro ningun registro de red"
     for name, args in calls:
         assert "Looper.getMainLooper()" in args, f"{name}: {args}"
+
+
+def test_atras_en_la_raiz_no_cierra_la_actividad():
+    """La musica vive en el WebView: `finish()` al salir con atras la paraba
+    (visto en el Pixel, 2026-12-09). Salir manda la tarea al fondo."""
+    main = (KOTLIN / "kotlin" / "dev" / "spitifo" / "MainActivity.kt").read_text("utf-8")
+    start = main.index("override fun handleOnBackPressed()")
+    body = main[start:main.index("})", start)]
+    assert "moveTaskToBack(true)" in body
+    assert "finish()" not in body

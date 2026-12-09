@@ -118,15 +118,17 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         Log.i(TAG, "onCreate")
         // Predictive back (Android 13+): the system draws the previous screen
-        // while the finger drags from the edge. The callback keeps today's
-        // decisions exactly: full screen first, then web history, then leave.
+        // while the finger drags from the edge. Full screen first, then web
+        // history, then leave. Leaving sends the task to the background, like
+        // Home, instead of finishing: the music lives in the WebView, and
+        // finish() destroyed it and stopped playback.
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 val view = web
                 when {
                     fullscreenView != null -> hideFullscreen()
                     view != null && view.canGoBack() -> view.goBack()
-                    else -> finish()
+                    else -> moveTaskToBack(true)
                 }
             }
         })
