@@ -51,6 +51,43 @@ def is_android() -> bool:
 #: mientras Google esta marcado como conectado: si no, no hay token en camino.
 STARTUP_TOKEN_WAIT_S = 5.0
 
+#: Cuanto espera una request que recibio un 401 a que Kotlin traiga un token
+#: nuevo (borrar el viejo de la cache de Google y volver a autorizar tarda del
+#: orden de 0.1 a 1 s) antes de dar la sesion por caducada.
+REFRESH_WAIT_S = 8.0
+
+#: El shell Kotlin (`DriveAuth`) que atiende los refrescos pedidos tras un 401.
+#: Lo registra `attach_refresher`; sin uno (los tests, la PC) no se pide nada.
+_refresher = None
+_refresher_lock = threading.Lock()
+
+
+def attach_refresher(refresher) -> None:
+    """Kotlin se registra para atender `requestRefresh(rejected_token)`."""
+    global _refresher
+    with _refresher_lock:
+        _refresher = refresher
+
+
+def detach_refresher(refresher) -> None:
+    """La Activity se va: solo se suelta si sigue siendo la registrada."""
+    global _refresher
+    with _refresher_lock:
+        # `==` y no `is`: Chaquopy puede envolver el mismo objeto Java dos veces.
+        if _refresher == refresher:
+            _refresher = None
+
+
+def _request_refresh(rejected: str | None) -> bool:
+    """Le pide a Kotlin un refresco silencioso tras un 401. False = nadie lo
+    atiende (o no hace falta esperar): la request no espera token nuevo."""
+    with _refresher_lock:
+        refresher = _refresher
+    if refresher is None:
+        return False
+    return bool(refresher.requestRefresh(rejected))
+
+
 #: Un unico `StaticTokenSource` por proceso: el mismo objeto que llena Kotlin y
 #: que usan todos los adapters, aunque `reset_storage()` los rearme.
 _tokens: StaticTokenSource | None = None
@@ -64,7 +101,9 @@ def android_tokens() -> StaticTokenSource:
         if _tokens is None:
             _tokens = StaticTokenSource(
                 first_token_wait_s=STARTUP_TOKEN_WAIT_S,
-                expect_first_token=google_connected)
+                expect_first_token=google_connected,
+                refresh_wait_s=REFRESH_WAIT_S,
+                request_refresh=_request_refresh)
         return _tokens
 
 

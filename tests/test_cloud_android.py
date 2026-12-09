@@ -385,3 +385,99 @@ def test_new_connect_flow_en_pc_es_el_del_loopback(monkeypatch):
 
     monkeypatch.delenv("SPITIFO_PLATFORM")
     assert isinstance(main_mod._new_connect_flow(), ConnectFlow)
+
+
+# ------------------------------------------- un 401 de Drive pide un refresco
+class _ShellFalso:
+    """Lo que Kotlin registra con `attach_refresher`: contesta tras `tarde` s."""
+
+    def __init__(self, tarde=0.1, token="nuevo"):
+        self.pedidos = []
+        self._tarde, self._token = tarde, token
+
+    def requestRefresh(self, rechazado):
+        self.pedidos.append(rechazado)
+        if self._token is not None:
+            threading.Timer(self._tarde, set_token, args=(
+                self._token, time.time() + 3600, False, True)).start()
+        return True
+
+
+def _drive_con_token(monkeypatch, espera_s=2.0):
+    """Adapter de Drive real sobre `FakeDrive`, con un token ya empujado."""
+    fake = FakeDrive()
+    monkeypatch.setattr(android, "REFRESH_WAIT_S", espera_s)
+    android._tokens = None
+    adapter = DriveStorage(
+        android_tokens(), httpx.Client(transport=httpx.MockTransport(fake)),
+        "dev", sleep=lambda s: None)
+    set_google_connected(True)
+    set_token("viejo", time.time() + 3600)
+    return adapter, fake
+
+
+def test_un_401_de_drive_se_recupera_con_el_token_que_trae_kotlin(
+        monkeypatch):
+    adapter, fake = _drive_con_token(monkeypatch)
+    shell = _ShellFalso()
+    android.attach_refresher(shell)
+    try:
+        fake.fail_401 = 1  # Drive rechaza "viejo" aunque el reloj diga que vale
+        # Antes: el 401 tiraba el token y esto acababa en ReconnectRequired.
+        assert adapter.quota() is not None
+    finally:
+        android.detach_refresher(shell)
+    assert shell.pedidos == ["viejo"]
+    assert android_tokens().access_token() == "nuevo"
+
+
+def test_un_401_de_drive_sin_token_nuevo_acaba_en_reconectar(monkeypatch):
+    adapter, fake = _drive_con_token(monkeypatch, espera_s=0.3)
+    shell = _ShellFalso(token=None)  # el refresco silencioso falla
+    android.attach_refresher(shell)
+    try:
+        fake.fail_401 = 1
+        with pytest.raises(ReconnectRequired):
+            adapter.quota()
+    finally:
+        android.detach_refresher(shell)
+    assert shell.pedidos == ["viejo"]
+
+
+def test_un_401_con_el_mismo_token_de_vuelta_acaba_en_reconectar(monkeypatch):
+    adapter, fake = _drive_con_token(monkeypatch)
+    shell = _ShellFalso(token="viejo")  # la cache de Google devuelve el mismo
+    android.attach_refresher(shell)
+    try:
+        fake.fail_401 = 1
+        inicio = time.monotonic()
+        with pytest.raises(ReconnectRequired):
+            adapter.quota()
+    finally:
+        android.detach_refresher(shell)
+    assert time.monotonic() - inicio < 1.5
+
+
+def test_desconectar_no_pide_un_refresco(monkeypatch):
+    _drive_con_token(monkeypatch)
+    shell = _ShellFalso()
+    android.attach_refresher(shell)
+    try:
+        AndroidConnectFlow().disconnect("google")
+    finally:
+        android.detach_refresher(shell)
+    assert shell.pedidos == []
+    assert google_connected() is False
+    with pytest.raises(ReconnectRequired):
+        android_tokens().access_token()
+
+
+def test_detach_solo_suelta_al_que_esta_registrado():
+    uno, otro = _ShellFalso(), _ShellFalso()
+    android.attach_refresher(uno)
+    android.attach_refresher(otro)
+    android.detach_refresher(uno)  # el viejo ya no es el registrado
+    assert android._refresher is otro
+    android.detach_refresher(otro)
+    assert android._refresher is None
+

@@ -8,11 +8,13 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import com.chaquo.python.Python
+import com.google.android.gms.auth.GoogleAuthUtil
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.AuthorizationResult
 import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.common.api.Scope
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 import org.json.JSONObject
 
 /**
@@ -50,6 +52,18 @@ class DriveAuth(private val activity: Activity) {
         },
     )
 
+    /**
+     * Forced refreshes after a Drive 401 (see [requestRefresh]): one in flight,
+     * a few per minute. Python limits them too.
+     */
+    private val forcedLimiter = ForcedRefreshLimiter(now = { SystemClock.elapsedRealtime() })
+
+    /** Tokens Drive already answered 401 to: never pushed again. */
+    private val rejected = RejectedTokens()
+
+    /** Python knows this instance as the one that serves [requestRefresh]. */
+    private val attached = AtomicBoolean(false)
+
     /** elapsedRealtime of the last token pushed to Python, or 0. */
     @Volatile
     private var lastPushAt = 0L
@@ -58,7 +72,10 @@ class DriveAuth(private val activity: Activity) {
      * Interactive sign-in: the user asked for it from the Connect dialog, so a
      * consent screen is allowed. Always called on the UI thread.
      */
-    fun connect() = authorize(interactive = true)
+    fun connect() {
+        attachToBackend()
+        authorize(interactive = true)
+    }
 
     /**
      * Silent refresh: startup, onResume and the ~50 min timer. Never prompts —
@@ -71,7 +88,42 @@ class DriveAuth(private val activity: Activity) {
             gate.stop()
             return
         }
+        attachToBackend()
         authorize(interactive = false)
+    }
+
+    /**
+     * Called by the backend (Python, on its own thread) when Drive answered 401
+     * to [rejectedToken]: Google Play services hands out the token it has
+     * cached, which can be old, so the backend's "good for 55 min" guess was
+     * wrong. Throws that token out of Google's cache and asks for a new one, in
+     * silence (never a consent screen). Returns true if an answer is coming
+     * (the new token through `set_token`, or `connect_failed`), false if the
+     * backend should not wait: disconnected, or too many refreshes this minute.
+     */
+    fun requestRefresh(rejectedToken: String?): Boolean {
+        if (!gate.allows(interactive = false)) {
+            Log.i(TAG, "401 refresh ignored: Drive is disconnected")
+            return false
+        }
+        if (rejectedToken != null) rejected.add(rejectedToken)
+        return when (forcedLimiter.request()) {
+            ForcedRefreshLimiter.Verdict.TOO_MANY -> {
+                Log.w(TAG, "401 refresh skipped: too many in the last minute")
+                false
+            }
+            ForcedRefreshLimiter.Verdict.RUNNING -> true
+            ForcedRefreshLimiter.Verdict.START -> {
+                Log.i(TAG, "Drive answered 401: clearing the cached token and refreshing")
+                thread {
+                    // The cache and our own copy must not give the dead token back.
+                    clearGoogleCache(rejectedToken)
+                    forgetCachedTokenIf(rejectedToken)
+                    main.post { authorize(interactive = false, forced = true) }
+                }
+                true
+            }
+        }
     }
 
     /**
@@ -89,6 +141,9 @@ class DriveAuth(private val activity: Activity) {
             forgetCachedToken(activity)
             return
         }
+        // A token that already got a 401 is not worth pushing.
+        if (rejected.contains(token)) return
+        attachToBackend()
         thread { gate.commit(interactive = false) { python("set_token", token, expires, false, true) } }
     }
 
@@ -131,12 +186,47 @@ class DriveAuth(private val activity: Activity) {
     fun onDestroy() {
         main.removeCallbacksAndMessages(null)
         gate.stop()
+        if (attached.getAndSet(false)) thread { python("detach_refresher", this) }
     }
 
     // ------------------------------------------------------------------ internals
 
+    /** Registers this instance with the backend, once, so a 401 can ask it to refresh. */
+    private fun attachToBackend() {
+        if (attached.compareAndSet(false, true)) {
+            thread { if (!python("attach_refresher", this)) attached.set(false) }
+        }
+    }
+
+    /**
+     * `AuthorizationClient` has no clearToken in play-services-auth 21.2.0
+     * (only `authorize`), so the cached token is dropped with GoogleAuthUtil,
+     * which Play services shares with it. Best effort.
+     */
+    private fun clearGoogleCache(token: String?) {
+        if (token == null) return
+        try {
+            GoogleAuthUtil.clearToken(activity.applicationContext, token)
+            Log.i(TAG, "cleared the rejected token from Google's cache")
+        } catch (e: Exception) {
+            Log.w(TAG, "could not clear the rejected token: ${e.javaClass.simpleName}: ${e.message}")
+        }
+    }
+
+    private fun forgetCachedTokenIf(token: String?) {
+        if (token == null) return
+        val prefs = activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (prefs.getString(KEY_TOKEN, null) == token) forgetCachedToken(activity)
+    }
+
+    /**
+     * [forced]: the refresh asked by [requestRefresh]. Whatever happens, the
+     * limiter is released and, if no token comes out of it, Python is told so
+     * its waiting requests stop waiting.
+     */
     @Suppress("DEPRECATION")
-    private fun authorize(interactive: Boolean) {
+    private fun authorize(interactive: Boolean, forced: Boolean = false) {
+        val finish = { if (forced) forcedLimiter.finish() }
         val request = AuthorizationRequest.builder()
             .setRequestedScopes(listOf(Scope(DRIVE_FILE)))
             .build()
@@ -147,11 +237,14 @@ class DriveAuth(private val activity: Activity) {
                 if (!gate.allows(interactive)) {
                     Log.i(TAG, "silent refresh answered after disconnect: dropped")
                     gate.stop()
+                    finish()
                     return@addOnSuccessListener
                 }
                 if (result.hasResolution()) {
                     if (!interactive) {
                         Log.w(TAG, "silent refresh needs consent: not prompting")
+                        finish()
+                        if (forced) failed("silent refresh needs consent")
                         return@addOnSuccessListener
                     }
                     Log.i(TAG, "consent screen required (interactive)")
@@ -167,9 +260,13 @@ class DriveAuth(private val activity: Activity) {
                     // The grant is already there: no UI at all (measured at
                     // 87-131 ms after a force-stop on the Pixel).
                     push(result, interactive)
+                    finish()
                 }
             }
-            .addOnFailureListener { e -> failed("${e.javaClass.simpleName}: ${e.message}") }
+            .addOnFailureListener { e ->
+                finish()
+                failed("${e.javaClass.simpleName}: ${e.message}")
+            }
     }
 
     /** Hands an access token to Python, on a background thread. */
@@ -178,6 +275,12 @@ class DriveAuth(private val activity: Activity) {
         if (token == null) {
             failed("authorized without an access token " +
                 "(granted=${result.grantedScopes})")
+            return
+        }
+        if (!interactive && rejected.contains(token)) {
+            // Google handed back the very token Drive refused: pushing it would
+            // only earn another 401. Python is told nothing new is coming.
+            failed("Google returned a token Drive already rejected")
             return
         }
         // AuthorizationResult carries no expiry. Google access tokens last

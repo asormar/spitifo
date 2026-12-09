@@ -266,3 +266,196 @@ def test_static_timeout_sin_token_pide_reconectar():
         source.access_token()
     # Margen para el reloj de Windows (~15 ms por tick).
     assert time.monotonic() - inicio >= 0.15
+
+
+# ------------------------------------------------ 401 en Android: refresco forzado
+def _con_refresco(wait=2.0, **kw):
+    """Origen estatico con un shell de mentira: guarda a que token se le pidio."""
+    pedidos: list = []
+
+    def pedir(rechazado):
+        pedidos.append(rechazado)
+        return True
+
+    source = tokens_mod.StaticTokenSource(
+        clock=kw.pop("clock", time.time), refresh_wait_s=wait,
+        request_refresh=kw.pop("request_refresh", pedir), **kw)
+    return source, pedidos
+
+
+def _en_hilo(source):
+    """`access_token()` en otro hilo: devuelve (hilo, resultado)."""
+    resultado: list = []
+
+    def leer():
+        inicio = time.monotonic()
+        try:
+            resultado.append((source.access_token(), time.monotonic() - inicio))
+        except tokens_mod.ReconnectRequired:
+            resultado.append(("reconnect", time.monotonic() - inicio))
+
+    hilo = threading.Thread(target=leer)
+    hilo.start()
+    return hilo, resultado
+
+
+def _esperar(cond, plazo=2.0):
+    fin = time.monotonic() + plazo
+    while not cond() and time.monotonic() < fin:
+        time.sleep(0.01)
+    assert cond()
+
+
+def test_static_401_sin_shell_sigue_pidiendo_reconectar():
+    # Sin `request_refresh` (la PC, los tests de siempre): nada cambia.
+    source = tokens_mod.StaticTokenSource()
+    source.set("viejo", time.time() + 3600)
+    source.reject("viejo")
+    inicio = time.monotonic()
+    with pytest.raises(tokens_mod.ReconnectRequired):
+        source.access_token()
+    assert time.monotonic() - inicio < 0.5
+
+
+def test_static_401_espera_el_token_nuevo_en_vez_de_reconectar():
+    source, pedidos = _con_refresco()
+    source.set("viejo", time.time() + 3600)
+    source.reject("viejo")
+    assert pedidos == ["viejo"]  # se le pidio al shell, diciendo cual fue
+    hilo, resultado = _en_hilo(source)
+    temporizador = threading.Timer(
+        0.2, source.set, args=("nuevo", time.time() + 3600))
+    temporizador.start()
+    try:
+        hilo.join(timeout=5)
+    finally:
+        temporizador.cancel()
+    assert resultado and resultado[0][0] == "nuevo"
+    assert resultado[0][1] < 1.5
+
+
+def test_static_401_repetido_sin_token_nuevo_pide_reconectar():
+    source, pedidos = _con_refresco(wait=0.2)
+    source.set("viejo", time.time() + 3600)
+    source.reject("viejo")
+    inicio = time.monotonic()
+    with pytest.raises(tokens_mod.ReconnectRequired):
+        source.access_token()
+    assert time.monotonic() - inicio >= 0.15  # espero el plazo, no se rindio ya
+    assert pedidos == ["viejo"]
+
+
+def test_static_el_mismo_token_rechazado_no_se_acepta():
+    source, _ = _con_refresco()
+    source.set("viejo", time.time() + 3600)
+    source.reject("viejo")
+    hilo, resultado = _en_hilo(source)
+    # Google devuelve el que ya dio 401: cuenta como fin del refresco, sin token.
+    temporizador = threading.Timer(
+        0.2, source.set, args=("viejo", time.time() + 3600))
+    temporizador.start()
+    try:
+        hilo.join(timeout=5)
+    finally:
+        temporizador.cancel()
+    assert resultado[0][0] == "reconnect"
+    assert resultado[0][1] < 1.5  # no espero todo el plazo
+    with pytest.raises(tokens_mod.ReconnectRequired):
+        source.access_token()
+    # Y uno distinto si vale.
+    source.set("otro", time.time() + 3600)
+    assert source.access_token() == "otro"
+
+
+def test_static_connect_failed_corta_la_espera_del_refresco():
+    source, _ = _con_refresco(wait=5.0)
+    source.set("viejo", time.time() + 3600)
+    source.reject("viejo")
+    hilo, resultado = _en_hilo(source)
+    temporizador = threading.Timer(0.2, source.stop_waiting)
+    temporizador.start()
+    try:
+        hilo.join(timeout=5)
+    finally:
+        temporizador.cancel()
+    assert resultado[0][0] == "reconnect"
+    assert resultado[0][1] < 3.0
+
+
+def test_static_un_solo_refresco_en_vuelo():
+    source, pedidos = _con_refresco()
+    source.set("viejo", time.time() + 3600)
+    source.reject("viejo")
+    source.reject("viejo")  # otra request con el mismo 401, antes de la respuesta
+    assert pedidos == ["viejo"]
+
+
+def test_static_limite_de_refrescos_por_minuto():
+    ahora = [1000.0]
+    source, pedidos = _con_refresco(
+        wait=0.05, clock=lambda: ahora[0], max_refreshes_per_min=2)
+    for i in range(4):
+        source.set(f"t{i}", ahora[0] + 3600)
+        source.reject(f"t{i}")
+        with pytest.raises(tokens_mod.ReconnectRequired):
+            source.access_token()  # nadie contesta: se agota el plazo
+    assert pedidos == ["t0", "t1"]  # el tercero y el cuarto no salen
+    ahora[0] += 61.0  # pasado el minuto vuelve a poder
+    source.set("t4", ahora[0] + 3600)
+    source.reject("t4")
+    assert pedidos == ["t0", "t1", "t4"]
+
+
+def test_static_un_401_viejo_no_tira_el_token_nuevo():
+    source, pedidos = _con_refresco()
+    source.set("viejo", time.time() + 3600)
+    source.reject("viejo")
+    source.set("nuevo", time.time() + 3600)
+    source.reject("viejo")  # el 401 tardio de otra request con el token viejo
+    assert source.access_token() == "nuevo"
+    assert pedidos == ["viejo"]
+
+
+def test_static_si_el_shell_no_atiende_no_se_espera():
+    source, _ = _con_refresco(wait=5.0, request_refresh=lambda rechazado: False)
+    source.set("viejo", time.time() + 3600)
+    source.reject("viejo")
+    inicio = time.monotonic()
+    with pytest.raises(tokens_mod.ReconnectRequired):
+        source.access_token()
+    assert time.monotonic() - inicio < 0.5
+
+
+def test_static_si_el_shell_falla_no_se_espera():
+    def roto(rechazado):
+        raise RuntimeError("Python no llego a Kotlin")
+
+    source, _ = _con_refresco(wait=5.0, request_refresh=roto)
+    source.set("viejo", time.time() + 3600)
+    source.reject("viejo")
+    inicio = time.monotonic()
+    with pytest.raises(tokens_mod.ReconnectRequired):
+        source.access_token()
+    assert time.monotonic() - inicio < 0.5
+
+
+def test_static_desconectado_no_pide_refresco():
+    source, pedidos = _con_refresco(expect_first_token=lambda: False)
+    source.set("viejo", time.time() + 3600)
+    source.reject("viejo")
+    assert pedidos == []
+    with pytest.raises(tokens_mod.ReconnectRequired):
+        source.access_token()
+
+
+def test_static_invalidate_no_pide_refresco_ni_deja_esperando():
+    # Es lo que usa `disconnect`: tirar el token y nada mas.
+    source, pedidos = _con_refresco(wait=5.0)
+    source.set("viejo", time.time() + 3600)
+    source.invalidate()
+    assert pedidos == []
+    inicio = time.monotonic()
+    with pytest.raises(tokens_mod.ReconnectRequired):
+        source.access_token()
+    assert time.monotonic() - inicio < 0.5
+

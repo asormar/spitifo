@@ -617,6 +617,19 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
             if source is self.tokens:
                 return {"Authorization": f"Bearer {token}"}
 
+    def _reject_token(self, headers: dict[str, str]) -> None:
+        """Un 401: el token que se mando ya no vale. Se le avisa al origen QUE
+        token fue, para que no tire uno mas nuevo que otra request ya trajo; el
+        origen de Android ademas pide un refresco y `_auth` espera su respuesta
+        (los demas solo se enteran de que hay que renovar)."""
+        bearer = headers.get("Authorization", "")
+        token = bearer[len("Bearer "):] if bearer.startswith("Bearer ") else None
+        reject = getattr(self.tokens, "reject", None)
+        if reject is not None:
+            reject(token)
+        else:
+            self.tokens.invalidate()
+
     def _is_retryable(self, resp: httpx.Response) -> bool:
         """Default: los status que se reintentan solos. El proveedor puede sumar."""
         return resp.status_code in RETRY_STATUS
@@ -657,7 +670,7 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         while True:
             resp = self.client.request(method, url, headers=headers, **kw)
             if auth and resp.status_code == 401 and not retried_auth:
-                self.tokens.invalidate()
+                self._reject_token(headers)
                 headers.update(self._auth())
                 retried_auth = True
                 continue
@@ -689,7 +702,7 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
             resp = self.client.send(request, stream=True)
             if auth and resp.status_code == 401 and not retried_auth:
                 resp.close()
-                self.tokens.invalidate()
+                self._reject_token(headers)
                 headers.update(self._auth())
                 retried_auth = True
                 continue
