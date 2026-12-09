@@ -502,6 +502,71 @@
   }
 }
 
+/* --- Dos carpetas en Drive ------------------------------------------------- */
+
+.merge {
+  margin-top: var(--sp-2);
+  padding: var(--sp-4);
+  border-radius: var(--r-field);
+  background: var(--s1);
+}
+
+.merge--bad {
+  box-shadow: inset 0 0 0 2px var(--bad-t);
+}
+
+.merge h3 {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin: 0;
+  font-size: var(--fs-body);
+  font-weight: 800;
+}
+
+.merge p {
+  margin: var(--sp-2) 0 0;
+  color: var(--mut);
+  font-size: var(--fs-ui);
+  line-height: 1.5;
+}
+
+.merge b {
+  color: var(--ink);
+}
+
+/* La marca: ✓, ! o la rueda (flex: dentro de un span en linea la rueda queda
+   aplastada). */
+.merge h3 > span {
+  display: flex;
+  color: var(--ok-t);
+}
+
+.merge--bad h3 > span {
+  color: var(--bad-t);
+}
+
+.merge__bar {
+  overflow: hidden;
+  height: var(--sp-2);
+  margin-top: var(--sp-3);
+  border-radius: var(--r-sm);
+  background: var(--s2);
+}
+
+.merge__bar span {
+  display: block;
+  height: 100%;
+  background: var(--acc);
+}
+
+.merge__acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  margin-top: var(--sp-3);
+}
+
 /* --- Notas y errores ------------------------------------------------------- */
 
 .settings__note {

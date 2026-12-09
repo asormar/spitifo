@@ -1,13 +1,123 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Icon } from "./icons.jsx";
 import { API, fetchErr } from "../shared/api.js";
-import { connectErrorText, driveSub } from "./storageInfo.js";
+import { connectErrorText, driveSub, mergeCounts, plural } from "./storageInfo.js";
 import { isBackgrounded } from "../shared/screenState.js";
 import QuotaBar from "./QuotaBar.jsx";
 import SettingsSkeleton from "./SettingsSkeleton.jsx";
 import RetryError from "./RetryError.jsx";
 
 const IS_ANDROID = /android/i.test(navigator.userAgent);
+const RETRY_TEXT = "No se pudo completar. Vuelve a intentarlo.";
+const WHERE = "Dónde guardas tu música";
+const lead = <p className="settings__lead">¿{WHERE}?</p>;
+const wheel = <span className="sp" aria-hidden="true" />;
+
+/* Dos carpetas «Spitifo» en Drive: aviso, confirmacion, avance y resultado.
+   El estado lo da el backend; aqui solo se recuerda si se esta confirmando. */
+function MergeNotice({ merge, busy, onStart, onDismiss }) {
+  const [asking, setAsking] = useState(false);
+  const { state, moved, total, repeated } = merge;
+  const counts = mergeCounts(merge);
+  const bad = state === "error";
+  const button = (label, onClick, kind = "acc") => (
+    <button type="button" className={`settings__btn settings__btn--${kind}`} onClick={onClick} disabled={busy}>
+      {label}
+    </button>
+  );
+  let mark, title, body, actions;
+  if (state === "running") {
+    mark = wheel;
+    title = "Juntando carpetas…";
+    body = (
+      <>
+        <div className="merge__bar" role="progressbar" aria-label={title} aria-valuemax={total} aria-valuenow={moved}>
+          <span style={{ width: `${(moved / total || 0) * 100}%` }} />
+        </div>
+        <p>
+          {total > 0 && `${moved} de ${plural(total, "archivo")}. `}
+          Puedes seguir usando la app; si la cierras, seguirá la próxima vez.
+        </p>
+      </>
+    );
+  } else if (state === "done") {
+    mark = "✓";
+    title = "Listo: todo está en una sola carpeta";
+    body = (
+      <p>
+        {counts && `Ya ves aquí ${counts}. `}
+        {repeated ? (
+          <>
+            <b>{plural(repeated, "canción estaba", "canciones estaban")} en las dos carpetas</b>: se usa una y la otra
+            copia sigue en tu Drive, en la carpeta «Spitifo», por si la quieres borrar.
+          </>
+        ) : (
+          "La carpeta vieja está en la papelera de Drive durante 30 días."
+        )}
+      </p>
+    );
+    actions = button("Entendido", onDismiss);
+  } else if (bad) {
+    const left = total - moved;
+    mark = "!";
+    title = "No se pudo terminar";
+    body = (
+      <p>
+        {merge.error === "offline"
+          ? `Se perdió la conexión con Drive a mitad. Lo ya movido está a salvo y no hay nada repetido.${
+              left > 0 ? ` ${left === 1 ? "Falta" : "Faltan"} ${plural(left, "archivo")}.` : ""
+            }`
+          : RETRY_TEXT}
+      </p>
+    );
+    actions = button("Seguir juntando", onStart);
+  } else if (asking) {
+    title = "¿Juntar las dos carpetas?";
+    body = (
+      <>
+        <p>
+          Se moverá todo a la carpeta que ya usas. No se borra nada: la carpeta vieja, vacía, irá a la papelera de
+          Drive, donde puedes recuperarla durante 30 días.
+        </p>
+        <p>Antes, abre spitifo en tus otros dispositivos para que se actualicen.</p>
+      </>
+    );
+    actions = (
+      <>
+        {button("Juntar", onStart)}
+        {button("Ahora no", () => setAsking(false), "ghost")}
+      </>
+    );
+  } else {
+    const one = /^1 \S+$/.test(counts);
+    title = "Tienes dos carpetas «Spitifo» en Drive";
+    body = (
+      <p>
+        {counts ? (
+          <>
+            Parte de tu música está en una carpeta que este dispositivo ya no usa: <b>{counts}</b> no se{" "}
+            {one ? "ve" : "ven"} aquí.
+          </>
+        ) : (
+          "Hay otra carpeta con archivos que este dispositivo ya no usa."
+        )}{" "}
+        Puedes juntarlo todo en una sola carpeta.
+      </p>
+    );
+    actions = button("Juntar carpetas", () => setAsking(true));
+  }
+  return (
+    <div className={bad ? "merge merge--bad" : "merge"} role={bad && "alert"}>
+      <h3>
+        {mark && <span aria-hidden="true">{mark}</span>}
+        {title}
+      </h3>
+      {body}
+      {actions && <div className="merge__acts">{actions}</div>}
+    </div>
+  );
+}
+
 /* Cuerpo de la seccion Almacenamiento. Era un <dialog>; ahora es una seccion
    normal de Ajustes, asi que no abre ni cierra nada: solo se carga cuando la
    pantalla esta activa y deja de sondear cuando se sale. */
@@ -59,13 +169,21 @@ export default function StorageSettings({ active, onChanged }) {
      shared/screenState.js); al volver, el siguiente tick lo reanuda. */
   const pending = info?.connect?.state === "pending";
   const wasPending = useRef(false);
+  const mergeState = info?.merge?.state;
+  const polling = pending || mergeState === "running";
   useEffect(() => {
-    if (!active || !pending) return undefined;
+    if (!active || !polling) return undefined;
     const t = setInterval(() => {
       if (!isBackgrounded()) load();
     }, 1500);
     return () => clearInterval(t);
-  }, [active, pending, load]);
+  }, [active, polling, load]);
+  /* Al juntarse las carpetas aparece lo que faltaba: se relee la biblioteca. */
+  const unmerged = useRef(false);
+  useEffect(() => {
+    if (mergeState === "done" && unmerged.current) onChanged({ sameStorage: true });
+    if (mergeState) unmerged.current = mergeState !== "done";
+  }, [mergeState, onChanged]);
   /* El ultimo estado visto del flujo: un consentimiento que llega tarde (tras
      cancelar, o con la pantalla cerrada) lo pasa a "connected" sin que se haya
      visto "pending", y la biblioteca de la cuenta nueva tambien hay que
@@ -97,13 +215,13 @@ export default function StorageSettings({ active, onChanged }) {
           setErr(
             d.code === "not_configured"
               ? "Google Drive no está disponible en esta versión."
-              : "No se pudo completar. Vuelve a intentarlo."
+              : RETRY_TEXT
           );
           return null;
         }
         return d;
       } catch (e) {
-        setErr(fetchErr(e, "No se pudo completar. Vuelve a intentarlo."));
+        setErr(fetchErr(e, RETRY_TEXT));
         return null;
       } finally {
         setBusy(false);
@@ -181,36 +299,40 @@ export default function StorageSettings({ active, onChanged }) {
     }
   };
 
+  const onMerge = (path) => onDrive("merge", async () => (await post(path)) && load());
+
   const connectErr = connectErrorText(info?.connect?.error);
   const deviceIcon = IS_ANDROID ? "DeviceMobile" : "Laptop";
 
   if (!info && !err) {
     return (
       <div className="store">
-        <p className="settings__lead">¿Dónde guardas tu música?</p>
+        {lead}
         <SettingsSkeleton label="Comprobando almacenamiento…" />
       </div>
     );
   }
 
   const sub = driveSub(info, { pending, viaAndroid });
-  const wheel = <span className="sp" aria-hidden="true" />;
+  const spinning = <Icon name="ArrowClockwise" size="sm" className="spin" />;
+  const saving = (
+    <span className="store__state">
+      {spinning}
+      Guardando…
+    </span>
+  );
+  const driveBusy = busy || Boolean(driveWait);
 
   let driveSubNode = sub.text;
   if (switching === "google") {
-    driveSubNode = (
-      <span className="store__state">
-        <Icon name="ArrowClockwise" size="sm" className="spin" />
-        Guardando…
-      </span>
-    );
+    driveSubNode = saving;
   } else if (driveWait === "pick" || sub.state) {
     driveSubNode = (
       <span className="store__state">
         {driveWait === "pick" ? (
           wheel
         ) : sub.state === "pending" ? (
-          <Icon name="ArrowClockwise" size="sm" className="spin" />
+          spinning
         ) : (
           <span className="store__dot" aria-hidden="true" />
         )}
@@ -218,21 +340,13 @@ export default function StorageSettings({ active, onChanged }) {
       </span>
     );
   }
-  const localSubNode =
-    switching === "local" ? (
-      <span className="store__state">
-        <Icon name="ArrowClockwise" size="sm" className="spin" />
-        Guardando…
-      </span>
-    ) : (
-      "Sin conexión, solo aquí"
-    );
+  const localSubNode = switching === "local" ? saving : "Sin conexión, solo aquí";
 
   return (
     <div className="store">
-      <p className="settings__lead">¿Dónde guardas tu música?</p>
+      {lead}
 
-      <div className="store__opts" role="radiogroup" aria-label="Dónde guardas tu música">
+      <div className="store__opts" role="radiogroup" aria-label={WHERE}>
         <button
           type="button"
           role="radio"
@@ -258,7 +372,7 @@ export default function StorageSettings({ active, onChanged }) {
           aria-busy={switching === "google" || driveWait === "pick" || undefined}
           className="store__opt"
           onClick={() => onDrive("pick", pickDrive)}
-          disabled={busy || Boolean(driveWait)}
+          disabled={driveBusy}
         >
           <Icon name="Cloud" size="lg" className="store__icon" />
           <span>
@@ -287,6 +401,15 @@ export default function StorageSettings({ active, onChanged }) {
 
       {activeProvider === "google" && <QuotaBar quota={info?.quota} />}
 
+      {activeProvider === "google" && info.merge && (
+        <MergeNotice
+          merge={info.merge}
+          busy={driveBusy}
+          onStart={() => onMerge("merge")}
+          onDismiss={() => onMerge("merge/dismiss")}
+        />
+      )}
+
       {locked && (
         <p className="settings__note">
           La ubicación de tu música la fijó quien configuró la app. No se puede cambiar desde aquí.
@@ -309,7 +432,7 @@ export default function StorageSettings({ active, onChanged }) {
             type="button"
             className="settings__act settings__act--bad"
             onClick={() => onDrive("disconnect", disconnect)}
-            disabled={busy || Boolean(driveWait)}
+            disabled={driveBusy}
             aria-busy={driveWait === "disconnect" || undefined}
           >
             <span className="store__state">
