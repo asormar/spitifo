@@ -1452,9 +1452,9 @@ attaches to the page and reports, in this order:
   frame while it moves.
 
 Everything is taken inside the page. The map's first draw is noticed by
-watching `clearRect` on the canvases inside `.gmap__view` (the one call each
-redraw makes), and `genre-map.json`'s parse by wrapping `Response.json()`; those
-two read-only wrappers are all `ui.mjs` injects, and the frontend carries no
+watching the full-canvas `fillRect(0, 0, …)` (or `clearRect`) on the canvases
+inside `.gmap__view` (the one such call each redraw makes), and `genre-map.json`'s parse by wrapping `Response.json()`; those
+read-only wrappers are all `ui.mjs` injects, and the frontend carries no
 measuring hook. A missing control stops the run with `ui.mjs: missing selector:
 …` (or `timed out after … waiting for …`); a gesture that did not move the page
 or the map is listed in `warnings` and the exit code is 2.

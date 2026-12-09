@@ -47,7 +47,8 @@
 //   task), which is when the change is on its way to the screen. A mode switch
 //   also reports when the new screen is shown and when its own content is
 //   painted (Inicio: the home sections; Descubrir: the map canvas's first
-//   draw, noticed by watching clearRect on the canvases inside .gmap__view);
+//   draw, noticed by watching the full-canvas fillRect (or clearRect) on the
+//   canvases inside .gmap__view);
 // - frame intervals come from requestAnimationFrame while the library page
 //   scrolls, the map is dragged and zoomed, and the panel animates.
 // Nothing in the app is changed for it: the only thing injected into the page
@@ -518,9 +519,9 @@ async function pageOpenLibrary() {
 async function pageCloseLibrary() {
   const k = window.__k;
   const root = k.q('[data-screen="home"]:not([hidden])', "the Inicio screen");
-  const bar = [...document.querySelectorAll('.topbar [aria-label="Volver"]')].find((b) => b.getClientRects().length > 0);
+  const bar = [...document.querySelectorAll('.topbar :is([aria-label="Volver"], [aria-label^="Volver a"])')].find((b) => b.getClientRects().length > 0);
   const back = bar || root.querySelector('.lpage .vback, .lpage .hback, .lpage [aria-label="Volver"], .lpage [aria-label^="Volver a"]');
-  if (!back) throw new Error('missing selector: .topbar [aria-label="Volver"] or [data-screen="home"] .lpage .hback');
+  if (!back) throw new Error('missing selector: .topbar [aria-label^="Volver"] or [data-screen="home"] .lpage .hback');
   back.click();
   await k.waitFor(() => root.querySelector(".hfeed"), 'the Inicio feed (.hfeed) after "Volver"');
   await k.frame();
@@ -863,15 +864,27 @@ async function main() {
   // Discover: the map's first draw cold and warm (above), then pan and zoom.
   await goTo(cdp, "discover");
   await sleep(500);
-  const box = await cdp.eval(() => {
-    const r = window.__k.q('[data-screen="discover"] .gmap__view canvas', "the map canvas").getBoundingClientRect();
-    return { x: r.left, y: r.top, w: r.width, h: r.height };
+  // Where to drag and zoom: a circle whose centre and four edges land on the
+  // canvas itself, so the legend or a panel over the map (landscape phones,
+  // narrow windows) does not swallow the gesture.
+  const where = await cdp.eval(() => {
+    const c = window.__k.q('[data-screen="discover"] .gmap__view canvas', "the map canvas");
+    const r = c.getBoundingClientRect();
+    const hits = (x, y) => document.elementFromPoint(x, y) === c;
+    for (const k of [0.2, 0.12, 0.06]) {
+      const radius = Math.min(r.width, r.height) * k;
+      for (const fy of [0.5, 0.35, 0.65, 0.2, 0.8]) {
+        for (const fx of [0.38, 0.5, 0.25, 0.62, 0.75, 0.15, 0.85]) {
+          const cx = r.left + r.width * fx;
+          const cy = r.top + r.height * fy;
+          if ([[0, 0], [radius, 0], [-radius, 0], [0, radius], [0, -radius]].every(([dx, dy]) => hits(cx + dx, cy + dy))) {
+            return { cx, cy, radius };
+          }
+        }
+      }
+    }
+    return { cx: r.left + r.width * 0.38, cy: r.top + r.height * 0.5, radius: Math.min(r.width, r.height) * 0.2 };
   });
-  const where = {
-    cx: box.x + box.w * 0.38,
-    cy: box.y + box.h * 0.5,
-    radius: Math.min(box.w, box.h) * 0.2,
-  };
   await cdp.eval(pageFramesStart);
   await dragCircles(cdp, where, 2000);
   await sleep(600); // the release's inertia
