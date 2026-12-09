@@ -18,6 +18,8 @@ import android.net.NetworkRequest
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
@@ -349,7 +351,11 @@ class MainActivity : ComponentActivity() {
                 network: Network, capabilities: NetworkCapabilities,
             ) = notifyNetwork()
         }
-        cm.registerDefaultNetworkCallback(cb)
+        // On the main thread: without a Handler the callbacks run on
+        // ConnectivityThread, and `evaluateJavascript` there kills the app
+        // ("All WebView methods must be called on the same thread"), which the
+        // first callback does right at launch.
+        cm.registerDefaultNetworkCallback(cb, Handler(Looper.getMainLooper()))
         networkCallback = cb
     }
 
