@@ -104,6 +104,24 @@ def _bump_small_write_gen() -> int:
         _small_write_gen += 1
         return _small_write_gen
 
+
+#: Escrituras de cada archivo chico en este proceso, por nombre. Listas,
+#: guardadas e imagenes guardan en memoria el libro PROPIO; si otro adapter del
+#: proceso (uno retirado con una escritura en vuelo) escribio ese archivo desde
+#: que se leyo, se relee antes de escribir encima. Si no, se pisaba lo que el
+#: otro acababa de guardar (X44, visto con Drive real).
+_own_write_gens: dict[str, int] = {}
+
+
+def _own_write_gen(name: str) -> int:
+    with _small_write_lock:
+        return _own_write_gens.get(name, 0)
+
+
+def _note_own_write(name: str) -> None:
+    with _small_write_lock:
+        _own_write_gens[name] = _own_write_gens.get(name, 0) + 1
+
 #: Tamano de cada lectura de `open_range`, igual que el adapter local.
 CHUNK = 64 * 1024
 
@@ -486,6 +504,8 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         self._playlists_lock = _PLAYLISTS_LOCK
         self._saved_lock = _SAVED_LOCK
         self._art_lock = _ART_LOCK
+        # `_own_write_gen` del archivo propio de cada libro cuando se leyo.
+        self._own_playlists_gen = self._own_saved_gen = self._own_art_gen = -1
         # Ids de carpeta del proveedor ya resueltos, por ruta relativa ("" es la
         # raiz de la biblioteca): la logica de carpetas vive en cada adapter.
         self._folders: dict[str, str] = {}
@@ -927,6 +947,14 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
     def _store_small(self, name: str, data: bytes,
                      ref: str | None = None) -> str:
         """Crea (`ref` None) o reemplaza un archivo chico y devuelve su ref."""
+        try:
+            return self._store_small_once(name, data, ref)
+        finally:
+            # Tambien si fallo: pudo llegar a Drive antes del error.
+            _note_own_write(name)
+
+    def _store_small_once(self, name: str, data: bytes,
+                          ref: str | None = None) -> str:
         if ref:
             meta = self._replace_file(ref, data)
             remote_id = ref
@@ -1550,6 +1578,7 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
             if (not force and self._playlists is not None
                     and (self._clock() - self._playlists_at) < INDEX_TTL):
                 return self._playlists
+            seen = _own_write_gen(self._own_playlists_name())
             merged = PlaylistBook()
             own = PlaylistBook()
             own_id: str | None = None
@@ -1579,6 +1608,7 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
             self._own_playlists_id = own_id
             self._own_playlists = own
             self._own_playlists_unreadable = own_unreadable
+            self._own_playlists_gen = seen
             return merged
 
     def save_playlist(
@@ -1590,8 +1620,10 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         """
         with self._playlists_lock:
             self.load_playlists()
-            if self._own_playlists_unreadable:
-                # Un corte de red pasajero: se reintenta una vez antes de rendirse.
+            if (self._own_playlists_unreadable or self._own_playlists_gen
+                    != _own_write_gen(self._own_playlists_name())):
+                # Un corte de red pasajero (se reintenta una vez antes de
+                # rendirse), u otro adapter escribio el archivo propio.
                 self.load_playlists(force=True)
             if self._own_playlists_unreadable:
                 raise RuntimeError(
@@ -1603,6 +1635,7 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
             self._own_playlists_id = self._store_small(
                 self._own_playlists_name(), body, self._own_playlists_id)
             self._own_playlists = own
+            self._own_playlists_gen = _own_write_gen(self._own_playlists_name())
             # Igual que con el indice: lo recien escrito gana los empates de
             # `updated_at` contra la copia que ya estaba en memoria.
             self._playlists = own.merge(self._playlists or PlaylistBook())
@@ -1623,6 +1656,7 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
             if (not force and self._saved is not None
                     and (self._clock() - self._saved_at) < INDEX_TTL):
                 return self._saved
+            seen = _own_write_gen(self._own_saved_name())
             merged = SavedBook()
             own = SavedBook()
             own_id: str | None = None
@@ -1652,6 +1686,7 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
             self._own_saved_id = own_id
             self._own_saved = own
             self._own_saved_unreadable = own_unreadable
+            self._own_saved_gen = seen
             return merged
 
     def save_saved(self, change: Callable[[SavedBook], None]) -> SavedBook:
@@ -1662,8 +1697,10 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         """
         with self._saved_lock:
             self.load_saved()
-            if self._own_saved_unreadable:
-                # Un corte de red pasajero: se reintenta una vez antes de rendirse.
+            if (self._own_saved_unreadable or self._own_saved_gen
+                    != _own_write_gen(self._own_saved_name())):
+                # Un corte de red pasajero (se reintenta una vez antes de
+                # rendirse), u otro adapter escribio el archivo propio.
                 self.load_saved(force=True)
             if self._own_saved_unreadable:
                 raise RuntimeError(
@@ -1675,6 +1712,7 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
             self._own_saved_id = self._store_small(
                 self._own_saved_name(), body, self._own_saved_id)
             self._own_saved = own
+            self._own_saved_gen = _own_write_gen(self._own_saved_name())
             # Lo recien escrito gana los empates de `updated_at` contra la copia
             # que ya estaba en memoria (el reloj de Windows tiene poca precision).
             self._saved = own.merge(self._saved or SavedBook())
@@ -1695,6 +1733,7 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
             if (not force and self._art is not None
                     and (self._clock() - self._art_at) < INDEX_TTL):
                 return self._art
+            seen = _own_write_gen(self._own_art_name())
             merged = ArtBook()
             own = ArtBook()
             own_id: str | None = None
@@ -1724,6 +1763,7 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
             self._own_art_id = own_id
             self._own_art = own
             self._own_art_unreadable = own_unreadable
+            self._own_art_gen = seen
             return merged
 
     def save_art(self, change: Callable[[ArtBook], None]) -> ArtBook:
@@ -1734,8 +1774,10 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         """
         with self._art_lock:
             self.load_art()
-            if self._own_art_unreadable:
-                # Un corte de red pasajero: se reintenta una vez antes de rendirse.
+            if (self._own_art_unreadable or self._own_art_gen
+                    != _own_write_gen(self._own_art_name())):
+                # Un corte de red pasajero (se reintenta una vez antes de
+                # rendirse), u otro adapter escribio el archivo propio.
                 self.load_art(force=True)
             if self._own_art_unreadable:
                 raise RuntimeError(
@@ -1747,6 +1789,7 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
             self._own_art_id = self._store_small(
                 self._own_art_name(), body, self._own_art_id)
             self._own_art = own
+            self._own_art_gen = _own_write_gen(self._own_art_name())
             # Lo recien escrito gana los empates de `updated_at` contra la copia
             # que ya estaba en memoria (el reloj de Windows tiene poca precision).
             self._art = own.merge(self._art or ArtBook())

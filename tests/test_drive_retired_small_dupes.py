@@ -245,3 +245,37 @@ def test_duplicados_ya_existentes_se_mergean_al_leer_sin_borrarlos(tmp_path):
     verificador = _adapter(fake, tmp_path, "verificador")
     assert {p.id for p in verificador.load_playlists(force=True).live()} == {
         "p1", "p2", "p3"}
+
+
+@pytest.mark.parametrize("caso,names,escribir_viejo,escribir_nuevo,leer,esperado",
+                         CASOS[:3])
+def test_libro_en_memoria_no_pisa_lo_que_escribio_otro_adapter(
+        tmp_path, caso, names, escribir_viejo, escribir_nuevo, leer, esperado):
+    """Visto con Drive real (2026-12-09): el archivo propio YA existe y los dos
+    adapters lo tienen leido en memoria (dentro del TTL). El nuevo escribe; el
+    retirado, al soltarse su escritura, partia de su copia vieja y borraba lo
+    del nuevo. Tiene que releer antes de escribir encima."""
+    fake = FakeDrive()
+    sembrador = _adapter(fake, tmp_path, "sembrador")
+    escribir_viejo(sembrador)  # el archivo propio ya existe
+    viejo = _adapter(fake, tmp_path, "viejo")
+    nuevo = _adapter(fake, tmp_path, "nuevo")
+    leer(viejo)
+    leer(nuevo)
+    # Ahora cada uno escribe lo suyo, el nuevo primero.
+    escribir_nuevo(nuevo)
+    escribir_viejo_otro = {
+        "playlists": lambda s: s.save_playlist(
+            lambda b: b.upsert(Playlist("tarde", "Tarde", [], 30.0))),
+        "library": lambda s: s.save_saved(
+            lambda b: b.upsert(_song("yt:9bZkp7q19f0", "Tarde", "9bZkp7q19f0"))),
+        "art": lambda s: s.save_art(
+            lambda b: b.upsert(_art("album:tarde", 30.0))),
+    }[caso]
+    escribir_viejo_otro(viejo)
+    tarde = {"playlists": "tarde", "library": "yt:9bZkp7q19f0",
+             "art": "album:tarde"}[caso]
+    for name in names:
+        assert len(_nombres(fake, name)) == 1, name
+    verificador = _adapter(fake, tmp_path, "verificador")
+    assert leer(verificador) == esperado | {tarde}
