@@ -176,11 +176,11 @@ class FolderMerge:
         if not losers:
             self._root_ids = [winner]
             return None
-        counts = self._hidden_counts(losers)
-        # Sin nada que no se vea aqui no hay aviso que dar.
-        if not (counts["songs"] or counts["playlists"] or counts["saved"]):
-            return None
-        return {"state": "split", "losers": losers, **counts}
+        # Tambien sin nada oculto (solo repetidas o historial): si no, esa
+        # carpeta se quedaria para siempre sin forma de juntarla. Ajustes lo
+        # dice sin cifras.
+        return {"state": "split", "losers": losers,
+                **self._hidden_counts(losers)}
 
     def _small_in(self, folder_id: str) -> list[dict]:
         names = " or ".join(f"name contains '{p}'" for p, _b, _e in _BOOKS)

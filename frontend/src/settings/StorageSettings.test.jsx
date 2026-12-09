@@ -213,6 +213,17 @@ describe("dos carpetas «Spitifo» en Drive", () => {
     expect(text()).toContain(expected);
   });
 
+  it("sin nada oculto (solo repetidas o historial) avisa sin cifras", async () => {
+    await open(drive({ state: "split", songs: 0, playlists: 0, saved: 0 }));
+    expect(heading()).toBe("Tienes dos carpetas «Spitifo» en Drive");
+    expect(text()).toContain(
+      "Hay otra carpeta con archivos que este dispositivo ya no usa. Puedes juntarlo todo en una sola carpeta."
+    );
+    expect(card().tags("b")).toHaveLength(0);
+    await press("Juntar carpetas");
+    expect(heading()).toBe("¿Juntar las dos carpetas?");
+  });
+
   it("«Juntar» manda un solo POST, muestra el avance y al terminar recarga la biblioteca", async () => {
     await open(drive({ state: "split" }));
     await press("Juntar carpetas");

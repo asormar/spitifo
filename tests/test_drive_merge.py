@@ -226,6 +226,21 @@ def test_una_carpeta_de_sobra_sin_nada_que_ver_no_da_aviso(tmp_path):
     assert app.merge_status() is None
 
 
+def test_una_carpeta_de_sobra_solo_con_historial_da_aviso_sin_cifras(tmp_path):
+    fake = FakeDrive()
+    _fill(_storage(fake, tmp_path), tmp_path, "pc", "yt:aaaaaaaaaaa")
+    spare = fake._add("Spitifo", ["root"], FOLDER_MIME)
+    fake.files[spare]["createdTime"] = 9e9
+    fake._add("listens-old-2026-11.json", [spare], "application/json", b"{}")
+    app = _storage(fake, tmp_path)
+    app.list()
+
+    status = app.merge_status()
+    assert status["state"] == "split"
+    assert status["losers"] == [spare]
+    assert (status["songs"], status["playlists"], status["saved"]) == (0, 0, 0)
+
+
 # ------------------------------------------------------------------- juntar
 def test_juntar_deja_una_carpeta_con_todo_lo_de_las_dos(tmp_path):
     fake, winner, loser = _split(tmp_path)

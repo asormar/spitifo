@@ -93,8 +93,15 @@ function MergeNotice({ merge, busy, onStart, onDismiss }) {
     title = "Tienes dos carpetas «Spitifo» en Drive";
     body = (
       <p>
-        Parte de tu música está en una carpeta que este dispositivo ya no usa: <b>{counts}</b> no se {one ? "ve" : "ven"}{" "}
-        aquí. Puedes juntarlo todo en una sola carpeta.
+        {counts ? (
+          <>
+            Parte de tu música está en una carpeta que este dispositivo ya no usa: <b>{counts}</b> no se{" "}
+            {one ? "ve" : "ven"} aquí.
+          </>
+        ) : (
+          "Hay otra carpeta con archivos que este dispositivo ya no usa."
+        )}{" "}
+        Puedes juntarlo todo en una sola carpeta.
       </p>
     );
     actions = button("Juntar carpetas", () => setAsking(true));
