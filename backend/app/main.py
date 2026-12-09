@@ -507,6 +507,13 @@ async def _warm_storage_after_ready(storage) -> None:
             await asyncio.to_thread(warm)
         except Exception as exc:
             log.info("no se pudo precalentar los archivos chicos: %s", exc)
+    if hasattr(storage, "resume_merge"):
+        # Un juntado de carpetas que quedo a medias sigue ahora (T60).
+        _watch_merge(storage)
+        try:
+            await asyncio.to_thread(storage.resume_merge)
+        except Exception as exc:
+            log.info("no se pudo seguir juntando las carpetas: %s", exc)
 
 
 @asynccontextmanager
@@ -4169,6 +4176,15 @@ def _provider_from_body(body: dict, choices: tuple[str, ...]) -> str:
     return provider
 
 
+def _watch_merge(storage) -> None:
+    """Al juntar las carpetas, lo cacheado aqui de la biblioteca ya no vale."""
+    def forget() -> None:
+        for key in ("scan", "listens", "artistinfo", "discover"):
+            _forget_cached(key, storage=storage)
+
+    storage.on_merged = forget
+
+
 def _storage_payload(flow) -> dict:
     """Cuerpo de `GET /api/storage`. Bloquea: `describe` y tokens son I/O."""
     from .cloud.android import is_android
@@ -4199,7 +4215,17 @@ def _storage_payload(flow) -> dict:
         except Exception as exc:
             # Sin cuota la pantalla sigue sirviendo: solo no dibuja la barra.
             log.warning("no se pudo leer la cuota: %s: %s", type(exc).__name__, exc)
+    merge = None
+    if hasattr(storage, "merge_status"):
+        _watch_merge(storage)
+        try:
+            merge = storage.merge_status()
+        except Exception as exc:
+            log.warning("no se pudo mirar la otra carpeta: %s: %s",
+                        type(exc).__name__, exc)
     return {
+        # Solo con dos carpetas `Spitifo` en Drive (o recien juntadas).
+        **({"merge": merge} if merge else {}),
         # Lo del adapter que se sirve, no el ajuste: en pleno cambio difieren.
         "active": override or served_backend(storage),
         "override": bool(override),
@@ -4228,6 +4254,25 @@ async def storage_info(request: Request):
     """Estado del almacenamiento: activo, biblioteca, proveedores y flujo."""
     flow = _get_connect_flow()
     return JSONResponse(await asyncio.to_thread(_storage_payload, flow))
+
+
+async def storage_merge(request: Request):
+    """Junta las dos carpetas `Spitifo` en segundo plano (o sigue, si se
+    corto). El avance sale en `GET /api/storage`."""
+    storage = await asyncio.to_thread(get_storage)
+    if not hasattr(storage, "start_merge"):
+        return JSONResponse({"detail": "Google Drive is not active",
+                             "code": "not_active"}, status_code=409)
+    _watch_merge(storage)
+    return JSONResponse({"merge": storage.start_merge()}, status_code=202)
+
+
+async def storage_merge_dismiss(request: Request):
+    """El resultado del juntado ya se vio."""
+    storage = await asyncio.to_thread(get_storage)
+    if hasattr(storage, "dismiss_merge"):
+        storage.dismiss_merge()
+    return JSONResponse({})
 
 
 async def storage_connect(request: Request):
@@ -4709,6 +4754,9 @@ routes = [
     Route("/api/youtube/cookies", youtube_cookies_import, methods=["POST"]),
     Route("/api/youtube/cookies", youtube_cookies_delete, methods=["DELETE"]),
     Route("/api/storage", storage_info),
+    Route("/api/storage/merge", storage_merge, methods=["POST"]),
+    Route("/api/storage/merge/dismiss", storage_merge_dismiss,
+          methods=["POST"]),
     Route("/api/storage/connect", storage_connect, methods=["POST"]),
     Route("/api/storage/connect/cancel", storage_connect_cancel,
           methods=["POST"]),

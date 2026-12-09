@@ -1044,6 +1044,7 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
                     own_id = remote_id
             # Antes de poner nada local encima: de que biblioteca es esto.
             self._bind_journal()
+            self._recover_journals(merged)
             if self._own_dirty:
                 # Un cambio propio todavia sin subir (una tanda abierta, o una
                 # subida que fallo): la copia de la nube es VIEJA para
@@ -1079,6 +1080,10 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         de su carpeta: distinto en cada cuenta). Sin red. None = sin identidad,
         un solo journal."""
         return None
+
+    def _recover_journals(self, view: LibraryIndex) -> None:
+        """Hook: suma al journal en uso lo pendiente de otro cuyos archivos ya
+        estan en esta biblioteca. `view` es lo recien leido de la nube."""
 
     def _bind_journal(self) -> None:
         """Pone en uso el journal de la biblioteca leida. Con `_index_lock`.

@@ -376,7 +376,8 @@ class IndexJournal:
             # Lo que queda llego mientras subia: su plazo empieza ahora.
             self._pending_since = self._clock()
 
-    def absorb(self, legacy: "IndexJournal", after_seq: int = 0) -> None:
+    def absorb(self, legacy: "IndexJournal", after_seq: int = 0,
+               only: set[str] | None = None) -> None:
         """Suma las lineas de `legacy` a este journal y borra aquel.
 
         Se intercalan por hora sin alterar el orden de las lineas de cada clave
@@ -387,12 +388,18 @@ class IndexJournal:
         `legacy`) no se repite. Levanta OSError sin perder nada.
 
         Con `after_seq`, solo pasan las lineas de `legacy` con secuencia mayor;
-        las demas se quedan en el.
+        las demas se quedan en el. Con `only`, solo las de esas claves (todas
+        las de cada una, para no alterar su orden).
         """
         with legacy._lock, self._lock:
             records = _records(legacy.path)
-            incoming = [r for r in records if _seq_of(r[1]) > after_seq]
-            stay = [raw for _at, raw in records if _seq_of(raw) <= after_seq]
+
+            def moves(raw: dict) -> bool:
+                return (_seq_of(raw) > after_seq
+                        and (only is None or raw["k"] in only))
+
+            incoming = [r for r in records if moves(r[1])]
+            stay = [raw for _at, raw in records if not moves(raw)]
             if incoming:
                 mine = _records(self.path)
                 seen = {_same_change(raw) for _at, raw in mine}

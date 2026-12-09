@@ -25,6 +25,7 @@ from .android import android_tokens, is_android
 from .base import (
     CHUNK,
     FOLDER_NAME,
+    INDEX_PREFIX,
     INDEX_TTL,
     MAX_RETRIES,
     QUOTA_TTL,
@@ -38,6 +39,7 @@ from .base import (
 )
 from .bench import _q
 from .cache import AudioCache, default_cache_dir
+from .drive_merge import FolderMerge
 from .index_journal import claim_legacy, journal_path
 from .library_index import IndexEntry
 from .oauth import OAuthError, google_provider
@@ -168,11 +170,14 @@ def _body(data: bytes, headers: dict[str, str],
 
 
 # ------------------------------------------------------------------- adapter
-class DriveStorage(CloudStorage):
+class DriveStorage(FolderMerge, CloudStorage):
     """`Storage` sobre Google Drive. Completa los hooks con la API v3."""
 
     def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
+        self._merge_init()
+        # Si el listado de esta sesion llego a ver algun indice.
+        self._seen_index = False
         # El journal de la version anterior no dice de que cuenta es: es de la
         # que la app tenia en disco al arrancar (X18).
         claim_legacy(journal_path(self._journal_dir, self.device_id),
@@ -216,7 +221,10 @@ class DriveStorage(CloudStorage):
             "fields": "nextPageToken,files(id,createdTime)",
             "pageSize": LIST_PAGE_SIZE}),
             key=lambda f: (str(f.get("createdTime", "")), str(f["id"])))
-        return [str(f["id"]) for f in found]
+        ids = [str(f["id"]) for f in found]
+        if parent_id == "root" and name == self.folder_name:
+            self._root_ids = ids  # con mas de una, hay division (T60)
+        return ids
 
     def _pick_folder(self, ids: list[str], name: str) -> str:
         """La que se usa de `ids` (carpetas homonimas, la mas vieja primero).
@@ -266,10 +274,10 @@ class DriveStorage(CloudStorage):
         """Antes de usar ningun id del disco, una vez por sesion: ¿`Spitifo` es
         la que elegiria un dispositivo sin nada guardado? (X43)
 
-        Solo cambia si la guardada esta entre las de la raiz y la regla elige
-        otra. Si no aparece (movida, renombrada, borrada) se deja: de eso se
-        ocupan el 404 y el listado vacio. En la vieja no se toca nada. Si la
-        busqueda falla, se repite en el proximo uso; mientras tanto los demas
+        Cambia si la guardada esta entre las de la raiz y la regla elige otra,
+        o si ya no esta y quedo en la papelera o vacia (se junto, T60). Si se
+        movio o renombro con sus datos se deja: de lo demas se ocupan el 404 y
+        el listado vacio. En la vieja no se toca nada. Si la busqueda falla, se repite en el proximo uso; mientras tanto los demas
         hilos esperan en el lock.
         """
         with self._lock:
@@ -278,7 +286,7 @@ class DriveStorage(CloudStorage):
             cached = self._folders.get("")
             ids = (self._folders_named("root", self.folder_name)
                    if cached else [])
-            if cached in ids:
+            if cached in ids or (ids and self._folder_gone(cached)):
                 chosen = self._pick_folder(ids, self.folder_name)
                 if chosen != cached:
                     log.warning(
@@ -290,6 +298,13 @@ class DriveStorage(CloudStorage):
                     self._persist_folders()
                 self._folders_from_disk = False
             self._root_unchecked = False
+
+    def _folder_gone(self, folder_id: str) -> bool:
+        """True si la carpeta esta en la papelera o no tiene nada. Una que no
+        existe (False) la resuelve el 404 del primer uso."""
+        meta = self._metadata(folder_id)
+        return meta is not None and (bool(meta.get("trashed"))
+                                     or not self._has_children(folder_id))
 
     def _folder_id_locked(self, rel: str) -> str:
         cached = self._folders.get(rel)
@@ -341,9 +356,14 @@ class DriveStorage(CloudStorage):
                 params = {**params, "pageToken": token}
 
         files = self._with_fresh_folders(run)
-        if files:
+        # Los indices que se veian y ya no estan: con la app abierta, otro
+        # dispositivo pudo juntar las carpetas y vaciar esta (T60).
+        indexed = any(f.name.startswith(INDEX_PREFIX) for f in files)
+        lost = INDEX_PREFIX in prefixes and self._seen_index and not indexed
+        self._seen_index = indexed or (self._seen_index and not lost)
+        if files and not lost:
             self._folders_from_disk = False
-        elif self._folders_from_disk:
+        elif self._folders_from_disk or lost:
             # Vacio con un id que viene del disco: o la biblioteca esta vacia o
             # la carpeta cacheada ya no es la buena (borrada y recreada). Se
             # confirma con UNA busqueda; si cambio, se rebusca todo.
@@ -374,7 +394,9 @@ class DriveStorage(CloudStorage):
             return self._multipart_create(name, [root_id], data,
                                           "application/json")
 
-        return self._with_fresh_folders(create)
+        meta = self._with_fresh_folders(create)
+        self._seen_index = self._seen_index or name.startswith(INDEX_PREFIX)
+        return meta
 
     def _library_id(self) -> str | None:
         # El listado ya confirmo la carpeta para la cuenta actual.
