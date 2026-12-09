@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { API, retrySwitch } from "../shared/api.js";
+import { API, JSON_HEADERS, retrySwitch } from "../shared/api.js";
 import { sameMap } from "../shared/mapEq.js";
 
 /* ---------------------------------------------------------------------------
@@ -13,7 +13,6 @@ import { sameMap } from "../shared/mapEq.js";
    Modulo sin window/document: se importa en Node para los tests.
    ------------------------------------------------------------------------- */
 
-const JSON_HEADERS = { "Content-Type": "application/json" };
 const EMPTY = { ready: false, error: false, byId: new Map() };
 
 export function createSaved({ fetchFn: raw = (...a) => fetch(...a) } = {}) {

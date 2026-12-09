@@ -1,4 +1,4 @@
-import { API, errMsg, rowKey } from "../shared/api.js";
+import { API, JSON_HEADERS, errMsg, rowKey } from "../shared/api.js";
 import { dismissJob, setJobFor } from "./jobsStore.js";
 import { queueStore } from "./queueStore.js";
 import { resolveResult } from "./resolveResult.js";
@@ -61,7 +61,7 @@ export async function downloadTrack(
 
     const rd = await fetch(`${API}/download?query=${encodeURIComponent(query)}`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: JSON_HEADERS,
       body: JSON.stringify(asSpec(track, { query, fmt, media, mode, height })),
     });
     const j = await rd.json();

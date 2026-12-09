@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import Sheet from "../shared/Sheet.jsx";
+import Sheet, { SheetBar } from "../shared/Sheet.jsx";
 import { Icon } from "./icons.jsx";
 import { Mosaic } from "./cards.jsx";
 import { mosaicTones, songs } from "./home.js";
@@ -196,12 +196,7 @@ export default function PlaylistPicker({ songKey, songKeys, title, heading, onCl
 
   return (
     <Sheet title={label} onClose={onClose} anchor={anchor} sm>
-      <div className="sh__bar">
-        <h2 className="sh__bt">{label}</h2>
-        <button type="button" className="cbtn cbtn--sm" aria-label="Cerrar" onClick={onClose}>
-          <Icon name="X" size="sm" />
-        </button>
-      </div>
+      <SheetBar title={label} onClose={onClose} />
       {!ready ? (
         <p className="lnote">
           {!error

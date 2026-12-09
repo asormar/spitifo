@@ -1,4 +1,4 @@
-import { API } from "../shared/api.js";
+import { API, JSON_HEADERS } from "../shared/api.js";
 import { history } from "../listen/history.js";
 
 /* ---------------------------------------------------------------------------
@@ -20,7 +20,6 @@ const SKIP_MAX_MS = 30_000;
 const SEEK_JUMP_MS = 1_500;
 const FLUSH_EVERY = 10;
 const MAX_PENDING = 200;
-const JSON_HEADERS = { "Content-Type": "application/json" };
 
 export function classify({ durationMs, listenedMs, reason, repeatOne = false } = {}) {
   const duration = Math.max(0, Number(durationMs) || 0);

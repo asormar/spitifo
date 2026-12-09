@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { keyUrl } from "../shared/api.js";
 import { cx } from "../shared/ui.jsx";
-import Sheet from "../shared/Sheet.jsx";
+import Sheet, { SheetBar } from "../shared/Sheet.jsx";
 import { Icon } from "./icons.jsx";
 import { Mosaic } from "./cards.jsx";
 import { ListMosaic } from "./PlaylistPicker.jsx";
@@ -212,12 +212,7 @@ export function PickListSheet({ title, lists, onPick, onClose, onlyFolders = fal
   const byKey = useListen()?.model.byKey;
   return (
     <Sheet title={title} onClose={onClose} sm>
-      <div className="sh__bar">
-        <h2 className="sh__bt">{title}</h2>
-        <button type="button" className="cbtn cbtn--sm" aria-label="Cerrar" onClick={onClose}>
-          <Icon name="X" size="sm" />
-        </button>
-      </div>
+      <SheetBar title={title} onClose={onClose} />
       <div className="mlist">
         {lists.filter((p) => onlyFolders ? p.is_folder : !p.is_folder).map((p) => (
           <button key={p.id} type="button" className="mi pl" data-autofocus="" onClick={() => onPick(p)}>
@@ -286,12 +281,7 @@ export function ImportSheet({ onClose, onImport, entries, onFind }) {
 
   return (
     <Sheet title="Importar lista" onClose={onClose} sm>
-      <div className="sh__bar">
-        <h2 className="sh__bt">Importar lista</h2>
-        <button type="button" className="cbtn cbtn--sm" aria-label="Cerrar" onClick={onClose}>
-          <Icon name="X" size="sm" />
-        </button>
-      </div>
+      <SheetBar title="Importar lista" onClose={onClose} />
       <div className="srctabs" role="group" aria-label="Origen de la importación">
         <button type="button" className="srctab" aria-pressed={source === "csv"}
           onClick={() => { setSource("csv"); setTracks([]); setError(""); }}>
@@ -369,12 +359,7 @@ export function DescriptionField({ value, onSubmit, onCancel }) {
 export function CoverSheet({ sources, onPick, onClose }) {
   return (
     <Sheet title="Elegir portada" onClose={onClose} sm>
-      <div className="sh__bar">
-        <h2 className="sh__bt">Elegir portada</h2>
-        <button type="button" className="cbtn cbtn--sm" aria-label="Cerrar" onClick={onClose}>
-          <Icon name="X" size="sm" />
-        </button>
-      </div>
+      <SheetBar title="Elegir portada" onClose={onClose} />
       <p className="ltext">Usa una portada de tus canciones o deja el mosaico de la lista.</p>
       <div className="lcovers">
         <button type="button" className="lcover" data-autofocus="" onClick={() => onPick("")}>

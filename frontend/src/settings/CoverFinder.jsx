@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { Icon } from "./icons.jsx";
-import { API, errMsg, fetchErr } from "../shared/api.js";
+import { API, JSON_HEADERS, errMsg, fetchErr } from "../shared/api.js";
 import { candidateMeta, finderReducer, initialFinder, previewUrl } from "./coverFinder.js";
 import SettingsSkeleton from "./SettingsSkeleton.jsx";
 import RetryError from "./RetryError.jsx";
@@ -195,7 +195,7 @@ function Finder({ onClose, onSaved, onReload }) {
     try {
       const r = await fetch(`${API}/covers/apply`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: JSON_HEADERS,
         body: JSON.stringify({ key: item.key, artwork_url: picked }),
       });
       const d = await r.json().catch(() => ({}));

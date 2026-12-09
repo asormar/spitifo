@@ -2,6 +2,9 @@ import { isOnline } from "./online.js";
 import { DOWN, OFFLINE } from "../download/searchNotices.js";
 
 export const API = "/api";
+/* Cabecera de las peticiones con cuerpo JSON: un solo objeto para todos los
+   que escriben; fetch no lo muta al leerlo. */
+export const JSON_HEADERS = { "Content-Type": "application/json" };
 /* El `detail` de FastAPI no siempre es un string: en un 422 es un array de
    {loc, msg, type}. Con `new Error(detail)` eso se convierte en
    "[object Object]" y el usuario lee eso en el aviso. Aplanar a los `msg`.

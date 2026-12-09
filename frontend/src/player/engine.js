@@ -17,7 +17,7 @@
    Node) y no hay motivo para reservar un <audio> vacio antes de que suene algo.
    ------------------------------------------------------------------------- */
 
-import { API } from "../shared/api.js";
+import { API, JSON_HEADERS } from "../shared/api.js";
 import { askOnce, setBoundedMap } from "../shared/bounded.js";
 import { pauseVideo } from "./videoStore.js";
 import { effectiveCrossfade } from "./playbackSettings.js";
@@ -233,7 +233,7 @@ export function createEngine({
       askOnce(prefetched, candidate.key, () =>
         fetchFn(`${API}/prefetch`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: JSON_HEADERS,
           body: JSON.stringify({ key: candidate.key, keep }),
         })
       );
@@ -1000,7 +1000,7 @@ export function prefetchKey(key) {
   try {
     fetch(`${API}/prefetch`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: JSON_HEADERS,
       body: JSON.stringify({ key }),
     }).catch(() => {});
   } catch {

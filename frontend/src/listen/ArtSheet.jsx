@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import Sheet from "../shared/Sheet.jsx";
+import Sheet, { SheetBar } from "../shared/Sheet.jsx";
 import { Icon } from "./icons.jsx";
 import { API, errMsg } from "../shared/api.js";
 import { art, useArtRecord } from "./art.js";
@@ -151,12 +151,7 @@ export default function ArtSheet({ target, name, query, kind, anchor, onClose })
   const title = `Foto de «${name}»`;
   return (
     <Sheet title={title} onClose={onClose} anchor={anchor} sm>
-      <div className="sh__bar">
-        <h2 className="sh__bt">{title}</h2>
-        <button type="button" className="cbtn cbtn--sm" aria-label="Cerrar" onClick={onClose}>
-          <Icon name="X" size="sm" />
-        </button>
-      </div>
+      <SheetBar title={title} onClose={onClose} />
       <div className="artsh">
         <input ref={fileRef} type="file" accept="image/*" className="sr-only" onChange={onFile} />
         <button

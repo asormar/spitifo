@@ -1,4 +1,4 @@
-import { API } from "../shared/api.js";
+import { API, JSON_HEADERS } from "../shared/api.js";
 import { fmtSize } from "../shared/format.js";
 
 /* ---------------------------------------------------------------------------
@@ -12,7 +12,7 @@ import { fmtSize } from "../shared/format.js";
 export async function deleteKeys(keys) {
   const r = await fetch(`${API}/library/delete`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: JSON_HEADERS,
     body: JSON.stringify({ keys }),
   });
   if (!r.ok) throw new Error(`delete ${r.status}`);
