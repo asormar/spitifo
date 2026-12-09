@@ -64,3 +64,57 @@ class DriveRefreshGate(
     /** True while a timer tick is waiting. */
     fun isArmed(): Boolean = pending != null
 }
+
+/**
+ * Brakes the FORCED silent refresh that follows a Drive 401: at most one in
+ * flight, and at most [maxPerWindow] starts per [windowMs]. Python applies the
+ * same limit on its side; this is the second lock, so a Drive that keeps
+ * rejecting whatever Google hands out can never turn into a refresh loop.
+ *
+ * Pure Kotlin (JVM-testable): the clock is injected.
+ */
+class ForcedRefreshLimiter(
+    private val maxPerWindow: Int = 3,
+    private val windowMs: Long = 60_000L,
+    private val now: () -> Long,
+) {
+    enum class Verdict { START, RUNNING, TOO_MANY }
+
+    private val starts = ArrayDeque<Long>()
+    private var running = false
+
+    /** START: go ahead (call [finish] when done). RUNNING: one is already on its way. */
+    @Synchronized
+    fun request(): Verdict {
+        if (running) return Verdict.RUNNING
+        val t = now()
+        while (starts.isNotEmpty() && t - starts.first() >= windowMs) starts.removeFirst()
+        if (starts.size >= maxPerWindow) return Verdict.TOO_MANY
+        starts.addLast(t)
+        running = true
+        return Verdict.START
+    }
+
+    @Synchronized
+    fun finish() {
+        running = false
+    }
+}
+
+/**
+ * Access tokens the backend already got a 401 for. Google's cache can hand the
+ * same string back; pushing it again would only repeat the 401, so it is dropped.
+ */
+class RejectedTokens(private val max: Int = 8) {
+    private val tokens = ArrayDeque<String>()
+
+    @Synchronized
+    fun add(token: String) {
+        if (token in tokens) return
+        tokens.addLast(token)
+        while (tokens.size > max) tokens.removeFirst()
+    }
+
+    @Synchronized
+    fun contains(token: String): Boolean = token in tokens
+}

@@ -19,6 +19,7 @@ import sys
 import tempfile
 import threading
 import time
+from collections import deque
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Protocol
 
@@ -396,6 +397,14 @@ class StoredTokenSource:
             self._force = True
 
 
+#: Cuantos refrescos forzados (tras un 401) se piden como mucho por minuto: si
+#: Google sigue dando tokens rechazados, no se le insiste en bucle.
+MAX_FORCED_REFRESHES_PER_MIN = 3
+
+#: Cuantos tokens rechazados se recuerdan para no volver a aceptarlos.
+REJECTED_MEMORY = 8
+
+
 class StaticTokenSource:
     """Token que empuja el shell desde afuera, sin refresh propio.
 
@@ -409,12 +418,23 @@ class StaticTokenSource:
     mayor que cero, `access_token()` espera ese plazo a que `set()` lo
     despierte en vez de pedir reconectar de entrada. La espera se saltea si
     `expect_first_token` dice que no hay token en camino.
+
+    Un 401 de la nube (`reject`) significa que el token que Kotlin empujo ya no
+    vale aunque el reloj diga que si: Google Play services devuelve el que tiene
+    en cache, que puede llevar rato vivo. Con `request_refresh`, el 401 le pide
+    al shell un refresco silencioso (que antes borra ese token de la cache de
+    Google) y `access_token()` espera hasta `refresh_wait_s` a que llegue otro.
+    Solo si no llega (el refresco fallo, no hay shell, demasiados pedidos) se
+    pide reconectar. Un token rechazado no se vuelve a aceptar.
     """
 
     def __init__(
             self, clock: Callable[[], float] | None = None,
             first_token_wait_s: float = 0.0,
-            expect_first_token: Callable[[], bool] | None = None) -> None:
+            expect_first_token: Callable[[], bool] | None = None,
+            refresh_wait_s: float = 0.0,
+            request_refresh: Callable[[str | None], bool] | None = None,
+            max_refreshes_per_min: int = MAX_FORCED_REFRESHES_PER_MIN) -> None:
         self._clock = clock or time.time
         self._lock = threading.Lock()
         self._cond = threading.Condition(self._lock)
@@ -425,6 +445,14 @@ class StaticTokenSource:
         self._first_settled = False
         # Cuenta los cambios de cuenta (`new_epoch`), no los refrescos.
         self._epoch = 0
+        # Refresco forzado tras un 401: a que hora se pidio cada uno (para el
+        # limite por minuto), si hay uno en vuelo y que tokens ya dieron 401.
+        self._refresh_wait_s = float(refresh_wait_s)
+        self._request_refresh = request_refresh
+        self._max_refreshes = int(max_refreshes_per_min)
+        self._refresh_times: deque[float] = deque()
+        self._refreshing = False
+        self._rejected: deque[str] = deque(maxlen=REJECTED_MEMORY)
 
     def new_epoch(self) -> None:
         """Se deja la cuenta o entra otra (quiza la misma, no se sabe): los
@@ -439,19 +467,28 @@ class StaticTokenSource:
 
     def set(self, token: str, expires_at: float) -> None:
         with self._cond:
-            self._token = token
-            self._expires_at = float(expires_at)
+            if token in self._rejected:
+                # Google devolvio el mismo token que acaba de dar 401: no sirve
+                # y el refresco termino sin uno nuevo.
+                log.warning("token ya rechazado por la nube: se ignora")
+                self._token = None
+                self._expires_at = 0.0
+            else:
+                self._token = token
+                self._expires_at = float(expires_at)
             self._first_settled = True
+            self._refreshing = False
             self._cond.notify_all()
 
     def stop_waiting(self) -> None:
         """El shell aviso que no viene ningun token (fallo el refresco).
 
-        Las requests que estan esperando el token del arranque fallan ya, en
-        vez de quedarse hasta el timeout.
+        Las requests que estan esperando el token del arranque, o el del
+        refresco tras un 401, fallan ya, en vez de quedarse hasta el timeout.
         """
         with self._cond:
             self._first_settled = True
+            self._refreshing = False
             self._cond.notify_all()
 
     def pinned(self) -> "_PinnedToken":
@@ -471,15 +508,78 @@ class StaticTokenSource:
                                     timeout=self._first_token_wait_s)
                 # El plazo se agoto sin token: no se vuelve a esperar.
                 self._first_settled = True
+            elif not self._valid() and self._refreshing:
+                # Un 401 pidio un refresco: se espera el token nuevo, no se da
+                # la sesion por caducada de entrada.
+                self._cond.wait_for(
+                    lambda: self._valid() or not self._refreshing,
+                    timeout=self._refresh_wait_s)
+                # Llego, fallo o se agoto el plazo: este refresco ya no cuenta
+                # como en vuelo (el limite por minuto frena el siguiente).
+                self._refreshing = False
             if not self._valid():
                 raise ReconnectRequired("no hay un access token valido")
             return self._token
 
+    def _may_refresh(self) -> bool:
+        """Se puede pedir un refresco forzado ahora. Con `_cond` tomado."""
+        if self._request_refresh is None or self._refresh_wait_s <= 0:
+            return False
+        if self._refreshing:
+            return False  # uno en vuelo alcanza
+        if self._expect_first_token is not None and not self._expect_first_token():
+            return False  # desconectado: nada que refrescar
+        now = self._clock()
+        while self._refresh_times and now - self._refresh_times[0] >= 60.0:
+            self._refresh_times.popleft()
+        if len(self._refresh_times) >= self._max_refreshes:
+            log.warning("demasiados refrescos tras un 401: no se pide otro")
+            return False
+        self._refresh_times.append(now)
+        return True
+
+    def reject(self, token: str | None) -> None:
+        """La nube rechazo `token` con un 401.
+
+        Si ya hay otro mas nuevo (otra request lo reemplazo antes de que llegara
+        este 401) no se toca: solo se recuerda el viejo para no aceptarlo de
+        nuevo. Si no, se descarta el de ahora y se le pide un refresco al shell;
+        `access_token()` espera su respuesta un rato.
+        """
+        with self._cond:
+            if token:
+                if token not in self._rejected:
+                    self._rejected.append(token)
+                if self._token is not None and token != self._token:
+                    return
+            elif self._token:
+                self._rejected.append(self._token)
+            self._token = None
+            self._expires_at = 0.0
+            self._first_settled = True
+            ask = self._may_refresh()
+            if ask:
+                self._refreshing = True
+            self._cond.notify_all()
+        if not ask:
+            return
+        try:
+            asked = bool(self._request_refresh(token))
+        except Exception:
+            log.exception("no se pudo pedir el refresco del token")
+            asked = False
+        if not asked:
+            with self._cond:
+                self._refreshing = False
+                self._cond.notify_all()
+
     def invalidate(self) -> None:
+        """Descarta el token SIN pedir otro (el 401 pasa por `reject`)."""
         with self._cond:
             self._token = None
             self._expires_at = 0.0
             self._first_settled = True
+            self._refreshing = False
             self._cond.notify_all()
 
 
