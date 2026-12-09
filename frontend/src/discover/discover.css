@@ -452,6 +452,7 @@ body.has-mini .gmap {
 /* Mismo chip en la tarjeta (un boton) y en la fila elegida de Para ti (solo
    etiqueta, sin cursor ni pulsacion). */
 :is(.gmap__chip, .fy-chip) {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: var(--sp-1);
@@ -468,10 +469,22 @@ body.has-mini .gmap {
 
 .gmap__chip {
   cursor: pointer;
+  /* Por encima de .gmap__acts (sticky en la hoja): si no, taparia los 4 px
+     que el ::after crece hacia abajo. */
+  z-index: 1;
 }
 
 .fy-chip {
   min-height: 30px;
+}
+
+/* Toque invisible de 48 px: la pildora no crece, solo el area que recibe el
+   toque. En .fy-chip manda su boton contenedor (ForYouLists): la fila ya mide
+   --hit y el ::after no asoma por su overflow hidden de foryou.css. */
+:is(.gmap__chip, .fy-chip)::after {
+  content: "";
+  position: absolute;
+  inset: min(0px, calc((100% - var(--hit)) / 2));
 }
 
 :is(.gmap__chip, .fy-chip) i {

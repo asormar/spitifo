@@ -188,6 +188,7 @@ body.has-mini .bulkbar { bottom: calc(var(--nav-h) + var(--mini-h) + var(--sp-2)
 .lok { color: var(--ok-t); flex: none; }
 .limportrow--miss { color: var(--mut); }
 .findbtn {
+  position: relative;
   min-height: var(--sp-8);
   padding: 0 var(--sp-3);
   border-radius: var(--r-pill);
@@ -197,6 +198,12 @@ body.has-mini .bulkbar { bottom: calc(var(--nav-h) + var(--mini-h) + var(--sp-2)
   font: 700 var(--fs-micro) var(--font-body);
   cursor: pointer;
   flex: none;
+}
+/* Toque invisible de 48 px, sin crecer el boton (3 lineas arriba). */
+.findbtn::after {
+  content: "";
+  position: absolute;
+  inset: min(0px, calc((100% - var(--hit)) / 2));
 }
 .lactions { display: grid; gap: var(--sp-2); }
 .lactions .btn { width: 100%; justify-content: center; }

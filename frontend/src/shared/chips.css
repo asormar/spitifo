@@ -12,6 +12,7 @@
 }
 
 .chip {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -27,6 +28,15 @@
   text-align: center;
   cursor: pointer;
   transition: var(--tr-btnc), box-shadow var(--t-quick) var(--ease);
+}
+
+/* Toque invisible de 48 px: la píldora no crece, solo el área que recibe el
+   toque (nada hacia los lados si el chip ya es mas ancho, y las filas vecinas
+   quedan a 8 px, justo lo que crecen los dos lados entre filas). */
+.chip::after {
+  content: "";
+  position: absolute;
+  inset: min(0px, calc((100% - var(--hit)) / 2));
 }
 
 .chip:active {
