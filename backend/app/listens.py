@@ -71,6 +71,12 @@ OUTCOMES = frozenset({"play", "skip", "partial"})
 MONTH_PREFIX = "listens-"
 AGG_PREFIX = "listenagg-"
 
+#: El candado de la lectura-modificacion-escritura de escuchar es UNO para
+#: todo el proceso, no por adapter: un adapter retirado puede tener un
+#: `append_listens` en vuelo creando el mes/agregado mientras el nuevo crea
+#: los suyos para el mismo dispositivo, y serian dos archivos por nombre.
+_LOCK = threading.RLock()
+
 #: Vida media del score, en dias. Es un valor inicial para ajustar en la
 #: sesion de recomendaciones (ADR 0003).
 HALF_LIFE_DAYS = 60.0
@@ -554,11 +560,7 @@ class ListensStorageMixin:
 
     # ------------------------------------------------------------ internos
     def _listens_lock(self) -> threading.RLock:
-        lock = getattr(self, "_listens_mutex", None)
-        if lock is None:
-            lock = threading.RLock()
-            self._listens_mutex = lock
-        return lock
+        return _LOCK
 
     def _read_aggregate(self, ref: str | None) -> tuple[ListenAggregate, bool]:
         """`(agregado, ilegible)`. Ausente = vacio y legible."""
