@@ -83,7 +83,7 @@ export default function PlaybackSettings() {
             aria-label="Duración del crossfade"
             onChange={(e) => setStep(Number(e.target.value))}
           />
-          <div className="pb__ticks"><span>Apagado</span><span>2 s</span><span>12 s</span></div>
+          <div className="pb__ticks"><span>Apagado</span><span>1 s</span><span>2 s</span></div>
           <p className="settings__note">
             Funde el final de una canción con el principio de la siguiente. En «Apagado», las
             canciones simplemente empiezan y terminan limpias.

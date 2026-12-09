@@ -2,6 +2,23 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createEngine, engine as shared, prefetchKey } from "./engine.js";
 import { setCrossfade } from "./playbackSettings.js";
 
+/* El motor se prueba con fundidos de 4-6 s, cuyas rampas se leen mejor; el
+   tope de 2 s de Ajustes se prueba en playbackSettings.test.js. Aqui el valor
+   pedido llega al motor sin recortar. */
+const xfade = vi.hoisted(() => ({ seconds: 0 }));
+vi.mock("./playbackSettings.js", async (importOriginal) => {
+  const real = await importOriginal();
+  return {
+    ...real,
+    setCrossfade: (seconds) => {
+      xfade.seconds = Math.max(0, Number(seconds) || 0);
+      return real.setCrossfade(seconds);
+    },
+    effectiveCrossfade: (value = xfade.seconds, reduce = real.prefersReducedMotion()) =>
+      reduce ? 0 : value,
+  };
+});
+
 /* <audio> falso: solo lo que el motor usa (EventTarget + campos y metodos del
    HTMLMediaElement). `play()` dispara play y playing de forma sincrona, como
    hace el navegador cuando el archivo ya esta en cache. */

@@ -20,16 +20,21 @@ describe("lectura y valores por defecto", () => {
     expect(readAutoSaver(store({ "spitifo:stream-auto-saver": true }))).toBe(true);
   });
 
-  it("crossfade: 0..11 y solo números enteros", () => {
+  it("crossfade: 0..4 en medios segundos, hasta 2 s", () => {
     expect(readCrossfade(store({}))).toBe(0);
-    // La clave guarda segundos (contrato con el motor): 8 s es el paso 7.
-    expect(readCrossfade(store({ "spitifo.playback.crossfade": "8" }))).toBe(7);
+    // La clave guarda segundos (contrato con el motor): 1,5 s es el paso 3.
+    expect(readCrossfade(store({ "spitifo.playback.crossfade": "1.5" }))).toBe(3);
+    expect(readCrossfade(store({ "spitifo.playback.crossfade": "0.5" }))).toBe(1);
     expect(readCrossfade(store({ "spitifo.playback.crossfade": "0" }))).toBe(0);
-    expect(readCrossfade(store({ "spitifo.playback.crossfade": "99" }))).toBe(0);
+    // Lo guardado antes (2..12 s) se queda en 2 s.
+    expect(readCrossfade(store({ "spitifo.playback.crossfade": "8" }))).toBe(4);
+    expect(readCrossfade(store({ "spitifo.playback.crossfade": "99" }))).toBe(4);
     expect(readCrossfade(store({ "spitifo.playback.crossfade": "x" }))).toBe(0);
-    expect(CROSSFADE_MAX).toBe(11);
+    expect(CROSSFADE_MAX).toBe(4);
     expect(crossfadeLabel(0)).toBe("Apagado");
-    expect(crossfadeLabel(11)).toBe("12 s");
+    expect(crossfadeLabel(1)).toBe("0,5 s");
+    expect(crossfadeLabel(2)).toBe("1 s");
+    expect(crossfadeLabel(4)).toBe("2 s");
   });
 
   it("las tres opciones llevan su MB estimado", () => {
