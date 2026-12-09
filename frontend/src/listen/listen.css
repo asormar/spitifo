@@ -69,6 +69,7 @@
 /* --- Botones ---------------------------------------------------------------- */
 
 .lbtn {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: var(--sp-1);
@@ -620,11 +621,21 @@
 }
 
 .srow__more {
+  position: relative;
   margin-right: var(--sp-1);
 }
 
 .srow__more:active {
   transform: scale(var(--press));
+}
+
+/* Toque invisible de 48 px en .lbtn y .srow__more: sin crecer ni el boton ni
+   la fila, solo el area que recibe el toque. */
+.lbtn::after,
+.srow__more::after {
+  content: "";
+  position: absolute;
+  inset: min(0px, calc((100% - var(--hit)) / 2));
 }
 
 /* --- Ecualizador de la fila actual ------------------------------------------ */
