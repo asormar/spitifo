@@ -13,7 +13,8 @@ import { localSetting } from "../shared/localSetting.js";
 export const QUALITY_KEY = "spitifo:stream-quality";
 export const AUTO_SAVER_KEY = "spitifo:stream-auto-saver";
 /* Contrato con el motor de reproduccion (perf/playback): SEGUNDOS en esta
-   clave, 0 = apagado. La UI trabaja con pasos (0 = apagado, n = n+1 s). */
+   clave, 0 = apagado. La UI trabaja con pasos de medio segundo (0 = apagado,
+   n = n/2 s). */
 export const CROSSFADE_KEY = "spitifo.playback.crossfade";
 
 export const QUALITY_IDS = ["auto", "saver", "high"];
@@ -28,9 +29,11 @@ export const QUALITY_OPTIONS = [
   { id: "high", label: "Alta", sub: "Mejor sonido · 320 kbps", mb: "~8,5 MB" },
 ];
 
-/* El control va de 0 a 11: 0 es «Apagado» y el resto 2..12 s (anche 2 s). */
-export const CROSSFADE_MAX = 11;
-export const crossfadeLabel = (step) => (step === 0 ? "Apagado" : `${step + 1} s`);
+/* El control va de 0 a 4: 0 es «Apagado» y el resto 0,5..2 s de medio en
+   medio segundo (decision del dueño, 2026-12-09: mas de 2 s se notaba mucho). */
+export const CROSSFADE_MAX = 4;
+export const crossfadeLabel = (step) =>
+  step === 0 ? "Apagado" : `${String(step / 2).replace(".", ",")} s`;
 
 function read(storage, key, valid, fallback) {
   try {
@@ -57,10 +60,12 @@ export const readAutoSaver = (storage = browserStorage()) => {
   }
   return DEFAULT_AUTO_SAVER;
 };
-export const secondsToStep = (s) => (Number.isInteger(s) && s >= 2 && s <= CROSSFADE_MAX + 1 ? s - 1 : 0);
-export const stepToSeconds = (step) => (step === 0 ? 0 : step + 1);
+/* Un valor guardado de antes (2..12 s) se queda en 2 s, el nuevo maximo. */
+export const secondsToStep = (s) =>
+  Number.isFinite(s) && s > 0 ? Math.min(CROSSFADE_MAX, Math.max(1, Math.round(s * 2))) : 0;
+export const stepToSeconds = (step) => step / 2;
 export const readCrossfade = (storage = browserStorage()) => {
-  const raw = read(storage, CROSSFADE_KEY, (v) => /^\d+$/.test(String(v)), "0");
+  const raw = read(storage, CROSSFADE_KEY, (v) => /^\d+(\.\d+)?$/.test(String(v)), "0");
   return secondsToStep(Number(raw));
 };
 
