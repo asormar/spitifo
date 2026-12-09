@@ -229,7 +229,9 @@ html[data-vt="mode"]::view-transition-new(screen) {
 .tabbar {
   grid-template-columns: repeat(4, 1fr);
   align-items: start;
-  height: calc(var(--app-nav-h) + env(safe-area-inset-bottom, 0px));
+  /* Minimo, no alto fijo: con el texto del sistema grande la etiqueta envuelve
+     y la barra crece; Nav.jsx publica el alto real en --nav-h. */
+  min-height: calc(var(--app-nav-h) + env(safe-area-inset-bottom, 0px));
   padding: var(--sp-2) var(--sp-1) env(safe-area-inset-bottom, 0px);
 }
 
@@ -301,18 +303,22 @@ html[data-vt="mode"]::view-transition-new(screen) {
 }
 
 .tabbar__btn span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  width: 100%;
+  text-align: center;
+  text-wrap: balance;
+  hyphens: auto;
+  overflow-wrap: anywhere;
 }
 
 /* --- Puntos del modo deslizable ------------------------------------------ */
 
 .dots {
-  align-items: center;
+  /* Arriba, no centradas: si una etiqueta envuelve a dos lineas, su punto no
+     salta y la fila de puntos queda alineada; la barra crece con ella. */
+  align-items: flex-start;
   justify-content: center;
   gap: var(--sp-1);
-  height: calc(var(--app-nav-h-swipe) + env(safe-area-inset-bottom, 0px));
+  min-height: calc(var(--app-nav-h-swipe) + env(safe-area-inset-bottom, 0px));
 }
 
 .dots__item {
@@ -354,14 +360,15 @@ html[data-vt="mode"]::view-transition-new(screen) {
 }
 
 .dots__name {
-  overflow: hidden;
+  max-width: 100%;
   color: var(--mut);
   font-size: var(--fs-micro);
   font-weight: 700;
   line-height: 1.2;
   text-align: center;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  text-wrap: balance;
+  hyphens: auto;
+  overflow-wrap: anywhere;
 }
 
 .dots__btn[aria-current="page"] + .dots__name {
