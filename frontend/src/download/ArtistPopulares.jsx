@@ -15,6 +15,7 @@ import { rowKey } from "../shared/api.js";
 import { songIdOf } from "../shared/songId.js";
 import { useShow } from "../listen/Notice.jsx";
 import { useListen } from "../listen/ListenProvider.jsx";
+import { useSaveTarget } from "../listen/saveSong.js";
 import { artistSource } from "../listen/library.js";
 import "./rows.css";
 import "./artistChunk.css";
@@ -110,11 +111,13 @@ export default function ArtistPopulares({ name, artistId, results, query = name,
     (one, el, point) => nav.open({ type: "downmenu", kind: "song", t: one, anchor: el, point }),
     [nav.open]
   );
+  const menuSave = useSaveTarget({ t: menuAt?.t || null, query });
   const pickSongMenu = (kind) =>
     pickResultAction(kind, {
       t: menuAt?.t,
       query,
       onDownload: onDl,
+      onSave: menuSave.toggle,
       show,
       locationToken: ctx.locationToken,
       nav,
@@ -171,7 +174,7 @@ export default function ArtistPopulares({ name, artistId, results, query = name,
       )}
       {menuAt?.kind === "song" && menuAt.t && (
         <MenuSurface
-          groups={resultMenuGroups(menuAt.t, { fmt })}
+          groups={resultMenuGroups(menuAt.t, { fmt, saved: menuSave.filled, canSave: menuSave.show })}
           title={menuAt.t.title || "sin título"}
           anchor={menuAt.anchor}
           point={menuAt.point}

@@ -18,13 +18,43 @@ describe("resultMenuGroups", () => {
 
   it("pinta los grupos en orden con la descarga y compartir, sin repetir el formato en cada fila", () => {
     const groups = resultMenuGroups(full);
-    expect(labels(groups)).toEqual(["Escuchar", "Tu biblioteca", "Compartir", "Ir a", "Archivo"]);
-    expect(groups[1].items[0]).toEqual({ kind: "download", icon: "DownloadSimple", text: "Descargar" });
-    expect(groups[2].items).toEqual([{ kind: "share", icon: "Share", text: "Compartir" }]);
-    expect(groups[3].items.map((i) => i.text)).toEqual([
+    expect(labels(groups)).toEqual(["Escuchar", "Tu biblioteca", "Ir a", "Archivo"]);
+    expect(groups[1].items).toEqual([
+      { kind: "download", icon: "DownloadSimple", text: "Descargar" },
+      { kind: "share", icon: "Share", text: "Compartir" },
+    ]);
+    expect(groups[2].items.map((i) => i.text)).toEqual([
       "Ir al álbum «Pablo Honey»",
       "Ir a Radiohead",
     ]);
+  });
+
+  it("un resultado que se puede guardar ofrece «Añadir a una lista…» y «Guardar en tu biblioteca»", () => {
+    const groups = resultMenuGroups(full, { canSave: true });
+    expect(groups[1].items.map((i) => [i.kind, i.text])).toEqual([
+      ["list", "Añadir a una lista…"],
+      ["save", "Guardar en tu biblioteca"],
+      ["download", "Descargar"],
+      ["share", "Compartir"],
+    ]);
+    expect(labels(groups)).not.toContain("Quitar");
+  });
+
+  it("guardado: «Guardar» se cambia por «Quitar de tu biblioteca», en rojo y en su grupo", () => {
+    const groups = resultMenuGroups(full, { canSave: true, saved: true });
+    expect(groups[1].items.map((i) => i.kind)).toEqual(["list", "download", "share"]);
+    expect(labels(groups).at(-1)).toBe("Quitar");
+    expect(groups.at(-1).items).toEqual([
+      { kind: "remove", icon: "Trash", text: "Quitar de tu biblioteca", danger: true },
+    ]);
+  });
+
+  it("sin poder guardarlo (avance de 30 s) no hay lista, guardar ni quitar", () => {
+    const groups = resultMenuGroups(full, { canSave: false, saved: true });
+    const kinds = groups.flatMap((g) => g.items.map((i) => i.kind));
+    expect(kinds).not.toContain("list");
+    expect(kinds).not.toContain("save");
+    expect(kinds).not.toContain("remove");
   });
 
   it("la fila de descarga lleva el formato elegido y cambia si cambia el ajuste", () => {
@@ -42,7 +72,9 @@ describe("resultMenuGroups", () => {
 
   it("no ofrece descargar un resultado que solo tiene 30 s, pero sí compartirlo", () => {
     const preview = { source: "itunes", source_id: "2", preview_url: "https://x/preview.m4a", extra: {} };
-    expect(labels(resultMenuGroups(preview))).toEqual(["Escuchar", "Compartir", "Archivo"]);
+    const groups = resultMenuGroups(preview);
+    expect(labels(groups)).toEqual(["Escuchar", "Tu biblioteca", "Archivo"]);
+    expect(groups[1].items.map((i) => i.kind)).toEqual(["share"]);
   });
 
   it("sí ofrece descargar un resultado pendiente de resolver", () => {
@@ -53,16 +85,17 @@ describe("resultMenuGroups", () => {
   it("la descarga ya hecha sale deshabilitada", () => {
     const groups = resultMenuGroups(full, { downloaded: true });
     expect(groups[1].items[0]).toEqual({ kind: "downloaded", icon: "Check", text: "Descargada", disabled: true });
+    expect(groups[1].items.map((i) => i.kind)).toEqual(["downloaded", "share"]);
   });
 
   it("no ofrece «Ir al álbum» cuando no hay ficha que abrir", () => {
     const noSheet = { ...full, extra: { webpage_url: "https://youtu.be/abcdefghijk" } };
     const groups = resultMenuGroups(noSheet);
-    expect(groups[3].items.map((i) => i.text)).toEqual(["Ir a Radiohead"]);
+    expect(groups[2].items.map((i) => i.text)).toEqual(["Ir a Radiohead"]);
   });
 
   it("omite «Ir a» sin album ni artista", () => {
     const bare = { source: "itunes", source_id: "4", extra: { webpage_url: "https://youtu.be/abcdefghijk" } };
-    expect(labels(resultMenuGroups(bare))).toEqual(["Escuchar", "Tu biblioteca", "Compartir", "Archivo"]);
+    expect(labels(resultMenuGroups(bare))).toEqual(["Escuchar", "Tu biblioteca", "Archivo"]);
   });
 });

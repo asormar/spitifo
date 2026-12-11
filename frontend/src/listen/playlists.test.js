@@ -177,6 +177,24 @@ describe("editing", () => {
     expect(calls[2].body.keys).toEqual(["x", "y", "z"]);
   });
 
+  it("dropKey quita con aviso y su Deshacer devuelve la clave a su sitio", async () => {
+    const { store } = await loaded([P("a", "Alfa", ["x", "y", "z"])]);
+    const show = vi.fn();
+    expect(store.dropKey("a", "y", show)).toBe(true);
+    expect(store.getState().list[0].keys).toEqual(["x", "z"]);
+    expect(show).toHaveBeenCalledWith("Quitada de «Alfa»", { label: "Deshacer", run: expect.any(Function) });
+    show.mock.calls[0][1].run();
+    expect(store.getState().list[0].keys).toEqual(["x", "y", "z"]);
+  });
+
+  it("dropKey de lo que no esta en la lista no avisa", async () => {
+    const { store } = await loaded([P("a", "Alfa", ["x"])]);
+    const show = vi.fn();
+    expect(store.dropKey("a", "nope", show)).toBe(false);
+    expect(store.dropKey("nope", "x", show)).toBe(false);
+    expect(show).not.toHaveBeenCalled();
+  });
+
   it("restoreKey clamps the position, never duplicates and ignores unknown lists", async () => {
     const { store } = await loaded([P("a", "A", ["x", "y", "z"])]);
     store.removeKey("a", "z");

@@ -103,6 +103,26 @@ describe("pickResultAction: acciones del ⋯ con callbacks inyectados", () => {
     expect(order).toEqual(["leaveNp", "goTo:itunesartist"]);
   });
 
+  it("«Añadir a una lista…» cierra el menu y abre la hoja de listas con el resultado", async () => {
+    const n = nav();
+    await pickResultAction("list", { t, nav: n, query: "creep", show: vi.fn(), anchor: "ancla" });
+    expect(n.back).toHaveBeenCalledOnce();
+    expect(n.open).toHaveBeenCalledWith({
+      type: "picker", results: [t], query: "creep", title: "Creep", anchor: "ancla",
+    });
+  });
+
+  it("guardar y quitar de la biblioteca son el toggle del corazon, inyectado", async () => {
+    const onSave = vi.fn();
+    for (const kind of ["save", "remove"]) {
+      const n = nav();
+      await pickResultAction(kind, { t, nav: n, show: vi.fn(), onSave });
+      expect(n.back).toHaveBeenCalledOnce();
+    }
+    expect(onSave).toHaveBeenCalledTimes(2);
+    expect(onSave).toHaveBeenCalledWith(t);
+  });
+
   it("«Ver ficha» en Buscar cierra el menu y abre la hoja", async () => {
     const n = nav();
     await pickResultAction("ficha", { t, nav: n, show: vi.fn(), anchor: "ancla" });

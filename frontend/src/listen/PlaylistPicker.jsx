@@ -5,7 +5,7 @@ import { Mosaic } from "./cards.jsx";
 import { mosaicTones, songs } from "./home.js";
 import { playlists, usePlaylists } from "./playlists.js";
 import { saved, useSaved } from "./saved.js";
-import { maybeAutoDownload } from "./saveSong.js";
+import { saveResults } from "./saveSong.js";
 import { mosaicSources } from "./libraryView.js";
 import { keyUrl } from "../shared/api.js";
 import "./menus.css";
@@ -23,6 +23,9 @@ const DONE_MS = 500;
    cierra nav.back) y desde "Ahora suena", que la abre con su propio estado.
    La barra de selección de PC (app/BulkBar.jsx) la abre con `songKeys`
    (todas las elegidas) y `heading`, sin canción que nombrar en el titulo.
+   Los menus de Buscar y del album la abren con `results` (resultados que quiza
+   aun no estan en la biblioteca): al elegir lista se guardan los que falten y
+   luego se anaden, y el aviso lo dice y deja deshacer las dos cosas.
    Todas pasan `byKey` (el mapa de la biblioteca) para los mosaicos.
 
    No guarda nada propio: elige con playlists.addKeys / playlists.create y
@@ -116,7 +119,7 @@ function Row({ p, byKey, wait, onPick }) {
   );
 }
 
-export default function PlaylistPicker({ songKey, songKeys, title, heading, onClose, onNotice, anchor, byKey, savedRecord = null }) {
+export default function PlaylistPicker({ songKey, songKeys, results, query = "", entries, title, heading, onClose, onNotice, anchor, byKey }) {
   const list = usePlaylists((s) => s.list);
   const ready = usePlaylists((s) => s.ready);
   const error = usePlaylists((s) => s.error);
@@ -132,7 +135,7 @@ export default function PlaylistPicker({ songKey, songKeys, title, heading, onCl
      «Añadir «titulo» a…» cuando no hay una canción que nombrar. */
   const keys = songKeys ?? (songKey ? [songKey] : []);
   /* Varias canciones: el aviso va en plural («Añadidas a…»). */
-  const many = keys.length > 1;
+  const many = (results?.length ?? keys.length) > 1;
   const label = heading ?? `Añadir «${title}» a…`;
 
   useEffect(() => {
@@ -160,38 +163,60 @@ export default function PlaylistPicker({ songKey, songKeys, title, heading, onCl
     return () => document.removeEventListener("keydown", onKey, true);
   }, [onClose]);
 
-  /* Todo lo que entra en una lista tiene que estar en la biblioteca. Si el
-     tema suena por streaming, se guarda primero (la foto se actualiza al
-     instante) y solo despues se anade su id a la lista. */
-  const pick = async (id, apply, message) => {
+  /* Todo lo que entra en una lista tiene que estar en la biblioteca: con
+     `results`, lo que suena por streaming se guarda primero (la foto se
+     actualiza al instante) y solo despues se anade su clave a la lista.
+     `apply(claves)` devuelve las claves que de verdad eran nuevas en ella. */
+  const pick = async (id, apply, name) => {
     if (taken.current) return;
     taken.current = true;
     setWait({ id });
-    if (savedRecord) {
-      if (!(await saved.save(savedRecord))) {
+    let out = { keys, fresh: [], skipped: 0 };
+    if (results) {
+      out = await saveResults(results, query, { entries, byKey });
+      if (!out?.keys.length) {
         taken.current = false;
         setWait(null);
         onNotice(`No se pudo guardar «${title}». No se añadió a la lista. Inténtalo de nuevo.`);
         return;
       }
-      maybeAutoDownload(savedRecord, null, {
-        downloaded: Boolean(byKey?.get(songKey)?.downloaded),
+    }
+    const [listId, added] = apply(out.keys);
+    const s = many ? "s" : "";
+    const note = (added.length
+      ? `Añadida${s} a «${name}»${out.fresh.length ? ` y guardada${s} en tu biblioteca` : ""}`
+      : `Ya estaba${many ? "n" : ""} en «${name}»`) + (out.skipped ? ` · ${out.skipped} sin añadir (solo 30 s)` : "");
+    /* Deshacer solo si esta accion guardo algo: quita lo anadido (y la lista,
+       si la creo y se queda vacia) y deja la biblioteca como estaba. Si no,
+       el aviso es el de siempre. */
+    if (!out.fresh.length) onNotice(note);
+    else {
+      onNotice(note, {
+        label: "Deshacer",
+        run: async () => {
+          playlists.removeKeys(listId, added);
+          if (id === "new" && !playlists.getState().list.find((p) => p.id === listId)?.keys.length) playlists.remove(listId);
+          if (!(await saved.remove(out.fresh))) onNotice(`No se pudo quitar «${title}» de tu biblioteca`);
+        },
       });
     }
-    onNotice(message(apply()));
     setWait({ id, ok: true });
   };
 
   const add = (p) => pick(
     p.id,
-    () => playlists.addKeys(p.id, keys),
-    (added) => (added ? `${many ? "Añadidas" : "Añadida"} a «${p.name}»` : `${many ? "Ya estaban" : "Ya estaba"} en «${p.name}»`)
+    (ks) => {
+      const had = new Set(p.keys);
+      playlists.addKeys(p.id, ks);
+      return [p.id, ks.filter((k) => !had.has(k))];
+    },
+    p.name
   );
 
   const create = (name) => pick(
     "new",
-    () => playlists.create(name, keys),
-    () => `${many ? "Añadidas" : "Añadida"} a «${name}»`
+    (ks) => [playlists.create(name, ks), [...new Set(ks)]],
+    name
   );
 
   return (

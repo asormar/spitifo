@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import VirtualList from "./VirtualList.jsx";
 import { playlists, visibleToKeyIndex } from "./playlists.js";
 import { useDragSort } from "./useDragSort.js";
@@ -26,6 +27,13 @@ export default function PlaylistSongs({ playlist, rows, active, ctx, from, table
     watch: rows,
   });
 
+  /* El menu ⋯ de una fila sabe de que lista se abrio: asi ofrece «Quitar de esta
+     lista». Estable mientras la lista y el contexto no cambien (la fila es memo). */
+  const onMenu = useMemo(
+    () => (key, el, type = "menu", extra) => ctx.openMenu(key, el, type, { ...extra, playlistId: playlist.id }),
+    [ctx, playlist.id]
+  );
+
   return (
     <VirtualList
       active={active}
@@ -40,6 +48,7 @@ export default function PlaylistSongs({ playlist, rows, active, ctx, from, table
           from,
           table,
           onRemove,
+          onMenu,
           drag: draggable ? sort.dragFor(rows[i].key, i) : undefined,
           select: selectFor?.(rows[i]),
         })

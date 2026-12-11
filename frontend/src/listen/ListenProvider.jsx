@@ -5,7 +5,7 @@ import { requestSearch } from "../download/searchRequest.js";
 import { albumView, artistView } from "./entityLinks.js";
 import { keyUrl } from "../shared/api.js";
 import { afterIdle } from "../shared/raf.js";
-import { engine, prefetchKey } from "../player/engine.js";
+import { engine, enqueueAll, prefetchKey } from "../player/engine.js";
 import { openVideo } from "../player/videoStore.js";
 import { checkedSummary } from "./fileCheck.js";
 import { mergeLibrary } from "./mergedLibrary.js";
@@ -174,6 +174,12 @@ export default function ListenProvider({ files, nav, leaveNp, locationToken, sto
       start(queue[i], { queue, index: i, restart: true, source: from });
     };
 
+    /* «Añadir a la cola» de un album: todas las que se pueden tocar, al final. */
+    const enqueueGroup = (group) => {
+      const queue = tracksFor(usable(group), model.byKey, model.savedById, keyUrl);
+      if (queue.length) show(enqueueAll(queue));
+    };
+
     /* La Mezcla de Inicio: una cola barajada y sin fin con las canciones de
        esa mezcla. La cola es una foto: no se vacia a medida que se oyen. */
     const playMix = (key) => {
@@ -270,6 +276,7 @@ export default function ListenProvider({ files, nav, leaveNp, locationToken, sto
       play,
       tap,
       playGroup,
+      enqueueGroup,
       playMix,
       resume,
       open: (v) => whenReady(pageReady, loadPageHost, () => navOpen(v)),

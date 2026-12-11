@@ -17,17 +17,17 @@ import { loadArtistChunk } from "./artistChunk.js";
 import { resolveArtistLink } from "./artistLink.js";
 import { ResultRow, Skeleton } from "./ResultRow.jsx";
 import { MenuSurface } from "./ResultMenu.jsx";
-import { pickResultAction, resultMenuGroups } from "./resultMenuActions.js";
+import { LIST_ITEM, QUEUE_ITEM, mi, pickResultAction, resultMenuGroups } from "./resultMenuActions.js";
 import { albumPlayable, matchProgress } from "./albumPlay.js";
 import "../shared/pinkPlay.css";
 import "./rows.css";
-import { engine } from "../player/engine.js";
+import { enqueueAll, engine } from "../player/engine.js";
 import { useEngine } from "../player/useEngine.js";
 import { previewTrack, streamTrack } from "./streamTrack.js";
 import { albumSource, sameSource, toTrack } from "../listen/library.js";
 import { songFromResult } from "../shared/songId.js";
 import { saved, useSaved } from "../listen/saved.js";
-import { maybeAutoDownloadMany } from "../listen/saveSong.js";
+import { maybeAutoDownloadMany, useSaveTarget } from "../listen/saveSong.js";
 import { albumSaveSelection, saveNotice } from "../listen/saveLogic.js";
 import { missingSentence, OFFLINE_BANNER, ownedEntries, ownedSlots, trackSlot, trackSpec } from "./albumText.js";
 import { BUSY_STATES, groupSummary as serverSummary, queueStore, useQueueState } from "./queueStore.js";
@@ -81,6 +81,7 @@ export function AlbumSheet({ album, query, anchor, onClose }) {
   const nav = useNav();
   const [fmt] = useDownloadFormat();
   const menuAt = nav.stack.at(-1)?.type === "downmenu" ? nav.stack.at(-1) : null;
+  const songSave = useSaveTarget({ t: menuAt?.kind === "song" ? menuAt.t : null, query: ask });
   /* Un solo PUT con las pistas completas que todavia no estan guardadas: el
      match del disco ya les dio id a las que se pueden guardar. */
   const toSave = useMemo(
@@ -234,29 +235,37 @@ export function AlbumSheet({ album, query, anchor, onClose }) {
     : full
     ? fmt
     : "Sin versiones completas";
+  /* Para la cola vale lo que ya suena; para una lista, las pistas completas
+     (o tuyas), cuando el match ha terminado y se sabe cuales son. */
+  const listable = tracks.filter((t) => isOwned(t) || t.extra?.has_full === true);
+  const off = (ready) => (ready ? {} : { disabled: true, sub: matching ? "Buscando versiones…" : "Sin versiones completas" });
   const albumGroups = [
     {
-      label: "Álbum",
+      label: "Escuchar",
+      items: [{ ...QUEUE_ITEM, ...off(lista.length) }],
+    },
+    {
+      label: "Tu biblioteca",
       items: [
-        {
-          kind: "download",
-          icon: "DownloadSimple",
-          text: "Descargar álbum",
-          sub: downloadSub,
-          disabled: ytOff || full === 0,
-        },
+        { ...LIST_ITEM, ...off(!matching && listable.length) },
+        mi("download", "DownloadSimple", "Descargar álbum", { sub: downloadSub, disabled: ytOff || full === 0 }),
       ],
     },
   ];
   if (header.artist) {
     albumGroups.push({
       label: "Ir a",
-      items: [{ kind: "artist", icon: "User", text: `Ir a ${header.artist}` }],
+      items: [mi("artist", "User", `Ir a ${header.artist}`)],
     });
   }
   const songGroups = (t) => {
     const item = queueStore.itemFor(rowKey(t), gid);
-    return resultMenuGroups(t, { fmt, downloaded: isOwned(t) || item?.status === "done" });
+    return resultMenuGroups(t, {
+      fmt,
+      downloaded: isOwned(t) || item?.status === "done",
+      saved: songSave.filled,
+      canSave: songSave.show,
+    });
   };
 
   /* Al catalogo con la migaja de vuelta (crossMode.js). */
@@ -265,6 +274,8 @@ export function AlbumSheet({ album, query, anchor, onClose }) {
   const pickAlbum = async (kind) => {
     nav.back();
     if (kind === "download") return enqueue(fullTracks);
+    if (kind === "queue") return listen?.show?.(enqueueAll(lista));
+    if (kind === "list") return nav.open({ type: "picker", results: listable, query: ask, title: album.title, anchor: menuAt?.anchor });
     if (kind === "artist") {
       loadArtistChunk();
       const view = await resolveArtistLink(
@@ -281,6 +292,7 @@ export function AlbumSheet({ album, query, anchor, onClose }) {
       t: menuAt?.t,
       query: ask,
       onDownload: (one) => queueStore.enqueue({ items: [spec(one)] }),
+      onSave: songSave.toggle,
       show: listen?.show,
       locationToken: listen?.ctx.locationToken,
       /* Su unico goTo es el salto a la pagina del artista. */

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import render from "preact-render-to-string";
 
-const menu = vi.hoisted(() => ({ pick: null }));
+const menu = vi.hoisted(() => ({ pick: null, groups: null }));
 vi.mock("../player/engine.js", () => ({ engine: { getState: () => ({ track: null }) } }));
 vi.mock("../player/useDock.js", () => ({ closePlayer: () => {} }));
 vi.mock("../shared/Sheet.jsx", () => ({ default: ({ children }) => children, Popover: ({ children }) => children }));
@@ -16,7 +16,7 @@ vi.mock("../download/queueStore.js", () => ({ queueStore: { enqueue: () => {}, i
 vi.mock("../download/albumChunk.js", () => ({ loadAlbumChunk: () => Promise.resolve() }));
 vi.mock("../download/artistChunk.js", () => ({ loadArtistChunk: () => Promise.resolve() }));
 vi.mock("../download/ResultMenu.jsx", () => ({
-  MenuSurface: (props) => { menu.pick = props.onPick; return null; },
+  MenuSurface: (props) => { menu.pick = props.onPick; menu.groups = props.groups; return null; },
   MenuBody: () => null,
 }));
 vi.mock("../app/useNav.js", () => ({
@@ -24,6 +24,7 @@ vi.mock("../app/useNav.js", () => ({
 }));
 
 import Overlays from "./Overlays.jsx";
+import { playlists } from "./playlists.js";
 
 function renderMenu(entries, t) {
   const goTo = vi.fn();
@@ -62,5 +63,59 @@ describe("X35/X41: «Ir al artista» desde menú de resultado/streaming", () => 
       { type: "itunesartist", id: 99, name: "Radiohead" },
       { tab: "home", label: "Inicio" }
     );
+  });
+});
+
+describe("T80: acciones nuevas del menú", () => {
+  beforeEach(() => { menu.pick = null; });
+
+  it("«Añadir a una lista…» de un stream suelto abre la hoja con ese resultado, en lugar del menú", () => {
+    const replace = vi.fn();
+    const t = { title: "Creep", artist: "Radiohead", extra: {} };
+    render(
+      <Overlays
+        top={{ type: "npmenu", t, anchor: null }}
+        byKey={new Map()} entries={[]}
+        back={() => {}} replace={replace} goTo={() => {}} goToCross={() => {}}
+        show={() => {}} locationToken={() => 1} storage="este dispositivo"
+        hideKeys={() => {}} restoreFiles={() => {}} refresh={() => {}}
+      />
+    );
+    menu.pick("list");
+    expect(replace).toHaveBeenCalledWith({ type: "picker", results: [t], title: "Creep", anchor: null });
+  });
+
+  it("«Quitar de esta lista» de una canción abierta desde una lista usa el mismo quitar con deshacer que la X", () => {
+    const drop = vi.spyOn(playlists, "dropKey").mockReturnValue(true);
+    const back = vi.fn();
+    const show = vi.fn();
+    const entry = { key: "B/R.mp3", kind: "audio", title: "Creep", artist: "Radiohead", album: "Pablo Honey" };
+    render(
+      <Overlays
+        top={{ type: "menu", key: entry.key, playlistId: "verano", anchor: null }}
+        byKey={new Map([[entry.key, entry]])} entries={[entry]}
+        back={back} replace={() => {}} goTo={() => {}} goToCross={() => {}}
+        show={show} locationToken={() => 1} storage="este dispositivo"
+        hideKeys={() => {}} restoreFiles={() => {}} refresh={() => {}}
+      />
+    );
+    menu.pick("unlist");
+    expect(drop).toHaveBeenCalledWith("verano", "B/R.mp3", show);
+    expect(back).toHaveBeenCalledTimes(1);
+    drop.mockRestore();
+  });
+
+  it("un menú abierto desde una lista lleva «Quitar de esta lista» antes de quitarla de la biblioteca", () => {
+    const entry = { key: "B/R.mp3", kind: "audio", title: "Creep", artist: "Radiohead", album: "Pablo Honey" };
+    render(
+      <Overlays
+        top={{ type: "menu", key: entry.key, playlistId: "verano", anchor: null }}
+        byKey={new Map([[entry.key, entry]])} entries={[entry]}
+        back={() => {}} replace={() => {}} goTo={() => {}} goToCross={() => {}}
+        show={() => {}} locationToken={() => 1} storage="este dispositivo"
+        hideKeys={() => {}} restoreFiles={() => {}} refresh={() => {}}
+      />
+    );
+    expect(menu.groups.find((g) => g.label === "Quitar").items.map((i) => i.kind)).toEqual(["unlist", "remove"]);
   });
 });

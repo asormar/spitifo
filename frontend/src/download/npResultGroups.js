@@ -1,4 +1,4 @@
-import { CLOSE_PLAYER_GROUP, resultMenuGroups } from "./resultMenuActions.js";
+import { resultMenuGroups } from "./resultMenuActions.js";
 
 /* ---------------------------------------------------------------------------
    GRUPOS DEL MENU ⋯ DE UN STREAM SUELTO EN "AHORA SUENA"
@@ -10,6 +10,6 @@ import { CLOSE_PLAYER_GROUP, resultMenuGroups } from "./resultMenuActions.js";
    un chunk compartido entre las dos vistas perezosas.
    ------------------------------------------------------------------------- */
 
-export function npMenuGroups(t, { fmt = "m4a", downloaded = false } = {}) {
-  return [...resultMenuGroups(t, { fmt, downloaded }), CLOSE_PLAYER_GROUP];
+export function npMenuGroups(t, { fmt = "m4a", ...state } = {}) {
+  return resultMenuGroups(t, { fmt, ...state, closePlayer: true });
 }

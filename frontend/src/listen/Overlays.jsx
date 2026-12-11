@@ -4,26 +4,28 @@ import Sheet, { Popover } from "../shared/Sheet.jsx";
 import { keyUrl, rowKey } from "../shared/api.js";
 import { coverTone } from "../shared/cover.js";
 import { usePc } from "../shared/viewport.js";
-import { engine } from "../player/engine.js";
+import { engine, queueNotice } from "../player/engine.js";
 import { Cover } from "./cards.jsx";
 import FileSheet from "./FileSheet.jsx";
 import { albumId, artistId, rowArt } from "./library.js";
 import { artistView } from "./entityLinks.js";
 import { useSaved } from "./saved.js";
 import { deferredDelete } from "./deleteSong.js";
-import { songMenuGroups } from "./songMenu.js";
+import { PHOTO_ITEM, songMenuGroups } from "./songMenu.js";
 import { isAndroid, share } from "../shared/share.js";
 import { resultOf, savedEntry, tracksFor } from "../player/savedTrack.js";
 import { trackSpec } from "../download/albumText.js";
 import { queueStore } from "../download/queueStore.js";
 import PlaylistPicker from "./PlaylistPicker.jsx";
+import { playlists } from "./playlists.js";
+import { useSaveTarget } from "./saveSong.js";
 import ArtSheet from "./ArtSheet.jsx";
 import { songTarget } from "./artLogic.js";
 import { useNav } from "../app/useNav.js";
 import { ITEMS } from "../app/Nav.jsx";
 import { closePlayer } from "../player/useDock.js";
 import { MenuBody, MenuSurface } from "../download/ResultMenu.jsx";
-import { goToArtistWhenCurrent, pickResultAction } from "../download/resultMenuActions.js";
+import { LIST_ITEM, QUEUE_ITEM, REMOVE_ITEM, goToArtistWhenCurrent, pickResultAction } from "../download/resultMenuActions.js";
 import { readDownloadFormat } from "../settings/downloadPrefs.js";
 import { npLinks } from "../player/npLinks.js";
 import { npMenuGroups } from "../download/npResultGroups.js";
@@ -47,9 +49,13 @@ import "./menus.css";
 
 /* [clave, icono, texto, tono]; la clave es lo que recibe `onPick`. El menu de
    una cancion ya no esta aqui: songMenu.js da los grupos y MenuBody los pinta. */
-const ALBUM_ITEMS = [
-  ["photo", "UploadSimple", "Cambiar foto"],
-  ["remove", "Trash", "Quitar álbum de tu biblioteca", "bad"],
+/* El menu de un album sigue el orden de los de cancion: Escuchar, Tu
+   biblioteca, Archivo y Quitar. «Añadir a la cola» lleva todo el album. */
+const ALBUM_GROUPS = [
+  { label: "Escuchar", items: [QUEUE_ITEM] },
+  { label: "Tu biblioteca", items: [LIST_ITEM] },
+  { label: "Archivo", items: [PHOTO_ITEM] },
+  { label: "Quitar", items: [{ ...REMOVE_ITEM, text: "Quitar álbum de tu biblioteca" }] },
 ];
 
 const ARTIST_ITEMS = [
@@ -85,9 +91,10 @@ function FlatMenu({ items, label, onPick }) {
 export function AlbumMenu({ name, anchor, onClose, onPick, onPhoto }) {
   return (
     <Popover anchor={anchor} onClose={onClose} width={232}>
-      <FlatMenu
-        items={ALBUM_ITEMS}
-        label={name}
+      <MenuBody
+        groups={ALBUM_GROUPS}
+        title={name}
+        icon={Icon}
         onPick={(kind) => (kind === "photo" ? onPhoto?.() : onPick(kind))}
       />
     </Popover>
@@ -138,12 +145,12 @@ export function DeleteAlbumSheet({ copy, anchor, onClose, onConfirm }) {
   );
 }
 
-export function TrackMenu({ entry, anchor, point, onClose, onPick, closePlayer = false }) {
+export function TrackMenu({ entry, anchor, point, onClose, onPick, closePlayer = false, inList = false }) {
   const pc = usePc();
   const { title, artist, album } = entry;
   /* El estado de la entrada decide que grupos salen y el formato de descarga
      viaja como dato, igual que en el menu de resultados. */
-  const groups = songMenuGroups(entry, { fmt: readDownloadFormat(), closePlayer, pc });
+  const groups = songMenuGroups(entry, { fmt: readDownloadFormat(), closePlayer, pc, inList });
   const head = (
     <div className="mhead">
       <Cover tone={coverTone(artist, album)} label={artist} src={rowArt(entry, keyUrl, true)} target={songTarget(entry)} size={pc ? 40 : 56} />
@@ -181,10 +188,20 @@ export function ListMenu({ name, anchor, point, onClose, onPick }) {
 function NpResultMenu({ top, back, show, goTo, goToCross, replace, locationToken, entries }) {
   const nav = useNav();
   const fmt = readDownloadFormat();
-  const groups = npMenuGroups(top.t, { fmt });
+  const { show: canSave, filled, toggle } = useSaveTarget({ t: top.t });
+  const groups = npMenuGroups(top.t, { fmt, saved: filled, canSave });
   const pick = (kind) => {
     if (kind === "closePlayer") {
       closePlayer();
+      return;
+    }
+    if (kind === "save" || kind === "remove") {
+      toggle();
+      back();
+      return;
+    }
+    if (kind === "list") {
+      replace({ type: "picker", results: [top.t], title: top.t.title, anchor: top.anchor });
       return;
     }
     if (kind === "share") {
@@ -275,7 +292,7 @@ export default function Overlays({ top, byKey, entries, back, replace, goTo, goT
   const savedById = useSaved((s) => s.byId);
   /* La hoja de foto y el menu de un stream suelto no necesitan entrada de la
      biblioteca: en el segundo lo que viaja es el resultado de Buscar. */
-  const bare = top.type === "art" || top.type === "npmenu";
+  const bare = top.type === "art" || top.type === "npmenu" || Boolean(top.results || top.keys);
   const entry = bare ? null : byKey.get(top.key) || savedEntry(savedById.get(top.key));
 
   /* La biblioteca se refresco y la cancion ya no esta: no hay nada que mostrar. */
@@ -296,13 +313,19 @@ export default function Overlays({ top, byKey, entries, back, replace, goTo, goT
     );
   }
   if (top.type === "npmenu") return <NpResultMenu top={top} back={back} show={show} goTo={goTo} goToCross={goToCross} replace={replace} locationToken={locationToken} entries={entries} />;
-  if (!entry) return null;
+  if (!entry && !bare) return null;
 
   if (top.type === "picker") {
+    /* Una cancion de la biblioteca, o (sin fila de por medio) resultados de
+       Buscar o todas las claves de un album. */
     return (
       <PlaylistPicker
-        songKey={entry.key}
-        title={entry.title}
+        songKey={entry?.key}
+        songKeys={top.keys}
+        results={top.results}
+        query={top.query}
+        entries={entries}
+        title={top.title ?? entry?.title}
         byKey={byKey}
         anchor={top.anchor}
         onNotice={show}
@@ -377,6 +400,12 @@ export default function Overlays({ top, byKey, entries, back, replace, goTo, goT
       replace({ type: "picker", key: entry.key, anchor: top.anchor });
       return;
     }
+    if (kind === "unlist") {
+      /* El mismo quitar y deshacer que la X de la fila. */
+      playlists.dropKey(top.playlistId, entry.key, show);
+      back();
+      return;
+    }
     if (kind === "album") {
       goTo({ type: "album", id: albumId(entry) });
       return;
@@ -391,16 +420,8 @@ export default function Overlays({ top, byKey, entries, back, replace, goTo, goT
     const idle = !engine.getState().track;
     const done = kind === "next" ? engine.playNext(track) : engine.enqueue(track);
     back();
-    show(
-      idle
-        ? "Reproduciendo"
-        : !done
-          ? "Ya está en la cola"
-          : kind === "next"
-            ? "Sonará a continuación"
-            : "Añadida a la cola"
-    );
+    show(queueNotice(idle, done, kind === "next"));
   };
 
-  return <TrackMenu entry={entry} anchor={top.anchor} point={top.point} onClose={back} onPick={pick} closePlayer={top.closePlayer} />;
+  return <TrackMenu entry={entry} anchor={top.anchor} point={top.point} onClose={back} onPick={pick} closePlayer={top.closePlayer} inList={Boolean(top.playlistId)} />;
 }

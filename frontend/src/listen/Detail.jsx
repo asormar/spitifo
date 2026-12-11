@@ -430,11 +430,7 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
   };
 
   /* Quitar una cancion se deshace: vuelve a su sitio de antes en la lista. */
-  const removeSong = (entry) => {
-    const at = pl.keys.indexOf(entry.key);
-    if (!playlists.removeKey(pl.id, entry.key)) return;
-    ctx.show(`Quitada de «${pl.name}»`, { label: "Deshacer", run: () => playlists.restoreKey(pl.id, entry.key, at) });
-  };
+  const removeSong = (entry) => playlists.dropKey(pl.id, entry.key, ctx.show);
 
   /* En escritorio "Volver" no se ve: el foco vuelve a los puntos. */
   const endNaming = () => {
@@ -636,8 +632,16 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
       name={name}
       anchor={stackTop.anchor}
       onClose={nav.back}
-      onPick={() => {
-        nav.replace({ type: "aldel", key: view.id, anchor: stackTop.anchor });
+      onPick={(kindPicked) => {
+        if (kindPicked === "queue") {
+          nav.back();
+          ctx.enqueueGroup(d.rows);
+        } else if (kindPicked === "list") {
+          /* La hoja de listas sustituye al menu, como en el menu de una cancion. */
+          ctx.openMenu(view.id, stackTop.anchor, "picker", { keys: d.rows.map((r) => r.key), title: name });
+        } else {
+          nav.replace({ type: "aldel", key: view.id, anchor: stackTop.anchor });
+        }
       }}
       onPhoto={() =>
         ctx.replaceArt(view.id, "album", name, stackTop.anchor, `${d.artist} ${name}`)

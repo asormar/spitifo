@@ -1199,3 +1199,19 @@ export function prefetchKey(key) {
 /* Una sola instancia para toda la app. `onPlayStart` conecta el motor con el
    video: cuando empieza a sonar una cancion, el video se pausa. */
 export const engine = createEngine({ onPlayStart: pauseVideo });
+
+/* El aviso de «Reproducir a continuacion» y «Añadir a la cola»: con el motor
+   parado las dos arrancan la cancion, y eso es lo que hay que decir. */
+export const queueNotice = (idle, done, next, many) =>
+  idle ? "Reproduciendo"
+    : !done ? `Ya est${many ? "án" : "á"} en la cola`
+    : next ? "Sonará a continuación"
+    : `Añadida${many ? "s" : ""} a la cola`;
+
+/* «Añadir a la cola» de un album o de un grupo: cada pista al final, sin
+   repetir las que ya estan. Devuelve el aviso. */
+export function enqueueAll(tracks) {
+  const idle = !engine.getState().track;
+  const added = tracks.filter((t) => engine.enqueue(t)).length;
+  return queueNotice(idle, added, false, true);
+}
