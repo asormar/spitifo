@@ -572,3 +572,13 @@ def test_la_preparacion_deja_un_youtubedl_listo_para_el_primer_play(monkeypatch)
     with stream._pooled("v") as ydl:
         assert ydl is creados[0]  # el primer play no construye otro
     assert len(creados) == 1
+
+
+def test_el_camino_rapido_no_salta_los_configs():
+    """yt-dlp 2026.12.6 falla con `player_skip=configs` (UnboundLocalError)
+    y cada play caia al camino completo: el salto no puede volver."""
+    from backend.app import stream
+
+    ydl = stream._new_youtube("visitor")
+    skip = ydl.params["extractor_args"]["youtube"]["player_skip"]
+    assert "configs" not in skip

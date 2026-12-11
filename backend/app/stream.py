@@ -7,7 +7,7 @@ acepta sin cortar ni devolver 403.
 
 Dos caminos de extraccion:
 
-- rapido (`visionos`, sin webpage ni configs, con visitor_data): ~0,2 s; es el
+- rapido (`visionos`, sin webpage, con visitor_data): ~0,2-0,3 s; es el
   que se usa siempre que funciona.
 - completo: el `probe_info` de ytdlp_source, con JS runtime, clientes de respaldo
   y reintento con cookies. Tarda ~2-3 s pero es el resiliente.
@@ -264,7 +264,10 @@ def _new_youtube(visitor: str | None):
     args: dict[str, Any] = {
         "youtube": {
             "player_client": ["visionos"],
-            "player_skip": ["webpage", "configs", "initial_data"],
+            # Sin saltar "configs": yt-dlp 2026.12.6 se rompe con ese salto
+            # (UnboundLocalError de `new_player_ytcfg`) y todo play caia al
+            # camino completo, 4-6 s en el Pixel. Con visionos no cuesta nada.
+            "player_skip": ["webpage", "initial_data"],
             "skip": ["hls"],
         }
     }
