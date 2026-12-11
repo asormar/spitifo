@@ -47,8 +47,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="interfaz donde escuchar "
                         "(default: SPITIFO_HOST o 127.0.0.1)")
     p.add_argument("--port", type=int, default=_env_int("SPITIFO_PORT", 0),
-                   help="puerto donde escuchar; 0 elige uno libre "
-                        "(default: SPITIFO_PORT o 0)")
+                   help="puerto donde escuchar; 0 repite el del arranque "
+                        "anterior o elige uno libre (default: SPITIFO_PORT o 0)")
     return p
 
 
@@ -88,7 +88,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     config = uvicorn.Config(app, host=args.host, port=args.port,
                             log_level="info", log_config=log_config,
                             http="h11", ws="none")
-    _ReadyServer(config).run()
+    # Con port 0 se repite el puerto del arranque anterior: el origen de la UI
+    # (y con el su localStorage, donde viven los ajustes) no cambia entre
+    # arranques. Ver stable_port.
+    from .stable_port import listen_socket
+    _ReadyServer(config).run(sockets=[listen_socket(args.host, args.port)])
     return 0
 
 
