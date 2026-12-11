@@ -114,7 +114,7 @@ export const ResultRow = memo(function ResultRow({ t, i, query, busy, downloaded
   const plan = rowPlayPlan(t);
   const state = matchState(t);
   const chip = rowChip(t, plan);
-  const { play, isCurrent, playing, resolving } = useResultPlayback({ t, query, queue, source });
+  const { play, intent, isCurrent, playing, resolving } = useResultPlayback({ t, query, queue, source });
   const dls = useDl(t, busy, downloaded);
   /* El anillo se queda en pantalla mientras corre Y mientras esta fallido: un
      error no puede volver la fila a su estado de "nunca se intento". */
@@ -220,6 +220,7 @@ export const ResultRow = memo(function ResultRow({ t, i, query, busy, downloaded
           aria-current={isCurrent ? "true" : undefined}
           aria-busy={resolving || undefined}
           onClick={play}
+          {...intent}
         >
           {!linked && body}
         </button>

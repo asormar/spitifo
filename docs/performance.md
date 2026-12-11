@@ -1313,6 +1313,19 @@ A cold play is still bound by one round trip to YouTube for the stream URL
 plus one to googlevideo: around 200 ms on the PC is the floor without
 predicting the tap.
 
+**Pointer intent on search results** (`resultPlayback.js`, `pointerIntent`):
+a result row prepares its stream on `pointerdown` (the finger or the button
+goes down ~100 ms before the click) and when the mouse rests 150 ms on it.
+The bench's `tap` and `hover` cases play a lone search result nobody prepared,
+counted from the click, with the pointer down 100 ms or the mouse resting
+400 ms before it. Same evening, slower network than the table above (a cold
+play took ~400-500 ms), 4 rounds each, `main` 8d4d74c run with `--no-intent`:
+
+| Measure | main | Now | |
+| --- | --- | --- | --- |
+| Tap a search result | 450 ms | 270 ms | ×1.7 |
+| Click it after resting the mouse on it | 429 ms | 102 ms | ×4.2 |
+
 ## Android battery and background cost (2026-11-25)
 
 Reproduced from the code, not from a device profile: no Pixel or
