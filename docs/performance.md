@@ -1327,6 +1327,31 @@ play took ~400-500 ms), 4 rounds each, `main` 8d4d74c run with `--no-intent`:
 | Tap a search result | 450 ms | 270 ms | ×1.7 |
 | Click it after resting the mouse on it | 429 ms | 102 ms | ×4.2 |
 
+**Third round: lighter `visitor_data`, longer-lived connections.** Same bench,
+`main` e5a8a99 against this branch, run alternately on the same evening (two
+runs of 3 rounds each side, medians of the 6 rounds):
+
+| Measure | main | Now | |
+| --- | --- | --- | --- |
+| Cold play | 388 ms | 252 ms | ×1.5 |
+| Tap a search result | 178 ms | 83 ms | ×2.1 |
+| Previous, tap in the queue, next, seek | 1-14 ms | 1-14 ms | unchanged |
+
+- **`visitor_data` comes from `sw.js_data`** (`stream.py`,
+  `_visitor_from_sw`): a ~3 KB JSON YouTube's web asks for its service
+  worker, ~85 ms, instead of the ~1 MB home page (230-400 ms on the PC,
+  seconds on 4G). The home stays as the fallback if it fails or changes shape.
+- **Idle connections to googlevideo live 120 s** instead of httpx's 5 s
+  (`KEEPALIVE_S`). The songs of one area land on a handful of servers (4 for
+  9 songs in one test), so a new song usually finds its TLS connection open:
+  first byte 16-33 ms instead of 25-95 ms.
+- **The warm-up leaves one of those connections open**: after the warm
+  extraction it asks googlevideo for one byte of that video.
+
+The first play right after start (`--warm-s 1`, the warm-up not done yet)
+went 1,039 → 901 ms in one run each: it still pays a cold extraction, and
+the warm-up waits 4 s on purpose so it does not compete with start-up.
+
 ## Android battery and background cost (2026-11-25)
 
 Reproduced from the code, not from a device profile: no Pixel or

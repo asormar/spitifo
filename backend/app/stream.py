@@ -36,10 +36,15 @@ from .executors import run_ytdlp
 
 log = logging.getLogger("spitifo.stream")
 
-#: El visitor_data se saca de la home de YouTube; dura ~6 h.
+#: El visitor_data dura ~6 h. Sale de `sw.js_data` (un JSON de ~3 KB que la
+#: web de YouTube pide para su service worker, ~85 ms en el PC) y, si eso
+#: falla o cambia de forma, de la home (~1 MB, 230-400 ms en el PC y segundos
+#: en 4G).
 VISITOR_TTL_S = 6 * 60 * 60
 VISITOR_URL = "https://www.youtube.com/"
+VISITOR_SW_URL = "https://www.youtube.com/sw.js_data"
 VISITOR_RE = re.compile(r'"VISITOR_DATA":"([^"]+)"')
+_VISITOR_OK = re.compile(r"^[A-Za-z0-9_%=-]{16,}$")
 
 #: Si la home de YouTube no contesta, no se reintenta en CADA play, pero cinco
 #: minutos condenaban toda la sesion al camino completo tras un solo fallo.
@@ -109,11 +114,34 @@ _pool_visitor: str | None = None
 _pool_lock = threading.Lock()
 
 
-def _fetch_visitor_sync() -> str | None:
-    """GET a la home una vez; solo se loguea si falla (nunca va al critical path)."""
+def _visitor_from_sw(text: str) -> str | None:
+    """El visitor_data de `sw.js_data`: `)]}'` y un JSON con el valor en
+    [0][2][0][0][13]. None si la forma no es la esperada."""
+    import json
+
+    if text.startswith(")]}'"):
+        text = text[4:]
     try:
-        with httpx.Client(timeout=httpx.Timeout(8.0), follow_redirects=True) as c:
-            r = c.get(VISITOR_URL, headers={"User-Agent": "Mozilla/5.0"})
+        valor = json.loads(text)[0][2][0][0][13]
+    except (ValueError, LookupError, TypeError):
+        return None
+    return valor if isinstance(valor, str) and _VISITOR_OK.match(valor) else None
+
+
+def _fetch_visitor_sync() -> str | None:
+    """Pide el visitor_data; solo se loguea si falla (nunca va al critical path)."""
+    try:
+        with httpx.Client(timeout=httpx.Timeout(8.0), follow_redirects=True,
+                          headers={"User-Agent": "Mozilla/5.0"}) as c:
+            try:
+                r = c.get(VISITOR_SW_URL)
+                if r.status_code == 200:
+                    valor = _visitor_from_sw(r.text)
+                    if valor:
+                        return valor
+            except httpx.HTTPError as e:
+                log.info("stream: sw.js_data no contesto: %s", e)
+            r = c.get(VISITOR_URL)
             r.raise_for_status()
         m = VISITOR_RE.search(r.text)
         return m.group(1) if m else None
@@ -129,7 +157,7 @@ PREWARM_DELAY_S = 4.0
 WARM_VIDEO = "https://www.youtube.com/watch?v=jNQXAC9IVRw"
 
 
-def _prewarm_sync(visitor: str | None) -> None:
+def _prewarm_sync(visitor: str | None) -> StreamInfo | None:
     """Llena el pool de YoutubeDL y paga de antemano lo que solo se paga una vez.
 
     La primera extraccion del proceso cuesta ~450 ms de CPU que no son red:
@@ -143,17 +171,19 @@ def _prewarm_sync(visitor: str | None) -> None:
     global _pool_visitor
     t0 = time.monotonic()
     listos = []
+    muestra = None
     for i in range(POOL_SIZE):
         ydl = _new_youtube(visitor)
         if i == 0:
             try:
-                ydl.extract_info(WARM_VIDEO, download=False, process=False)
+                info = ydl.extract_info(WARM_VIDEO, download=False, process=False)
+                muestra = _from_info(pick_audio(info), "fast")
             except Exception as e:
                 log.info("stream: la extraccion de calentamiento fallo: %s", e)
         listos.append(ydl)
     with _pool_lock:
         if _pool_visitor not in (None, visitor):
-            return
+            return muestra
         _pool_visitor = visitor
         for ydl in listos:
             try:
@@ -162,20 +192,36 @@ def _prewarm_sync(visitor: str | None) -> None:
                 break
     log.info("stream: pool listo (%d YoutubeDL) en %d ms", len(listos),
              int((time.monotonic() - t0) * 1000))
+    return muestra
 
 
 async def warm_visitor() -> None:
     """Arranca en background al levantar la app; un fallo solo se registra."""
     try:
         visitor = await ensure_visitor()
+        muestra = None
         if visitor:
             await asyncio.sleep(PREWARM_DELAY_S)
-            await run_ytdlp(_prewarm_sync, visitor)
+            muestra = await run_ytdlp(_prewarm_sync, visitor)
         # El cliente del proxy carga sus certificados al crearse: mejor ahora
         # que en el primer play.
-        await asyncio.to_thread(client)
+        cliente = await asyncio.to_thread(client)
+        if muestra is not None:
+            await _open_connection(cliente, muestra)
     except Exception as e:
         log.info("stream: preparacion en background fallo: %s", e)
+
+
+async def _open_connection(cliente: httpx.AsyncClient, info: StreamInfo) -> None:
+    """Un byte del video de calentamiento: deja abierta (y en el pool, ver
+    `KEEPALIVE_S`) la conexion TLS con el googlevideo de la zona, que suele
+    ser el mismo de las canciones que se pidan despues."""
+    try:
+        headers = {**info.headers, "Range": "bytes=0-0"}
+        async with cliente.stream("GET", info.url, headers=headers) as r:
+            await r.aread()
+    except Exception as e:
+        log.info("stream: no se pudo abrir googlevideo de antemano: %s", e)
 
 
 async def ensure_visitor() -> str | None:
@@ -661,9 +707,18 @@ def parse_range(value: str | None, size: int | None = None):
     return (start, end, True)
 
 
+#: Cuanto se guarda una conexion libre con googlevideo. Las canciones de una
+#: zona caen en unos pocos servidores (4 en una prueba de 9 canciones): con
+#: los 5 s de httpx cada play abria otra conexion TLS; asi el primer byte de
+#: una canción nueva baja de 25-95 ms a 16-33 ms en el PC.
+KEEPALIVE_S = 120.0
+
+
 def make_client() -> httpx.AsyncClient:
     """Cliente async del proxy. Los tests lo cambian por httpx.MockTransport."""
     return httpx.AsyncClient(timeout=httpx.Timeout(30.0, read=60.0),
+                             limits=httpx.Limits(max_keepalive_connections=16,
+                                                 keepalive_expiry=KEEPALIVE_S),
                              follow_redirects=True, headers={"User-Agent": USER_AGENT})
 
 

@@ -22,6 +22,8 @@ URL = "https://www.youtube.com/watch?v=abcdefghijk"
 VID = "abcdefghijk"
 TOTAL = 2 * 1024 * 1024 + 1234
 PAYLOAD = bytes((i % 251) for i in range(TOTAL))
+#: El de verdad: el fixture `limpio` lo cambia por uno que no hace nada.
+WARM_VISITOR = stream.warm_visitor
 
 
 def format_info(url=None):
@@ -756,3 +758,68 @@ def test_varios_plays_a_la_vez_piden_la_home_una_sola_vez(monkeypatch):
 
     assert asyncio.run(tres()) == ["visitor"] * 3
     assert len(llamadas) == 1
+
+
+SW_DATA = ")]}'\n" + '[["x",null,[[["a","b",1,2,3,4,5,6,7,8,9,10,11,"Cgt2aXNpdG9yLTEyMw%3D%3D"]]]]]'
+
+
+def test_el_visitor_sale_de_sw_js_data():
+    assert stream._visitor_from_sw(SW_DATA) == "Cgt2aXNpdG9yLTEyMw%3D%3D"
+    assert stream._visitor_from_sw("<html>no</html>") is None
+    assert stream._visitor_from_sw(")]}'[[1,2,[[[\"corto\"]]]]]") is None
+    assert stream._visitor_from_sw(")]}'" + '[[0,0,[[[0,0,0,0,0,0,0,0,0,0,0,0,0,"a b"]]]]]') is None
+
+
+@pytest.mark.parametrize("sw,pedidas,esperado", [
+    (SW_DATA, ["/sw.js_data"], "Cgt2aXNpdG9yLTEyMw%3D%3D"),
+    (")]}'[]", ["/sw.js_data", "/"], "deLaHome"),
+    (None, ["/sw.js_data", "/"], "deLaHome"),
+], ids=["sw-vale", "sw-con-otra-forma", "sw-da-500"])
+def test_el_visitor_pide_la_home_solo_si_sw_js_data_falla(monkeypatch, sw, pedidas, esperado):
+    """`sw.js_data` son ~3 KB frente al ~1 MB de la home: la home queda solo
+    como plan B."""
+    vistas = []
+
+    def responder(request):
+        vistas.append(request.url.path)
+        if request.url.path == "/sw.js_data":
+            return httpx.Response(200, text=sw) if sw else httpx.Response(500)
+        return httpx.Response(200, text='x "VISITOR_DATA":"deLaHome" y')
+
+    real = httpx.Client
+    monkeypatch.setattr(stream.httpx, "Client", lambda **kw: real(
+        transport=httpx.MockTransport(responder), **kw))
+    assert stream._fetch_visitor_sync() == esperado
+    assert vistas == pedidas
+
+
+def test_el_proxy_guarda_las_conexiones_libres_dos_minutos():
+    """Con los 5 s de httpx cada cancion nueva abria otra conexion TLS con
+    googlevideo, aunque fuera al mismo servidor."""
+    cliente = stream.make_client()
+    try:
+        assert cliente._transport._pool._keepalive_expiry == stream.KEEPALIVE_S >= 60
+    finally:
+        asyncio.run(cliente.aclose())
+
+
+def test_al_arrancar_queda_abierta_una_conexion_con_googlevideo(monkeypatch):
+    rangos = []
+
+    def responder(request):
+        rangos.append((request.url.host, request.headers.get("range")))
+        return httpx.Response(206, content=b"x")
+
+    instalar_cliente(monkeypatch, httpx.MockTransport(responder))
+
+    async def visitor():
+        return "v"
+
+    async def run(fn, *args):
+        return stream._from_info(format_info(), "fast")
+
+    monkeypatch.setattr(stream, "ensure_visitor", visitor)
+    monkeypatch.setattr(stream, "PREWARM_DELAY_S", 0)
+    monkeypatch.setattr(stream, "run_ytdlp", run)
+    asyncio.run(WARM_VISITOR())
+    assert rangos == [("googlevideo.test", "bytes=0-0")]
