@@ -33,6 +33,10 @@ log = logging.getLogger(__name__)
 #: Tamano de cada lectura de `open_range`. 64 KiB es lo que usa el downloader
 #: para bajar y lo que acostumbra el streaming.
 CHUNK = 64 * 1024
+#: Lecturas de etiquetas a la vez en el primer escaneo. Abrir un archivo nuevo
+#: cuesta ~5 ms en Windows (el antivirus lo revisa la primera vez) y casi todo
+#: es espera: con 8 a la vez, 5.000 canciones bajan de ~26 s a ~2 s.
+MEDIA_READERS = 8
 
 #: Carpeta oculta con el estado propio del dispositivo (playlists). `list()` ya
 #: salta los dot-dirs, asi que nunca aparece como biblioteca.
@@ -200,6 +204,16 @@ class LocalStorage(ListensStorageMixin, ArtistInfoStorageMixin,
 
     def _media(self, p: Path, key: str, size: int, mtime: float):
         """`(duracion, titulo, artista, album)`, de la cache si sigue valida."""
+        hit = self._media_hit(key, size, mtime)
+        if hit is not None:
+            return hit
+        # Una miniatura no tiene nada que leer: no se abre con mutagen.
+        info = ((None,) * 7 if p.suffix.lower() in IMAGE_EXTS
+                else _media_info(p))
+        self._remember_media(key, size, mtime, info)
+        return info
+
+    def _media_hit(self, key: str, size: int, mtime: float):
         with self._media_lock:
             if self._media_cache is None:
                 self._media_cache = self._load_media_cache()
@@ -208,9 +222,9 @@ class LocalStorage(ListensStorageMixin, ArtistInfoStorageMixin,
             return (hit.get("duration"), hit.get("title"), hit.get("artist"),
                     hit.get("album"), hit.get("track_no"), hit.get("disc_no"),
                     hit.get("album_id"))
-        # Una miniatura no tiene nada que leer: no se abre con mutagen.
-        info = ((None,) * 7 if p.suffix.lower() in IMAGE_EXTS
-                else _media_info(p))
+        return None
+
+    def _remember_media(self, key: str, size: int, mtime: float, info) -> None:
         dur, title, artist, album, track_no, disc_no, album_id = info
         ficha = {"size": size, "mtime": mtime, "duration": dur,
                  "title": title, "artist": artist, "album": album,
@@ -219,7 +233,25 @@ class LocalStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         with self._media_lock:
             self._media_cache[key] = ficha
             self._media_pending[key] = ficha
-        return info
+
+    def _read_missing_media(self, found: list[tuple[str, int, float]]) -> None:
+        """Lee a la vez las etiquetas que la cache no tiene (primer escaneo,
+        archivos nuevos). Despues `_media` ya las encuentra en la cache."""
+        missing = [(key, size, mtime) for key, size, mtime in found
+                   if os.path.splitext(key)[1].lower() not in IMAGE_EXTS
+                   and self._media_hit(key, size, mtime) is None]
+        if len(missing) < 2:
+            return
+        from concurrent.futures import ThreadPoolExecutor
+
+        def read(item):
+            key, size, mtime = item
+            self._remember_media(key, size, mtime, _media_info(self.root / key))
+
+        with ThreadPoolExecutor(min(MEDIA_READERS, len(missing)),
+                                thread_name_prefix="media-tags") as pool:
+            for _ in pool.map(read, missing):
+                pass
 
     def _save_media_cache(self, seen: set[str]) -> None:
         """Sube solo las fichas cambiadas y olvida las que ya no existen.
@@ -336,6 +368,7 @@ class LocalStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         cuales son temas y cuales sidecars.
         """
         found = self._scan_files()
+        self._read_missing_media(found)
         seen: set[str] = set()
         for key, size, mtime in found:
             if os.path.splitext(key)[1].lower() in IMAGE_EXTS:
