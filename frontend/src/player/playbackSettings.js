@@ -1,4 +1,4 @@
-import { CROSSFADE_KEY, crossfade, secondsToStep, stepToSeconds } from "../settings/playbackSettings.js";
+import { CROSSFADE_KEY, crossfade, secondsToStep, skipSilence, stepToSeconds } from "../settings/playbackSettings.js";
 
 /* ---------------------------------------------------------------------------
    AJUSTE DE REPRODUCCION: CROSSFADE
@@ -20,9 +20,6 @@ export function normalizeCrossfade(value) {
   return Math.min(CROSSFADE_MAX_S, Math.max(CROSSFADE_MIN_S, Math.round(n * 2) / 2));
 }
 
-/* Stub minimo hasta que B3 conecte el ajuste real: encendido por defecto. */
-export const getSkipSilence = () => true;
-
 export const getCrossfade = () => stepToSeconds(crossfade.get());
 export const setCrossfade = (seconds) => {
   const next = normalizeCrossfade(seconds);
@@ -30,6 +27,9 @@ export const setCrossfade = (seconds) => {
   return next;
 };
 export const subscribeCrossfade = (fn) => crossfade.subscribe(() => fn(getCrossfade()));
+
+export const getSkipSilence = () => skipSilence.get();
+export const subscribeSkipSilence = (fn) => skipSilence.subscribe(() => fn(getSkipSilence()));
 
 export const prefersReducedMotion = () =>
   typeof window !== "undefined" &&

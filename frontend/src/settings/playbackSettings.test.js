@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
-  CROSSFADE_MAX, QUALITY_OPTIONS, autoSaver, crossfade, crossfadeLabel,
+  CROSSFADE_MAX, QUALITY_OPTIONS, SKIP_SILENCE_KEY, autoSaver, crossfade, crossfadeLabel,
   effectiveQuality, onMobileData, quality, readAutoSaver, readCrossfade,
-  readQuality, withStreamQuality,
+  readQuality, readSkipSilence, skipSilence, withStreamQuality,
 } from "./playbackSettings.js";
 
 const store = (values) => ({ getItem: (k) => (k in values ? values[k] : null) });
@@ -18,6 +18,15 @@ describe("lectura y valores por defecto", () => {
     expect(readAutoSaver(store({}))).toBe(true);
     expect(readAutoSaver(store({ "spitifo:stream-auto-saver": "false" }))).toBe(false);
     expect(readAutoSaver(store({ "spitifo:stream-auto-saver": true }))).toBe(true);
+  });
+
+  it("saltar silencios: encendido por defecto, solo «true»/«false» mandan", () => {
+    expect(SKIP_SILENCE_KEY).toBe("spitifo.playback.skip-silence");
+    expect(readSkipSilence(store({}))).toBe(true);
+    expect(readSkipSilence(store({ "spitifo.playback.skip-silence": "false" }))).toBe(false);
+    expect(readSkipSilence(store({ "spitifo.playback.skip-silence": "true" }))).toBe(true);
+    expect(readSkipSilence(store({ "spitifo.playback.skip-silence": "raro" }))).toBe(true);
+    expect(readSkipSilence(store({ "spitifo.playback.skip-silence": true }))).toBe(true);
   });
 
   it("crossfade: 0..4 en medios segundos, hasta 2 s", () => {
@@ -70,5 +79,12 @@ describe("cuándo se aplica el ahorro", () => {
     expect(withStreamQuality(url)).toBe(`${url}&quality=saver`);
     quality.set("auto");
     expect(withStreamQuality(url)).toBe(url);
+  });
+
+  it("el valor guardado de saltar silencios llega a skipSilence", () => {
+    skipSilence.set(false);
+    expect(skipSilence.get()).toBe(false);
+    skipSilence.set(true);
+    expect(skipSilence.get()).toBe(true);
   });
 });
