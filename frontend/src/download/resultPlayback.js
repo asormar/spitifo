@@ -7,6 +7,7 @@ import { prepareStream } from "./api.js";
 import { listenArchive } from "./ArchiveListenButton.jsx";
 import { resolveResult } from "./resolveResult.js";
 import { rowPlayPlan } from "./rowPlayPlan.js";
+import { mainArtist } from "./searchQueue.js";
 import { fetchTrackMatch } from "./searchWaves.js";
 import { auditionKey, canStream, previewKey, previewTrack, streamKey, streamQueue, streamTrack } from "./streamTrack.js";
 
@@ -103,7 +104,13 @@ export async function resultTrackFor(t, { query = "", source = null } = {}) {
    la lista se lee recien al tocar. */
 export const queueOf = (queue) => (typeof queue === "function" ? queue() : queue);
 
-export function useResultPlayback({ t, query = "", queue = [], source = null }) {
+/* `afterQueue` (solo la lista de canciones de Buscar): lista de pistas —o
+   funcion estable llamada con el resultado elegido— que sigue a esta fila en
+   la cola. Sin el, la cola es la de siempre: los resultados de la lista. Con
+   el, suena solo la elegida y detras vienen esas pistas (la biblioteca del
+   mismo artista); si no hay ninguna, la cola termina en la elegida y el
+   origen que se anuncia es el de siempre. */
+export function useResultPlayback({ t, query = "", queue = [], source = null, afterQueue = null }) {
   const show = useShow();
   const [resolving, setResolving] = useState(false);
   const seq = useRef(0);
@@ -160,7 +167,22 @@ export function useResultPlayback({ t, query = "", queue = [], source = null }) 
     const state = engine.getState();
     if (mine(state)) return engine.toggle();
 
+    /* Lo que sigue a la elegida y el origen que se anuncia: con biblioteca
+       detras, «Más de <artista> en tu biblioteca»; sin ella, el de la fila. */
+    const afterFor = (played) => {
+      if (!afterQueue) return null;
+      const after = (typeof afterQueue === "function" ? afterQueue(played) : afterQueue) || [];
+      return {
+        after,
+        source: after.length ? `libartist:${mainArtist(played?.artist)}` : source,
+      };
+    };
+    const playAfter = (track, a) =>
+      engine.play(track, { queue: [track, ...a.after], index: 0, source: a.source });
+
     if (plan === "stream") {
+      const a = afterFor(t);
+      if (a) return playAfter(streamTrack(t, a.source), a);
       const { queue: lista, index } = streamQueue(queueOf(queue), t, source);
       return engine.play(lista[index], { queue: lista, index, source });
     }
@@ -170,7 +192,11 @@ export function useResultPlayback({ t, query = "", queue = [], source = null }) 
          mientras la red contesta, igual que en resolve y eager. */
       setResolving(true);
       try {
-        const ok = await listenArchive(t, query || t.title);
+        const a = afterFor(t);
+        const opts = a
+          ? { player: { play: (pista) => playAfter(pista, a) } }
+          : undefined;
+        const ok = await listenArchive(t, query || t.title, opts);
         if (!alive.current || intento !== seq.current) return;
         if (!ok) fail();
       } finally {
@@ -178,7 +204,11 @@ export function useResultPlayback({ t, query = "", queue = [], source = null }) 
       }
       return;
     }
-    if (plan === "preview") return engine.play(previewTrack(t));
+    if (plan === "preview") {
+      const a = afterFor(t);
+      const track = previewTrack(t);
+      return a ? playAfter(track, a) : engine.play(track);
+    }
 
     /* resolve y eager (fila de una ola): un toque a la vez, y solo cuenta
        el ultimo. Los dos comparten el spinner y las guardias de seq. */
@@ -194,10 +224,18 @@ export function useResultPlayback({ t, query = "", queue = [], source = null }) 
         : await resolveResult(t, query, (url, opts) => fetch(url, { ...opts, signal: ac.signal }));
       if (!alive.current || intento !== seq.current) return;
       if (canStream(full)) {
-        const { queue: lista, index } = streamQueue([full], full, source);
-        engine.play(lista[index], { queue: lista, index, source });
+        const a = afterFor(full);
+        if (a) {
+          playAfter(streamTrack(full, a.source), a);
+        } else {
+          const { queue: lista, index } = streamQueue([full], full, source);
+          engine.play(lista[index], { queue: lista, index, source });
+        }
       } else if (full?.preview_url || t.preview_url) {
-        engine.play(previewTrack({ ...t, preview_url: full?.preview_url || t.preview_url }));
+        const a = afterFor(t);
+        const track = previewTrack({ ...t, preview_url: full?.preview_url || t.preview_url });
+        if (a) playAfter(track, a);
+        else engine.play(track);
       } else {
         fail();
       }
@@ -209,7 +247,7 @@ export function useResultPlayback({ t, query = "", queue = [], source = null }) 
       busy.current = false;
       if (alive.current && intento === seq.current) setResolving(false);
     }
-  }, [t, query, queue, source, show, fail, key]);
+  }, [t, query, queue, source, afterQueue, show, fail, key]);
 
   return { play, intent: intent.handlers, isCurrent, playing, resolving };
 }

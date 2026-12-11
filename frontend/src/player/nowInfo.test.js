@@ -50,6 +50,20 @@ describe("sourceCaption", () => {
     expect(sourceCaption("search:nick", track).name).toBe("Resultados de «nick»");
   });
 
+  it("names the library songs queued after a search result, even while streaming", () => {
+    const s = { kind: "stream", meta: "Jamiroquai · Travelling Without Moving" };
+    expect(sourceCaption("libartist:Jamiroquai", track)).toEqual({
+      head,
+      name: "Más de Jamiroquai en tu biblioteca",
+    });
+    expect(sourceCaption("libartist:Jamiroquai", s)).toEqual({
+      head,
+      name: "Más de Jamiroquai en tu biblioteca",
+    });
+    /* Sin artista no hay "más de": el stream conserva su cabecera. */
+    expect(sourceCaption("libartist:", s).head).toBe("En streaming");
+  });
+
   it("falls back to the album, else the artist, without a source", () => {
     expect(sourceCaption(null, track).name).toBe("Skeleton Tree");
     expect(sourceCaption(undefined, { kind: "library", meta: "Nick Cave" }).name).toBe("Nick Cave");

@@ -83,7 +83,7 @@ export const factsOf = (t) =>
     .filter(Boolean)
     .join(" · ");
 
-export const ResultRow = memo(function ResultRow({ t, i, query, busy, downloaded, onDl, onMenu, queue, source, variant, albumArtist }) {
+export const ResultRow = memo(function ResultRow({ t, i, query, busy, downloaded, onDl, onMenu, queue, source, afterQueue, variant, albumArtist }) {
   const v = verdictOf(t, useVerdict(verdictKey(t, query)));
   /* «Sin verificar» y «Solo 30 s» no son veredictos: solo se pintan los que
      dicen algo despues de mirar el archivo. */
@@ -114,7 +114,7 @@ export const ResultRow = memo(function ResultRow({ t, i, query, busy, downloaded
   const plan = rowPlayPlan(t);
   const state = matchState(t);
   const chip = rowChip(t, plan);
-  const { play, intent, isCurrent, playing, resolving } = useResultPlayback({ t, query, queue, source });
+  const { play, intent, isCurrent, playing, resolving } = useResultPlayback({ t, query, queue, source, afterQueue });
   const dls = useDl(t, busy, downloaded);
   /* El anillo se queda en pantalla mientras corre Y mientras esta fallido: un
      error no puede volver la fila a su estado de "nunca se intento". */

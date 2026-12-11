@@ -25,6 +25,9 @@ import { needsProgress, progressOf } from "./searchProgress.js";
 import { OFFLINE, YT_OFF, shelfErrorText, typoBody, typoHead } from "./searchNotices.js";
 import { rememberRecent } from "./recentSearches.js";
 import useLibraryHits from "./useLibraryHits.js";
+import { libraryAfter } from "./searchQueue.js";
+import { playableEntries } from "../listen/offline.js";
+import { tracksFor } from "../player/savedTrack.js";
 import { searchTyped } from "./searchDraft.js";
 import { notePaste } from "./pasteLink.js";
 import PasteNote from "./PasteNote.jsx";
@@ -87,7 +90,7 @@ export default function SearchScreen({
   const show = useShow();
   /* Token del padre: una resolucion de artista que espera la red no debe
      navegar si el usuario se movio mientras tanto. */
-  const { ctx: listenCtx } = useListen();
+  const { ctx: listenCtx, model } = useListen();
   /* Foco tras buscar: el boton de un ejemplo se desmonta al buscar y el foco
      caia al <body>; en escritorio, ademas, toda busqueda terminada lleva el
      foco a los resultados (tambien las que llegan de la barra de arriba).
@@ -392,6 +395,22 @@ export default function SearchScreen({
   shownRef.current = shown;
   const getQueue = useCallback(() => shownRef.current, []);
 
+  /* Lo que sigue a una cancion de esta lista: las del mismo artista que ya
+     estan en la biblioteca (guardadas o descargadas), convertidas a pistas
+     como en Escuchar y sin las que sin conexion no pueden sonar. Se arma al
+     tocar, solo con las del artista, y la funcion es estable por refs para
+     que las filas memo no se repinten cuando la biblioteca cambia. */
+  const modelRef = useRef(model);
+  modelRef.current = model;
+  const onlineRef = useRef(online);
+  onlineRef.current = online;
+  const getAfter = useCallback((t) => {
+    const m = modelRef.current;
+    if (!m?.entries?.length) return [];
+    const after = playableEntries(libraryAfter(t, m.entries), onlineRef.current);
+    return after.length ? tracksFor(after, m.byKey, m.savedById) : [];
+  }, []);
+
   /* Escribir ya muestra sugerencias baratas: la biblioteca en memoria primero
      y una peticion ligera a iTunes al dejar de teclear. YouTube espera a elegir. */
   const lib = useLibraryHits(active);
@@ -692,6 +711,7 @@ export default function SearchScreen({
                     onDl={onDl}
                     onMenu={openResultMenu}
                     queue={getQueue}
+                    afterQueue={getAfter}
                     source={query ? `search:${query}` : null}
                   />
                 )
