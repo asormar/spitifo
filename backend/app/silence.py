@@ -3,10 +3,20 @@
 Se corta solo el principio y el final de cada cancion, y solo al reproducir:
 los archivos nunca se tocan. Silencio = por debajo de **-45 dBFS**, solo en
 los bordes (un silencio en el medio, o un fundido que no baja de -45 dB, se
-respeta entero). Lo mide `ffmpeg silencedetect` en una sola pasada:
+respeta entero). Lo mide decodificando SOLO los bordes con el ffmpeg que
+hay en el dispositivo (en Android es un build recortado sin el filtro
+historico de deteccion): la cabeza (primeros 6 s) y la cola (ultimos 16 s, con
+`-sseof`) salen como WAV mono de 8 kHz por la salida estandar y las
+muestras se barren aca en ventanas de 10 ms:
 
-    ffmpeg -hide_banner -nostats -i <archivo> -vn \
-      -af silencedetect=noise=-45dB:d=0.1 -f null -
+    ffmpeg -hide_banner -nostats -v error -i <archivo> -vn -t 6 \
+      -ac 1 -ar 8000 -af aformat=sample_fmts=s16 -f wav pipe:1
+
+La duracion total solo decide si el archivo es corto (un solo decode) y
+sale de ffprobe, que tambien viaja en el build recortado; si no esta o no
+la sabe decir, la cabeza que termina antes de su ventana llego al EOF y
+es el archivo entero. El tail se mide contra el fin del chunk de cola,
+asi que ni siquiera hace falta para archivos largos.
 
 El resultado se guarda por dispositivo y por mes, espejo exacto de
 `fileinfo` (`backend/app/fileinfo.py`):
@@ -35,13 +45,14 @@ Sin ffmpeg, con timeout o con un error de parseo no hay registro y esta
 funcion devuelve None: jamas levanta hacia quien la llama, y una descarga
 nunca falla por esto. Solo audio: los videos no se analizan en esta version.
 
-Este modulo es la parte pura (parseo de la salida de ffmpeg, validacion,
-armado del registro, el join con la lista) mas el mixin que usan los dos
-adapters con sus hooks de archivo, el analisis oportunista sobre lo que ya
-esta en el dispositivo y el relleno local.
+Este modulo es la parte pura (barrido de muestras, validacion, armado del
+registro, el join con la lista) mas el mixin que usan los dos adapters con
+sus hooks de archivo, el analisis oportunista sobre lo que ya esta en el
+dispositivo y el relleno local.
 """
 from __future__ import annotations
 
+import io
 import json
 import logging
 import math
@@ -49,8 +60,11 @@ import queue
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import time
+import wave
+from array import array
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -77,20 +91,37 @@ _SILENCE_FILE_RE = re.compile(
 #: Cuanto vale la vista en memoria antes de releer los archivos.
 TTL = 30.0
 
-#: Umbral y duracion minima de `silencedetect` (el contrato acordado).
+#: Umbral (el contrato acordado) y silencio minimo para reportar un borde:
+#: menos de 0.1 s de borde se lee como 0, igual que el `d=0.1` historico.
 NOISE_DB = -45
 MIN_SILENCE_S = 0.1
 
-#: Tolerancia para decir "empieza en ~0" / "termina en el final": el primer
-#: fotograma decodificado y el `Duration:` del contenedor no coinciden al
-#: milisegundo, y un MP3/AAC trae padding de encoder.
-EDGE_TOLERANCE_S = 0.05
-TAIL_TOLERANCE_S = 0.1
+#: Pico por debajo del cual una ventana de 10 ms cuenta como silencio:
+#: -45 dBFS sobre el rango de un s16 (+-32768) es ~184.
+SILENCE_PEAK = 10 ** (NOISE_DB / 20) * 32768
 
-#: Tope de un analisis. Decodificar con `silencedetect` va mucho mas rapido
-#: que el tiempo real incluso en un telefono; pasado esto algo anda mal y
-#: es mejor no tener registro (el relleno reintenta en el proximo arranque)
-#: que colgar el hilo que analiza.
+#: Los bordes que se decodifican. La cabeza cubre cualquier intro callada
+#: que el motor vaya a recortar (tope 5 s) y la cola cualquier outro
+#: recortable (tope 15 s): fuera de esas ventanas solo se guarda el valor
+#: medido, que el motor descarta por su tope.
+LEAD_WINDOW_S = 6.0
+TAIL_WINDOW_S = 16.0
+
+#: Ancho del barrido y formato de los chunks: mono, s16, 8 kHz alcanza y
+#: sobra para una ventana de 10 ms, y son 16 KB/s de WAV por el pipe.
+WINDOW_S = 0.01
+SAMPLE_RATE = 8000
+
+#: Cuanto antes de su ventana tiene que terminar el chunk de cabeza para
+#: dar por probado que llego al EOF (es el archivo entero) aun sin
+#: duracion conocida. La granularidad de un fotograma a 8 kHz es de
+#: centesimas, asi que 0.25 s de margen no confunde un archivo largo.
+HEAD_EOF_MARGIN_S = 0.25
+
+#: Tope de un analisis. Decodificar como mucho 22 s de audio va mucho mas
+#: rapido que el tiempo real incluso en un telefono; pasado esto algo
+#: anda mal y es mejor no tener registro (el relleno reintenta en el
+#: proximo arranque) que colgar el hilo que analiza.
 TIMEOUT_S = 120.0
 
 
@@ -412,92 +443,215 @@ class SilenceStorageMixin:
 
 
 # ------------------------------------------------------------------- deteccion
-_DURATION_RE = re.compile(
-    r"Duration:\s*(\d+):(\d{1,2}):(\d{1,2}(?:\.\d+)?)")
-_SILENCE_RE = re.compile(
-    r"silence_(?P<kind>start|end):\s*(?P<at>-?\d+(?:\.\d+)?)")
 
 
-def parse_silencedetect(text: str) -> dict | None:
-    """Lo que dice la salida de ffmpeg: `{"lead_s", "tail_s"}` o None.
+def edges_from_samples(samples, rate: int) -> dict:
+    """`{"lead_s", "tail_s"}` de una secuencia de muestras s16 mono.
 
-    Puro (sin subprocesso), para poder probarlo sin ffmpeg. Solo cuentan los
-    BORDES: el primer segmento si empieza en ~0 (su fin es `lead_s`) y el
-    ultimo si termina en el final (`duration - start` es `tail_s`). Un
-    silencio en el medio nunca es el primero ni el ultimo: no se toca. Sin
-    `Duration:` no hay forma de saber donde termina el archivo: None. Un
-    segmento de silencio abierto al llegar el EOF se cierra en la duracion.
+    Puro (sin subprocesso), para poder probarlo sin ffmpeg. Las muestras
+    son UN extracto cuyos extremos son los bordes a medir (el archivo
+    entero en un archivo corto, o el chunk de cabeza/de cola en uno
+    largo, del que solo se usa el borde que toca): `lead_s` es el
+    instante en que suena la primera ventana no silenciosa y `tail_s` el
+    silencio que sigue a la ultima, ambos contra los extremos del
+    extracto. Un silencio en el medio nunca es el primero ni el ultimo:
+    no se toca. Un borde de menos de 0.1 s se lee como 0. Sin sonido en
+    todo el extracto, ambos bordes miden el extracto entero: en los
+    chunks reales eso da 6.0 de cabeza o 16.0 de cola, valores que el
+    motor descarta por sus topes.
     """
-    if not text:
-        return None
-    found = _DURATION_RE.search(text)
-    if not found:
+    if not rate or rate <= 0 or not samples:
+        return {"lead_s": 0.0, "tail_s": 0.0}
+    window = max(1, int(round(rate * WINDOW_S)))
+    duration = len(samples) / rate
+    first = last = None
+    for start in range(0, len(samples), window):
+        peak = 0
+        for value in samples[start:start + window]:
+            if value < 0:
+                value = -value
+            if value > peak:
+                peak = value
+                if peak >= SILENCE_PEAK:
+                    break
+        if peak < SILENCE_PEAK:
+            continue
+        index = start // window
+        if first is None:
+            first = index
+        last = index
+    if first is None:
+        whole = round(duration, 3)
+        return {"lead_s": whole, "tail_s": whole}
+    lead = first * window / rate
+    if lead < MIN_SILENCE_S:
+        lead = 0.0
+    end_last = min((last + 1) * window, len(samples)) / rate
+    tail = duration - end_last
+    if tail < MIN_SILENCE_S:
+        tail = 0.0
+    return {"lead_s": round(lead, 3), "tail_s": round(tail, 3)}
+
+
+def _wav_samples(data: bytes) -> tuple[array, int] | None:
+    """Muestras s16 y rate de un WAV mono en memoria, o None si no lo es.
+
+    El WAV llega por un pipe, asi que su cabecera trae el largo del chunk
+    de datos en el maximo entero: `readframes` lee hasta el EOF real del
+    buffer y el largo verdadero sale de las muestras leidas, no del header.
+    """
+    if not data:
         return None
     try:
-        duration = (int(found.group(1)) * 3600 + int(found.group(2)) * 60
-                    + float(found.group(3)))
-    except ValueError:
+        with wave.open(io.BytesIO(data), "rb") as wav:
+            if wav.getnchannels() != 1 or wav.getsampwidth() != 2:
+                return None
+            rate = wav.getframerate()
+            raw = wav.readframes(wav.getnframes())
+    except Exception:
         return None
-    if not math.isfinite(duration) or duration <= 0:
+    if len(raw) % 2:
+        raw = raw[:-1]
+    samples = array("h")
+    samples.frombytes(raw)
+    if sys.byteorder == "big":
+        samples.byteswap()
+    return samples, rate
+
+
+def _seconds_arg(value: float) -> str:
+    """`6.0` -> `"6"`: la forma corta, igual en todos los ffmpeg."""
+    return "%g" % value
+
+
+def _decode_chunk(ffmpeg: str, path, *, tail: bool = False,
+                  limit_s: float | None = None,
+                  timeout_s: float) -> tuple[array, int] | None:
+    """Decodifica UN chunk como WAV s16 mono de 8 kHz por el pipe.
+
+    Solo usa lo que el build recortado de Android trae (`scripts/ffmpeg/
+    build.sh`: demuxers/decoders de audio, `aresample`/`aformat` y el
+    muxer `wav` con `pcm_s16le`), sin ningun filtro de deteccion. Con
+    `tail` el chunk es el final del archivo (`-sseof` antes de `-i`); con
+    `limit_s` se corta a esa duracion desde el inicio. Un ffmpeg que
+    sale con error se loguea en WARNING con la primera linea de su
+    stderr: en DEBUG costo que nadie viera el build sin el filtro.
+    """
+    if timeout_s <= 0:
         return None
+    command = [ffmpeg, "-hide_banner", "-nostats", "-v", "error"]
+    if tail:
+        command += ["-sseof", "-" + _seconds_arg(TAIL_WINDOW_S)]
+    command += ["-i", str(path), "-vn"]
+    if limit_s is not None:
+        command += ["-t", _seconds_arg(limit_s)]
+    command += ["-ac", "1", "-ar", str(SAMPLE_RATE),
+                "-af", "aformat=sample_fmts=s16",
+                "-c:a", "pcm_s16le", "-f", "wav", "pipe:1"]
+    try:
+        proc = subprocess.run(command, capture_output=True,
+                              timeout=timeout_s)
+    except Exception as exc:
+        log.warning("ffmpeg de %s no corrio: %s: %s",
+                    path, type(exc).__name__, exc)
+        return None
+    if proc.returncode != 0:
+        text = (proc.stderr or b"").decode("utf-8", errors="replace")
+        first_line = next((line for line in text.splitlines()
+                           if line.strip()), "")
+        log.warning("ffmpeg de %s salio con %s: %s",
+                    path, proc.returncode, first_line)
+        return None
+    decoded = _wav_samples(proc.stdout or b"")
+    if decoded is None:
+        log.warning("ffmpeg de %s no devolvio un WAV legible", path)
+        return None
+    return decoded
 
-    segments: list[tuple[float, float]] = []
-    abierto: float | None = None
-    for match in _SILENCE_RE.finditer(text):
-        at = float(match.group("at"))
-        if match.group("kind") == "start":
-            if abierto is None:
-                abierto = at
-        elif abierto is not None:
-            segments.append((abierto, at))
-            abierto = None
-    if abierto is not None:
-        segments.append((abierto, duration))
 
-    lead = 0.0
-    tail = 0.0
-    lead_idx = -1
-    if segments and segments[0][0] <= EDGE_TOLERANCE_S:
-        lead = max(0.0, segments[0][1])
-        lead_idx = 0
-    if segments and lead_idx != len(segments) - 1:
-        start, end = segments[-1]
-        if end >= duration - TAIL_TOLERANCE_S:
-            tail = max(0.0, duration - start)
-    lead = round(min(lead, duration), 3)
-    tail = round(min(tail, duration), 3)
-    return {"lead_s": lead, "tail_s": tail}
+def _probe_duration_s(path, timeout_s: float) -> float | None:
+    """Duracion del contenedor segun ffprobe, o None si no la sabe.
+
+    Solo decide si el archivo es corto (un decode entero alcanza). Es una
+    pista, no una verdad: sin ffprobe, con error o con un formato que no
+    declara duracion devuelve None y `detect_silence` sigue con la
+    cabeza y la cola, que no necesitan la duracion para nada.
+    """
+    ffprobe = shutil.which("ffprobe")
+    if ffprobe is None or timeout_s <= 0:
+        return None
+    try:
+        proc = subprocess.run(
+            [ffprobe, "-v", "error", "-show_entries", "format=duration",
+             "-of", "default=noprint_wrappers=1:nokey=1", str(path)],
+            capture_output=True, timeout=timeout_s)
+    except Exception:
+        return None
+    if proc.returncode != 0:
+        return None
+    try:
+        value = float((proc.stdout or b"").decode(
+            "utf-8", errors="replace").strip().splitlines()[0])
+    except (IndexError, ValueError):
+        return None
+    return value if math.isfinite(value) and value > 0 else None
 
 
 def detect_silence(path, timeout: float = TIMEOUT_S) -> dict | None:
     """Mide el silencio de borde de `path` con ffmpeg. None si no se pudo.
 
     Un `{"lead_s": 0.0, "tail_s": 0.0}` es un resultado valido ("analizado,
-    sin nada que saltar"); None es "no se sabe" (sin ffmpeg, timeout, error
-    de parseo), y el relleno lo reintenta. Nunca levanta: quien llama decide
-    en silencio si una descarga puede seguir sin el registro.
+    sin nada que saltar"); None es "no se sabe" (sin ffmpeg, timeout,
+    error de decode), y el relleno lo reintenta. Nunca levanta: quien
+    llama decide en silencio si una descarga puede seguir sin el registro.
+
+    Archivo corto (<= ventana de cabeza segun ffprobe, o una cabeza
+    decodificada que termina antes de su ventana porque llego al EOF):
+    un solo decode entero y ambos bordes salen de el. Archivo largo:
+    cabeza de 6 s para el `lead_s` y cola de 16 s para el `tail_s`, cada
+    una medida contra su propio extremo.
     """
     ffmpeg = shutil.which("ffmpeg")
     if ffmpeg is None:
         return None
     try:
-        proc = subprocess.run(
-            [ffmpeg, "-hide_banner", "-nostats", "-i", str(path), "-vn",
-             "-af", f"silencedetect=noise={NOISE_DB}dB:d={MIN_SILENCE_S}",
-             "-f", "null", "-"],
-            capture_output=True, timeout=timeout)
+        deadline = time.monotonic() + timeout
+
+        def remaining() -> float:
+            return deadline - time.monotonic()
+
+        duration = _probe_duration_s(path, remaining())
+        if duration is not None and duration <= LEAD_WINDOW_S:
+            decoded = _decode_chunk(ffmpeg, path, timeout_s=remaining())
+            if decoded is None:
+                return None
+            samples, rate = decoded
+            return edges_from_samples(samples, rate)
+
+        decoded = _decode_chunk(ffmpeg, path, limit_s=LEAD_WINDOW_S,
+                                timeout_s=remaining())
+        if decoded is None:
+            return None
+        head, head_rate = decoded
+        head_edges = edges_from_samples(head, head_rate)
+        # Sin duracion conocida: una cabeza que termina mucho antes de
+        # su ventana llego al EOF decodificando desde el inicio, asi que
+        # es el archivo entero y el tail sale de la misma pasada.
+        if head_rate and len(head) / head_rate < (
+                LEAD_WINDOW_S - HEAD_EOF_MARGIN_S):
+            return head_edges
+
+        decoded_tail = _decode_chunk(ffmpeg, path, tail=True,
+                                     timeout_s=remaining())
+        if decoded_tail is None:
+            return None
+        tail_samples, tail_rate = decoded_tail
+        return {"lead_s": head_edges["lead_s"],
+                "tail_s": edges_from_samples(
+                    tail_samples, tail_rate)["tail_s"]}
     except Exception as exc:
-        log.warning("silencedetect de %s no corrio: %s: %s",
+        log.warning("detect_silence de %s no se pudo medir: %s: %s",
                     path, type(exc).__name__, exc)
-        return None
-    if proc.returncode != 0:
-        log.debug("silencedetect de %s salio con %s", path, proc.returncode)
-        return None
-    text = (proc.stderr or b"").decode("utf-8", errors="replace")
-    try:
-        return parse_silencedetect(text)
-    except Exception as exc:
-        log.warning("silencedetect de %s no se pudo parsear: %s", path, exc)
         return None
 
 

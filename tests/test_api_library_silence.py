@@ -156,6 +156,30 @@ def test_silence_registro_cero_cero_es_200(api):
     assert r.json() == {"lead_s": 0.0, "tail_s": 0.0}
 
 
+@pytest.mark.parametrize("key", ["yt:WT-VE9OyAJk",
+                                 "ia:olivia-1969/01 Olivia.mp3"])
+def test_silence_id_guardado_sin_archivo_es_204(api, key):
+    # El motor pide el recorte de las guardadas por streaming con su id
+    # (`yt:`/`ia:`), que no es una clave de biblioteca: no hay nada que
+    # medir ni que recortar, y un 400 le haria loguear un error.
+    client, root, _ = api
+    _plantar(root, "A/a.mp3")
+
+    r = client.get("/api/silence", params={"key": key})
+    assert r.status_code == 204
+    assert not r.content
+
+
+@pytest.mark.parametrize("key", ["yt:../../etc/passwd.mp3",
+                                 "ia:ident/../a.mp3"])
+def test_silence_id_guardado_con_traversal_es_400(api, key):
+    client, root, _ = api
+    _plantar(root, "A/a.mp3")
+
+    r = client.get("/api/silence", params={"key": key})
+    assert r.status_code == 400
+
+
 @pytest.mark.parametrize("key", ["../A/a.mp3", "/A/a.mp3", "A/../a.mp3",
                                  "A\\a.mp3", "", "A//a.mp3"])
 def test_silence_clave_invalida_es_400(api, key):

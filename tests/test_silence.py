@@ -1,6 +1,6 @@
-"""Silencio de borde (`silence.py`): parseo, libro por dispositivo y analisis.
+"""Silencio de borde (`silence.py`): barrido, libro por dispositivo y analisis.
 
-Todo OFFLINE: el parseo se prueba con la salida de ffmpeg como texto; la
+Todo OFFLINE: el barrido se prueba directo sobre muestras, sin ffmpeg; la
 integracion usa un WAV sintetico generado con `wave` de la stdlib (se salta
 si no hay ffmpeg) y el Drive falso de `tests/fake_drive.py`. Nada baja un
 archivo de la nube solo para analizarlo: ese es un contrato que se prueba.
@@ -10,6 +10,7 @@ from __future__ import annotations
 import math
 import shutil
 import struct
+import subprocess
 import threading
 import time
 import wave
@@ -21,8 +22,9 @@ import pytest
 from backend.app import silence
 from backend.app.silence import (SilenceBook, SilenceFormatError, analyse_key,
                                  backfill_local, clean_record, detect_silence,
-                                 make_record, parse_silence_file, parse_silencedetect,
-                                 schedule_analysis, silence_file, silence_fields,
+                                 edges_from_samples, make_record,
+                                 parse_silence_file, schedule_analysis,
+                                 silence_file, silence_fields,
                                  start_local_backfill, valid_record, with_silence)
 from backend.app.storage.local import STATE_DIR, LocalStorage
 
@@ -40,63 +42,81 @@ def _rec(**over) -> dict:
     return base
 
 
-# ------------------------------------------------------------------ el parseo
-def _ffmpeg(*segments, duration: float = 10.0) -> str:
-    lineas = [f"  Duration: 00:00:{duration:05.2f}, start: 0.000000, "
-              "bitrate: 705 kb/s"]
-    for start, end in segments:
-        lineas.append(f"[Parsed_silencedetect_0 @ 0x0] silence_start: {start}")
-        lineas.append(f"[Parsed_silencedetect_0 @ 0x0] silence_end: {end} "
-                      f"| silence_duration: {end - start}")
-    return "\n".join(lineas)
+# -------------------------------------------------------------- el barrido
+# Una ventana son 80 muestras a 8 kHz. El barrido es puro: se prueba sin
+# ffmpeg, con las mismas muestras que desarma el decode de los chunks.
+PURE_RATE = 8000
 
 
-def test_parseo_solo_silencio_al_principio():
-    assert parse_silencedetect(_ffmpeg((0, 1.25))) == {
+def _silencio(seconds: float, rate: int = PURE_RATE) -> list[int]:
+    return [0] * int(round(seconds * rate))
+
+
+def _tono(seconds: float, amp: int = 12000, rate: int = PURE_RATE) -> list[int]:
+    return [int(amp * math.sin(2 * math.pi * 440 * i / rate))
+            for i in range(int(round(seconds * rate)))]
+
+
+def test_edges_solo_silencio_al_principio():
+    samples = _silencio(1.25) + _tono(2)
+    assert edges_from_samples(samples, PURE_RATE) == {
         "lead_s": 1.25, "tail_s": 0.0}
 
 
-def test_parseo_solo_silencio_al_final():
-    assert parse_silencedetect(_ffmpeg((7.5, 10.0))) == {
+def test_edges_solo_silencio_al_final():
+    samples = _tono(2) + _silencio(2.5)
+    assert edges_from_samples(samples, PURE_RATE) == {
         "lead_s": 0.0, "tail_s": 2.5}
 
 
-def test_parseo_un_silencio_en_el_medio_no_se_toca():
-    assert parse_silencedetect(_ffmpeg((4.0, 6.0))) == {
+def test_edges_un_silencio_en_el_medio_no_se_toca():
+    samples = _tono(1) + _silencio(2) + _tono(1)
+    assert edges_from_samples(samples, PURE_RATE) == {
         "lead_s": 0.0, "tail_s": 0.0}
 
 
-def test_parseo_ambos_bordes_y_el_medio_intacto():
-    out = parse_silencedetect(_ffmpeg((0, 1.0), (4.0, 6.0), (8.0, 10.0)))
-    assert out == {"lead_s": 1.0, "tail_s": 2.0}
+def test_edges_ambos_bordes_y_el_medio_intacto():
+    samples = (_silencio(1) + _tono(1) + _silencio(2) + _tono(1)
+               + _silencio(2))
+    assert edges_from_samples(samples, PURE_RATE) == {
+        "lead_s": 1.0, "tail_s": 2.0}
 
 
-def test_parseo_sin_segmentos_es_analizado_y_limpio():
-    # Un fundido que no baja de -45 dB no produce segmento: se toca entero.
-    assert parse_silencedetect(_ffmpeg()) == {"lead_s": 0.0, "tail_s": 0.0}
+def test_edges_archivo_corto_calcula_ambos_bordes():
+    samples = _silencio(0.5) + _tono(2.5) + _silencio(1)
+    assert edges_from_samples(samples, PURE_RATE) == {
+        "lead_s": 0.5, "tail_s": 1.0}
 
 
-def test_parseo_el_ultimo_segmento_tiene_que_llegar_al_final():
-    assert parse_silencedetect(_ffmpeg((8.0, 9.0))) == {
+def test_edges_tono_quieto_sobre_el_umbral_cuenta_como_sonido():
+    # ~-30 dBFS de punta a punta: nunca baja de -45 dB, se toca entero.
+    amp = int(32768 * 10 ** (-30 / 20))
+    assert edges_from_samples(_tono(2, amp=amp), PURE_RATE) == {
         "lead_s": 0.0, "tail_s": 0.0}
 
 
-def test_parseo_el_primero_tiene_que_empezar_en_cero():
-    # Sonido al principio y silencio recien despues: no es borde.
-    assert parse_silencedetect(_ffmpeg((0.3, 2.0), (8.0, 10.0))) == {
-        "lead_s": 0.0, "tail_s": 2.0}
+def test_edges_el_umbral_es_el_pico_de_menos_45_db():
+    # 10**(-45/20) * 32768 ~= 184.3: un pico de 184 es silencio, 185 suena.
+    assert edges_from_samples([184] * PURE_RATE, PURE_RATE) == {
+        "lead_s": 1.0, "tail_s": 1.0}
+    assert edges_from_samples([185] * PURE_RATE, PURE_RATE) == {
+        "lead_s": 0.0, "tail_s": 0.0}
 
 
-def test_parseo_silencio_abierto_al_eof_se_cierra_en_la_duracion():
-    texto = (_ffmpeg() + "\n[Parsed_silencedetect_0 @ 0x0] "
-             "silence_start: 8.0")
-    assert parse_silencedetect(texto) == {"lead_s": 0.0, "tail_s": 2.0}
+def test_edges_todo_silencio_devuelve_la_ventana_entera():
+    # Cabeza de 6 s muda: lead 6.0 (el motor no lo recorta, su tope es 5).
+    assert edges_from_samples(_silencio(silence.LEAD_WINDOW_S),
+                              PURE_RATE) == {"lead_s": 6.0, "tail_s": 6.0}
+    # Cola de 16 s muda: tail 16.0 (el motor no lo recorta, su tope es 15).
+    assert edges_from_samples(_silencio(silence.TAIL_WINDOW_S),
+                              PURE_RATE) == {"lead_s": 16.0, "tail_s": 16.0}
 
 
-def test_parseo_sin_duracion_no_hay_resultado():
-    assert parse_silencedetect("[x] silence_start: 0\n[x] silence_end: 1") is None
-    assert parse_silencedetect("") is None
-    assert parse_silencedetect("no es ffmpeg") is None
+def test_edges_un_borde_de_menos_de_un_decimo_es_cero():
+    assert edges_from_samples(_silencio(0.05) + _tono(1), PURE_RATE) == {
+        "lead_s": 0.0, "tail_s": 0.0}
+    assert edges_from_samples(_tono(1) + _silencio(0.05), PURE_RATE) == {
+        "lead_s": 0.0, "tail_s": 0.0}
 
 
 # ---------------------------------------------------------------- el registro
@@ -360,6 +380,23 @@ def test_integracion_fundido_sobre_el_umbral_intacto(tmp_path):
     path = tmp_path / "quiet.wav"
     _wav(path, _tone(3, amp=1000))
     assert detect_silence(path) == {"lead_s": 0.0, "tail_s": 0.0}
+
+
+@requiere_ffmpeg
+def test_integracion_mp3_con_silencio_en_ambos_bordes(tmp_path):
+    wav_path = tmp_path / "edge.wav"
+    _bordes(wav_path)
+    mp3_path = tmp_path / "edge.mp3"
+    proc = subprocess.run(
+        [shutil.which("ffmpeg"), "-hide_banner", "-y", "-v", "error",
+         "-i", str(wav_path), str(mp3_path)],
+        capture_output=True, timeout=30)
+    if proc.returncode != 0 or not mp3_path.exists():
+        pytest.skip("este ffmpeg no puede producir un mp3")
+
+    out = detect_silence(mp3_path)
+    assert out["lead_s"] == pytest.approx(1.0, abs=0.2)
+    assert out["tail_s"] == pytest.approx(3.0, abs=0.2)
 
 
 def test_detect_silence_sobre_basura_devuelve_none(tmp_path):

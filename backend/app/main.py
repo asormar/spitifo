@@ -4520,10 +4520,22 @@ async def silence_route(request: Request):
     invalida; 404 si el archivo no existe. Existe porque con Drive el
     recorte de la siguiente pista se analiza al terminar su precarga,
     DESPUES de que la UI ya tiene la lista de `/api/library`.
+
+    Un id de cancion guardada (`yt:`/`ia:`, lo que el motor pide para las
+    entradas guardadas que se reproducen por streaming) no es una clave
+    de biblioteca: no hay archivo que medir, asi que es 204 (nada que
+    recortar), no 400. Solo una clave que ademas de no ser un id guardado
+    valido falla `validate_key` (traversal, vacia, absoluta) es 400.
     """
     key = request.query_params.get("key")
     if key is None:
         raise HTTPException(400, "clave invalida")
+    try:
+        validate_song_id(key)
+    except ValueError:
+        pass
+    else:
+        return Response(status_code=204)
     try:
         validate_key(key)
     except InvalidKey:
