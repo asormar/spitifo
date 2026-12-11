@@ -102,6 +102,12 @@ export function createEngine({
   let preload = null;
   let preloadKey = null;
   let preloadSrc = null;
+  /* Tercer elemento: la pista que acaba de sonar, con sus datos todavia
+     decodificados, para que "anterior" (o volver a tocarla en la cola) sea un
+     intercambio como el de la siguiente y no una carga nueva. */
+  let back = null;
+  let backKey = null;
+  let backSrc = null;
   const ready = new WeakSet();
   /* Elementos cuyo `src` actual dio `error`, y la URL cuya precarga ya se
      repitio. */
@@ -261,6 +267,9 @@ export function createEngine({
   const preloaded = (track) =>
     ready.has(preload) && preloadKey === track?.key && preloadSrc === track.src;
 
+  const backed = (track) =>
+    ready.has(back) && backKey === track?.key && backSrc === track.src;
+
   const setSrc = (element, src) => {
     ready.delete(element);
     broken.delete(element);
@@ -277,8 +286,33 @@ export function createEngine({
     preload.load?.();
   };
 
+  /* Suelta la que acaba de sonar (sale de la cola o se retoma otra sesion). */
+  const dropBack = () => {
+    if (backKey === null) return;
+    backKey = null;
+    backSrc = null;
+    ready.delete(back);
+    back.removeAttribute?.("src");
+    back.load?.();
+  };
+
   const dropRemovedPreload = () => {
     if (!state.queue.some((t) => t.key === preloadKey)) dropPreload();
+    if (!state.queue.some((t) => t.key === backKey)) dropBack();
+  };
+
+  /* Antes de reutilizar el elemento de precarga: si guarda la pista de justo
+     antes (la que acaba de sonar), pasa a `back` en vez de perderse. */
+  const keepPrevious = () => {
+    const before = state.queue[state.index - 1];
+    if (!before || preloadKey !== before.key || !ready.has(preload)) return;
+    const spare = back;
+    back = preload;
+    backKey = preloadKey;
+    backSrc = preloadSrc;
+    preload = spare;
+    preloadKey = null;
+    preloadSrc = null;
   };
 
   /* Deja la siguiente pista pedida y decodificada en el segundo <audio>. Es
@@ -298,6 +332,7 @@ export function createEngine({
       if (preload.currentTime) preload.currentTime = 0;
       return;
     }
+    keepPrevious();
     if (!preload) {
       preload = createAudio();
       wire(preload);
@@ -607,17 +642,19 @@ export function createEngine({
       notifyTrack({ type: "change", reason, track, previous: state.track });
     }
 
-    /* Cambio sin silencio: si el preload ya tiene ESTA pista decodificada,
-       intercambiamos los papeles en vez de asignar `src` y volver a descargar.
-       Un reintento pide siempre de nuevo. */
-    const swap = reason !== "retry" && preloaded(track);
+    /* Cambio sin silencio: si el preload (la siguiente) o `back` (la que
+       acaba de sonar) ya tiene ESTA pista decodificada, intercambiamos los
+       papeles en vez de asignar `src` y volver a descargar. Un reintento pide
+       siempre de nuevo. */
+    const fromBack = reason !== "retry" && !preloaded(track) && backed(track);
+    const swap = reason !== "retry" && (preloaded(track) || fromBack);
     const previous = state.track;
     /* Reanudar manda; sin posicion pedida se arranca en el lead recortable.
        La precarga se busca entera: el salto al lead pasa solo aqui. */
     const startSec = startAt(
       track,
       at,
-      track.duration || (swap ? preload?.duration : 0) || 0
+      track.duration || (swap ? (fromBack ? back : preload)?.duration : 0) || 0
     );
     const common = {
       track,
@@ -634,10 +671,26 @@ export function createEngine({
     clearStall();
 
     if (swap) {
-      audio = preload;
+      if (fromBack) {
+        /* Volver atras: la que sonaba pasa a ser la siguiente (queda como
+           precarga) y la que se precargaba ya no esta al lado: se suelta. */
+        const spare = preload;
+        audio = back;
+        back = spare;
+        backKey = null;
+        backSrc = null;
+        if (spare) {
+          ready.delete(spare);
+          spare.removeAttribute?.("src");
+          spare.load?.();
+        }
+      } else {
+        audio = preload;
+      }
       preload = old;
       /* El que sale conserva su pista: si vuelve a ser la siguiente (cola de
-         dos) no se pide otra vez. */
+         dos, o tras volver atras) no se pide otra vez, y si no, pasa a `back`
+         en la proxima precarga. */
       preloadKey = previous && ready.has(old) ? previous.key : null;
       preloadSrc = previous?.src;
       autoRetried = false;
@@ -753,6 +806,7 @@ export function createEngine({
     endFade();
     clearTrim();
     dropPreload();
+    dropBack();
     const a = ensureAudio();
     baseArt.set(track.key, track.artwork || null);
     /* `order` (posiciones de la cola en su orden de usuario) solo vale si las

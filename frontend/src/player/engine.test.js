@@ -1152,6 +1152,18 @@ describe("cambio sin silencio y crossfade (P-time-to-audio-8 / R1)", () => {
     return { ...t, first, second };
   };
 
+  /* A -> B con A ya oida (dio canplay): A queda en `back` y C se precarga. */
+  const setupReadyPlayed = (queue) => {
+    setCrossfade(0); // cambio en seco: el que sale se pausa en el acto
+    const t = setupReady();
+    t.engine.play(queue[0], { queue });
+    const [first, second] = t.audios;
+    first.ready();
+    second.ready();
+    first.finish();
+    return { ...t, first, second };
+  };
+
   const withCrossfade = (seconds, fn) => () => {
     vi.useFakeTimers();
     vi.stubGlobal("localStorage", storage(String(seconds)));
@@ -1186,17 +1198,51 @@ describe("cambio sin silencio y crossfade (P-time-to-audio-8 / R1)", () => {
     expect(engine.getState().duration).toBe(201);
   });
 
-  it("keeps advancing, swapping back and forth between the two elements", () => {
+  it("keeps advancing, swapping between the elements and keeping the one before", () => {
     const { engine, audios, first, second } = swapped([A, B, C, D]);
     first.ready();
     second.finish();
     expect(engine.getState().track).toBe(C);
     expect(first.paused).toBe(false);
-    second.ready();
+    /* B acaba de sonar y ya tenia datos: pasa a `back` y D va a un tercero. */
+    const third = audios[2];
+    expect(third.src).toBe(absolute(D.src));
+    expect(second.src).toBe(absolute(B.src));
+    third.ready();
     first.finish();
     expect(engine.getState().track).toBe(D);
+    expect(third.paused).toBe(false);
+    /* Nunca mas de tres: el que guardaba B queda libre para la siguiente. */
+    expect(audios).toHaveLength(3);
+  });
+
+  it("goes back to the one that just played without loading it again", () => {
+    const { engine, audios, first, second } = setupReadyPlayed([A, B, C]);
+    const third = audios[2];
+    expect(third.src).toBe(absolute(C.src));
+    engine.prev();
+    expect(engine.getState().track).toBe(A);
+    expect(engine.getState().buffering).toBe(false);
+    expect(first.paused).toBe(false);
+    expect(first.srcSets).toBe(1);
+    expect(second.paused).toBe(true);
+    /* C ya no esta al lado: su precarga se suelta. */
+    expect(third.loads).toBeGreaterThan(1);
+    /* Y B, que sonaba, queda como la siguiente: "siguiente" tampoco recarga. */
+    engine.next();
+    expect(engine.getState().track).toBe(B);
     expect(second.paused).toBe(false);
-    expect(audios).toHaveLength(2);
+    expect(second.srcSets).toBe(1);
+    expect(audios).toHaveLength(3);
+  });
+
+  it("forgets the one before when it leaves the queue", () => {
+    const { engine, audios, first } = setupReadyPlayed([A, B, C]);
+    expect(engine.removeAt(0)).toBe(true);
+    expect(first.loads).toBeGreaterThan(0);
+    engine.prev();
+    expect(engine.getState().track).toBe(B);
+    expect(audios).toHaveLength(3);
   });
 
   it("ignores the events of the element that is not playing", () => {

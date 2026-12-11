@@ -11,9 +11,16 @@ import { PREPARE_TTL_MS, askOnce } from "../shared/bounded.js";
    cada `PREPARE_TTL_MS` (la URL preparada caduca en el backend), sin esperar
    respuesta, y solo cuando la cola se queda quieta un instante: saltar rapido
    no dispara una rafaga.
+
+   Si la pista sigue sonando un rato (`WIDE_DELAY_MS`), se preparan tambien
+   las siguientes hasta `WIDE_AHEAD`: tocar una de ellas en la vista Cola
+   arranca con la URL ya resuelta y su cabeza en la memoria del backend, sin
+   esperar a YouTube. Son pocas peticiones: la ventana avanza de a una.
    ------------------------------------------------------------------------- */
 
 export const PREPARE_DELAY_MS = 600;
+export const WIDE_DELAY_MS = 4000;
+export const WIDE_AHEAD = 5;
 /* El mismo tope que la cache del backend (`CACHE_MAX`). */
 const PREPARED_CAP = 64;
 
@@ -65,15 +72,26 @@ export function bindStreamPrefetch(engine, { fetchFn = (...a) => fetch(...a) } =
     askOnce(prepared, body, send, PREPARE_TTL_MS, PREPARED_CAP);
   };
   const subscribe = engine.subscribeState || engine.subscribe;
+  let wideTimer;
   const off = subscribe(() => {
-    const bodies = shouldPrepareAhead(engine.getState());
+    const state = engine.getState();
+    const bodies = shouldPrepareAhead(state);
     if (bodies.join() === wanted) return;
     wanted = bodies.join();
     clearTimeout(timer);
+    clearTimeout(wideTimer);
     timer = setTimeout(() => bodies.forEach(prepare), PREPARE_DELAY_MS);
+    if (!bodies.length) return;
+    wideTimer = setTimeout(() => {
+      /* Solo si sigue la misma cola y la misma pista. */
+      const now = shouldPrepareAhead(engine.getState());
+      if (now.join() !== wanted) return;
+      nextPrepares(engine.getState(), WIDE_AHEAD).forEach(prepare);
+    }, WIDE_DELAY_MS);
   });
   return () => {
     clearTimeout(timer);
+    clearTimeout(wideTimer);
     off();
   };
 }

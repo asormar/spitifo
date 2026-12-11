@@ -4,5 +4,8 @@ httpx
 mutagen
 python-multipart
 yt-dlp
+# yt-dlp reuses its connections to YouTube only through requests: each
+# stream resolve drops from ~220 to ~130 ms (docs/performance.md).
+requests
 pytest
 pytest-timeout

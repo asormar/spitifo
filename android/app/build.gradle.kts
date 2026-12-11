@@ -364,6 +364,9 @@ chaquopy {
             install("mutagen")
             install("python-multipart")
             install("yt-dlp")
+            // yt-dlp keeps its connections to YouTube open only with requests:
+            // each stream resolve skips a TCP and TLS handshake.
+            install("requests")
         }
     }
     sourceSets {
