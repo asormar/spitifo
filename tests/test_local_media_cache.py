@@ -184,3 +184,29 @@ def test_una_migracion_cortada_se_reanuda_sin_perder_fichas(tmp_path, monkeypatc
     assert llamadas == []
     assert uno.duration == 9.0
     assert _cache(tmp_path) == {"A/A - Uno.mp3"}
+
+
+def test_el_primer_escaneo_lee_las_etiquetas_a_la_vez(tmp_path, monkeypatch):
+    """Primer escaneo: las fichas que faltan se leen en varios hilos, cada
+    archivo una sola vez, y el listado sale igual que leyendo en serie."""
+    import threading
+
+    hilos = set()
+    llamadas = []
+    real = local._media_info
+
+    def espia(p):
+        hilos.add(threading.current_thread().name)
+        llamadas.append(p.name)
+        return real(p)
+
+    monkeypatch.setattr(local, "_media_info", espia)
+    for i in range(40):
+        _plantar(tmp_path, f"A/A - {i:02d}.mp3")
+    _plantar(tmp_path, "A/A - 00.jpg")
+
+    filas = list(LocalStorage(tmp_path).list())
+    assert sorted(llamadas) == sorted(f"A - {i:02d}.mp3" for i in range(40))
+    assert all(h.startswith("media-tags") for h in hilos)
+    assert len(filas) == 41
+    assert len(_cache(tmp_path)) == 40

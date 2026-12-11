@@ -598,6 +598,28 @@ budget on the reference laptop.
   snapshot progress UI, idle scheduling and font preload add the rest. The new
   limit is the measured 401,745 B rounded up; CSS stays at 131,000 B.
 
+### Tags read in parallel (2026-12-11)
+
+The first scan read each file's tags one after another. Opening a file for the
+first time costs ~5 ms on Windows, most of it waiting on Defender, so 5,000
+tracks took 28 s before the library could show anything (a library with no
+snapshot yet waits for the whole scan). `LocalStorage.list()` now reads every
+tag the media cache lacks up front, `MEDIA_READERS` (8) at a time, and the
+loop after it only hits the cache. Mutagen opens one file per call and the
+cache writes are already under `_media_lock`.
+
+`backend_start.py --python`, fresh seeded library with verdicts, empty data
+dir, `library1_ms` of the first run (the later runs hit the cache either way):
+
+| Library | Before | After | |
+| --- | --- | --- | --- |
+| 300 tracks | 3,167 ms | 427 ms | ×7.4 |
+| 5,000 tracks | 28,147 ms | 5,795 ms | ×4.9 |
+
+With 8 readers the time per file falls from 5.2 ms to ~1.1 ms in the real
+scan (0.4 ms in isolation); what is left is mutagen's own Python, which holds
+the GIL. 16 readers measured the same as 8.
+
 ## Música search (2026-11-20)
 
 `_search_matched` used to wait for iTunes before searching YouTube, although the
@@ -613,6 +635,15 @@ search, and one is prepared four seconds after start.
 
 The candidate count stays at 40: 20 would save another ~0.5 s but would match
 fewer album tracks.
+
+Searches in the other modes (YouTube, Archive) had no cache: repeating one
+cost the whole yt-dlp search again. The answer is now kept for 5 minutes
+(`_SEARCH_ALL_CACHE`, 32 queries, the same window as the YouTube candidates;
+an empty answer is not kept). Same PC, three queries, 2026-12-11:
+
+| `/api/search?mode=catalog` | Before | After |
+| --- | --- | --- |
+| Same query again | median 1,161 ms (879-1,262) | median 1.4 ms (1.1-18.8), ×800 |
 
 ## Size
 

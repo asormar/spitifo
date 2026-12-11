@@ -180,6 +180,36 @@ def _candidates_cache_put(q: str, limit: int, candidatos: list[dict]) -> None:
         _YT_CANDIDATES_CACHE.pop(vieja, None)
 
 
+# Respuesta entera de las busquedas que no son de modo Musica (YouTube, Archive):
+# repetir la consulta (volver a Buscar, cambiar de filtro y volver) costaba
+# otra vez ~1 s de yt-dlp. Mismo plazo que los candidatos de YouTube.
+_SEARCH_ALL_CACHE: dict = {}
+_SEARCH_ALL_TTL_S = 5 * 60
+_SEARCH_ALL_MAX = 32
+
+
+def _search_all_cache_key(q: str, limit: int, mode: str, source: str | None) -> str:
+    return f"{_candidates_cache_key(q, limit)}::{mode}::{source or ''}"
+
+
+def _search_all_cache_get(clave: str) -> dict | None:
+    hit = _SEARCH_ALL_CACHE.get(clave)
+    if not hit:
+        return None
+    guardado, payload = hit
+    if _breaker_clock() - guardado >= _SEARCH_ALL_TTL_S:
+        _SEARCH_ALL_CACHE.pop(clave, None)
+        return None
+    return payload
+
+
+def _search_all_cache_put(clave: str, payload: dict) -> None:
+    _SEARCH_ALL_CACHE[clave] = (_breaker_clock(), payload)
+    if len(_SEARCH_ALL_CACHE) > _SEARCH_ALL_MAX:
+        vieja = min(_SEARCH_ALL_CACHE, key=lambda k: _SEARCH_ALL_CACHE[k][0])
+        _SEARCH_ALL_CACHE.pop(vieja, None)
+
+
 async def _search_candidates_cached(ysrc, q: str, limit: int) -> list[dict]:
     """`ysrc.search_candidates` con una cache acotada por consulta+limite."""
     cached = _candidates_cache_get(q, limit)
@@ -930,6 +960,10 @@ async def search(request: Request):
     sources = [source] if source else None
     if source and source not in BY_NAME:
         raise HTTPException(400, f"fuente desconocida: {source}")
+    clave = _search_all_cache_key(q, limit, mode, source)
+    cached = _search_all_cache_get(clave)
+    if cached is not None:
+        return JSONResponse(cached)
     try:
         tracks = await search_all(q, limit, sources)
     except Exception as e:
@@ -942,10 +976,15 @@ async def search(request: Request):
     tracks = _group_shows(tracks)
     tracks.sort(key=lambda t: 0 if t.downloadable or t.extra.get("needs_resolve") else 1)
 
-    return JSONResponse({
+    payload = {
         "query": q, "mode": mode, "count": len(tracks),
         "results": [t.to_dict() for t in tracks],
-    })
+    }
+    # Una busqueda sin resultados puede ser un fallo pasajero de la fuente: no
+    # se guarda, la siguiente vuelve a probar.
+    if tracks:
+        _search_all_cache_put(clave, payload)
+    return JSONResponse(payload)
 
 
 #: iTunes acepta unas 20 busquedas por minuto por IP: las sugerencias (una por
