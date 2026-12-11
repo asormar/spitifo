@@ -30,14 +30,14 @@ export function playableSong(best, results = []) {
 /* Envuelve el hook aparte: asi solo se monta cuando hay cancion, sin condicionar
    hooks dentro de la tarjeta. */
 function WithPlay({ song, query, queue, source, ...card }) {
-  const { play, isCurrent, playing } = useResultPlayback({ t: song, query, queue, source });
+  const { play, intent, isCurrent, playing } = useResultPlayback({ t: song, query, queue, source });
   const on = isCurrent && playing;
   const title = song.title || "esta canción";
   const artist = song.artist || "artista desconocido";
   return (
     <BestCard
       {...card}
-      play={{ on, label: `${on ? "Pausar" : "Reproducir"} ${title}, de ${artist}`, onClick: play }}
+      play={{ on, label: `${on ? "Pausar" : "Reproducir"} ${title}, de ${artist}`, onClick: play, intent }}
     />
   );
 }

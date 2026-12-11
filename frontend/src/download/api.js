@@ -67,17 +67,23 @@ export const warmTopResults = (results) =>
    calidad que pedira ese toque, y cambiarla vuelve a preparar. */
 const PREPARED_CAP = 200;
 const prepared = new Map();
-export const prepareTopStreams = (results) => {
+
+/* Prepara UN stream (URL resuelta y cabeza en la memoria del backend), una
+   vez por URL y calidad cada `PREPARE_TTL_MS`. */
+export const prepareStream = (url) => {
+  if (!url) return;
   const level = streamQualityParam();
   const quality = level === "auto" ? undefined : level;
+  const body = JSON.stringify({ url, quality });
+  const send = () => fetch(`${API}/stream/prepare`, { method: "POST", body });
+  askOnce(prepared, body, send, PREPARE_TTL_MS, PREPARED_CAP);
+};
+
+export const prepareTopStreams = (results) => {
   results
     .filter(canStream)
     .slice(0, 2)
-    .map((t) => JSON.stringify({ url: t.extra.webpage_url, quality }))
-    .forEach((body) => {
-      const send = () => fetch(`${API}/stream/prepare`, { method: "POST", body });
-      askOnce(prepared, body, send, PREPARE_TTL_MS, PREPARED_CAP);
-    });
+    .forEach((t) => prepareStream(t.extra.webpage_url));
 };
 
 export function buildSearchParams(q, mode) {

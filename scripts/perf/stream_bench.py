@@ -17,7 +17,13 @@ to the audio element's `playing` (or `seeked`) event:
 - `next`: "next" after 10 s of listening;
 - `prev`: "previous" 2 s later (back to the song that just played);
 - `jump`: tap the 6th song of the queue in the Queue view, 6 s later;
-- `seek`: move the bar to 60 % of the song, 8 s later.
+- `seek`: move the bar to 60 % of the song, 8 s later;
+- `tap`: a search result nobody prepared, tapped: the row's pointerdown
+  prepares it (as `resultPlayback.js` does) 100 ms before the click;
+- `hover`: the same with the mouse resting 400 ms on the row first.
+
+`tap` and `hover` count from the click. On a checkout without the pointer
+intent, pass `--no-intent`: then nothing is prepared before the click.
 
 Medians and every sample are printed; `--json` also writes them to a file.
 Needs the frontend's node_modules (esbuild) and Python Playwright with its
@@ -65,8 +71,19 @@ QUERIES = [
     "Red Hot Chili Peppers Californication audio", "Enrique Iglesias Bailando audio",
     "Linkin Park In the End audio", "Amy Winehouse Back to Black audio",
     "Kendrick Lamar HUMBLE audio", "Los Prisioneros Tren al Sur audio",
+    "Daddy Yankee Gasolina audio", "Gloria Gaynor I Will Survive audio",
+    "The Killers Mr Brightside audio", "Calle 13 Latinoamerica audio",
+    "Muse Uprising audio", "Selena Bidi Bidi Bom Bom audio",
+    "David Bowie Heroes audio", "Natalia Lafourcade Hasta la Raiz audio",
+    "Kings of Leon Sex on Fire audio", "Alejandro Sanz Corazon Partio audio",
+    "The Strokes Last Nite audio", "Cafe Tacvba Eres audio",
 ]
 QUEUE_LEN = 8
+#: Two more songs per round play as lone search results (`tap`, `hover`).
+ROUND_LEN = QUEUE_LEN + 2
+#: pointerdown -> click of a tap or a mouse click, and mouse dwell before one.
+TAP_LEAD_MS = 100
+HOVER_LEAD_MS = 400
 
 ENTRY = """
 import { createEngine } from "./src/player/engine.js";
@@ -112,8 +129,11 @@ PAGE = """<!doctype html><meta charset="utf-8"><title>stream bench</title>
              src: "/api/stream?url=" + encodeURIComponent(url),
              result: { extra: { webpage_url: url } } };
   });
-  window.runRound = async (ids) => {
-    const q = tracks(ids);
+  const prepare = (track) => fetch("/api/stream/prepare", { method: "POST",
+    body: JSON.stringify({ url: track.result.extra.webpage_url }) });
+  window.runRound = async (ids, intent) => {
+    const all = tracks(ids);
+    const q = all.slice(0, 8);
     const out = {};
     let t0 = performance.now();
     engine.play(q[0], { queue: q, index: 0 });
@@ -136,6 +156,14 @@ PAGE = """<!doctype html><meta charset="utf-8"><title>stream bench</title>
     engine.seek(dur * 0.6);
     out.seek = await waitFor("seeked", t0, q[5].src);
     await sleep(1500);
+    for (const [name, lead, track] of [["tap", 100, all[8]], ["hover", 400, all[9]]]) {
+      if (intent) prepare(track);
+      await sleep(lead);
+      t0 = performance.now();
+      engine.play(track, { queue: [track], index: 0 });
+      out[name] = await waitFor("playing", t0, track.src);
+      await sleep(3000);
+    }
     engine.pause();
     for (const k of Object.keys(out)) out[k] = Math.round(out[k] * 10) / 10;
     return out;
@@ -263,6 +291,8 @@ def main() -> int:
     p.add_argument("--json", type=Path, help="also write the results here")
     p.add_argument("--requests", action="store_true",
                    help="print every /api/stream request (range, status, timing)")
+    p.add_argument("--no-intent", action="store_true",
+                   help="tap/hover without preparing first (code before the pointer intent)")
     p.add_argument("--log", type=Path, help="keep a copy of the backend's log here")
     p.add_argument("--warm-s", type=float, default=10.0,
                    help="wait after the first /api/library so the warm-up is done")
@@ -274,7 +304,7 @@ def main() -> int:
 
     from playwright.sync_api import sync_playwright
 
-    ids = find_ids(args.rounds * QUEUE_LEN)
+    ids = find_ids(args.rounds * ROUND_LEN)
     with tempfile.TemporaryDirectory(prefix="spitifo-stream-bench-") as tmp:
         tmp_path = Path(tmp)
         script = bundle(tmp_path / "bench.js")
@@ -303,9 +333,10 @@ def main() -> int:
                         status=200, content_type="text/html", body=PAGE % script))
                     page.goto(f"{base}/__bench")
                     for i in range(args.rounds):
-                        chunk = ids[i * QUEUE_LEN:(i + 1) * QUEUE_LEN]
+                        chunk = ids[i * ROUND_LEN:(i + 1) * ROUND_LEN]
                         try:
-                            r = page.evaluate("ids => window.runRound(ids)", chunk)
+                            r = page.evaluate("([ids, intent]) => window.runRound(ids, intent)",
+                                              [chunk, not args.no_intent])
                         except Exception as e:
                             # A song that does not play is a result too: count
                             # it and go on with a fresh page.

@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { rowKey } from "../shared/api.js";
-import { isMine, queueOf, rowTrackKey } from "./resultPlayback.js";
+import { TOUCH_INTENT_MS, isMine, pointerIntent, queueOf, rowTrackKey } from "./resultPlayback.js";
 
 /* La decision de «¿es esta la pista que suena?» es pura y vive en isMine. El
    toque de una fila con cambios de biblioteca, pero aca probamos la decision:
@@ -54,5 +54,59 @@ describe("queueOf", () => {
     const getQueue = () => actual;
     actual = [{ source_id: "1" }, { source_id: "2" }];
     expect(queueOf(getQueue)).toBe(actual);
+  });
+});
+
+describe("pointerIntent", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("prepara al bajar el boton del raton, sin esperar al click", () => {
+    const warm = vi.fn();
+    pointerIntent(warm).handlers.onPointerDown({ pointerType: "mouse" });
+    expect(warm).toHaveBeenCalledTimes(1);
+  });
+
+  it("con el dedo espera un instante: un toque prepara, un scroll no", () => {
+    const warm = vi.fn();
+    const { handlers } = pointerIntent(warm);
+    handlers.onPointerDown({ pointerType: "touch" });
+    expect(warm).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(TOUCH_INTENT_MS);
+    expect(warm).toHaveBeenCalledTimes(1);
+    handlers.onPointerDown({ pointerType: "touch" });
+    handlers.onPointerCancel();
+    vi.advanceTimersByTime(500);
+    expect(warm).toHaveBeenCalledTimes(1);
+  });
+
+  it("el raton quieto encima prepara tras la espera; pasar de largo no", () => {
+    const warm = vi.fn();
+    const { handlers } = pointerIntent(warm, 150);
+    handlers.onPointerEnter({ pointerType: "mouse" });
+    vi.advanceTimersByTime(100);
+    handlers.onPointerLeave();
+    vi.advanceTimersByTime(200);
+    expect(warm).not.toHaveBeenCalled();
+    handlers.onPointerEnter({ pointerType: "mouse" });
+    vi.advanceTimersByTime(150);
+    expect(warm).toHaveBeenCalledTimes(1);
+  });
+
+  it("un dedo que roza la fila al desplazar no prepara nada", () => {
+    const warm = vi.fn();
+    const { handlers } = pointerIntent(warm, 150);
+    handlers.onPointerEnter({ pointerType: "touch" });
+    vi.advanceTimersByTime(500);
+    expect(warm).not.toHaveBeenCalled();
+  });
+
+  it("desmontar cancela la espera", () => {
+    const warm = vi.fn();
+    const intent = pointerIntent(warm, 150);
+    intent.handlers.onPointerEnter({ pointerType: "mouse" });
+    intent.cancel();
+    vi.advanceTimersByTime(500);
+    expect(warm).not.toHaveBeenCalled();
   });
 });

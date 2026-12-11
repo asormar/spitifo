@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { rowKey } from "../shared/api.js";
 import { useShow } from "../listen/Notice.jsx";
 import { engine } from "../player/engine.js";
 import { useEngine } from "../player/useEngine.js";
+import { prepareStream } from "./api.js";
 import { listenArchive } from "./ArchiveListenButton.jsx";
 import { resolveResult } from "./resolveResult.js";
 import { rowPlayPlan } from "./rowPlayPlan.js";
@@ -18,6 +19,41 @@ import { auditionKey, canStream, previewKey, previewTrack, streamKey, streamQueu
    un numero de intento descarta respuestas viejas y desmontar aborta la peticion,
    asi una busqueda nueva no deja la fila «buscando…» colgada.
    ------------------------------------------------------------------------- */
+
+/* Tiempo del raton quieto sobre una fila antes de preparar su stream: pasar
+   por encima de camino a otra cosa no gasta una peticion a YouTube. */
+export const HOVER_INTENT_MS = 150;
+
+/* Un dedo que empieza a desplazar la lista tambien baja sobre una fila, pero
+   el navegador lo convierte en scroll (pointercancel) en unas decenas de ms:
+   esperar esto antes de preparar evita gastar datos en cada desplazamiento,
+   y un toque (~70-120 ms) sigue llegando con ventaja. */
+export const TOUCH_INTENT_MS = 40;
+
+/* Los avisos de puntero de una fila: el boton del raton llama a `warm` en el
+   acto, el dedo tras `TOUCH_INTENT_MS` si no se convirtio en scroll, y el
+   raton (no el dedo) que se queda `delay` ms encima, tambien. */
+export function pointerIntent(warm, delay = HOVER_INTENT_MS) {
+  let timer;
+  const cancel = () => clearTimeout(timer);
+  return {
+    cancel,
+    handlers: {
+      onPointerDown: (e) => {
+        cancel();
+        if (e?.pointerType === "mouse") warm();
+        else timer = setTimeout(warm, TOUCH_INTENT_MS);
+      },
+      onPointerCancel: cancel,
+      onPointerEnter: (e) => {
+        if (e?.pointerType !== "mouse") return;
+        cancel();
+        timer = setTimeout(warm, delay);
+      },
+      onPointerLeave: cancel,
+    },
+  };
+}
 
 /* Clave del motor para esta fila, segun lo que vaya a sonar. */
 export function rowTrackKey(t) {
@@ -103,6 +139,17 @@ export function useResultPlayback({ t, query = "", queue = [], source = null }) 
     show?.(`No se puede reproducir «${t?.title || "este resultado"}»`);
   }, [show, t]);
 
+  /* Intencion de tocar: el dedo o el boton del raton bajan ~100 ms antes del
+     click, y el raton que se queda encima de la fila avisa aun antes. Ese rato
+     alcanza para que el backend resuelva la URL y baje la cabeza del audio:
+     el toque arranca desde memoria en vez de esperar a YouTube. */
+  const warm = useCallback(() => {
+    if (rowPlayPlan(t) !== "stream" || mine(engine.getState())) return;
+    prepareStream(t.extra?.webpage_url);
+  }, [t, key, rk]);
+  const intent = useMemo(() => pointerIntent(warm), [warm]);
+  useEffect(() => intent.cancel, [intent]);
+
   const play = useCallback(async () => {
     const plan = rowPlayPlan(t);
     if (!plan) return fail();
@@ -164,5 +211,5 @@ export function useResultPlayback({ t, query = "", queue = [], source = null }) 
     }
   }, [t, query, queue, source, show, fail, key]);
 
-  return { play, isCurrent, playing, resolving };
+  return { play, intent: intent.handlers, isCurrent, playing, resolving };
 }

@@ -7,7 +7,8 @@ import "./bestResult.css";
    linea gris y el rosa. La usan Buscar (BestResult.jsx) y la biblioteca
    (SearchResults.jsx); cada una pone sus datos y lo que hace al tocar.
    `open`: { label, onClick, onPointerEnter, onFocus }; `play`: { on, label,
-   onClick } o nada. */
+   onClick, intent } o nada; `intent` son los avisos de puntero que adelantan
+   la preparacion del stream. */
 export default function BestCard({ kind, title, sub, cover, open, play }) {
   return (
     <div className="bestc">
@@ -27,7 +28,7 @@ export default function BestCard({ kind, title, sub, cover, open, play }) {
         </span>
       </button>
       {play && (
-        <button type="button" className="pk pk--s" aria-label={play.label} onClick={play.onClick}>
+        <button type="button" className="pk pk--s" aria-label={play.label} onClick={play.onClick} {...play.intent}>
           <Icon name={play.on ? "Pause" : "Play"} weight="fill" size="lg" />
         </button>
       )}
