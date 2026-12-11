@@ -5,7 +5,7 @@ import { setCrossfade } from "./playbackSettings.js";
 /* El motor se prueba con fundidos de 4-6 s, cuyas rampas se leen mejor; el
    tope de 2 s de Ajustes se prueba en playbackSettings.test.js. Aqui el valor
    pedido llega al motor sin recortar. */
-const xfade = vi.hoisted(() => ({ seconds: 0 }));
+const xfade = vi.hoisted(() => ({ seconds: 0, skip: true }));
 vi.mock("./playbackSettings.js", async (importOriginal) => {
   const real = await importOriginal();
   return {
@@ -16,6 +16,7 @@ vi.mock("./playbackSettings.js", async (importOriginal) => {
     },
     effectiveCrossfade: (value = xfade.seconds, reduce = real.prefersReducedMotion()) =>
       reduce ? 0 : value,
+    getSkipSilence: () => xfade.skip,
   };
 });
 
@@ -76,6 +77,7 @@ const PREVIEW = track("preview", "preview");
 function setup({ random, reply = () => Promise.resolve() } = {}) {
   const audios = [];
   const fetches = [];
+  const silenceFetches = [];
   let started = 0;
   const engine = createEngine({
     createAudio: () => {
@@ -84,7 +86,7 @@ function setup({ random, reply = () => Promise.resolve() } = {}) {
       return a;
     },
     fetchFn: (url, init) => {
-      fetches.push({ url, init });
+      (String(url).includes("/silence?") ? silenceFetches : fetches).push({ url, init });
       return reply(url, init);
     },
     onPlayStart: () => {
@@ -92,7 +94,7 @@ function setup({ random, reply = () => Promise.resolve() } = {}) {
     },
     ...(random ? { random } : {}),
   });
-  return { engine, audios, fetches, audio: () => audios[0], started: () => started };
+  return { engine, audios, fetches, silenceFetches, audio: () => audios[0], started: () => started };
 }
 
 describe("ciclo de vida del elemento", () => {
@@ -1051,8 +1053,10 @@ describe("cambio sin silencio y crossfade (P-time-to-audio-8 / R1)", () => {
     }
   }
 
-  const setupReady = ({ slow = false } = {}) => {
+  const setupReady = ({ slow = false, reply = () => Promise.resolve() } = {}) => {
     const audios = [];
+    const fetches = [];
+    const silenceFetches = [];
     const engine = createEngine({
       createAudio: () => {
         const a = new ReadyAudio();
@@ -1060,9 +1064,12 @@ describe("cambio sin silencio y crossfade (P-time-to-audio-8 / R1)", () => {
         audios.push(a);
         return a;
       },
-      fetchFn: () => Promise.resolve(),
+      fetchFn: (url, init) => {
+        (String(url).includes("/silence?") ? silenceFetches : fetches).push({ url, init });
+        return reply(url, init);
+      },
     });
-    return { engine, audios };
+    return { engine, audios, fetches, silenceFetches };
   };
 
   const storage = (value) => ({
@@ -1630,6 +1637,282 @@ describe("cambio sin silencio y crossfade (P-time-to-audio-8 / R1)", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  describe("saltar silencios (T67-B2)", () => {
+    const T = (key, leadS, tailS, duration = 180) => ({ ...track(key), leadS, tailS, duration });
+    const tick = (el, time) => {
+      el.currentTime = time;
+      el.dispatchEvent(new Event("timeupdate"));
+    };
+    const flush = () => new Promise((done) => setTimeout(done, 0));
+    beforeEach(() => {
+      xfade.skip = true;
+    });
+    afterEach(() => {
+      xfade.skip = true;
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    });
+
+    it("cold play starts at the lead, in raw coordinates", () => {
+      const { engine, audio } = setup();
+      engine.play(T("a", 2, 3));
+      expect(audio().currentTime).toBe(2);
+      expect(engine.getState().time).toBe(2);
+      expect(engine.getState().duration).toBe(180);
+    });
+
+    it("restore starts at the lead without a saved position, and resume wins", () => {
+      const first = setup();
+      first.engine.restore(T("a", 2, 3), [T("a", 2, 3)], 0, 0);
+      expect(first.engine.getState().time).toBe(2);
+      expect(first.audio().currentTime).toBe(2);
+      expect(first.engine.getState().playing).toBe(false);
+
+      const second = setup();
+      second.engine.restore(T("a", 2, 3), [T("a", 2, 3)], 0, 42);
+      expect(second.engine.getState().time).toBe(42);
+      expect(second.audio().currentTime).toBe(42);
+    });
+
+    it("a preloaded swap also starts at the lead (preload stays whole)", () => {
+      const { engine, audios, silenceFetches } = setupReady();
+      const b = T("b", 2, 3);
+      engine.play(A, { queue: [A, b] });
+      const [first, second] = audios;
+      second.ready();
+      first.finish();
+      expect(engine.getState().track).toBe(b);
+      expect(second.currentTime).toBe(2);
+      expect(engine.getState().time).toBe(2);
+      expect(second.srcSets).toBe(1);
+      expect(silenceFetches).toEqual([]);
+    });
+
+    it("the crossfade starts at the trimmed end minus the fade", withCrossfade(4, () => {
+      /* Fin util a los 170 s (180 - 10 de cola), no a los 180 del archivo. */
+      const a = T("a", 1, 10);
+      const { engine, audios } = setupReady();
+      engine.play(a, { queue: [a, B, C] });
+      const [first, second] = audios;
+      first.duration = 180;
+      second.ready();
+      first.tick(165);
+      expect(engine.getState().track).toBe(a);
+      first.tick(166);
+      expect(engine.getState().track).toBe(B);
+      expect([first.paused, second.paused]).toEqual([false, false]);
+      expect(second.volume).toBe(0);
+      /* La rampa dura lo que queda hasta el fin util: 4 s. */
+      vi.advanceTimersByTime(2000);
+      expect(first.volume).toBeCloseTo(0.4);
+      expect(second.volume).toBeCloseTo(0.4);
+      vi.advanceTimersByTime(2000);
+      expect(first.paused).toBe(true);
+      expect(second.volume).toBeCloseTo(0.8);
+    }));
+
+    it("without a next track the useful end stops the track, no waiting for ended", () => {
+      const { engine, audio } = setup();
+      const a = T("a", 1, 10);
+      engine.play(a);
+      tick(audio(), 169);
+      expect(engine.getState().playing).toBe(true);
+      tick(audio(), 171);
+      const s = engine.getState();
+      expect(s.track).toBe(a);
+      expect(s.playing).toBe(false);
+      expect(s.time).toBe(0);
+      expect(audio().paused).toBe(true);
+      expect(audio().currentTime).toBe(0);
+    });
+
+    it("arms a 50 ms interval under a second from the end so the cut is precise", () => {
+      vi.useFakeTimers();
+      try {
+        const { engine, audio } = setup();
+        const a = T("a", 1, 10);
+        engine.play(a, { queue: [a, B] });
+        tick(audio(), 169.5);
+        expect(engine.getState().track).toBe(a);
+        /* Llega al fin util sin timeupdate: solo el intervalo puede cortar. */
+        audio().currentTime = 170.2;
+        vi.advanceTimersByTime(50);
+        expect(engine.getState().track).toBe(B);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("repeat one restarts at the lead through the shared finish", () => {
+      const { engine, audio } = setup();
+      const a = T("a", 2, 5);
+      engine.play(a, { queue: [a, B] });
+      engine.setRepeat("one");
+      const sets = audio().srcSets;
+      tick(audio(), 176);
+      const s = engine.getState();
+      expect(s.track).toBe(a);
+      expect(s.playing).toBe(true);
+      expect(s.time).toBe(2);
+      expect(audio().currentTime).toBe(2);
+      expect(audio().srcSets).toBe(sets);
+    });
+
+    it("prev after 3 s restarts at the lead, but public seek stays raw", () => {
+      const { engine, audio } = setup();
+      const b = T("b", 2, 3);
+      engine.play(b, { queue: [A, b], index: 1 });
+      tick(audio(), 5);
+      engine.prev();
+      expect(engine.getState().track).toBe(b);
+      expect(engine.getState().time).toBe(2);
+      expect(audio().currentTime).toBe(2);
+      engine.seek(0);
+      expect([engine.getState().time, audio().currentTime]).toEqual([0, 0]);
+      engine.seek(179);
+      expect([engine.getState().time, audio().currentTime]).toEqual([179, 179]);
+    });
+
+    it("exactly at the caps trims; past a cap only that edge is left whole", () => {
+      const atCap = setup();
+      atCap.engine.play(T("a", 5, 15));
+      expect(atCap.audio().currentTime).toBe(5);
+
+      const leadOver = setup();
+      leadOver.engine.play(T("a", 6, 3));
+      expect(leadOver.audio().currentTime).toBe(0);
+      tick(leadOver.audio(), 177);
+      expect(leadOver.engine.getState().playing).toBe(false);
+
+      const tailOver = setup();
+      tailOver.engine.play(T("a", 2, 16));
+      expect(tailOver.audio().currentTime).toBe(2);
+      tick(tailOver.audio(), 170);
+      expect(tailOver.engine.getState().playing).toBe(true);
+      tick(tailOver.audio(), 179);
+      expect(tailOver.engine.getState().playing).toBe(true);
+
+      const mixed = setup();
+      mixed.engine.play(T("a", 2, 20));
+      expect(mixed.audio().currentTime).toBe(2);
+      tick(mixed.audio(), 170);
+      expect(mixed.engine.getState().playing).toBe(true);
+    });
+
+    it("ignores the whole trim when lead+tail covers almost all the track", () => {
+      const { engine, audio } = setup();
+      engine.play(T("a", 5, 10, 12));
+      expect(audio().currentTime).toBe(0);
+      tick(audio(), 11.5);
+      expect(engine.getState().track.key).toBe("a");
+      expect(engine.getState().playing).toBe(true);
+    });
+
+    it("with the switch off, or without data, playback is exactly as before", () => {
+      xfade.skip = false;
+      const off = setup();
+      const a = T("a", 2, 10);
+      off.engine.play(a, { queue: [a, B] });
+      expect(off.audio().currentTime).toBe(0);
+      expect(off.silenceFetches).toEqual([]);
+      tick(off.audio(), 175);
+      expect(off.engine.getState().track).toBe(a);
+      off.audio().dispatchEvent(new Event("ended"));
+      expect(off.engine.getState().track).toBe(B);
+      expect(off.engine.getState().time).toBe(0);
+
+      const noData = setup();
+      noData.engine.play(A, { queue: [A, B] });
+      expect(noData.audio().currentTime).toBe(0);
+      tick(noData.audio(), 179.5);
+      expect(noData.engine.getState().track).toBe(A);
+      expect(noData.engine.getState().playing).toBe(true);
+    });
+
+    it("asks /api/silence for the next track once per key and swaps at its cached lead", async () => {
+      const reply = (url) =>
+        String(url).includes("/silence?")
+          ? Promise.resolve({ ok: true, status: 200, json: async () => ({ lead_s: 2, tail_s: 4 }) })
+          : Promise.resolve({ ok: true });
+      const { engine, audios, silenceFetches } = setupReady({ reply });
+      engine.play(A, { queue: [A, B] });
+      expect(silenceFetches.map((f) => f.url)).toEqual(["/api/silence?key=b"]);
+      audios[0].tick(1);
+      audios[0].tick(2);
+      expect(silenceFetches).toHaveLength(1);
+      await flush();
+      audios[1].ready();
+      audios[0].finish();
+      expect(engine.getState().track).toBe(B);
+      expect(audios[1].currentTime).toBe(2);
+      expect(engine.getState().time).toBe(2);
+      expect(silenceFetches).toHaveLength(1);
+      /* La cola cacheada (4 s) manda al llegar el fin util, sin `ended`. */
+      audios[1].tick(177);
+      expect(engine.getState().playing).toBe(false);
+    });
+
+    it("re-asks right before the swap when still unknown, and never waits (204 = untrimmed)", async () => {
+      const reply = (url) =>
+        String(url).includes("/silence?")
+          ? Promise.resolve({ ok: true, status: 204, json: async () => ({}) })
+          : Promise.resolve({ ok: true });
+      const { engine, audios, silenceFetches } = setupReady({ reply });
+      engine.play(A, { queue: [A, B] });
+      await flush();
+      expect(silenceFetches).toHaveLength(1);
+      audios[1].ready();
+      audios[0].finish();
+      expect(silenceFetches).toHaveLength(2);
+      expect(engine.getState().track).toBe(B);
+      expect(audios[1].currentTime).toBe(0);
+    });
+
+    it("asks for the current track ~20 s before the end, once per key", async () => {
+      const reply = (url) =>
+        String(url).includes("/silence?")
+          ? Promise.resolve({ ok: true, status: 200, json: async () => ({ lead_s: 1, tail_s: 10 }) })
+          : Promise.resolve({ ok: true });
+      const { engine, audio, silenceFetches } = setup({ reply });
+      engine.play(A);
+      tick(audio(), 100);
+      expect(silenceFetches).toEqual([]);
+      tick(audio(), 161);
+      expect(silenceFetches.map((f) => f.url)).toEqual(["/api/silence?key=a"]);
+      await flush();
+      tick(audio(), 165);
+      expect(silenceFetches).toHaveLength(1);
+      tick(audio(), 171);
+      expect(engine.getState().playing).toBe(false);
+      expect(audio().paused).toBe(true);
+    });
+
+    it("a 204 for the current track leaves it untrimmed and is not repeated", async () => {
+      const reply = (url) =>
+        String(url).includes("/silence?")
+          ? Promise.resolve({ ok: true, status: 204, json: async () => ({}) })
+          : Promise.resolve({ ok: true });
+      const { engine, audio, silenceFetches } = setup({ reply });
+      engine.play(A);
+      tick(audio(), 161);
+      await flush();
+      tick(audio(), 179);
+      expect(silenceFetches).toHaveLength(1);
+      expect(engine.getState().track).toBe(A);
+      expect(engine.getState().playing).toBe(true);
+      audio().dispatchEvent(new Event("ended"));
+      expect(engine.getState().playing).toBe(false);
+    });
+
+    it("never asks /api/silence for previews or streams", () => {
+      const { engine, audio, silenceFetches } = setup();
+      engine.play(A, { queue: [A, PREVIEW] });
+      engine.play(track("s", "stream"));
+      tick(audio(), 161);
+      expect(silenceFetches).toEqual([]);
+    });
   });
 });
 

@@ -6,7 +6,8 @@ const FILE = {
   duration_s: 180, title: "x", artist: "A", album: "Disco", track_no: 1,
   disc_no: 1, album_id: "123", modified: 100, kind: "audio",
   thumb_key: "A/A - x.jpg", has_audio: true, thumb_s: true, verdict: "match",
-  meta_src: "itunes", file_src: null, real: null, size_mb: 1,
+  meta_src: "itunes", file_src: null, real: null, lead_s: 1.5, tail_s: 3.25,
+  size_mb: 1,
 };
 
 describe("expandCompactLibrary", () => {
@@ -14,6 +15,17 @@ describe("expandCompactLibrary", () => {
     const rows = compactLibraryRows([FILE]);
     const [out] = expandCompactLibrary(COMPACT_FIELDS, rows);
     for (const key of COMPACT_FIELDS) expect(out[key]).toEqual(FILE[key]);
+  });
+
+  it("expande los dos campos nuevos del final (lead_s/tail_s, null si no se sabe)", () => {
+    expect(COMPACT_FIELDS.slice(-2)).toEqual(["lead_s", "tail_s"]);
+    const rows = compactLibraryRows([FILE]);
+    const [out] = expandCompactLibrary(COMPACT_FIELDS, rows);
+    expect([out.lead_s, out.tail_s]).toEqual([1.5, 3.25]);
+    const [unknown] = expandCompactLibrary(COMPACT_FIELDS, [
+      [...rows[0].slice(0, -2), null, null],
+    ]);
+    expect([unknown.lead_s, unknown.tail_s]).toEqual([null, null]);
   });
 
   it("recalcula size_mb de bytes: no viaja en la forma compacta", () => {

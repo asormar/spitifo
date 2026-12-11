@@ -20,6 +20,9 @@ export function normalizeCrossfade(value) {
   return Math.min(CROSSFADE_MAX_S, Math.max(CROSSFADE_MIN_S, Math.round(n * 2) / 2));
 }
 
+/* Stub minimo hasta que B3 conecte el ajuste real: encendido por defecto. */
+export const getSkipSilence = () => true;
+
 export const getCrossfade = () => stepToSeconds(crossfade.get());
 export const setCrossfade = (seconds) => {
   const next = normalizeCrossfade(seconds);
