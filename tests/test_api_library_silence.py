@@ -6,11 +6,13 @@ la compacta), y `/api/silence` contesta 204: se reproduce sin recortar.
 """
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import pytest
 from starlette.testclient import TestClient
 
+from backend.app import silence
 from backend.app.main import COMPACT_FIELDS, create_app
 from backend.app.silence import clean_record
 from backend.app.storage import set_storage
@@ -175,3 +177,26 @@ def test_silence_archivo_inexistente_es_404(api):
 
     r = client.get("/api/silence", params={"key": "A/no-esta.mp3"})
     assert r.status_code == 404
+
+
+def test_el_arranque_no_lanza_el_relleno_antes_de_la_espera(tmp_path,
+                                                            monkeypatch):
+    """Al arrancar, la instantanea y la firma ya recorren la carpeta: el
+    relleno no puede sumar otro recorrido al camino critico. Con la espera
+    en 60 el arranque sirve la biblioteca sin lanzarlo siquiera; la espera
+    vive en `main` y se lee del modulo `silence` al momento de esperar."""
+    root = tmp_path / "lib"
+    root.mkdir()
+    _plantar(root, "A/a.mp3")
+    monkeypatch.setattr(silence, "BACKFILL_DELAY_S", 60.0)
+    lanzado: list = []
+    monkeypatch.setattr(silence, "start_local_backfill",
+                        lambda *a, **k: lanzado.append((a, k)))
+    set_storage(LocalStorage(root, device_id="d1"))
+    try:
+        with TestClient(create_app()) as client:
+            assert client.get("/api/library").status_code == 200
+            time.sleep(0.3)
+            assert lanzado == []
+    finally:
+        set_storage(None)

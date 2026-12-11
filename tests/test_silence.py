@@ -225,6 +225,55 @@ def test_local_un_fragmento_propio_ilegible_no_se_pisa(tmp_path):
     assert path.read_bytes() == b"{roto"
 
 
+def _contar_escrituras(monkeypatch) -> list[str]:
+    escrituras: list[str] = []
+    real = LocalStorage._silence_write
+
+    def contado(self, name, data, ref=None):
+        escrituras.append(name)
+        return real(self, name, data, ref)
+
+    monkeypatch.setattr(LocalStorage, "_silence_write", contado)
+    return escrituras
+
+
+def test_local_save_silence_many_escribe_una_sola_vez_por_mes(tmp_path,
+                                                              monkeypatch):
+    escrituras = _contar_escrituras(monkeypatch)
+    storage = _local(tmp_path)
+    records = {f"A/{c}.mp3": clean_record(_rec(bytes=4)) for c in "abc"}
+
+    assert storage.save_silence_many(records) == 3
+    assert escrituras == [f"silence-d1-{MES_0}.json"]
+    assert storage.load_silence() == records
+
+    # Una tanda vacia no escribe nada.
+    assert storage.save_silence_many({}) == 0
+    assert escrituras == [f"silence-d1-{MES_0}.json"]
+
+
+def test_local_save_silence_many_invalido_no_escribe_nada(tmp_path, monkeypatch):
+    escrituras = _contar_escrituras(monkeypatch)
+    with pytest.raises(ValueError):
+        _local(tmp_path).save_silence_many(
+            {"ok": clean_record(_rec()), "roto": {"lead_s": -1}})
+    assert escrituras == []
+    assert not (tmp_path / STATE_DIR).exists()
+
+
+def test_local_save_silence_many_no_pisa_un_registro_mas_nuevo(tmp_path):
+    storage = _local(tmp_path)
+    storage.save_silence("k", clean_record(_rec(at=T0 + 9, lead_s=9.9)))
+
+    storage.save_silence_many({
+        "k": clean_record(_rec(at=T0, lead_s=1.0)),
+        "otro": clean_record(_rec(at=T0)),
+    })
+    vista = storage.load_silence()
+    assert vista["k"]["lead_s"] == 9.9
+    assert "otro" in vista
+
+
 # ----------------------------------------------------------------- en Drive
 class _Tokens:
     def access_token(self) -> str:
@@ -253,6 +302,19 @@ def test_el_mismo_contrato_funciona_sobre_drive():
     assert _drive("d3", fake).load_silence()["k"]["tail_s"] == 8.8
     names = {f["name"] for f in fake.files.values()}
     assert {f"silence-d1-{MES_0}.json", f"silence-d2-{MES_0}.json"} <= names
+
+
+def test_drive_save_silence_many_escribe_un_archivo_por_mes():
+    from fake_drive import FakeDrive
+
+    fake = FakeDrive()
+    records = {f"k{i}": clean_record(_rec(at=T0)) for i in range(3)}
+
+    assert _drive("d1", fake).save_silence_many(records) == 3
+    names = [f["name"] for f in fake.files.values()
+             if f["name"].startswith("silence-")]
+    assert names == [f"silence-d1-{MES_0}.json"]
+    assert _drive("d2", fake).load_silence() == records
 
 
 # --------------------------------------------------------------- WAV sintetico
@@ -353,6 +415,87 @@ def test_el_relleno_en_la_nube_no_toca_la_red(tmp_path):
     assert backfill_local(storage) == 0
     assert start_local_backfill(storage) is None
     assert fake.calls == [], "el relleno jamas baja archivos para analizarlos"
+
+
+def test_el_relleno_guarda_por_tandas_y_no_de_a_uno(tmp_path, monkeypatch):
+    """120 canciones a tandas de 50: 3 escrituras, no 120.
+
+    Cada escritura a un `silence-*.json` invalida la firma de la biblioteca
+    y la siguiente `/api/library` vuelve a recorrer la carpeta entera; el
+    guardado de a uno convertiria el relleno en cientos de recorridos.
+    """
+    root = tmp_path / "lib"
+    (root / "A").mkdir(parents=True)
+    for i in range(120):
+        (root / "A" / f"f{i:03}.mp3").write_bytes(b"x" * 8)
+    storage = LocalStorage(root, device_id="d1")
+    escrituras = _contar_escrituras(monkeypatch)
+    individuales: list[str] = []
+    real_save = LocalStorage.save_silence
+
+    def contado_save(self, key, record):
+        individuales.append(key)
+        return real_save(self, key, record)
+
+    monkeypatch.setattr(LocalStorage, "save_silence", contado_save)
+    detectar = lambda path: {"lead_s": 0.5, "tail_s": 1.0}  # noqa: E731
+
+    assert silence.BACKFILL_BATCH_SIZE == 50
+    assert backfill_local(storage, detect=detectar) == 120
+    assert len(escrituras) == 3  # ceil(120 / 50), una por tanda
+    assert individuales == [], "el relleno no guarda de a una cancion"
+
+    vista = storage.load_silence()
+    assert len(vista) == 120
+    assert vista["A/f000.mp3"]["lead_s"] == 0.5
+    assert vista["A/f119.mp3"]["tail_s"] == 1.0
+
+    # Segunda pasada: todo ya tiene registro valido para su tamano.
+    escrituras.clear()
+    assert backfill_local(storage, detect=detectar) == 0
+    assert escrituras == []
+
+
+class _StorageContandoListas:
+    """Un storage local minimo que solo cuenta cuantos listados pidio."""
+
+    def __init__(self, root):
+        self.root = root
+        self.listadas = 0
+
+    def list(self):
+        self.listadas += 1
+        return []
+
+    def load_silence(self):
+        return {}
+
+
+def test_el_relleno_espera_antes_de_listar_la_biblioteca(tmp_path, monkeypatch):
+    """Antes de la espera el hilo del relleno no toca el storage: listar en
+    local es recorrer la carpeta, y al arrancar ese recorrido ya lo hicieron
+    la instantanea y la firma."""
+    monkeypatch.setattr(silence, "BACKFILL_DELAY_S", 2.0)
+    storage = _StorageContandoListas(tmp_path)
+
+    hilo = start_local_backfill(storage)
+    assert hilo is not None
+    time.sleep(0.25)
+    assert storage.listadas == 0
+    hilo.join(10)
+    assert not hilo.is_alive()
+    assert storage.listadas == 1
+
+
+def test_el_relleno_con_delay_cero_lista_enseguida(tmp_path, monkeypatch):
+    monkeypatch.setattr(silence, "BACKFILL_DELAY_S", 0)
+    storage = _StorageContandoListas(tmp_path)
+
+    hilo = start_local_backfill(storage)
+    assert hilo is not None
+    hilo.join(10)
+    assert not hilo.is_alive()
+    assert storage.listadas == 1
 
 
 def test_analizar_clave_no_cacheada_no_baja_nada(tmp_path):

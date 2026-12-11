@@ -39,7 +39,8 @@ from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from . import activity, downloads, lyrics, release_check, ytdlp_update
+from . import (activity, downloads, lyrics, release_check, silence,
+               ytdlp_update)
 from .config import AUDIO_EXTS, IMAGE_EXTS, USER_AGENT, VIDEO_EXTS
 from .executors import run_prefetch, run_storage
 from .library_snapshot import SnapshotStore
@@ -73,7 +74,7 @@ from .downloader import (
 )
 from .fileinfo import with_checks
 from .listens import validate_events
-from .silence import start_local_backfill, with_silence
+from .silence import with_silence
 from .models import Track, safe_name
 from .playlists import (MAX_NAME_LEN, Playlist, m3u_text, validate_playlist,
                         validate_playlist_meta)
@@ -518,8 +519,16 @@ async def _warm_storage_after_ready(storage) -> None:
     # Relleno local de silencios de borde: en segundo plano y de a uno, solo
     # archivos locales sin un registro valido. En la nube no hace nada (y
     # jamas baja un archivo solo para analizarlo); devuelve enseguida.
+    # Listar el storage local es recorrer la carpeta entera, y el arranque ya
+    # lo hace para la instantanea y la firma: el relleno espera antes de
+    # tocar nada, para no sumar un recorrido al camino critico del arranque.
+    # La espera va aca (asyncio) y no en el hilo del relleno para que se
+    # cancele al cerrar la app; el hilo entra con delay_s=0 porque la espera
+    # ya paso. Se lee el atributo del modulo al momento de esperar, asi un
+    # test que baja silence.BACKFILL_DELAY_S a 0 lo ve aplicado.
+    await asyncio.sleep(max(0.0, silence.BACKFILL_DELAY_S))
     try:
-        start_local_backfill(storage)
+        silence.start_local_backfill(storage, delay_s=0)
     except Exception as exc:
         log.info("no se pudo lanzar el relleno de silencios: %s", exc)
 

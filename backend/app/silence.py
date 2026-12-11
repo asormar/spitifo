@@ -165,6 +165,34 @@ def save_record(storage, key: str, record: dict | None) -> bool:
         return False
 
 
+def save_records_many(storage, records: dict[str, dict]) -> dict[str, dict]:
+    """Guarda muchos registros en una escritura por archivo mensual.
+
+    Best effort como `save_record`: nunca levanta y devuelve el subconjunto
+    que quedo guardado. Cada escritura a un `silence-*.json` cambia la firma
+    de la biblioteca local, asi que el relleno junta los analisis de a tandas
+    en vez de invalidar la instantanea un archivo tras otro. Un adapter sin
+    `save_silence_many` (solo el mixin lo da, y los dos adapters lo heredan)
+    cae a guardar de a uno.
+    """
+    if not records or storage is None:
+        return {}
+    try:
+        save_many = getattr(storage, "save_silence_many", None)
+        if save_many is not None:
+            save_many(records)
+            return dict(records)
+        saved = {}
+        for key, record in records.items():
+            if save_record(storage, key, record):
+                saved[key] = record
+        return saved
+    except Exception as exc:
+        log.warning("no se pudo guardar el lote de silencios: %s: %s",
+                    type(exc).__name__, exc)
+        return {}
+
+
 # ------------------------------------------------------------ nombres de archivo
 def silence_file(device: str, month: str) -> str:
     return f"{SILENCE_PREFIX}{device}-{month}.json"
@@ -329,27 +357,58 @@ class SilenceStorageMixin:
         Si el archivo propio de ese mes no se puede leer se levanta
         `RuntimeError`: escribir encima perderia lo que ya habia.
         """
-        clean = clean_record(record)
-        if not isinstance(key, str) or not key or clean is None:
-            raise ValueError("registro de silence invalido")
+        self.save_silence_many({key: record})
+
+    def save_silence_many(self, records: dict[str, dict]) -> int:
+        """Escribe muchos registros, una escritura por archivo mensual.
+
+        Los registros se agrupan por el mes de su `at` (cada uno va al
+        `silence-<device>-YYYY-MM.json` de ese mes, como `save_silence`), se
+        leen primero TODOS los libros propios que se van a tocar y despues
+        se escribe cada archivo una sola vez: una tanda del relleno invalida
+        la firma de la biblioteca una vez, no una por cancion. Un registro
+        invalido levanta `ValueError` antes de escribir nada, y un libro
+        propio ilegible levanta `RuntimeError`, igual que en `save_silence`.
+        Devuelve cuantos registros se entregaron a la escritura; como en
+        `save_silence`, un registro mas viejo que el guardado no pisa al
+        guardado pero la tanda igual se escribe.
+        """
+        if not records:
+            return 0
+        cleaned: dict[str, dict] = {}
+        for key, record in records.items():
+            clean = clean_record(record)
+            if not isinstance(key, str) or not key or clean is None:
+                raise ValueError("registro de silence invalido")
+            cleaned[key] = clean
         device = self._silence_device()
-        name = silence_file(device, month_of(clean["at"]))
+        by_month: dict[str, dict[str, dict]] = {}
+        for key, clean in cleaned.items():
+            by_month.setdefault(month_of(clean["at"]), {})[key] = clean
         with self._silence_lock():
             files = {file_name: ref
                      for ref, file_name in self._silence_list()}
-            ref = files.get(name)
-            book = self._read_own_silence(ref)
-            old = book.files.get(key)
-            if old is None or clean["at"] >= old["at"]:
-                book.files[key] = clean
-            self._silence_write(name, book.to_bytes(), ref)
+            prepared = []
+            for month, month_records in by_month.items():
+                name = silence_file(device, month)
+                ref = files.get(name)
+                book = self._read_own_silence(ref)
+                for key, clean in month_records.items():
+                    old = book.files.get(key)
+                    if old is None or clean["at"] >= old["at"]:
+                        book.files[key] = clean
+                prepared.append((name, ref, book, month_records))
+            for name, ref, book, _month_records in prepared:
+                self._silence_write(name, book.to_bytes(), ref)
             cached = getattr(self, "_silence_cache", None)
             if cached is not None:
                 view = dict(cached[1])
-                prev = view.get(key)
-                if prev is None or clean["at"] >= prev["at"]:
-                    view[key] = clean
+                for key, clean in cleaned.items():
+                    prev = view.get(key)
+                    if prev is None or clean["at"] >= prev["at"]:
+                        view[key] = clean
                 self._silence_cache = (cached[0], view)
+        return len(cleaned)
 
 
 # ------------------------------------------------------------------- deteccion
@@ -609,14 +668,33 @@ def analysis_pending() -> int:
 
 
 # ------------------------------------------------------------------ relleno
-def backfill_local(storage, *, detect=detect_silence) -> int:
+#: Espera antes de que el relleno local toque la biblioteca al arrancar.
+#: Listar el storage local ES recorrer la carpeta entera, y el arranque ya
+#: lo hace para la instantanea y la firma: el relleno no puede sumar un
+#: recorrido mas mientras la primera pantalla se esta decidiendo. Sesenta
+#: segundos despues nadie esta esperando eso. Los tests lo bajan a 0; quien
+#: ya espero la entrada (el arranque, en `main`) pasa `delay_s=0`.
+BACKFILL_DELAY_S = 60.0
+
+#: Registros analizados entre escritura y escritura del relleno. Cada
+#: escritura a un `silence-*.json` invalida la firma de la biblioteca y la
+#: siguiente `/api/library` vuelve a recorrer la carpeta: guardar de a uno
+#: un relleno de 1000 canciones serian hasta 1000 recorridos. Por tandas,
+#: como mucho uno cada 50 canciones.
+BACKFILL_BATCH_SIZE = 50
+
+
+def backfill_local(storage, *, detect=detect_silence,
+                   batch_size: int = BACKFILL_BATCH_SIZE) -> int:
     """Analiza los archivos LOCALES que aun no tienen registro valido.
 
     De a uno y en el hilo que llama (quien lo lanza en segundo plano es
-    `start_local_backfill`). Un adapter sin disco local (la nube) devuelve 0
-    sin tocar la red: nunca se baja un archivo solo para analizarlo. Un
-    archivo que no se puede medir queda sin registro y no frena el barrido.
-    Devuelve cuantos registros nuevos guardo.
+    `start_local_backfill`): el analisis si es de a uno, pero el guardado
+    va por tandas de `batch_size` (y una ultima al terminar), una escritura
+    por archivo mensual por tanda. Un adapter sin disco local (la nube)
+    devuelve 0 sin tocar la red: nunca se baja un archivo solo para
+    analizarlo. Un archivo que no se puede medir queda sin registro y no
+    frena el barrido. Devuelve cuantos registros nuevos guardo.
     """
     root = getattr(storage, "root", None)
     if root is None:
@@ -631,28 +709,47 @@ def backfill_local(storage, *, detect=detect_silence) -> int:
     except Exception as exc:
         log.warning("relleno de silencio: no se pudo listar: %s", exc)
         return 0
+    try:
+        batch_size = max(1, int(batch_size))
+    except (TypeError, ValueError):
+        batch_size = BACKFILL_BATCH_SIZE
     analysed = 0
-    for entry in entries:
-        key = entry.key
-        if not is_audio_key(key):
-            continue
-        if valid_record(records, key, entry.size):
-            continue
-        path = Path(root) / key
-        try:
-            if not path.is_file():
+    pending: dict[str, dict] = {}
+
+    def flush() -> None:
+        nonlocal analysed
+        if not pending:
+            return
+        saved = save_records_many(storage, pending)
+        if saved:
+            records.update(saved)
+            analysed += len(saved)
+        pending.clear()
+
+    try:
+        for entry in entries:
+            key = entry.key
+            if not is_audio_key(key):
                 continue
-            detected = detect(path)
-        except Exception as exc:
-            log.warning("relleno de silencio: %s no se pudo analizar: %s",
-                        key, exc)
-            continue
-        record = make_record(detected, entry.size, time.time())
-        if record is None:
-            continue
-        if save_record(storage, key, record):
-            records[key] = record
-            analysed += 1
+            if valid_record(records, key, entry.size):
+                continue
+            path = Path(root) / key
+            try:
+                if not path.is_file():
+                    continue
+                detected = detect(path)
+            except Exception as exc:
+                log.warning("relleno de silencio: %s no se pudo analizar: %s",
+                            key, exc)
+                continue
+            record = make_record(detected, entry.size, time.time())
+            if record is None:
+                continue
+            pending[key] = record
+            if len(pending) >= batch_size:
+                flush()
+    finally:
+        flush()
     return analysed
 
 
@@ -660,8 +757,10 @@ _BACKFILL_LOCK = threading.Lock()
 _BACKFILL_STARTED: set[int] = set()
 
 
-def _backfill_guarded(storage) -> None:
+def _backfill_guarded(storage, delay_s: float) -> None:
     try:
+        if delay_s > 0:
+            time.sleep(delay_s)
         backfill_local(storage)
     except Exception as exc:
         log.warning("relleno de silencio fallo: %s: %s",
@@ -671,16 +770,28 @@ def _backfill_guarded(storage) -> None:
             _BACKFILL_STARTED.discard(id(storage))
 
 
-def start_local_backfill(storage) -> threading.Thread | None:
-    """Lanza el relleno local en un hilo de fondo (uno por adapter). None si
-    el storage no es local o ya hay un relleno corriendo para el."""
+def start_local_backfill(storage, *, delay_s: float | None = None
+                         ) -> threading.Thread | None:
+    """Lanza el relleno local en un hilo de fondo (uno por adapter), tras
+    esperar `delay_s` segundos (por defecto `BACKFILL_DELAY_S`).
+
+    La espera es antes de tocar el storage: listar la biblioteca local es
+    recorrer la carpeta entera, y al arrancar ese recorrido ya lo hacen la
+    instantanea y la firma. None si el storage no es local o ya hay un
+    relleno corriendo (o esperando) para el. Quien ya espero antes de
+    llamar pasa `delay_s=0` (el arranque lo hace en `main`, donde la
+    espera se puede cancelar al cerrar la app).
+    """
     if storage is None or getattr(storage, "root", None) is None:
         return None
+    if delay_s is None:
+        delay_s = BACKFILL_DELAY_S
     with _BACKFILL_LOCK:
         if id(storage) in _BACKFILL_STARTED:
             return None
         _BACKFILL_STARTED.add(id(storage))
-    thread = threading.Thread(target=_backfill_guarded, args=(storage,),
+    thread = threading.Thread(target=_backfill_guarded,
+                              args=(storage, delay_s),
                               name="silence-backfill", daemon=True)
     thread.start()
     return thread
