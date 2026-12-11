@@ -39,6 +39,7 @@ from ..listens import AGG_PREFIX, MONTH_PREFIX, ListensStorageMixin
 from ..playlists import PlaylistBook, PlaylistFormatError
 from ..saved import SavedBook, SavedFormatError
 from ..runtime import MEDIA_MIME_TYPES
+from ..silence import SILENCE_PREFIX, SilenceStorageMixin, schedule_analysis
 from ..storage import StoredFile, validate_key
 from .cache import AudioCache
 from .index_journal import (adopt, apply_changes, has_journal_lines,
@@ -67,7 +68,7 @@ ART_PREFIX = "art-"
 #: no mezcla canciones guardadas con indice, listas ni escuchas.
 SMALL_PREFIXES = (INDEX_PREFIX, PLAYLIST_PREFIX, LIBRARY_PREFIX, ART_PREFIX,
                   MONTH_PREFIX, AGG_PREFIX, ARTISTINFO_PREFIX, DISCOVER_PREFIX,
-                  FILEINFO_PREFIX)
+                  FILEINFO_PREFIX, SILENCE_PREFIX)
 #: Cuantos archivos chicos se bajan a la vez al cargar el indice y compania.
 SMALL_FILE_WORKERS = 4
 
@@ -472,7 +473,8 @@ def upload_ranges(total: int, chunk: int) -> list[tuple[int, int]]:
 
 # ------------------------------------------------------------------- adapter
 class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
-                   DiscoverStorageMixin, FileInfoStorageMixin):
+                   DiscoverStorageMixin, FileInfoStorageMixin,
+                   SilenceStorageMixin):
     """`Storage` sobre una nube. El proveedor concreto implementa los hooks.
 
     Esta clase tiene todo lo que NO depende del proveedor: reintentos, el indice
@@ -1877,6 +1879,31 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
                         ref: str | None = None) -> str:
         return self._write_small(name, data, ref)
 
+    # ----------------------------------------------------------------- silence
+    def _silence_device(self) -> str:
+        return self.device_id
+
+    def _silence_list(self) -> list[tuple[str, str]]:
+        """`(remote_id, name)` de los silencios de todos los dispositivos."""
+        return [(rf.remote_id, rf.name)
+                for rf in self._list_small(SILENCE_PREFIX)]
+
+    def _silence_read(self, ref: str) -> bytes:
+        return self._read_small(ref)
+
+    def _silence_write(self, name: str, data: bytes,
+                       ref: str | None = None) -> str:
+        return self._write_small(name, data, ref)
+
+    def _schedule_silence(self, key: str) -> None:
+        """Encola el analisis del archivo QUE YA esta en la cache (de a uno,
+        en un hilo de fondo): nunca bloquea al stream ni a la descarga que
+        lo trajo, y nunca baja nada solo para analizarlo."""
+        try:
+            schedule_analysis(self, key)
+        except Exception as exc:
+            log.debug("no se pudo encolar el silencio de %s: %s", key, exc)
+
     def _write_small(self, name: str, data: bytes,
                      ref: str | None = None) -> str:
         """Crea o reemplaza un archivo chico y devuelve su ref."""
@@ -2116,6 +2143,10 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
                     raise httpx.ReadError("la descarga llego incompleta")
                 self.cache.put(entry.remote_id, entry.revision, download.path,
                                _ext_of(entry.key))
+                # El archivo entero ya esta en la cache (lo bajo un stream o
+                # un prefetch): es el momento de medir su silencio de borde,
+                # en el hilo de fondo y de a uno, sin frenar este cierre.
+                self._schedule_silence(entry.key)
         except BaseException as exc:
             error = exc
             log.warning("descarga de %s fallo: %s: %s", entry.key,
@@ -2180,6 +2211,7 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
             return False
         remote_id, revision = entry.remote_id, entry.revision
         if cache.has(remote_id, revision):
+            self._schedule_silence(key)
             return True
         token = (remote_id, revision)
         cond = self._downloads_cond
@@ -2201,6 +2233,7 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
                 try:
                     if cache.has(*token):
                         self._finish_download(token, download)
+                        self._schedule_silence(key)
                         return True
                     opened = self._open_download(token, download)
                 except BaseException as exc:
@@ -2208,6 +2241,7 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
                     raise
                 self._pump(token, download, *opened)
             if download.error is None:
+                self._schedule_silence(key)
                 return True
             if mine or retried or download.refused:
                 break

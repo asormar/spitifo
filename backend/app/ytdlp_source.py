@@ -32,6 +32,7 @@ from typing import Any, Callable
 from .config import AUDIO_EXTS, USER_AGENT, VIDEO_EXTS
 from .executors import run_storage, run_ytdlp
 from .models import Track, safe_name
+from .silence import detect_silence, make_record, save_record
 from .sources import Source, looks_like_music, relevance
 
 log = logging.getLogger("spitifo.ytdlp")
@@ -1673,6 +1674,15 @@ class YtDlpSource(Source):
                     extra=dict(track.extra or {}),
                 )
                 await run_storage(_write_tags, path, tag_track)
+                # Silencio de borde sobre el temporal terminado, antes de
+                # subir (en Drive los bytes ya no estan despues): el
+                # registro se guarda recien publicado el audio, best effort,
+                # y si la subida falla no queda ningun registro huerfano.
+                # Solo audio: un video no se analiza en esta version.
+                detected_silence = None
+                if kind != "video" and path.suffix.lower() in AUDIO_EXTS:
+                    detected_silence = await run_storage(
+                        detect_silence, path)
                 # La extension es la del archivo real: con "both" el merge deja
                 # un .mp4, pero el fallback a un unico archivo (`b`) puede ser
                 # .webm, y la clave no puede mentir sobre lo que contiene.
@@ -1771,6 +1781,15 @@ class YtDlpSource(Source):
                 comprobar = getattr(destino, "check_account", None)
                 if comprobar is not None:
                     comprobar()
+
+                # El silencio medido antes de subir se guarda recien ahora:
+                # el audio ya esta publicado (o se llego por el fallback de
+                # portadas), y nunca tumba la descarga.
+                if detected_silence is not None:
+                    record_silence = make_record(
+                        detected_silence, size, time.time())
+                    await run_storage(
+                        save_record, destino, key, record_silence)
 
                 # El veredicto ya se escribio DENTRO de `put_files` (mismo lote
                 # de hilos que el audio), asi que `_finish` puede marcar `done`

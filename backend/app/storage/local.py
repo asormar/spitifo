@@ -24,6 +24,7 @@ from ..fileinfo import FILEINFO_PREFIX, FileInfoStorageMixin
 from ..listens import ListensStorageMixin
 from ..playlists import PlaylistBook, PlaylistFormatError
 from ..saved import SavedBook, SavedFormatError
+from ..silence import SILENCE_PREFIX, SilenceStorageMixin
 from . import InvalidKey, StoredFile, validate_key
 from .media_cache import MediaCache
 
@@ -132,7 +133,8 @@ def _resolved(path: Path) -> Path:
 
 
 class LocalStorage(ListensStorageMixin, ArtistInfoStorageMixin,
-                   DiscoverStorageMixin, FileInfoStorageMixin):
+                   DiscoverStorageMixin, FileInfoStorageMixin,
+                   SilenceStorageMixin):
     """`Storage` sobre una carpeta del disco (la biblioteca publica en Android)."""
 
     def __init__(self, root: Path, device_id: str | None = None) -> None:
@@ -313,16 +315,18 @@ class LocalStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         for key, size, mtime in self._scan_files():
             h.update(f"{key}\0{size}\0{mtime}\n".encode("utf-8"))
         # Las fichas de verificacion (`fileinfo-*.json`) cambian lo que
-        # `with_checks` agrega a cada fila (veredicto, `file_src`): un
-        # veredicto nuevo tiene que invalidar la instantanea aunque ningun
-        # archivo de audio haya cambiado.
+        # `with_checks` agrega a cada fila (veredicto, `file_src`), y las de
+        # silencio (`silence-*.json`) lo que agrega `with_silence`
+        # (`lead_s`/`tail_s`): un registro nuevo tiene que invalidar la
+        # instantanea aunque ningun archivo de audio haya cambiado.
         state = self.root / STATE_DIR
-        for name, _ref in sorted(self._state_files(FILEINFO_PREFIX)):
-            try:
-                st = os.stat(state / name)
-            except OSError:
-                continue
-            h.update(f"fi\0{name}\0{st.st_size}\0{st.st_mtime_ns}\n".encode("utf-8"))
+        for prefix, tag in ((FILEINFO_PREFIX, "fi"), (SILENCE_PREFIX, "si")):
+            for name, _ref in sorted(self._state_files(prefix)):
+                try:
+                    st = os.stat(state / name)
+                except OSError:
+                    continue
+                h.update(f"{tag}\0{name}\0{st.st_size}\0{st.st_mtime_ns}\n".encode("utf-8"))
         return h.hexdigest()
 
     def list(self) -> Iterable[StoredFile]:
@@ -860,3 +864,17 @@ class LocalStorage(ListensStorageMixin, ArtistInfoStorageMixin,
     def _fileinfo_write(self, name: str, data: bytes,
                         ref: str | None = None) -> str:
         return self._write_state(name, data, "fileinfo")
+
+    # --------------------------------------------------------------- silence
+    def _silence_device(self) -> str:
+        return self.device_id
+
+    def _silence_list(self) -> list[tuple[str, str]]:
+        return self._state_files(SILENCE_PREFIX)
+
+    def _silence_read(self, ref: str) -> bytes:
+        return (self.root / STATE_DIR / ref).read_bytes()
+
+    def _silence_write(self, name: str, data: bytes,
+                       ref: str | None = None) -> str:
+        return self._write_state(name, data, "silence")

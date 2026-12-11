@@ -12,10 +12,11 @@ import uuid
 from dataclasses import replace
 from pathlib import Path
 
-from .config import IMAGE_EXTS, USER_AGENT, VIDEO_EXTS
+from .config import AUDIO_EXTS, IMAGE_EXTS, USER_AGENT, VIDEO_EXTS
 from . import downloads, fileinfo
 from .executors import run_storage
 from .models import Track, safe_name
+from .silence import detect_silence, make_record, save_record
 from .storage import get_storage
 
 log = logging.getLogger("spitifo.download")
@@ -319,6 +320,15 @@ async def _download_once(t: Track, fmt: str, on_destination=None) -> dict:
                           year=None, license=None) if swapped else t)
         await run_storage(_write_tags, terminado, tags_t)
 
+        # Silencio de borde: se mide AHORA, sobre el temporal terminado (con
+        # tags), porque recien publicado el temporal se mueve o se sube y en
+        # Drive los bytes ya no estan. El registro se guarda DESPUES de
+        # publicar (abajo), best effort: si la subida falla no queda ningun
+        # registro huerfano y el relleno lo cubre. Solo audio.
+        detected_silence = None
+        if target_ext.lower() in AUDIO_EXTS:
+            detected_silence = await run_storage(detect_silence, terminado)
+
         filename = f"{stem}{target_ext}"
         key = f"{folder}/{filename}"
         # Por el diario, como la cola: no re-sube el indice entero.
@@ -333,6 +343,9 @@ async def _download_once(t: Track, fmt: str, on_destination=None) -> dict:
         downloads.compact_when_due()
         size = stored.size
         await record_download(key, size, t)
+        if detected_silence is not None:
+            record = make_record(detected_silence, size, time.time())
+            await run_storage(save_record, destino, key, record)
         return {
             "key": key, "filename": filename, "folder": folder,
             "bytes": size, "size_mb": round(size / 1_048_576, 2),

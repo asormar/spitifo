@@ -1,0 +1,424 @@
+"""Silencio de borde (`silence.py`): parseo, libro por dispositivo y analisis.
+
+Todo OFFLINE: el parseo se prueba con la salida de ffmpeg como texto; la
+integracion usa un WAV sintetico generado con `wave` de la stdlib (se salta
+si no hay ffmpeg) y el Drive falso de `tests/fake_drive.py`. Nada baja un
+archivo de la nube solo para analizarlo: ese es un contrato que se prueba.
+"""
+from __future__ import annotations
+
+import math
+import shutil
+import struct
+import threading
+import time
+import wave
+from pathlib import Path
+
+import httpx
+import pytest
+
+from backend.app import silence
+from backend.app.silence import (SilenceBook, SilenceFormatError, analyse_key,
+                                 backfill_local, clean_record, detect_silence,
+                                 make_record, parse_silence_file, parse_silencedetect,
+                                 schedule_analysis, silence_file, silence_fields,
+                                 start_local_backfill, valid_record, with_silence)
+from backend.app.storage.local import STATE_DIR, LocalStorage
+
+T0 = 1_760_000_000  # 2025-10-09, UTC
+MES_0 = "2025-10"
+SIN_FFMPEG = shutil.which("ffmpeg") is None
+requiere_ffmpeg = pytest.mark.skipif(SIN_FFMPEG, reason="ffmpeg no esta en el PATH")
+
+RATE = 44100
+
+
+def _rec(**over) -> dict:
+    base = {"lead_s": 0.42, "tail_s": 3.1, "bytes": 1000, "at": T0}
+    base.update(over)
+    return base
+
+
+# ------------------------------------------------------------------ el parseo
+def _ffmpeg(*segments, duration: float = 10.0) -> str:
+    lineas = [f"  Duration: 00:00:{duration:05.2f}, start: 0.000000, "
+              "bitrate: 705 kb/s"]
+    for start, end in segments:
+        lineas.append(f"[Parsed_silencedetect_0 @ 0x0] silence_start: {start}")
+        lineas.append(f"[Parsed_silencedetect_0 @ 0x0] silence_end: {end} "
+                      f"| silence_duration: {end - start}")
+    return "\n".join(lineas)
+
+
+def test_parseo_solo_silencio_al_principio():
+    assert parse_silencedetect(_ffmpeg((0, 1.25))) == {
+        "lead_s": 1.25, "tail_s": 0.0}
+
+
+def test_parseo_solo_silencio_al_final():
+    assert parse_silencedetect(_ffmpeg((7.5, 10.0))) == {
+        "lead_s": 0.0, "tail_s": 2.5}
+
+
+def test_parseo_un_silencio_en_el_medio_no_se_toca():
+    assert parse_silencedetect(_ffmpeg((4.0, 6.0))) == {
+        "lead_s": 0.0, "tail_s": 0.0}
+
+
+def test_parseo_ambos_bordes_y_el_medio_intacto():
+    out = parse_silencedetect(_ffmpeg((0, 1.0), (4.0, 6.0), (8.0, 10.0)))
+    assert out == {"lead_s": 1.0, "tail_s": 2.0}
+
+
+def test_parseo_sin_segmentos_es_analizado_y_limpio():
+    # Un fundido que no baja de -45 dB no produce segmento: se toca entero.
+    assert parse_silencedetect(_ffmpeg()) == {"lead_s": 0.0, "tail_s": 0.0}
+
+
+def test_parseo_el_ultimo_segmento_tiene_que_llegar_al_final():
+    assert parse_silencedetect(_ffmpeg((8.0, 9.0))) == {
+        "lead_s": 0.0, "tail_s": 0.0}
+
+
+def test_parseo_el_primero_tiene_que_empezar_en_cero():
+    # Sonido al principio y silencio recien despues: no es borde.
+    assert parse_silencedetect(_ffmpeg((0.3, 2.0), (8.0, 10.0))) == {
+        "lead_s": 0.0, "tail_s": 2.0}
+
+
+def test_parseo_silencio_abierto_al_eof_se_cierra_en_la_duracion():
+    texto = (_ffmpeg() + "\n[Parsed_silencedetect_0 @ 0x0] "
+             "silence_start: 8.0")
+    assert parse_silencedetect(texto) == {"lead_s": 0.0, "tail_s": 2.0}
+
+
+def test_parseo_sin_duracion_no_hay_resultado():
+    assert parse_silencedetect("[x] silence_start: 0\n[x] silence_end: 1") is None
+    assert parse_silencedetect("") is None
+    assert parse_silencedetect("no es ffmpeg") is None
+
+
+# ---------------------------------------------------------------- el registro
+def test_clean_record_acepta_el_cero_analizado_y_limpio():
+    assert clean_record(_rec(lead_s=0, tail_s=0)) == {
+        "lead_s": 0.0, "tail_s": 0.0, "bytes": 1000, "at": T0}
+
+
+@pytest.mark.parametrize("campo,valor", [
+    ("lead_s", -1), ("lead_s", "un rato"), ("lead_s", True),
+    ("tail_s", None), ("tail_s", float("inf")), ("tail_s", float("nan")),
+    ("at", "ayer"), ("at", -1), ("at", False),
+    ("bytes", None), ("bytes", 1.5), ("bytes", -3),
+])
+def test_clean_record_rechaza_lo_que_no_es_un_registro(campo, valor):
+    assert clean_record(_rec(**{campo: valor})) is None
+    assert clean_record("nope") is None
+
+
+def test_make_record_arma_desde_la_medicion():
+    rec = make_record({"lead_s": 1.23456, "tail_s": 2.0}, 99, T0 + 0.9)
+    assert rec == {"lead_s": 1.235, "tail_s": 2.0, "bytes": 99, "at": T0}
+    assert make_record(None, 99, T0) is None
+
+
+def test_el_libro_vuelve_igual_y_ordena():
+    uno = SilenceBook(files={"b": clean_record(_rec()),
+                             "a": clean_record(_rec(bytes=5))})
+    otro = SilenceBook(files={"a": clean_record(_rec(bytes=5)),
+                              "b": clean_record(_rec())})
+    assert uno.to_bytes() == otro.to_bytes()
+    assert SilenceBook.from_bytes(uno.to_bytes()).files == uno.files
+
+
+def test_una_version_desconocida_se_rechaza():
+    with pytest.raises(SilenceFormatError):
+        SilenceBook.from_bytes(b'{"version": 2, "files": {}}')
+
+
+def test_un_registro_roto_no_tira_a_los_demas():
+    import json
+    data = json.dumps({"version": 1, "files": {
+        "a": _rec(), "b": {"lead_s": -2}}}).encode()
+    assert set(SilenceBook.from_bytes(data).files) == {"a"}
+
+
+def test_merged_gana_el_at_mas_nuevo():
+    viejo = SilenceBook(files={"a": clean_record(_rec(at=T0, lead_s=1.0))})
+    nuevo = SilenceBook(files={"a": clean_record(_rec(at=T0 + 5, lead_s=2.0))})
+    assert viejo.merged(nuevo).files["a"]["lead_s"] == 2.0
+    assert nuevo.merged(viejo).files["a"]["lead_s"] == 2.0
+
+
+def test_nombres_de_los_fragmentos_por_mes():
+    name = silence_file("dev-1", MES_0)
+    assert name == "silence-dev-1-2025-10.json"
+    assert parse_silence_file(name) == ("dev-1", MES_0)
+    for malo in ("silence-dev.json", "fileinfo-d-2025-10.json",
+                 "listens-d-2025-10.json"):
+        assert parse_silence_file(malo) is None
+
+
+# --------------------------------------------------------------------- el join
+def test_silence_fields_con_el_mismo_tamano():
+    rec = clean_record(_rec())
+    assert silence_fields(rec, {"bytes": 1000}) == {
+        "lead_s": 0.42, "tail_s": 3.1}
+
+
+def test_un_registro_de_otro_tamano_no_se_aplica():
+    rec = clean_record(_rec())
+    assert silence_fields(rec, {"bytes": 999}) == {}
+    assert silence_fields(None, {"bytes": 1000}) == {}
+    assert valid_record({"k": rec}, "k", 999) is None
+
+
+def test_with_silence_no_muta_y_sin_registros_devuelve_lo_mismo():
+    files = [{"key": "A/a.mp3", "bytes": 1000}, {"key": "A/b.mp3", "bytes": 5}]
+    out = with_silence(files, {"A/a.mp3": clean_record(_rec())})
+    assert out[0]["lead_s"] == 0.42 and "lead_s" not in files[0]
+    assert out[1] == files[1]
+    assert with_silence(files, {}) is files
+
+
+# ----------------------------------------------------------- storage local
+def _local(tmp_path, device="d1") -> LocalStorage:
+    return LocalStorage(tmp_path, device_id=device)
+
+
+def test_local_guarda_en_la_carpeta_oculta_y_roundtrip(tmp_path):
+    storage = _local(tmp_path)
+    (tmp_path / "A").mkdir()
+    (tmp_path / "A" / "a.mp3").write_bytes(b"x" * 4)
+    storage.save_silence("A/a.mp3", clean_record(_rec(bytes=4)))
+
+    assert (tmp_path / STATE_DIR / f"silence-d1-{MES_0}.json").exists()
+    assert [f.key for f in storage.list()] == ["A/a.mp3"]
+    assert storage.load_silence()["A/a.mp3"] == clean_record(_rec(bytes=4))
+
+
+def test_local_dos_dispositivos_se_mergean_por_at(tmp_path):
+    _local(tmp_path, "d1").save_silence("k", clean_record(_rec(at=T0)))
+    _local(tmp_path, "d2").save_silence(
+        "k", clean_record(_rec(at=T0 + 9, lead_s=9.9)))
+    _local(tmp_path, "d2").save_silence("otro", clean_record(_rec(at=T0 + 9)))
+
+    vista = _local(tmp_path, "d3").load_silence()
+    assert vista["k"]["lead_s"] == 9.9
+    assert set(vista) == {"k", "otro"}
+
+
+def test_local_un_registro_invalido_no_se_guarda(tmp_path):
+    with pytest.raises(ValueError):
+        _local(tmp_path).save_silence("k", {"lead_s": -1})
+    assert not (tmp_path / STATE_DIR).exists()
+
+
+def test_local_un_fragmento_propio_ilegible_no_se_pisa(tmp_path):
+    storage = _local(tmp_path)
+    path = tmp_path / STATE_DIR / f"silence-d1-{MES_0}.json"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"{roto")
+
+    with pytest.raises(RuntimeError):
+        storage.save_silence("k", clean_record(_rec()))
+    assert path.read_bytes() == b"{roto"
+
+
+# ----------------------------------------------------------------- en Drive
+class _Tokens:
+    def access_token(self) -> str:
+        return "test-token"
+
+    def invalidate(self) -> None:
+        pass
+
+
+def _drive(device: str, fake, cache=None):
+    from backend.app.cloud.drive import DriveStorage
+
+    client = httpx.Client(transport=httpx.MockTransport(fake))
+    return DriveStorage(_Tokens(), client, device, cache=cache,
+                        sleep=lambda _s: None)
+
+
+def test_el_mismo_contrato_funciona_sobre_drive():
+    from fake_drive import FakeDrive
+
+    fake = FakeDrive()
+    uno, dos = _drive("d1", fake), _drive("d2", fake)
+    uno.save_silence("k", clean_record(_rec(at=T0)))
+    dos.save_silence("k", clean_record(_rec(at=T0 + 9, tail_s=8.8)))
+
+    assert _drive("d3", fake).load_silence()["k"]["tail_s"] == 8.8
+    names = {f["name"] for f in fake.files.values()}
+    assert {f"silence-d1-{MES_0}.json", f"silence-d2-{MES_0}.json"} <= names
+
+
+# --------------------------------------------------------------- WAV sintetico
+def _tone(seconds: float, amp: int = 12000) -> list[int]:
+    n = int(seconds * RATE)
+    return [int(amp * math.sin(2 * math.pi * 440 * i / RATE)) for i in range(n)]
+
+
+def _wav(path: Path, frames: list[int]) -> bytes:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(RATE)
+        w.writeframes(struct.pack("<%dh" % len(frames), *frames))
+    return path.read_bytes()
+
+
+def _bordes(path: Path) -> bytes:
+    """1 s de silencio + 3 s de tono + 3 s de silencio."""
+    return _wav(path, [0] * RATE + _tone(3) + [0] * (3 * RATE))
+
+
+@requiere_ffmpeg
+def test_integracion_wav_con_silencio_en_ambos_bordes(tmp_path):
+    path = tmp_path / "edge.wav"
+    _bordes(path)
+    out = detect_silence(path)
+    assert out["lead_s"] == pytest.approx(1.0, abs=0.15)
+    assert out["tail_s"] == pytest.approx(3.0, abs=0.15)
+
+
+@requiere_ffmpeg
+def test_integracion_silencio_en_el_medio_intacto(tmp_path):
+    path = tmp_path / "middle.wav"
+    _wav(path, _tone(1) + [0] * (2 * RATE) + _tone(1))
+    assert detect_silence(path) == {"lead_s": 0.0, "tail_s": 0.0}
+
+
+@requiere_ffmpeg
+def test_integracion_fundido_sobre_el_umbral_intacto(tmp_path):
+    # Tono bajito (~-30 dBFS) de punta a punta: nunca baja de -45 dB.
+    path = tmp_path / "quiet.wav"
+    _wav(path, _tone(3, amp=1000))
+    assert detect_silence(path) == {"lead_s": 0.0, "tail_s": 0.0}
+
+
+def test_detect_silence_sobre_basura_devuelve_none(tmp_path):
+    junk = tmp_path / "junk.mp3"
+    junk.write_bytes(b"x" * 64)
+    assert detect_silence(junk) is None
+    assert detect_silence(tmp_path / "no-esta.mp3") is None
+
+
+# ------------------------------------------------------------------- relleno
+@requiere_ffmpeg
+def test_el_relleno_local_analiza_una_sola_vez(tmp_path):
+    root = tmp_path / "lib"
+    path = root / "A" / "tema.wav"
+    _bordes(path)
+    storage = LocalStorage(root, device_id="d1")
+
+    assert backfill_local(storage) == 1
+    rec = storage.load_silence()["A/tema.wav"]
+    assert rec["bytes"] == path.stat().st_size
+    assert rec["lead_s"] == pytest.approx(1.0, abs=0.15)
+    assert rec["tail_s"] == pytest.approx(3.0, abs=0.15)
+
+    # Ya hay registro valido para este tamano: no se reanaliza.
+    assert backfill_local(storage) == 0
+
+
+@requiere_ffmpeg
+def test_el_relleno_respeta_un_registro_ya_valido(tmp_path):
+    root = tmp_path / "lib"
+    path = root / "A" / "tema.wav"
+    data = _bordes(path)
+    storage = LocalStorage(root, device_id="d1")
+    storage.save_silence("A/tema.wav", clean_record(
+        _rec(lead_s=0.0, tail_s=0.0, bytes=len(data))))
+
+    assert backfill_local(storage) == 0
+    assert storage.load_silence()["A/tema.wav"]["tail_s"] == 0.0
+
+
+def test_el_relleno_en_la_nube_no_toca_la_red(tmp_path):
+    from backend.app.cloud.cache import AudioCache
+    from fake_drive import FakeDrive
+
+    fake = FakeDrive()
+    storage = _drive("dev", fake, cache=AudioCache(tmp_path / "cache", 1 << 20))
+    src = tmp_path / "src.mp3"
+    src.write_bytes(b"x" * 1024)
+    storage.put_file("A/x.mp3", src)
+    storage.stat("A/x.mp3")  # indice tibio, como despues de un play
+
+    fake.reset_calls()
+    assert backfill_local(storage) == 0
+    assert start_local_backfill(storage) is None
+    assert fake.calls == [], "el relleno jamas baja archivos para analizarlos"
+
+
+def test_analizar_clave_no_cacheada_no_baja_nada(tmp_path):
+    from backend.app.cloud.cache import AudioCache
+    from fake_drive import FakeDrive
+
+    fake = FakeDrive()
+    up = _drive("dev", fake)
+    src = tmp_path / "src.mp3"
+    src.write_bytes(b"x" * 1024)
+    up.put_file("A/x.mp3", src)
+    storage = _drive("dev", fake,
+                     cache=AudioCache(tmp_path / "cache", 1 << 20))
+    storage.stat("A/x.mp3")  # indice tibio; la cache sigue vacia
+
+    fake.reset_calls()
+    assert analyse_key(storage, "A/x.mp3") is False
+    assert fake.calls == [], "sin cache no hay analisis (y nada se baja)"
+
+
+@requiere_ffmpeg
+def test_el_prefetch_dispara_el_analisis(tmp_path):
+    from backend.app.cloud.cache import AudioCache
+    from fake_drive import FakeDrive
+
+    fake = FakeDrive()
+    data = _bordes(tmp_path / "src.wav")
+    src = tmp_path / "src.mp3"
+    src.write_bytes(data)
+    _drive("dev", fake).put_file("A/tema.mp3", src)
+    storage = _drive("dev", fake,
+                     cache=AudioCache(tmp_path / "cache", 1 << 20))
+    storage.stat("A/tema.mp3")
+
+    assert storage.prefetch("A/tema.mp3") is True
+    limite = time.monotonic() + 30
+    while silence.analysis_pending():
+        assert time.monotonic() < limite, "el analisis no termino"
+        time.sleep(0.02)
+
+    storage._silence_cache = None  # releer el libro ya guardado
+    rec = storage.load_silence()["A/tema.mp3"]
+    assert rec["bytes"] == len(data)
+    assert rec["lead_s"] == pytest.approx(1.0, abs=0.2)
+    assert rec["tail_s"] == pytest.approx(3.0, abs=0.2)
+
+
+def test_la_cola_deduplica_la_misma_clave(tmp_path, monkeypatch):
+    soltar = threading.Event()
+    llamadas: list[str] = []
+
+    def bloqueante(storage, key):
+        llamadas.append(key)
+        assert soltar.wait(10)
+
+    monkeypatch.setattr(silence, "analyse_key", bloqueante)
+    storage = _local(tmp_path)
+    try:
+        assert schedule_analysis(storage, "A/x.mp3") is True
+        # Puede que el hilo tome el primero enseguida o no: encolado o en
+        # analisis, el segundo pedido es duplicado.
+        assert schedule_analysis(storage, "A/x.mp3") is False
+    finally:
+        soltar.set()
+    limite = time.monotonic() + 10
+    while silence.analysis_pending():
+        assert time.monotonic() < limite
+        time.sleep(0.01)
+    assert llamadas == ["A/x.mp3"]

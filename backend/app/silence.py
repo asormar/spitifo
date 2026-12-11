@@ -1,0 +1,686 @@
+"""Silencio de borde de cada archivo: cuanto hay que saltar al reproducir.
+
+Se corta solo el principio y el final de cada cancion, y solo al reproducir:
+los archivos nunca se tocan. Silencio = por debajo de **-45 dBFS**, solo en
+los bordes (un silencio en el medio, o un fundido que no baja de -45 dB, se
+respeta entero). Lo mide `ffmpeg silencedetect` en una sola pasada:
+
+    ffmpeg -hide_banner -nostats -i <archivo> -vn \
+      -af silencedetect=noise=-45dB:d=0.1 -f null -
+
+El resultado se guarda por dispositivo y por mes, espejo exacto de
+`fileinfo` (`backend/app/fileinfo.py`):
+
+    silence-<device>-YYYY-MM.json    {"version": 1, "files": {<clave>: {...}}}
+
+con `<clave>` la clave relativa de la biblioteca y cada registro
+`{"lead_s", "tail_s", "bytes", "at"}`. Un registro `0/0` significa "ya
+analizado, sin nada que saltar" (sin el, el relleno reanalizaria para siempre
+las canciones limpias). Si el `bytes` del registro no es el del archivo
+actual, el registro describe OTRO contenido y se ignora.
+
+Cuando se analiza (nunca se baja un archivo de la nube solo para esto):
+
+1. Al descargar, sobre el archivo temporal ya terminado y con tags: los
+   bytes ya estan en disco y en Drive son gratis en ese momento. El
+   registro se guarda DESPUES de publicar el archivo (best effort, como el
+   veredicto de `record_download`): si la subida falla no hay registro
+   huerfano, y el relleno lo cubre.
+2. Al terminar un `prefetch` que dejo el archivo en la cache de audio, y al
+   completarse en cache un stream que bajo el archivo entero.
+3. Relleno local en segundo plano: de a uno, solo archivos locales, y solo
+   los que todavia no tienen un registro valido para su tamano actual.
+
+Sin ffmpeg, con timeout o con un error de parseo no hay registro y esta
+funcion devuelve None: jamas levanta hacia quien la llama, y una descarga
+nunca falla por esto. Solo audio: los videos no se analizan en esta version.
+
+Este modulo es la parte pura (parseo de la salida de ffmpeg, validacion,
+armado del registro, el join con la lista) mas el mixin que usan los dos
+adapters con sus hooks de archivo, el analisis oportunista sobre lo que ya
+esta en el dispositivo y el relleno local.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import math
+import queue
+import re
+import shutil
+import subprocess
+import threading
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .config import AUDIO_EXTS
+from .listens import month_of
+from .storage import validate_key
+
+log = logging.getLogger(__name__)
+
+#: Version del formato. Un major distinto se rechaza en vez de adivinar.
+VERSION = 1
+
+SILENCE_PREFIX = "silence-"
+
+#: Un unico candado de leer-modificar-escribir para todo el proceso (no por
+#: adapter), igual que `fileinfo`: asi un adapter retirado con la subida en
+#: vuelo no puede crear un segundo `silence-<device>-<mes>.json` mientras el
+#: nuevo escribe el suyo.
+_LOCK = threading.RLock()
+_SILENCE_FILE_RE = re.compile(
+    r"^" + re.escape(SILENCE_PREFIX)
+    + r"(?P<dev>.+)-(?P<month>\d{4}-\d{2})\.json$")
+
+#: Cuanto vale la vista en memoria antes de releer los archivos.
+TTL = 30.0
+
+#: Umbral y duracion minima de `silencedetect` (el contrato acordado).
+NOISE_DB = -45
+MIN_SILENCE_S = 0.1
+
+#: Tolerancia para decir "empieza en ~0" / "termina en el final": el primer
+#: fotograma decodificado y el `Duration:` del contenedor no coinciden al
+#: milisegundo, y un MP3/AAC trae padding de encoder.
+EDGE_TOLERANCE_S = 0.05
+TAIL_TOLERANCE_S = 0.1
+
+#: Tope de un analisis. Decodificar con `silencedetect` va mucho mas rapido
+#: que el tiempo real incluso en un telefono; pasado esto algo anda mal y
+#: es mejor no tener registro (el relleno reintenta en el proximo arranque)
+#: que colgar el hilo que analiza.
+TIMEOUT_S = 120.0
+
+
+class SilenceFormatError(ValueError):
+    """El `silence-*` guardado no tiene el formato que se entiende."""
+
+
+# ---------------------------------------------------------------- validacion
+def _int(value: object) -> int | None:
+    """Entero no negativo de verdad (`bool` no cuenta)."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if value >= 0 else None
+    if isinstance(value, float) and value >= 0 and value == int(value):
+        return int(value)
+    return None
+
+
+def _seconds(value: object) -> float | None:
+    """Segundos no negativos y finitos, redondeados a milisegundos."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    if not math.isfinite(number) or number < 0:
+        return None
+    return round(number, 3)
+
+
+def clean_record(raw: object) -> dict | None:
+    """Registro valido o None. Un campo malo tira el registro entero."""
+    if not isinstance(raw, dict):
+        return None
+    lead = _seconds(raw.get("lead_s"))
+    tail = _seconds(raw.get("tail_s"))
+    at = _int(raw.get("at"))
+    size = _int(raw.get("bytes"))
+    if lead is None or tail is None or at is None or size is None:
+        return None
+    return {"lead_s": lead, "tail_s": tail, "bytes": size, "at": at}
+
+
+def make_record(detected: dict | None, size: int, now: float) -> dict | None:
+    """El registro a guardar desde lo que midio `detect_silence`."""
+    if not detected:
+        return None
+    return clean_record({
+        "lead_s": detected.get("lead_s"), "tail_s": detected.get("tail_s"),
+        "bytes": size, "at": int(now)})
+
+
+def valid_record(records: dict, key: str, size: int) -> dict | None:
+    """El registro de `key` si describe ESTE contenido (mismo `bytes`)."""
+    record = records.get(key) if records else None
+    if record and record.get("bytes") == size:
+        return record
+    return None
+
+
+def save_record(storage, key: str, record: dict | None) -> bool:
+    """Guarda `record` por el puerto, best effort: nunca levanta."""
+    if not record or storage is None:
+        return False
+    try:
+        save = getattr(storage, "save_silence", None)
+        if save is None:
+            return False
+        save(key, record)
+        return True
+    except Exception as exc:
+        log.warning("no se pudo guardar el silencio de %s: %s", key, exc)
+        return False
+
+
+# ------------------------------------------------------------ nombres de archivo
+def silence_file(device: str, month: str) -> str:
+    return f"{SILENCE_PREFIX}{device}-{month}.json"
+
+
+def parse_silence_file(name: str) -> tuple[str, str] | None:
+    """`(device, month)` desde `silence-<dev>-YYYY-MM.json`, o None."""
+    found = _SILENCE_FILE_RE.match(name)
+    if not found:
+        return None
+    return found.group("dev"), found.group("month")
+
+
+# ------------------------------------------------------------------- serializacion
+@dataclass
+class SilenceBook:
+    """Registros de UN mes de UN dispositivo. El merge gana por `at`."""
+
+    files: dict[str, dict] = field(default_factory=dict)
+    version: int = VERSION
+
+    def to_bytes(self) -> bytes:
+        payload = {"version": self.version,
+                   "files": {key: self.files[key] for key in sorted(self.files)}}
+        return json.dumps(payload, sort_keys=True, ensure_ascii=False,
+                          separators=(",", ":")).encode("utf-8")
+
+    @classmethod
+    def from_bytes(cls, data: bytes) -> "SilenceBook":
+        try:
+            payload = json.loads(data.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError) as exc:
+            raise SilenceFormatError("silence no es JSON valido") from exc
+        if not isinstance(payload, dict):
+            raise SilenceFormatError("silence no es un objeto JSON")
+        if payload.get("version") != VERSION:
+            raise SilenceFormatError(
+                f"version de silence desconocida: {payload.get('version')!r}")
+        files = payload.get("files")
+        if not isinstance(files, dict):
+            raise SilenceFormatError("silence no trae files")
+        clean = {}
+        for key, raw in files.items():
+            record = clean_record(raw)
+            if isinstance(key, str) and key and record:
+                clean[key] = record
+        return cls(files=clean)
+
+    def merged(self, other: "SilenceBook") -> "SilenceBook":
+        """Merge de dos libros: el `at` mas nuevo gana."""
+        out = dict(self.files)
+        for key, record in other.files.items():
+            old = out.get(key)
+            if old is None or record["at"] > old["at"]:
+                out[key] = record
+        return SilenceBook(files=out)
+
+
+# --------------------------------------------------------------------- el join
+def silence_fields(record: dict | None, file: dict) -> dict:
+    """Campos nuevos de una fila de `/api/library`. Vacio si no hay registro.
+
+    Un registro cuyos `bytes` no son los del archivo describe OTRO contenido
+    (se reemplazo bajo la misma clave): se ignora, igual que el veredicto.
+    """
+    if not record or record.get("bytes") != file.get("bytes"):
+        return {}
+    return {"lead_s": record["lead_s"], "tail_s": record["tail_s"]}
+
+
+def with_silence(files: list[dict], records: dict[str, dict]) -> list[dict]:
+    """Copia de la lista con los campos del join. No toca los dicts de entrada."""
+    if not records:
+        return files
+    out = []
+    for item in files:
+        extra = silence_fields(records.get(item["key"]), item)
+        out.append({**item, **extra} if extra else item)
+    return out
+
+
+# ---------------------------------------------------------------- flujo de archivos
+class SilenceStorageMixin:
+    """Lectura-modificacion-escritura de `silence-<device>-YYYY-MM.json`.
+
+    Los adapters solo implementan los cuatro hooks de archivo. La lectura
+    mergea TODOS los dispositivos y meses (gana el `at` mas nuevo) y la
+    escritura toca unicamente el mes de ESTE dispositivo.
+    """
+
+    # ------------------------------------------------------------- hooks
+    def _silence_device(self) -> str:
+        raise NotImplementedError
+
+    def _silence_list(self) -> list[tuple[str, str]]:
+        """`(ref, name)` de los archivos `silence-*`."""
+        raise NotImplementedError
+
+    def _silence_read(self, ref: str) -> bytes:
+        raise NotImplementedError
+
+    def _silence_write(self, name: str, data: bytes,
+                       ref: str | None = None) -> str:
+        """Crea (ref None) o reemplaza y devuelve la ref nueva."""
+        raise NotImplementedError
+
+    # ------------------------------------------------------------ internos
+    def _silence_lock(self) -> threading.RLock:
+        return _LOCK
+
+    def _silence_now(self) -> float:
+        return time.monotonic()
+
+    def _silence_cached(self) -> dict[str, dict] | None:
+        """La vista ya leida en este proceso, sin releer nada (o None).
+
+        Un registro valido para ESTE `bytes` sigue siendolo aunque la vista
+        haya vencido: alcanza para no reanalizar en cada prefetch o stream
+        completado de la misma sesion, sin gastar una lectura a la nube.
+        """
+        cached = getattr(self, "_silence_cache", None)
+        return dict(cached[1]) if cached is not None else None
+
+    def _read_own_silence(self, ref: str | None) -> SilenceBook:
+        if ref is None:
+            return SilenceBook()
+        try:
+            return SilenceBook.from_bytes(self._silence_read(ref))
+        except Exception as exc:  # red o formato: no se pisa a ciegas
+            raise RuntimeError(
+                "no se pudo leer el silence propio: no se sobrescribe"
+            ) from exc
+
+    # -------------------------------------------------------------- publico
+    def load_silence(self) -> dict[str, dict]:
+        """Registros de todos los dispositivos y meses, por clave."""
+        with self._silence_lock():
+            cached = getattr(self, "_silence_cache", None)
+            if cached is not None and (
+                    self._silence_now() - cached[0]) < TTL:
+                return dict(cached[1])
+            merged = SilenceBook()
+            listing = [(ref, name) for ref, name in self._silence_list()
+                       if parse_silence_file(name) is not None]
+            # Se leen todos: la nube los baja en paralelo antes.
+            warm = getattr(self, "_warm_small", None)
+            if warm is not None:
+                warm([ref for ref, _name in listing])
+            for ref, name in listing:
+                try:
+                    book = SilenceBook.from_bytes(self._silence_read(ref))
+                except Exception as exc:
+                    log.warning("silence ilegible %s: %s", name, exc)
+                    continue
+                merged = merged.merged(book)
+            self._silence_cache = (self._silence_now(), dict(merged.files))
+            return dict(merged.files)
+
+    def save_silence(self, key: str, record: dict) -> None:
+        """Escribe el registro en el mes de ESTE dispositivo.
+
+        Si el archivo propio de ese mes no se puede leer se levanta
+        `RuntimeError`: escribir encima perderia lo que ya habia.
+        """
+        clean = clean_record(record)
+        if not isinstance(key, str) or not key or clean is None:
+            raise ValueError("registro de silence invalido")
+        device = self._silence_device()
+        name = silence_file(device, month_of(clean["at"]))
+        with self._silence_lock():
+            files = {file_name: ref
+                     for ref, file_name in self._silence_list()}
+            ref = files.get(name)
+            book = self._read_own_silence(ref)
+            old = book.files.get(key)
+            if old is None or clean["at"] >= old["at"]:
+                book.files[key] = clean
+            self._silence_write(name, book.to_bytes(), ref)
+            cached = getattr(self, "_silence_cache", None)
+            if cached is not None:
+                view = dict(cached[1])
+                prev = view.get(key)
+                if prev is None or clean["at"] >= prev["at"]:
+                    view[key] = clean
+                self._silence_cache = (cached[0], view)
+
+
+# ------------------------------------------------------------------- deteccion
+_DURATION_RE = re.compile(
+    r"Duration:\s*(\d+):(\d{1,2}):(\d{1,2}(?:\.\d+)?)")
+_SILENCE_RE = re.compile(
+    r"silence_(?P<kind>start|end):\s*(?P<at>-?\d+(?:\.\d+)?)")
+
+
+def parse_silencedetect(text: str) -> dict | None:
+    """Lo que dice la salida de ffmpeg: `{"lead_s", "tail_s"}` o None.
+
+    Puro (sin subprocesso), para poder probarlo sin ffmpeg. Solo cuentan los
+    BORDES: el primer segmento si empieza en ~0 (su fin es `lead_s`) y el
+    ultimo si termina en el final (`duration - start` es `tail_s`). Un
+    silencio en el medio nunca es el primero ni el ultimo: no se toca. Sin
+    `Duration:` no hay forma de saber donde termina el archivo: None. Un
+    segmento de silencio abierto al llegar el EOF se cierra en la duracion.
+    """
+    if not text:
+        return None
+    found = _DURATION_RE.search(text)
+    if not found:
+        return None
+    try:
+        duration = (int(found.group(1)) * 3600 + int(found.group(2)) * 60
+                    + float(found.group(3)))
+    except ValueError:
+        return None
+    if not math.isfinite(duration) or duration <= 0:
+        return None
+
+    segments: list[tuple[float, float]] = []
+    abierto: float | None = None
+    for match in _SILENCE_RE.finditer(text):
+        at = float(match.group("at"))
+        if match.group("kind") == "start":
+            if abierto is None:
+                abierto = at
+        elif abierto is not None:
+            segments.append((abierto, at))
+            abierto = None
+    if abierto is not None:
+        segments.append((abierto, duration))
+
+    lead = 0.0
+    tail = 0.0
+    lead_idx = -1
+    if segments and segments[0][0] <= EDGE_TOLERANCE_S:
+        lead = max(0.0, segments[0][1])
+        lead_idx = 0
+    if segments and lead_idx != len(segments) - 1:
+        start, end = segments[-1]
+        if end >= duration - TAIL_TOLERANCE_S:
+            tail = max(0.0, duration - start)
+    lead = round(min(lead, duration), 3)
+    tail = round(min(tail, duration), 3)
+    return {"lead_s": lead, "tail_s": tail}
+
+
+def detect_silence(path, timeout: float = TIMEOUT_S) -> dict | None:
+    """Mide el silencio de borde de `path` con ffmpeg. None si no se pudo.
+
+    Un `{"lead_s": 0.0, "tail_s": 0.0}` es un resultado valido ("analizado,
+    sin nada que saltar"); None es "no se sabe" (sin ffmpeg, timeout, error
+    de parseo), y el relleno lo reintenta. Nunca levanta: quien llama decide
+    en silencio si una descarga puede seguir sin el registro.
+    """
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg is None:
+        return None
+    try:
+        proc = subprocess.run(
+            [ffmpeg, "-hide_banner", "-nostats", "-i", str(path), "-vn",
+             "-af", f"silencedetect=noise={NOISE_DB}dB:d={MIN_SILENCE_S}",
+             "-f", "null", "-"],
+            capture_output=True, timeout=timeout)
+    except Exception as exc:
+        log.warning("silencedetect de %s no corrio: %s: %s",
+                    path, type(exc).__name__, exc)
+        return None
+    if proc.returncode != 0:
+        log.debug("silencedetect de %s salio con %s", path, proc.returncode)
+        return None
+    text = (proc.stderr or b"").decode("utf-8", errors="replace")
+    try:
+        return parse_silencedetect(text)
+    except Exception as exc:
+        log.warning("silencedetect de %s no se pudo parsear: %s", path, exc)
+        return None
+
+
+def is_audio_key(key: str) -> bool:
+    return Path(key).suffix.lower() in AUDIO_EXTS
+
+
+# ------------------------------------------------------- analisis oportunista
+def _local_on_device(storage, key: str) -> tuple[Path, int] | None:
+    """`(ruta, tamano)` si `key` es un archivo local de ESTE adapter."""
+    root = getattr(storage, "root", None)
+    if root is None:
+        return None
+    try:
+        path = Path(root) / validate_key(key)
+    except Exception:
+        return None
+    try:
+        if not path.is_file():
+            return None
+        return path, path.stat().st_size
+    except OSError:
+        return None
+
+
+def _cached_on_device(storage, key: str) -> tuple[Path, int] | None:
+    """`(ruta, tamano)` si `key` ya esta en la cache de audio. Sin red.
+
+    `allow_force=False`: una clave que no esta en la vista en memoria se
+    trata como no cacheada, sin forzar una relectura de los indices a la
+    nube. Bajar el archivo solo para analizarlo jamas pasa por aca.
+    """
+    cache = getattr(storage, "cache", None)
+    entry_of = getattr(storage, "_entry", None)
+    if cache is None or entry_of is None:
+        return None
+    try:
+        entry = entry_of(key, allow_force=False)
+    except Exception:
+        return None
+    if entry is None or not getattr(entry, "remote_id", None):
+        return None
+    try:
+        path = cache.get(entry.remote_id, entry.revision)
+    except Exception:
+        return None
+    if path is None:
+        return None
+    path = Path(path)
+    try:
+        if not path.is_file():
+            return None
+    except OSError:
+        return None
+    return path, entry.size
+
+
+def on_device(storage, key: str) -> tuple[Path, int] | None:
+    """Donde esta `key` YA en este dispositivo (disco local o cache), o None."""
+    if not is_audio_key(key):
+        return None
+    return _local_on_device(storage, key) or _cached_on_device(storage, key)
+
+
+def _records_of(storage) -> dict:
+    loader = getattr(storage, "load_silence", None)
+    if loader is None:
+        return {}
+    return loader() or {}
+
+
+def analyse_key(storage, key: str, path=None, size: int | None = None) -> bool:
+    """Analiza `key` si ya esta en el dispositivo y guarda el registro.
+
+    Devuelve True si guardo un registro nuevo. Nunca levanta y nunca baja
+    nada de la nube: si el archivo no esta aca (disco local o cache de
+    audio), no hay nada que analizar. Un registro valido para el tamano
+    actual se respeta sin volver a medir.
+    """
+    try:
+        if path is not None:
+            path = Path(path)
+            if size is None:
+                size = path.stat().st_size
+            if path.suffix.lower() not in AUDIO_EXTS:
+                return False
+        else:
+            resolved = on_device(storage, key)
+            if resolved is None:
+                return False
+            path, size = resolved
+        # Primero la vista ya leida en este proceso (sin tocar red ni disco):
+        # alcanza para no reanalizar en cada prefetch/stream de la sesion.
+        cached = getattr(storage, "_silence_cached", None)
+        if cached is not None:
+            view = cached()
+            if view is not None and valid_record(view, key, size):
+                return False
+        # En local leer el libro es solo disco: se respeta el registro sin
+        # medir. En la nube esa lectura puede ser de red, y solo se paga
+        # despues de saber que hay algo nuevo que guardar (abajo).
+        if getattr(storage, "root", None) is not None:
+            if valid_record(_records_of(storage), key, size):
+                return False
+        detected = detect_silence(path)
+        if detected is None:
+            return False
+        record = make_record(detected, size, time.time())
+        if record is None:
+            return False
+        if valid_record(_records_of(storage), key, size):
+            return False
+        return save_record(storage, key, record)
+    except Exception as exc:
+        log.warning("no se pudo analizar el silencio de %s: %s: %s",
+                    key, type(exc).__name__, exc)
+        return False
+
+
+# ------------------------------------------------------------ cola de a uno
+_ANALYSIS_QUEUE: "queue.Queue[tuple[object, str]]" = queue.Queue()
+_ANALYSIS_LOCK = threading.Lock()
+_ANALYSIS_PENDING: set[tuple[int, str]] = set()
+_ANALYSIS_THREAD: threading.Thread | None = None
+
+
+def _analysis_worker() -> None:
+    while True:
+        storage, key = _ANALYSIS_QUEUE.get()
+        try:
+            analyse_key(storage, key)
+        except Exception as exc:  # analyse_key ya no levanta: cinturon
+            log.warning("analisis de silencio de %s fallo: %s", key, exc)
+        finally:
+            with _ANALYSIS_LOCK:
+                _ANALYSIS_PENDING.discard((id(storage), key))
+            _ANALYSIS_QUEUE.task_done()
+
+
+def schedule_analysis(storage, key: str) -> bool:
+    """Encola el analisis de `key` en el hilo unico de fondo. De a uno.
+
+    Una clave ya encolada o en analisis no se encola dos veces: el prefetch
+    y el stream que completo la descarga piden lo mismo, y medir dos veces
+    el mismo archivo es trabajo tirado.
+    """
+    global _ANALYSIS_THREAD
+    if storage is None or not isinstance(key, str) or not is_audio_key(key):
+        return False
+    ident = (id(storage), key)
+    with _ANALYSIS_LOCK:
+        if ident in _ANALYSIS_PENDING:
+            return False
+        _ANALYSIS_PENDING.add(ident)
+        if _ANALYSIS_THREAD is None or not _ANALYSIS_THREAD.is_alive():
+            _ANALYSIS_THREAD = threading.Thread(
+                target=_analysis_worker, name="silence-analysis",
+                daemon=True)
+            _ANALYSIS_THREAD.start()
+    _ANALYSIS_QUEUE.put((storage, key))
+    return True
+
+
+def analysis_pending() -> int:
+    """Claves encoladas o analizando ahora (para esperas y pruebas)."""
+    with _ANALYSIS_LOCK:
+        return len(_ANALYSIS_PENDING)
+
+
+# ------------------------------------------------------------------ relleno
+def backfill_local(storage, *, detect=detect_silence) -> int:
+    """Analiza los archivos LOCALES que aun no tienen registro valido.
+
+    De a uno y en el hilo que llama (quien lo lanza en segundo plano es
+    `start_local_backfill`). Un adapter sin disco local (la nube) devuelve 0
+    sin tocar la red: nunca se baja un archivo solo para analizarlo. Un
+    archivo que no se puede medir queda sin registro y no frena el barrido.
+    Devuelve cuantos registros nuevos guardo.
+    """
+    root = getattr(storage, "root", None)
+    if root is None:
+        return 0
+    try:
+        records = _records_of(storage)
+    except Exception as exc:
+        log.warning("relleno de silencio: no se pudo leer el libro: %s", exc)
+        records = {}
+    try:
+        entries = list(storage.list())
+    except Exception as exc:
+        log.warning("relleno de silencio: no se pudo listar: %s", exc)
+        return 0
+    analysed = 0
+    for entry in entries:
+        key = entry.key
+        if not is_audio_key(key):
+            continue
+        if valid_record(records, key, entry.size):
+            continue
+        path = Path(root) / key
+        try:
+            if not path.is_file():
+                continue
+            detected = detect(path)
+        except Exception as exc:
+            log.warning("relleno de silencio: %s no se pudo analizar: %s",
+                        key, exc)
+            continue
+        record = make_record(detected, entry.size, time.time())
+        if record is None:
+            continue
+        if save_record(storage, key, record):
+            records[key] = record
+            analysed += 1
+    return analysed
+
+
+_BACKFILL_LOCK = threading.Lock()
+_BACKFILL_STARTED: set[int] = set()
+
+
+def _backfill_guarded(storage) -> None:
+    try:
+        backfill_local(storage)
+    except Exception as exc:
+        log.warning("relleno de silencio fallo: %s: %s",
+                    type(exc).__name__, exc)
+    finally:
+        with _BACKFILL_LOCK:
+            _BACKFILL_STARTED.discard(id(storage))
+
+
+def start_local_backfill(storage) -> threading.Thread | None:
+    """Lanza el relleno local en un hilo de fondo (uno por adapter). None si
+    el storage no es local o ya hay un relleno corriendo para el."""
+    if storage is None or getattr(storage, "root", None) is None:
+        return None
+    with _BACKFILL_LOCK:
+        if id(storage) in _BACKFILL_STARTED:
+            return None
+        _BACKFILL_STARTED.add(id(storage))
+    thread = threading.Thread(target=_backfill_guarded, args=(storage,),
+                              name="silence-backfill", daemon=True)
+    thread.start()
+    return thread
