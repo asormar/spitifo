@@ -599,7 +599,7 @@ export default function SearchScreen({
       {best ? (
         <section className={cx("bestsec", shelvesPending && "is-stale")} aria-labelledby="best-h">
           <h2 className="sh2" id="best-h">Mejor resultado</h2>
-          <BestResult best={best} results={results} query={query} onOpen={onOpenBest} />
+          <BestResult best={best} results={results} query={query} onOpen={onOpenBest} afterQueue={getAfter} />
         </section>
       ) : (
         shelvesPending && <BestResultSkeleton />

@@ -29,8 +29,8 @@ export function playableSong(best, results = []) {
 
 /* Envuelve el hook aparte: asi solo se monta cuando hay cancion, sin condicionar
    hooks dentro de la tarjeta. */
-function WithPlay({ song, query, queue, source, ...card }) {
-  const { play, intent, isCurrent, playing } = useResultPlayback({ t: song, query, queue, source });
+function WithPlay({ song, query, queue, source, afterQueue, ...card }) {
+  const { play, intent, isCurrent, playing } = useResultPlayback({ t: song, query, queue, source, afterQueue });
   const on = isCurrent && playing;
   const title = song.title || "esta canción";
   const artist = song.artist || "artista desconocido";
@@ -68,7 +68,7 @@ export function BestResultSkeleton() {
   );
 }
 
-export default function BestResult({ best, results = [], query = "", onOpen }) {
+export default function BestResult({ best, results = [], query = "", onOpen, afterQueue = null }) {
   if (!best) return null;
   const song = playableSong(best, results);
   const source = query ? `search:${query}` : null;
@@ -96,7 +96,8 @@ export default function BestResult({ best, results = [], query = "", onOpen }) {
     },
   };
   return song ? (
-    <WithPlay {...card} song={song} query={query} queue={results} source={source} />
+    <WithPlay {...card} song={song} query={query} queue={results} source={source}
+      afterQueue={best.kind === "song" ? afterQueue : null} />
   ) : (
     <BestCard {...card} />
   );
