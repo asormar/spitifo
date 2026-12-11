@@ -24,18 +24,27 @@ import { auditionKey, canStream, previewKey, previewTrack, streamKey, streamQueu
    por encima de camino a otra cosa no gasta una peticion a YouTube. */
 export const HOVER_INTENT_MS = 150;
 
-/* Los avisos de puntero de una fila: bajar el dedo o el boton llama a `warm`
-   en el acto; el raton (no el dedo) que se queda `delay` ms encima, tambien. */
+/* Un dedo que empieza a desplazar la lista tambien baja sobre una fila, pero
+   el navegador lo convierte en scroll (pointercancel) en unas decenas de ms:
+   esperar esto antes de preparar evita gastar datos en cada desplazamiento,
+   y un toque (~70-120 ms) sigue llegando con ventaja. */
+export const TOUCH_INTENT_MS = 40;
+
+/* Los avisos de puntero de una fila: el boton del raton llama a `warm` en el
+   acto, el dedo tras `TOUCH_INTENT_MS` si no se convirtio en scroll, y el
+   raton (no el dedo) que se queda `delay` ms encima, tambien. */
 export function pointerIntent(warm, delay = HOVER_INTENT_MS) {
   let timer;
   const cancel = () => clearTimeout(timer);
   return {
     cancel,
     handlers: {
-      onPointerDown: () => {
+      onPointerDown: (e) => {
         cancel();
-        warm();
+        if (e?.pointerType === "mouse") warm();
+        else timer = setTimeout(warm, TOUCH_INTENT_MS);
       },
+      onPointerCancel: cancel,
       onPointerEnter: (e) => {
         if (e?.pointerType !== "mouse") return;
         cancel();

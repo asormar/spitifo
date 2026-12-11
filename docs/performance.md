@@ -1314,8 +1314,9 @@ plus one to googlevideo: around 200 ms on the PC is the floor without
 predicting the tap.
 
 **Pointer intent on search results** (`resultPlayback.js`, `pointerIntent`):
-a result row prepares its stream on `pointerdown` (the finger or the button
-goes down ~100 ms before the click) and when the mouse rests 150 ms on it.
+a result row prepares its stream on `pointerdown` (the button goes down
+~100 ms before the click; a finger waits 40 ms and nothing happens if it
+turns into a scroll) and when the mouse rests 150 ms on it.
 The bench's `tap` and `hover` cases play a lone search result nobody prepared,
 counted from the click, with the pointer down 100 ms or the mouse resting
 400 ms before it. Same evening, slower network than the table above (a cold

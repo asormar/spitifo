@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { rowKey } from "../shared/api.js";
-import { isMine, pointerIntent, queueOf, rowTrackKey } from "./resultPlayback.js";
+import { TOUCH_INTENT_MS, isMine, pointerIntent, queueOf, rowTrackKey } from "./resultPlayback.js";
 
 /* La decision de «¿es esta la pista que suena?» es pura y vive en isMine. El
    toque de una fila con cambios de biblioteca, pero aca probamos la decision:
@@ -61,9 +61,22 @@ describe("pointerIntent", () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
-  it("prepara al bajar el dedo o el boton, sin esperar al click", () => {
+  it("prepara al bajar el boton del raton, sin esperar al click", () => {
     const warm = vi.fn();
-    pointerIntent(warm).handlers.onPointerDown();
+    pointerIntent(warm).handlers.onPointerDown({ pointerType: "mouse" });
+    expect(warm).toHaveBeenCalledTimes(1);
+  });
+
+  it("con el dedo espera un instante: un toque prepara, un scroll no", () => {
+    const warm = vi.fn();
+    const { handlers } = pointerIntent(warm);
+    handlers.onPointerDown({ pointerType: "touch" });
+    expect(warm).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(TOUCH_INTENT_MS);
+    expect(warm).toHaveBeenCalledTimes(1);
+    handlers.onPointerDown({ pointerType: "touch" });
+    handlers.onPointerCancel();
+    vi.advanceTimersByTime(500);
     expect(warm).toHaveBeenCalledTimes(1);
   });
 
