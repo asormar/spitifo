@@ -50,6 +50,9 @@ export function normalizeEntry(file) {
     artist,
     album,
     duration: f.duration_s ?? null,
+    /* Recorte de bordes medido en el backend; sin dato, null (suena entero). */
+    leadS: f.lead_s ?? null,
+    tailS: f.tail_s ?? null,
     filename: f.filename,
     folder: f.folder,
     sizeMb: f.size_mb ?? null,
@@ -205,6 +208,8 @@ export function toTrack(entry, keyUrl) {
     album: entry.album,
     meta,
     duration: entry.duration,
+    leadS: entry.leadS ?? null,
+    tailS: entry.tailS ?? null,
     artwork: rowArt(entry, keyUrl),
     kind: "library",
     label: `${entry.title}, ${entry.artist}`,

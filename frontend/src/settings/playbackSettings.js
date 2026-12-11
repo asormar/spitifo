@@ -16,11 +16,15 @@ export const AUTO_SAVER_KEY = "spitifo:stream-auto-saver";
    clave, 0 = apagado. La UI trabaja con pasos de medio segundo (0 = apagado,
    n = n/2 s). */
 export const CROSSFADE_KEY = "spitifo.playback.crossfade";
+/* Contrato con el motor (player/playbackSettings.js): «true»/«false»,
+   encendido por defecto. */
+export const SKIP_SILENCE_KEY = "spitifo.playback.skip-silence";
 
 export const QUALITY_IDS = ["auto", "saver", "high"];
 export const DEFAULT_QUALITY = "auto";
 export const DEFAULT_AUTO_SAVER = true;
 export const DEFAULT_CROSSFADE = 0;
+export const DEFAULT_SKIP_SILENCE = true;
 
 /** MB estimados para una canción de 3:30, como dice la pantalla de Ajustes. */
 export const QUALITY_OPTIONS = [
@@ -60,6 +64,16 @@ export const readAutoSaver = (storage = browserStorage()) => {
   }
   return DEFAULT_AUTO_SAVER;
 };
+export const readSkipSilence = (storage = browserStorage()) => {
+  try {
+    const value = storage?.getItem(SKIP_SILENCE_KEY);
+    if (value === "true") return true;
+    if (value === "false") return false;
+  } catch {
+    /* almacen bloqueado */
+  }
+  return DEFAULT_SKIP_SILENCE;
+};
 /* Un valor guardado de antes (2..12 s) se queda en 2 s, el nuevo maximo. */
 export const secondsToStep = (s) =>
   Number.isFinite(s) && s > 0 ? Math.min(CROSSFADE_MAX, Math.max(1, Math.round(s * 2))) : 0;
@@ -79,6 +93,11 @@ export const autoSaver = localSetting(AUTO_SAVER_KEY, DEFAULT_AUTO_SAVER, {
   write: (v) => (v ? "true" : "false"),
   valid: isBool,
 });
+export const skipSilence = localSetting(SKIP_SILENCE_KEY, DEFAULT_SKIP_SILENCE, {
+  read: readSkipSilence,
+  write: (v) => (v ? "true" : "false"),
+  valid: isBool,
+});
 export const crossfade = localSetting(CROSSFADE_KEY, DEFAULT_CROSSFADE, {
   read: readCrossfade,
   write: (v) => String(stepToSeconds(v)),
@@ -87,6 +106,7 @@ export const crossfade = localSetting(CROSSFADE_KEY, DEFAULT_CROSSFADE, {
 
 export const useQuality = quality.use;
 export const useAutoSaver = autoSaver.use;
+export const useSkipSilence = skipSilence.use;
 export const useCrossfade = crossfade.use;
 
 /** El interruptor solo decide CUÁNDO se aplica el ahorro, no inventa un nivel. */

@@ -3,10 +3,13 @@ import {
   CROSSFADE_KEY,
   effectiveCrossfade,
   getCrossfade,
+  getSkipSilence,
   normalizeCrossfade,
   setCrossfade,
   subscribeCrossfade,
+  subscribeSkipSilence,
 } from "./playbackSettings.js";
+import { SKIP_SILENCE_KEY, skipSilence } from "../settings/playbackSettings.js";
 
 const store = (initial = null) => {
   const data = new Map(initial === null ? [] : [[CROSSFADE_KEY, initial]]);
@@ -66,5 +69,44 @@ describe("playbackSettings: crossfade", () => {
     expect(effectiveCrossfade(1.5, true)).toBe(0);
     expect(effectiveCrossfade(1.5, false)).toBe(1.5);
     expect(effectiveCrossfade(6, false)).toBe(2);
+  });
+});
+
+describe("playbackSettings: skip silence", () => {
+  const ls = () => {
+    const data = new Map();
+    return {
+      getItem: (k) => (data.has(k) ? data.get(k) : null),
+      setItem: (k, v) => data.set(k, String(v)),
+    };
+  };
+
+  it("defaults on and follows the same key as Settings", () => {
+    const storage = ls();
+    vi.stubGlobal("localStorage", storage);
+    skipSilence.set(true);
+    expect(getSkipSilence()).toBe(true);
+
+    skipSilence.set(false);
+    expect(getSkipSilence()).toBe(false);
+    expect(storage.getItem(SKIP_SILENCE_KEY)).toBe("false");
+
+    skipSilence.set(true);
+    expect(getSkipSilence()).toBe(true);
+    expect(storage.getItem(SKIP_SILENCE_KEY)).toBe("true");
+  });
+
+  it("subscribe fires on change and stops after unsubscribe", () => {
+    vi.stubGlobal("localStorage", ls());
+    skipSilence.set(true);
+    const seen = [];
+    const off = subscribeSkipSilence((v) => seen.push(v));
+    skipSilence.set(false);
+    skipSilence.set(true);
+    expect(seen).toEqual([false, true]);
+    off();
+    skipSilence.set(false);
+    expect(seen).toEqual([false, true]);
+    skipSilence.set(true);
   });
 });

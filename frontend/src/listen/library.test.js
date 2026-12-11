@@ -64,6 +64,8 @@ describe("normalizeEntry", () => {
       artist: "Artist",
       album: "Album",
       duration: 200,
+      leadS: null,
+      tailS: null,
       filename: "track.mp3",
       folder: "Folder",
       sizeMb: 3.5,
@@ -83,6 +85,17 @@ describe("normalizeEntry", () => {
       search: "song artist album",
       titleKey: "song",
     });
+  });
+
+  it("carries the measured silence edges, or null when unknown", () => {
+    const trimmed = normalizeEntry(file({ lead_s: 1.5, tail_s: 3.25 }));
+    expect([trimmed.leadS, trimmed.tailS]).toEqual([1.5, 3.25]);
+    const clean = normalizeEntry(file({ lead_s: 0, tail_s: 0 }));
+    expect([clean.leadS, clean.tailS]).toEqual([0, 0]);
+    const legacy = normalizeEntry(file({}));
+    expect([legacy.leadS, legacy.tailS]).toEqual([null, null]);
+    const compactUnknown = normalizeEntry(file({ lead_s: null, tail_s: null }));
+    expect([compactUnknown.leadS, compactUnknown.tailS]).toEqual([null, null]);
   });
 
   it("carries the disc, track and album id from the backend, or null", () => {
@@ -316,11 +329,19 @@ describe("toQueue", () => {
       album: "Disco",
       meta: "Artista · Disco",
       duration: 120,
+      leadS: null,
+      tailS: null,
       artwork: null,
       kind: "library",
       label: "Song, Artista",
     });
     expect(tracks[1].meta).toBe("Artista");
+  });
+
+  it("puts the silence edges on library tracks for the engine", () => {
+    const entry = normalizeEntry(file({ key: "a", lead_s: 2, tail_s: 4 }));
+    const [track] = toQueue([entry], (key) => `/api/media/${key}`);
+    expect([track.leadS, track.tailS]).toEqual([2, 4]);
   });
 
   it("points the artwork at the thumbnail sidecar when there is one", () => {

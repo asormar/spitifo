@@ -20,9 +20,13 @@
 import { API, JSON_HEADERS } from "../shared/api.js";
 import { askOnce, setBoundedMap } from "../shared/bounded.js";
 import { pauseVideo } from "./videoStore.js";
-import { effectiveCrossfade } from "./playbackSettings.js";
+import { effectiveCrossfade, getSkipSilence } from "./playbackSettings.js";
 
 const DEFAULT_VOLUME = 0.8;
+/* Topes del salto de silencios, por borde: pasado el tope ese borde no se
+   recorta (el backend guarda el valor medido; el tope lo aplica el motor). */
+const MAX_LEAD_S = 5;
+const MAX_TAIL_S = 15;
 /* Sin datos durante esto, se avisa "red lenta" (sin tapar los controles) y se
    reintenta una vez solo, recargando el src (no solo resume()): un stream
    (`/api/stream?url=`) re-resuelve en el backend con cada peticion nueva, asi
@@ -108,6 +112,12 @@ export function createEngine({
   /* Claves ya pedidas de las siguientes a la actual (marcas de `askOnce`). Evita
      repetir el POST al reanudar una pausa. */
   const prefetched = new Map();
+  /* Recorte pedido a /api/silence por clave: valor conocido, pedido en vuelo
+     y desconocido (204 o fallo, que no se repite en cada timeupdate; solo se
+     re-pregunta justo antes del intercambio). */
+  const silenceCache = new Map();
+  const silencePending = new Set();
+  const silenceUnknown = new Set();
   /* Cola en su orden de usuario, sin barajar. No entra en el estado porque la
      vista solo necesita la cola efectiva; se guarda para poder deshacer el
      shuffle sin perder las pistas anadidas mientras estaba activo. */
@@ -282,6 +292,7 @@ export function createEngine({
     const next = upcoming();
     if (!state.playing || state.buffering) return;
     if (!next?.src || next.kind === "preview") return;
+    askSilence(next);
     if (preloadKey === next.key && preloadSrc === next.src) {
       /* El que acaba de sonar (cola de dos) se rebobina ya, no en el cambio. */
       if (preload.currentTime) preload.currentTime = 0;
@@ -353,15 +364,120 @@ export function createEngine({
     return effectiveCrossfade(undefined, Boolean(motionQuery?.matches));
   };
 
+  /* Bordes a saltar en coordenadas crudas: [lead, tail] con topes y guardia.
+     Sin ajuste o sin dato el borde vale 0; pasado el tope, ese borde solo.
+     Si lead + tail cubre casi toda la pista, el recorte se ignora entero.
+     `dur` manda en la guardia; sin duracion conocida no hay fin util. */
+  const trimEdges = (track, dur = track?.duration || 0) => {
+    if (!track || !getSkipSilence()) return [0, 0];
+    const cached = silenceCache.get(track.key);
+    let lead = track.leadS ?? cached?.leadS ?? 0;
+    let tail = track.tailS ?? cached?.tailS ?? 0;
+    lead = lead > 0 && lead <= MAX_LEAD_S ? lead : 0;
+    tail = tail > 0 && tail <= MAX_TAIL_S ? tail : 0;
+    return dur > 0 && lead + tail >= dur - 0.5 ? [0, 0] : [lead, tail];
+  };
+
+  /* Reanudar manda; sin posicion pedida se arranca en el lead recortable. */
+  const startAt = (track, at, dur) => (at > 0 ? at : trimEdges(track, dur)[0]);
+
+  const endAt = (track, dur) =>
+    dur > 0 ? dur - trimEdges(track, dur)[1] : Infinity;
+
+  /* Consulta /api/silence una vez por clave en vuelo. Solo biblioteca, solo
+     con el ajuste encendido y solo si ese borde aun no se conoce. */
+  const askSilence = (track, force = false) => {
+    const key = track?.key;
+    if (
+      !key ||
+      track.kind !== "library" ||
+      !getSkipSilence() ||
+      silenceCache.has(key) ||
+      silencePending.has(key) ||
+      (track.leadS != null && track.tailS != null) ||
+      (!force && silenceUnknown.has(key))
+    )
+      return;
+    silencePending.add(key);
+    let req;
+    try {
+      req = fetchFn(`${API}/silence?key=${encodeURIComponent(key)}`);
+    } catch {
+      silencePending.delete(key);
+      silenceUnknown.add(key);
+      return;
+    }
+    Promise.resolve(req)
+      .then(async (res) => {
+        if (res?.status !== 204 && res?.ok) {
+          const data = await res.json();
+          setBoundedMap(
+            silenceCache,
+            key,
+            { leadS: Number(data?.lead_s), tailS: Number(data?.tail_s) },
+            200
+          );
+        } else silenceUnknown.add(key);
+      })
+      .catch(() => silenceUnknown.add(key))
+      .finally(() => silencePending.delete(key));
+  };
+
+  let trimTimer = null;
+  const clearTrim = () => {
+    if (trimTimer !== null) {
+      clearInterval(trimTimer);
+      trimTimer = null;
+    }
+  };
+
+  /* Cierre comun del fin util y del `ended` real: repetir, avanzar o parar.
+     Por el fin util el elemento aun suena, asi que al parar hay que callarlo
+     antes de rebobinar; en el `ended` real ya viene parado. */
+  const finishTrack = () => {
+    clearTrim();
+    if (state.repeat === "one") {
+      notifyTrack({ type: "end", track: state.track, repeatOne: true });
+      seek(startAt(state.track, 0));
+      start();
+      return;
+    }
+    if (next("end")) return;
+    notifyTrack({ type: "end", track: state.track, repeatOne: false });
+    audio.pause();
+    emit({ playing: false, time: 0 });
+    audio.currentTime = 0;
+  };
+
   /* El crossfade empieza ANTES del final (al llegar `ended` ya no queda nada que
      fundir), y solo si la siguiente esta lista. En pistas muy cortas no ocupa
-     mas de la mitad. */
+     mas de la mitad. Con recorte, el final que manda es el util. */
   const fadeDue = (a) => {
     if (a.paused || fade || state.repeat === "one" || !preloaded(upcoming())) {
       return false;
     }
-    const left = a.duration - a.currentTime;
-    return left > 0 && left <= Math.min(crossfadeSeconds(), a.duration / 2);
+    const dur = durationNow(state.track);
+    const left = endAt(state.track, dur) - a.currentTime;
+    return left > 0 && left <= Math.min(crossfadeSeconds(), dur / 2);
+  };
+
+  /* A menos de 1 s del fin util, un intervalo de 50 ms acierta el corte entre
+     timeupdates (~250 ms). En segundo plano el navegador lo espacia como al
+     fundido; el `ended` real sigue cerrando al final del archivo. */
+  const armTrim = (a) => {
+    if (trimTimer !== null) return;
+    trimTimer = setInterval(() => {
+      if (a !== audio || a.paused) {
+        clearTrim();
+        return;
+      }
+      if (fadeDue(a)) {
+        next("end");
+        return;
+      }
+      if (a.currentTime >= endAt(state.track, durationNow(state.track)))
+        finishTrack();
+    }, 50);
   };
 
   /* Un stream colgado: 8 s en "waiting" sin pasar a "playing" avisa "red
@@ -418,6 +534,7 @@ export function createEngine({
       armStall();
     });
     on("pause", () => {
+      clearTrim();
       clearStall();
       /* Tambien la pausa del sistema (auriculares, otra app) calla al que sale. */
       endFade();
@@ -426,33 +543,30 @@ export function createEngine({
     on("timeupdate", () => {
       emit({ time: a.currentTime });
       preloadNext();
+      const dur = durationNow(state.track);
+      const left = dur - a.currentTime;
+      /* La actual sin dato: pedirla a ~20 s del final para recortar su cola. */
+      if (left > 0 && left <= 20) askSilence(state.track);
       if (fadeDue(a)) next("end");
+      else {
+        const tail = trimEdges(state.track, dur)[1];
+        if (tail > 0 && left <= tail) finishTrack();
+        else if (tail > 0 && left - tail < 1) armTrim(a);
+      }
     });
     on("durationchange", () => emit({ duration: durationNow() }));
     on("loadedmetadata", () => emit({ duration: durationNow() }));
     on("error", () => {
+      clearTrim();
       clearStall();
       endFade();
       failedPlaying = state.playing || state.buffering;
       emit({ failed: true, playing: false, buffering: false, stalled: false });
     });
-    on("ended", () => {
-      /* repeat one repite sin recargar el src: asignarlo de nuevo haria un
-         viaje al backend y cortaria el buffer ya descargado. */
-      if (state.repeat === "one") {
-        notifyTrack({ type: "end", track: state.track, repeatOne: true });
-        seek(0);
-        start();
-        return;
-      }
-      /* El `ended` que avanza de pista cierra la sesion con motivo "end"; si
-         no hay siguiente, el tema se cierra igual y la pista se detiene. */
-      if (next("end")) return;
-      notifyTrack({ type: "end", track: state.track, repeatOne: false });
-      /* La ultima pista solo se detiene, como siempre. */
-      emit({ playing: false, time: 0 });
-      a.currentTime = 0;
-    });
+    /* El `ended` real y el fin util cierran igual (finishTrack); repeat one
+       repite sin recargar el src: asignarlo de nuevo haria un viaje al backend
+       y cortaria el buffer ya descargado. */
+    on("ended", finishTrack);
   };
 
   const ensureAudio = () => {
@@ -484,6 +598,7 @@ export function createEngine({
     const i = index >= 0 && index < q.length ? index : 0;
     const old = ensureAudio();
     endFade();
+    clearTrim();
     /* La cola nunca lleva la foto propia: siempre se guarda la de origen. */
     setBoundedMap(baseArt, track.key, track.artwork || null, BASE_ART_CAP);
     /* Se avisa ANTES de reemplazar la foto: quien escucha (el historial)
@@ -497,11 +612,18 @@ export function createEngine({
        Un reintento pide siempre de nuevo. */
     const swap = reason !== "retry" && preloaded(track);
     const previous = state.track;
+    /* Reanudar manda; sin posicion pedida se arranca en el lead recortable.
+       La precarga se busca entera: el salto al lead pasa solo aqui. */
+    const startSec = startAt(
+      track,
+      at,
+      track.duration || (swap ? preload?.duration : 0) || 0
+    );
     const common = {
       track,
       queue: q,
       index: i,
-      time: at,
+      time: startSec,
       /* La duracion conocida evita pedir metadatos de cada fila al abrir la
          biblioteca; el evento loadedmetadata la corrige si hace falta. */
       duration: track.duration || 0,
@@ -528,10 +650,13 @@ export function createEngine({
         buffering: false,
         playing: true,
       });
-      audio.currentTime = at;
+      /* Sin dato todavia: re-preguntar justo antes del intercambio, sin
+         esperar (si no llega, el cambio va sin recortar). */
+      askSilence(track, true);
+      audio.currentTime = startSec;
       audio.muted = state.muted;
       let seconds = crossfadeSeconds();
-      const left = old.duration - old.currentTime;
+      const left = endAt(previous, old.duration) - old.currentTime;
       if (left < seconds) seconds = left;
       if (seconds > 0 && !old.paused) {
         startFade(old, seconds);
@@ -550,14 +675,14 @@ export function createEngine({
         preload.removeAttribute?.("src");
         preload.load?.();
         emit({ buffering: true, playing: false, failed: false });
-        assign(track.src, at);
+        assign(track.src, startSec);
       });
     } else {
       emit({ ...common, buffering: true, playing: false });
       /* Una precarga a medias, o que ya no es la siguiente, competiria con la
          pista pedida. */
       if (!preloaded(upcoming())) dropPreload();
-      assign(track.src, at);
+      assign(track.src, startSec);
     }
 
     /* Armar el adelanto de la cola tambien al cargar, no solo al oir `playing`:
@@ -626,6 +751,7 @@ export function createEngine({
     const q = queue && queue.length ? queue : [track];
     const i = index >= 0 && index < q.length ? index : 0;
     endFade();
+    clearTrim();
     dropPreload();
     const a = ensureAudio();
     baseArt.set(track.key, track.artwork || null);
@@ -638,6 +764,8 @@ export function createEngine({
       q.every((_, n) => order.includes(n))
         ? order.map((n) => q[n])
         : q.slice();
+    /* Reanudar manda; sin posicion guardada se arranca en el lead. */
+    const startSec = startAt(track, at);
     emit({
       /* La cola guardada ya viene barajada: solo se marca el modo. */
       shuffle: modes.shuffle === true,
@@ -645,7 +773,7 @@ export function createEngine({
       track,
       queue: q,
       index: i,
-      time: at,
+      time: startSec,
       duration: track.duration || 0,
       failed: false,
       buffering: false,
@@ -658,13 +786,14 @@ export function createEngine({
        (ni se resuelve en YouTube) hasta que el usuario toca reproducir. */
     a.preload = "none";
     setSrc(a, track.src);
-    if (at > 0) a.currentTime = at;
+    if (startSec > 0) a.currentTime = startSec;
     a.volume = state.volume;
     a.muted = state.muted;
   };
 
   const pause = () => {
     if (!audio) return;
+    clearTrim();
     endFade();
     audio.pause();
   };
@@ -674,7 +803,10 @@ export function createEngine({
     else if (state.track) resume();
   };
 
+  /* Publico y en coordenadas crudas: quien busca a mano puede meterse en el
+     silencio si quiere. Solo los reinicios internos van al lead. */
   const seek = (seconds) => {
+    clearTrim();
     const a = ensureAudio();
     const dur = state.duration;
     const raw = Number(seconds) || 0;
@@ -715,7 +847,8 @@ export function createEngine({
      actual; antes de eso salta a la de arriba. */
   const prev = () => {
     if (state.index < 0) return;
-    if (state.time > 3 || state.index <= 0) seek(0);
+    if (state.time > 3 || state.index <= 0)
+      seek(startAt(state.track, 0, durationNow(state.track)));
     else load(state.queue[state.index - 1], state.queue, state.index - 1,
               "prev");
   };

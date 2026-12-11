@@ -1,7 +1,7 @@
 import { Icon } from "./icons.jsx";
 import {
   CROSSFADE_MAX, QUALITY_OPTIONS, crossfadeLabel, useAutoSaver,
-  useCrossfade, useQuality,
+  useCrossfade, useQuality, useSkipSilence,
 } from "./playbackSettings.js";
 import "./playback.css";
 
@@ -18,6 +18,7 @@ export default function PlaybackSettings() {
   const [quality, setQuality] = useQuality();
   const [automatic, setAutomatic] = useAutoSaver();
   const [step, setStep] = useCrossfade();
+  const [skipSilence, setSkipSilence] = useSkipSilence();
 
   return (
     <div className="pb">
@@ -88,6 +89,23 @@ export default function PlaybackSettings() {
             Funde el final de una canción con el principio de la siguiente. En «Apagado», las
             canciones simplemente empiezan y terminan limpias.
           </p>
+        </div>
+        <div className="pb__row">
+          <span className="pb__ic"><Icon name="SkipForward" size="md" weight="fill" /></span>
+          <div className="pb__tx">
+            <p className="settings__label">Saltar silencios</p>
+            <p className="settings__note">Salta el silencio del principio y del final de cada canción. No cambia tus archivos.</p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={skipSilence}
+            aria-label="Saltar silencios"
+            className={`settings__switch ${skipSilence ? "is-on" : ""}`}
+            onClick={() => setSkipSilence(!skipSilence)}
+          >
+            <span />
+          </button>
         </div>
         <div className="pb__row pb__row--always">
           <span className="pb__ic pb__ic--ok"><Icon name="Check" size="md" /></span>

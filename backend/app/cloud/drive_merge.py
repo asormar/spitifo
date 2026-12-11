@@ -39,6 +39,7 @@ from ..fileinfo import FILEINFO_PREFIX
 from ..listens import MONTH_PREFIX
 from ..playlists import PlaylistBook, PlaylistFormatError
 from ..saved import SavedBook, SavedFormatError
+from ..silence import SILENCE_PREFIX
 from .base import (ART_PREFIX, INDEX_PREFIX, LIBRARY_PREFIX, PLAYLIST_PREFIX,
                    RETRY_STATUS, SMALL_PREFIXES)
 from .index_journal import (PREFIX as JOURNAL_PREFIX, apply_changes,
@@ -60,7 +61,7 @@ _BOOKS = ((INDEX_PREFIX, LibraryIndex, IndexFormatError),
           (PLAYLIST_PREFIX, PlaylistBook, PlaylistFormatError),
           (LIBRARY_PREFIX, SavedBook, SavedFormatError),
           (ART_PREFIX, ArtBook, ArtFormatError))
-_MONTHLY = (MONTH_PREFIX, FILEINFO_PREFIX)
+_MONTHLY = (MONTH_PREFIX, FILEINFO_PREFIX, SILENCE_PREFIX)
 _MONTH_TAIL = re.compile(r"(-\d{4}-\d{2})?\.json$")
 
 
@@ -496,6 +497,7 @@ class FolderMerge:
             self._drop_warm_locked()
             self._missing.clear()
         self._fileinfo_cache = None
+        self._silence_cache = None
 
     # -------------------------------------------------------------- diarios
     def _recover_journals(self, view: LibraryIndex) -> None:

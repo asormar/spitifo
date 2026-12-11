@@ -18,7 +18,7 @@ export const COMPACT_FIELDS = [
   "key", "filename", "folder", "bytes", "duration_s", "title", "artist",
   "album", "track_no", "disc_no", "album_id", "modified", "kind",
   "thumb_key", "has_audio", "thumb_s", "verdict", "meta_src", "file_src",
-  "real",
+  "real", "lead_s", "tail_s",
 ];
 
 /* `size_mb` no viaja en la forma compacta: es `bytes` redondeado, no hace

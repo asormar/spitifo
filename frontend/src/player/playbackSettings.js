@@ -1,4 +1,4 @@
-import { CROSSFADE_KEY, crossfade, secondsToStep, stepToSeconds } from "../settings/playbackSettings.js";
+import { CROSSFADE_KEY, crossfade, secondsToStep, skipSilence, stepToSeconds } from "../settings/playbackSettings.js";
 
 /* ---------------------------------------------------------------------------
    AJUSTE DE REPRODUCCION: CROSSFADE
@@ -27,6 +27,9 @@ export const setCrossfade = (seconds) => {
   return next;
 };
 export const subscribeCrossfade = (fn) => crossfade.subscribe(() => fn(getCrossfade()));
+
+export const getSkipSilence = () => skipSilence.get();
+export const subscribeSkipSilence = (fn) => skipSilence.subscribe(() => fn(getSkipSilence()));
 
 export const prefersReducedMotion = () =>
   typeof window !== "undefined" &&
