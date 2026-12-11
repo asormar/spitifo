@@ -52,8 +52,9 @@ def test_uvicorn_no_carga_los_protocolos_que_el_sidecar_excluye(monkeypatch):
         def __init__(self, config):
             seen["config"] = config
 
-        def run(self):
-            pass
+        def run(self, sockets=None):
+            for sock in sockets or ():
+                sock.close()
 
     monkeypatch.setattr(entry, "_ReadyServer", Fake)
     assert entry.main(["--port", "0"]) == 0

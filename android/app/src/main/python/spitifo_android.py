@@ -54,13 +54,16 @@ def serve(listener) -> None:
     # avoids depending on how Chaquopy maps a Python list.
     activity.add_removed_listener(lambda keys: listener.onRemoved("\n".join(keys)))
 
-    # Port 0: the OS picks a free one. The real port is only known once uvicorn
-    # has finished starting, which is what _AndroidServer reports back.
+    # The port of the previous start when it is free, any free one otherwise
+    # (backend/app/stable_port.py): the WebView keeps localStorage per origin,
+    # so a new port each start would drop every frontend setting. The real
+    # port is only known once uvicorn has started; _AndroidServer reports it.
+    from backend.app.stable_port import listen_socket
     config = uvicorn.Config(app, host="127.0.0.1", port=0, log_level="info",
                             log_config=_log_config())
     server = _AndroidServer(config, listener)
     try:
-        server.run()
+        server.run(sockets=[listen_socket("127.0.0.1")])
     except Exception as e:  # noqa: BLE001
         log.exception("server died")
         listener.onFailed("server died: %s" % e)
