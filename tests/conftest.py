@@ -265,6 +265,7 @@ def _sin_cache_de_match_de_pista():
     main._TRACK_MATCH_CACHE.clear()
     main._TRACK_RAW_CACHE.clear()
     main._YT_CANDIDATES_CACHE.clear()
+    main._SEARCH_ALL_CACHE.clear()
     main._QUERY_TRACKS.clear()
     main._breaker_reset()
     with main._prefetch_lock:
@@ -273,6 +274,7 @@ def _sin_cache_de_match_de_pista():
     main._TRACK_MATCH_CACHE.clear()
     main._TRACK_RAW_CACHE.clear()
     main._YT_CANDIDATES_CACHE.clear()
+    main._SEARCH_ALL_CACHE.clear()
     main._QUERY_TRACKS.clear()
     main._breaker_reset()
     with main._prefetch_lock:
