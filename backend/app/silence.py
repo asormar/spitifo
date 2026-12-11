@@ -6,11 +6,11 @@ los bordes (un silencio en el medio, o un fundido que no baja de -45 dB, se
 respeta entero). Lo mide decodificando SOLO los bordes con el ffmpeg que
 hay en el dispositivo (en Android es un build recortado sin el filtro
 historico de deteccion): la cabeza (primeros 6 s) y la cola (ultimos 16 s, con
-`-sseof`) salen como WAV mono de 8 kHz por la salida estandar y las
+`-sseof`) salen como WAV mono de 44,1 kHz por la salida estandar y las
 muestras se barren aca en ventanas de 10 ms:
 
     ffmpeg -hide_banner -nostats -v error -i <archivo> -vn -t 6 \
-      -ac 1 -ar 8000 -af aformat=sample_fmts=s16 -f wav pipe:1
+      -ac 1 -ar 44100 -af aformat=sample_fmts=s16 -f wav pipe:1
 
 La duracion total solo decide si el archivo es corto (un solo decode) y
 sale de ffprobe, que tambien viaja en el build recortado; si no esta o no
@@ -107,14 +107,17 @@ SILENCE_PEAK = 10 ** (NOISE_DB / 20) * 32768
 LEAD_WINDOW_S = 6.0
 TAIL_WINDOW_S = 16.0
 
-#: Ancho del barrido y formato de los chunks: mono, s16, 8 kHz alcanza y
-#: sobra para una ventana de 10 ms, y son 16 KB/s de WAV por el pipe.
+#: Ancho del barrido y formato de los chunks: mono, s16, a 44,1 kHz. Con
+#: menos rate el remuestreo filtra los agudos: el final de un tema que se
+#: apaga en platillos y reverb (-32 dBFS a banda completa) quedaba bajo
+#: -45 a 8 kHz y se recortaba ~1,4 s antes de tiempo (Tu Falta de Querer,
+#: medido en el Pixel). Son 88 KB/s de WAV por el pipe: ~2 MB por tema.
 WINDOW_S = 0.01
-SAMPLE_RATE = 8000
+SAMPLE_RATE = 44100
 
 #: Cuanto antes de su ventana tiene que terminar el chunk de cabeza para
 #: dar por probado que llego al EOF (es el archivo entero) aun sin
-#: duracion conocida. La granularidad de un fotograma a 8 kHz es de
+#: duracion conocida. La granularidad de un fotograma de audio es de
 #: centesimas, asi que 0.25 s de margen no confunde un archivo largo.
 HEAD_EOF_MARGIN_S = 0.25
 
@@ -466,14 +469,9 @@ def edges_from_samples(samples, rate: int) -> dict:
     duration = len(samples) / rate
     first = last = None
     for start in range(0, len(samples), window):
-        peak = 0
-        for value in samples[start:start + window]:
-            if value < 0:
-                value = -value
-            if value > peak:
-                peak = value
-                if peak >= SILENCE_PEAK:
-                    break
+        chunk = samples[start:start + window]
+        # max/min en C: a 44,1 kHz un bucle por muestra en Python pesa.
+        peak = max(max(chunk), -min(chunk))
         if peak < SILENCE_PEAK:
             continue
         index = start // window
@@ -527,7 +525,7 @@ def _seconds_arg(value: float) -> str:
 def _decode_chunk(ffmpeg: str, path, *, tail: bool = False,
                   limit_s: float | None = None,
                   timeout_s: float) -> tuple[array, int] | None:
-    """Decodifica UN chunk como WAV s16 mono de 8 kHz por el pipe.
+    """Decodifica UN chunk como WAV s16 mono de 44,1 kHz por el pipe.
 
     Solo usa lo que el build recortado de Android trae (`scripts/ffmpeg/
     build.sh`: demuxers/decoders de audio, `aresample`/`aformat` y el

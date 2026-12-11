@@ -368,6 +368,19 @@ def test_integracion_wav_con_silencio_en_ambos_bordes(tmp_path):
 
 
 @requiere_ffmpeg
+def test_integracion_cola_de_agudos_suaves_no_es_silencio(tmp_path):
+    """Un final que se apaga en agudos (platillos, reverb) a -32 dBFS
+    suena: el remuestreo no puede filtrarlo y recortarlo antes de tiempo.
+    A 8 kHz este segundo de 10 kHz desaparecia y la cola media 3 s."""
+    path = tmp_path / "agudos.wav"
+    agudos = [int(820 * math.sin(2 * math.pi * 10000 * i / RATE))
+              for i in range(RATE)]
+    _wav(path, _tone(2) + agudos + [0] * (2 * RATE))
+    out = detect_silence(path)
+    assert out["tail_s"] == pytest.approx(2.0, abs=0.15)
+
+
+@requiere_ffmpeg
 def test_integracion_silencio_en_el_medio_intacto(tmp_path):
     path = tmp_path / "middle.wav"
     _wav(path, _tone(1) + [0] * (2 * RATE) + _tone(1))
@@ -578,6 +591,32 @@ def test_el_prefetch_dispara_el_analisis(tmp_path):
     assert rec["bytes"] == len(data)
     assert rec["lead_s"] == pytest.approx(1.0, abs=0.2)
     assert rec["tail_s"] == pytest.approx(3.0, abs=0.2)
+
+
+def test_sonar_desde_la_cache_encola_el_analisis_una_vez(tmp_path,
+                                                        monkeypatch):
+    """Un archivo que ya estaba en la cache (bajado antes de esta version)
+    suena sin descarga ni prefetch: el primer rango lo encola, los
+    siguientes (cada seek) no."""
+    from backend.app.cloud.cache import AudioCache
+    from fake_drive import FakeDrive
+
+    fake = FakeDrive()
+    src = tmp_path / "src.m4a"
+    src.write_bytes(b"x" * 4096)
+    _drive("dev", fake).put_file("A/tema.m4a", src)
+    storage = _drive("dev", fake,
+                     cache=AudioCache(tmp_path / "cache", 1 << 20))
+    entry = storage._entry("A/tema.m4a")
+    copia = tmp_path / "copia.m4a"
+    copia.write_bytes(b"x" * 4096)
+    storage.cache.put(entry.remote_id, entry.revision, copia, ".m4a")
+
+    encoladas: list[str] = []
+    monkeypatch.setattr(storage, "_schedule_silence", encoladas.append)
+    for start in (0, 1024, 2048):
+        b"".join(storage.open_range("A/tema.m4a", start, start + 99))
+    assert encoladas == ["A/tema.m4a"]
 
 
 def test_la_cola_deduplica_la_misma_clave(tmp_path, monkeypatch):

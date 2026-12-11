@@ -1904,6 +1904,21 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         except Exception as exc:
             log.debug("no se pudo encolar el silencio de %s: %s", key, exc)
 
+    def _schedule_silence_hit(self, key: str, entry: IndexEntry) -> None:
+        """Mide tambien lo que ya estaba en la cache al sonar desde ella.
+
+        Un archivo cacheado antes de esta version (o por un prefetch de
+        otra sesion) suena directo de la cache, sin descarga que termine
+        ni prefetch que lo encole: sin esto nunca se mediria. Una vez por
+        proceso y revision, porque cada seek pasa por aca.
+        """
+        token = (entry.remote_id, entry.revision)
+        seen = self.__dict__.setdefault("_silence_hits", set())
+        if token in seen:
+            return
+        seen.add(token)
+        self._schedule_silence(key)
+
     def _write_small(self, name: str, data: bytes,
                      ref: str | None = None) -> str:
         """Crea o reemplaza un archivo chico y devuelve su ref."""
@@ -1962,6 +1977,7 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         if n > 0 and self.cache is not None and entry.remote_id:
             cached = self.cache.get(entry.remote_id, entry.revision)
             if cached is not None:
+                self._schedule_silence_hit(key, entry)
                 return _read_path(cached, start, n)
             return self._open_shared(entry, start, n)
         return self._open_stream(entry, start, n)
