@@ -347,3 +347,25 @@ body.has-mini .bulkbar { bottom: calc(var(--nav-h) + var(--mini-h) + var(--sp-2)
   .lchips { overflow-x: auto; flex-wrap: nowrap; }
   .lchips .chip { flex: none; }
 }
+
+/* --- Añadir canciones sin salir de la lista (ListAdd.jsx) ------------------- */
+.ladd { display: grid; gap: var(--sp-3); padding-block: var(--sp-2); }
+.ladd__bar { display: flex; align-items: center; gap: var(--sp-2); }
+.ladd__bar .lsearch { flex: 1; min-width: 0; }
+.ladd__list { display: grid; gap: var(--sp-1); }
+.ladd__row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: var(--row-h);
+  padding: 0 var(--sp-2);
+  border-radius: var(--r-inner);
+}
+.ladd__txt { display: grid; flex: 1; min-width: 0; }
+.ladd__t, .ladd__m { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ladd__t { font: 700 var(--fs-caption) var(--font-body); color: var(--ink); }
+.ladd__m { font: 500 var(--fs-micro) var(--font-body); color: var(--mut); }
+.ladd__ok { display: inline-flex; align-items: center; gap: var(--sp-1); flex: none; color: var(--ok-t); font: 700 var(--fs-micro) var(--font-body); }
+.ladd__hint { margin: 0; color: var(--mut); font: 500 var(--fs-caption) var(--font-body); line-height: 1.5; }
+.findbtn:disabled { opacity: .6; cursor: progress; }
+.ladd__open { margin-block: var(--sp-2); }
