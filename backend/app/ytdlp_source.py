@@ -68,6 +68,12 @@ _IMPORT_TASK: asyncio.Task | None = None
 def _import_yt_dlp_sync() -> None:
     import yt_dlp  # noqa: F401
 
+    from .ytdlp_tls import share_ssl_contexts
+
+    # Cada busqueda, descarga y resolucion crea su YoutubeDL: que todos usen
+    # el mismo contexto TLS en vez de cargar los certificados cada vez.
+    share_ssl_contexts()
+
 
 async def ensure_yt_dlp_imported() -> None:
     """Espera a que yt_dlp este importado, sin bloquear el loop si todavia no.

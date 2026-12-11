@@ -549,17 +549,16 @@ def test_sin_ytdlp_da_204(monkeypatch):
         assert c.post("/api/stream/prepare", json={"url": URL}).status_code == 204
 
 
-def test_la_preparacion_deja_un_youtubedl_listo_para_el_primer_play(monkeypatch):
-    creados, abiertos = [], []
+def test_la_preparacion_llena_el_pool_y_calienta_una_sola_extraccion(monkeypatch):
+    """El play y las dos preparaciones llegan juntos: los tres YoutubeDL tienen
+    que estar construidos, y la primera extraccion del proceso (certificados,
+    modulos, regex) pagada de antemano con UNA sola salida a la red."""
+    creados, extraidos = [], []
 
     class Ydl:
-        def urlopen(self, req):
-            abiertos.append(req.url)
-
-            class R:
-                def read(self):
-                    return b""
-            return R()
+        def extract_info(self, url, download=False, process=True):
+            extraidos.append((url, process))
+            return {}
 
     def nuevo(visitor):
         y = Ydl()
@@ -568,10 +567,60 @@ def test_la_preparacion_deja_un_youtubedl_listo_para_el_primer_play(monkeypatch)
 
     monkeypatch.setattr(stream, "_new_youtube", nuevo)
     stream._prewarm_sync("v")
-    assert abiertos == ["https://www.youtube.com/generate_204"]
-    with stream._pooled("v") as ydl:
-        assert ydl is creados[0]  # el primer play no construye otro
-    assert len(creados) == 1
+    assert len(creados) == stream.POOL_SIZE
+    assert extraidos == [(stream.WARM_VIDEO, False)]
+    prestados = []
+    for _ in range(stream.POOL_SIZE):
+        cm = stream._pooled("v")
+        prestados.append(cm.__enter__())
+    assert set(map(id, prestados)) == set(map(id, creados))  # ninguno nuevo
+    assert len(creados) == stream.POOL_SIZE
+
+
+def test_un_calentamiento_fallido_igual_deja_el_pool_listo(monkeypatch):
+    class Ydl:
+        def extract_info(self, url, download=False, process=True):
+            raise RuntimeError("sin red")
+
+    monkeypatch.setattr(stream, "_new_youtube", lambda visitor: Ydl())
+    stream._prewarm_sync("v")
+    assert stream._pool.qsize() == stream.POOL_SIZE
+
+
+def test_un_video_con_limite_de_edad_no_tira_el_visitor_ni_el_pool(monkeypatch):
+    """Un video que no se puede ver no dice nada del camino rapido: antes se
+    descartaba el visitor y el pool, y los plays siguientes pagaban la home de
+    YouTube y un YoutubeDL nuevo cada uno."""
+    invalidados = []
+    monkeypatch.setattr(stream, "invalidate", lambda failed=None: invalidados.append(failed))
+    fake_pool(monkeypatch, error=RuntimeError(
+        "ERROR: [youtube] x: Sign in to confirm your age. This video may be "
+        "inappropriate for some users."))
+
+    async def probe(url, format=None):
+        raise RuntimeError("tambien falla")
+
+    monkeypatch.setattr(ytdlp_source, "probe_info", probe)
+    with pytest.raises(RuntimeError):
+        asyncio.run(stream.resolve(URL))
+    assert invalidados == []
+
+
+def test_una_instancia_sana_vuelve_al_pool_tras_un_fallo_del_video(monkeypatch):
+    class Ydl:
+        cerrado = False
+
+        def close(self):
+            self.cerrado = True
+
+    y = Ydl()
+    monkeypatch.setattr(stream, "_new_youtube", lambda visitor: y)
+    with pytest.raises(RuntimeError):
+        with stream._pooled("v"):
+            raise RuntimeError("Video unavailable")
+    assert not y.cerrado
+    with stream._pooled("v") as otra:
+        assert otra is y
 
 
 def test_el_camino_rapido_no_salta_los_configs():
@@ -582,3 +631,128 @@ def test_el_camino_rapido_no_salta_los_configs():
     ydl = stream._new_youtube("visitor")
     skip = ydl.params["extractor_args"]["youtube"]["player_skip"]
     assert "configs" not in skip
+
+
+# ------------------------------------------------------------ cache de bytes
+def test_lo_ya_bajado_se_sirve_de_memoria_sin_resolver_ni_red(api, monkeypatch):
+    """Volver a una pista que ya sono no resuelve ni sale a googlevideo."""
+    sembrar()
+    ranges = []
+    instalar_cliente(monkeypatch, transporte(ranges))
+    assert api.get("/api/stream", params={"url": URL}).content == PAYLOAD
+    pedidos = len(ranges)
+
+    async def no_resolver(*a, **kw):
+        raise AssertionError("no tenia que resolver")
+
+    monkeypatch.setattr(stream, "resolve", no_resolver)
+    r = api.get("/api/stream", params={"url": URL}, headers={"Range": "bytes=1000-"})
+    assert r.status_code == 206
+    assert r.content == PAYLOAD[1000:]
+    assert r.headers["content-range"] == f"bytes 1000-{TOTAL - 1}/{TOTAL}"
+    assert r.headers["content-length"] == str(TOTAL - 1000)
+    assert len(ranges) == pedidos
+
+
+def test_la_cabeza_guardada_sigue_por_la_red_donde_termina(api, monkeypatch):
+    sembrar()
+    ranges = []
+    instalar_cliente(monkeypatch, transporte(ranges))
+    info = stream._cache[VID]
+    asyncio.run(stream.prefetch_head(VID, info, size=300_000))
+    assert ranges == ["bytes=0-299999"]
+    stream._client = None  # el loop de asyncio.run ya cerro
+    r = api.get("/api/stream", params={"url": URL}, headers={"Range": "bytes=0-"})
+    assert r.content == PAYLOAD
+    assert ranges[1] == f"bytes=300000-{300000 + stream.MAX_CHUNK - 1}"
+    assert stream.cached_bytes(VID).complete, "lo que sigue tambien se guarda"
+
+
+def test_prepare_deja_la_cabeza_en_memoria(api, monkeypatch):
+    sembrar()
+    ranges = []
+    instalar_cliente(monkeypatch, transporte(ranges))
+    assert api.post("/api/stream/prepare", json={"url": URL}).status_code == 202
+    for _ in range(100):
+        if stream.cached_bytes(VID) and stream.cached_bytes(VID).have >= stream.HEAD_BYTES:
+            break
+        time.sleep(0.01)
+    assert stream.cached_bytes(VID).have == stream.HEAD_BYTES
+    assert ranges == [f"bytes=0-{stream.HEAD_BYTES - 1}"]
+
+
+def test_otro_formato_no_continua_los_bytes_guardados():
+    entry = stream.Bytes(TOTAL, "webm", "audio/webm")
+    otro = stream.StreamInfo(url="u", headers={}, ext="m4a", mime="audio/mp4",
+                             filesize=TOTAL, duration=1, expires_at=0, path="full")
+    assert not entry.matches(otro)
+    assert not entry.matches(stream.StreamInfo(
+        url="u", headers={}, ext="webm", mime="audio/webm", filesize=TOTAL + 1,
+        duration=1, expires_at=0, path="full"))
+
+
+def test_solo_crece_por_el_final_y_respeta_el_tope(monkeypatch):
+    monkeypatch.setattr(stream, "BYTES_BUDGET", 10)
+    a = stream.bytes_entry("a", stream.StreamInfo(
+        url="u", headers={}, ext="webm", mime="audio/webm", filesize=8,
+        duration=1, expires_at=0, path="fast"))
+    a.add(4, b"xxxx")  # hueco: se ignora
+    assert a.have == 0
+    a.add(0, b"0123456789")
+    assert bytes(a.data) == b"01234567" and a.complete
+    b = stream.bytes_entry("b", stream.StreamInfo(
+        url="u", headers={}, ext="webm", mime="audio/webm", filesize=8,
+        duration=1, expires_at=0, path="fast"))
+    b.add(0, b"abcdefgh")
+    stream.trim_bytes(b)
+    assert stream.cached_bytes("a") is None and stream.cached_bytes("b") is b
+
+
+def test_un_403_a_mitad_renueva_la_url_y_sigue_sin_cortar(api, monkeypatch):
+    """googlevideo a veces niega el segundo MiB de una URL que sirvio el
+    primero: la respuesta sigue con una URL nueva en vez de cortarse."""
+    vieja = "https://googlevideo.test/viejo.webm?expire=1"
+    nueva = "https://googlevideo.test/nuevo.webm?expire=2"
+    ranges = []
+
+    def handler(request):
+        ranges.append((str(request.url), request.headers["range"]))
+        a, b = map(int, request.headers["range"][6:].split("-"))
+        if "viejo" in str(request.url) and a > 0:
+            return httpx.Response(403)
+        b = min(b, TOTAL - 1)
+        return httpx.Response(206, content=PAYLOAD[a:b + 1],
+                              headers={"Content-Range": f"bytes {a}-{b}/{TOTAL}"})
+
+    instalar_cliente(monkeypatch, httpx.MockTransport(handler))
+    sembrar(url=vieja)
+    forzadas = []
+
+    async def resolve(url, force=False, **kw):
+        forzadas.append(force)
+        return stream.StreamInfo(
+            url=nueva if force else vieja, headers={}, ext="webm", mime="audio/webm",
+            filesize=TOTAL, duration=180, expires_at=time.time() + 3600, path="fast")
+
+    monkeypatch.setattr(stream, "resolve", resolve)
+    r = api.get("/api/stream", params={"url": URL})
+    assert r.status_code == 200
+    assert r.content == PAYLOAD
+    assert True in forzadas
+
+
+def test_varios_plays_a_la_vez_piden_la_home_una_sola_vez(monkeypatch):
+    llamadas = []
+
+    def fetch():
+        llamadas.append(1)
+        time.sleep(0.05)
+        return "visitor"
+
+    monkeypatch.setattr(stream, "_fetch_visitor_sync", fetch)
+
+    async def tres():
+        return await asyncio.gather(*(stream.ensure_visitor() for _ in range(3)))
+
+    assert asyncio.run(tres()) == ["visitor"] * 3
+    assert len(llamadas) == 1

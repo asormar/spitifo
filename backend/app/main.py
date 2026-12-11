@@ -2312,12 +2312,30 @@ async def download_warm(request: Request):
                         status_code=429 if descartado else 202)
 
 
+def _range_headers(start: int, end: int | None, partial: bool,
+                   total: int | None) -> dict:
+    """Accept-Ranges, Content-Range y Content-Length de una respuesta del proxy."""
+    headers = {"Accept-Ranges": "bytes"}
+    if partial:
+        last = end if end is not None else (total - 1 if total is not None else None)
+        if last is not None and total is not None:
+            last = min(last, total - 1)
+        if total is not None and last is not None:
+            headers["Content-Range"] = f"bytes {start}-{last}/{total}"
+            headers["Content-Length"] = str(max(0, last - start + 1))
+    elif total is not None:
+        headers["Content-Length"] = str(total)
+    return headers
+
+
 async def stream_audio(request: Request):
     """GET /api/stream?url=...: proxy de bytes para el elemento <audio>.
 
     Igual que `/api/audio`, la peticion lleva la sesion del WebView (cookie del
     bootstrap con `?token=`), asi que el auth middleware no se toca. YouTube se
-    pide siempre en trozos de 1 MiB: un rango abierto se corta o da 403.
+    pide siempre en trozos de 1 MiB: un rango abierto se corta o da 403. Lo que
+    ya esta en la cache de bytes (`stream.cached_bytes`) se sirve de memoria,
+    sin resolver ni esperar a googlevideo, y solo lo que falta sale a la red.
     """
     url = _query_str(request, "url", required=True, min_length=1, max_length=500)
     from . import stream as stream_mod
@@ -2332,6 +2350,55 @@ async def stream_audio(request: Request):
     opciones = _stream_quality_opts(
         _query_str(request, "quality", default=None, max_length=16))
     vid = stream_mod.video_id(canon) or canon
+    clave = stream_mod.cache_key(vid, opciones.get("quality"))
+    cliente = stream_mod.client()
+
+    async def renew(viejo):
+        """URL nueva del mismo formato: la renovada en background si ya esta,
+        si no una resolucion forzada."""
+        nueva = stream_mod.fresh_for(vid, viejo.expires_at, **opciones)
+        if nueva is None:
+            stream_mod.drop(vid, **opciones)
+            nueva = await stream_mod.resolve(canon, force=True, **opciones)
+        return nueva
+
+    guardado = stream_mod.cached_bytes(clave)
+    if guardado is not None and guardado.total is not None:
+        rango = stream_mod.parse_range(request.headers.get("range"), guardado.total)
+        if rango == "insatisfacible":
+            return Response(status_code=416, headers={
+                "Accept-Ranges": "bytes", "Content-Range": f"bytes */{guardado.total}"})
+        start, end, partial = rango
+        if start < guardado.have:
+            last = guardado.total - 1 if end is None else min(end, guardado.total - 1)
+
+            async def desde_memoria():
+                pos = start
+                while pos <= last:
+                    if pos < guardado.have:
+                        fin = min(last + 1, guardado.have, pos + stream_mod.SERVE_PIECE)
+                        yield bytes(guardado.data[pos:fin])
+                        pos = fin
+                        continue
+                    # Lo que falta sale a la red; la cabecera ya se mando, asi
+                    # que un fallo aca solo corta la respuesta (el <audio> pide
+                    # el resto con un rango nuevo).
+                    info = await stream_mod.resolve(canon, **opciones)
+                    if not guardado.matches(info):
+                        stream_mod.drop_bytes(clave)
+                        raise RuntimeError("el formato cambio: la cache no sirve")
+                    up = stream_mod.Upstream(info, cliente, pos, last,
+                                             cache=guardado, renew=renew)
+                    await up.open()
+                    async for piece in up.body():
+                        yield piece
+                    return
+
+            return StreamingResponse(
+                desde_memoria(), status_code=206 if partial else 200,
+                media_type=guardado.mime,
+                headers=_range_headers(start, end, partial, guardado.total))
+
     try:
         info = await stream_mod.resolve(canon, **opciones)
     except BotCheckError as e:
@@ -2349,28 +2416,23 @@ async def stream_audio(request: Request):
         return Response(status_code=416, headers=headers)
     start, end, partial = rango
 
-    cliente = stream_mod.client()
-    up = stream_mod.Upstream(info, cliente, start, end)
+    up = stream_mod.Upstream(info, cliente, start, end,
+                             cache=stream_mod.bytes_entry(clave, info), renew=renew)
     try:
         await up.open()
     except stream_mod.UpstreamGone:
         # La URL del formato vencio antes de mandar nada. Si la renovacion en
         # background ya dejo una mas nueva, se usa SIN volver a extraer; solo
-        # como ultimo recurso se fuerza aqui una resolucion nueva. Despues del
-        # primer byte ya no se reintenta.
-        info_nueva = stream_mod.fresh_for(vid, info.expires_at, **opciones)
-        if info_nueva is None:
-            stream_mod.drop(vid, **opciones)
-            try:
-                info = await stream_mod.resolve(canon, force=True, **opciones)
-            except BotCheckError as e:
-                return JSONResponse({"detail": str(e), "code": e.code}, status_code=502)
-            except Exception as e:
-                log.warning("ytdlp stream reintento fallo: %s", e)
-                raise HTTPException(502, f"yt-dlp: {e}")
-        else:
-            info = info_nueva
-        up = stream_mod.Upstream(info, cliente, start, end)
+        # como ultimo recurso se fuerza aqui una resolucion nueva.
+        try:
+            info = await renew(info)
+        except BotCheckError as e:
+            return JSONResponse({"detail": str(e), "code": e.code}, status_code=502)
+        except Exception as e:
+            log.warning("ytdlp stream reintento fallo: %s", e)
+            raise HTTPException(502, f"yt-dlp: {e}")
+        up = stream_mod.Upstream(info, cliente, start, end,
+                                 cache=stream_mod.bytes_entry(clave, info), renew=renew)
         try:
             await up.open()
         except Exception as e:
@@ -2379,19 +2441,9 @@ async def stream_audio(request: Request):
         log.warning("stream upstream fallo: %s", e)
         raise HTTPException(502, f"stream: {e}")
 
-    total = up.total
-    headers = {"Accept-Ranges": "bytes"}
-    if partial:
-        last = end if end is not None else (total - 1 if total is not None else None)
-        if last is not None and total is not None:
-            last = min(last, total - 1)
-        if total is not None and last is not None:
-            headers["Content-Range"] = f"bytes {start}-{last}/{total}"
-            headers["Content-Length"] = str(max(0, last - start + 1))
-    elif total is not None:
-        headers["Content-Length"] = str(total)
     return StreamingResponse(up.body(), status_code=206 if partial else 200,
-                             media_type=info.mime, headers=headers)
+                             media_type=info.mime,
+                             headers=_range_headers(start, end, partial, up.total))
 
 
 async def stream_prepare(request: Request):
@@ -2410,10 +2462,15 @@ async def stream_prepare(request: Request):
     async def _bg():
         from . import stream as stream_mod
         try:
-            await stream_mod.resolve(canon, **opciones)
+            info = await stream_mod.resolve(canon, **opciones)
             # Preparar también programa la renovación: una URL resuelta ahora
             # debe seguir sirviendo cuando venza dentro de unos minutos.
             stream_mod.maybe_refresh(canon, **opciones)
+            # Y deja la cabeza de la pista en memoria: tocarla arranca sin
+            # esperar el primer byte de googlevideo.
+            vid = stream_mod.video_id(canon) or canon
+            await stream_mod.prefetch_head(
+                stream_mod.cache_key(vid, opciones.get("quality")), info)
         except Exception as e:
             log.info("stream prepare fallo: %s", e)
 

@@ -102,7 +102,9 @@ _visitor_failed_at = 0.0
 _visitor_stale: str | None = None
 _visitor_lock = threading.Lock()
 
-_pool: queue.Queue = queue.Queue(maxsize=3)
+#: YoutubeDL listos: el play y las dos preparaciones que lo siguen llegan juntos.
+POOL_SIZE = 3
+_pool: queue.Queue = queue.Queue(maxsize=POOL_SIZE)
 _pool_visitor: str | None = None
 _pool_lock = threading.Lock()
 
@@ -123,31 +125,43 @@ def _fetch_visitor_sync() -> str | None:
 #: Espera antes de preparar yt-dlp: importarlo es CPU pura (~1 s en el PC,
 #: varias veces mas en un telefono) y no debe competir con la primera pantalla.
 PREWARM_DELAY_S = 4.0
+#: Video publico y estable para la extraccion de calentamiento ("Me at the zoo").
+WARM_VIDEO = "https://www.youtube.com/watch?v=jNQXAC9IVRw"
 
 
 def _prewarm_sync(visitor: str | None) -> None:
-    """Deja un YoutubeDL listo en el pool con la conexion TLS ya abierta.
+    """Llena el pool de YoutubeDL y paga de antemano lo que solo se paga una vez.
 
-    El primer play pagaba importar yt-dlp, construir la instancia, cargar los
-    certificados y abrir la conexion con youtube.com (~1,7 s en el PC). Con
-    esto el primer play cuesta lo mismo que el segundo.
+    La primera extraccion del proceso cuesta ~450 ms de CPU que no son red:
+    cargar los certificados (~230 ms, ver `ytdlp_tls`), importar los modulos del
+    extractor de YouTube y compilar sus expresiones regulares. Antes eso lo
+    pagaba el primer play, y como el play y las dos preparaciones llegan juntos
+    y cada una construia su YoutubeDL, las tres tardaban ~1,5 s. Aca se hace
+    UNA extraccion real (sin procesar) con el primero y se dejan los demas
+    construidos, sin red: comparten el contexto TLS ya cargado.
     """
     global _pool_visitor
-    from yt_dlp.networking import Request
-
-    ydl = _new_youtube(visitor)
-    try:
-        ydl.urlopen(Request("https://www.youtube.com/generate_204")).read()
-    except Exception as e:
-        log.info("stream: no se pudo abrir la conexion de antemano: %s", e)
+    t0 = time.monotonic()
+    listos = []
+    for i in range(POOL_SIZE):
+        ydl = _new_youtube(visitor)
+        if i == 0:
+            try:
+                ydl.extract_info(WARM_VIDEO, download=False, process=False)
+            except Exception as e:
+                log.info("stream: la extraccion de calentamiento fallo: %s", e)
+        listos.append(ydl)
     with _pool_lock:
         if _pool_visitor not in (None, visitor):
             return
-        try:
-            _pool.put_nowait(ydl)
-        except queue.Full:
-            return
         _pool_visitor = visitor
+        for ydl in listos:
+            try:
+                _pool.put_nowait(ydl)
+            except queue.Full:
+                break
+    log.info("stream: pool listo (%d YoutubeDL) en %d ms", len(listos),
+             int((time.monotonic() - t0) * 1000))
 
 
 async def warm_visitor() -> None:
@@ -171,13 +185,26 @@ async def ensure_visitor() -> str | None:
     devuelve igual, para que esa sola peticion a la home no fuerce el camino
     completo durante minutos. El backoff solo espacia los INTENTOS.
     """
-    global _visitor, _visitor_at, _visitor_failed_at, _visitor_stale
+    global _visitor_task
     now = time.time()
     with _visitor_lock:
         if _visitor and now - _visitor_at < VISITOR_TTL_S:
             return _visitor
         if now - _visitor_failed_at < VISITOR_BACKOFF_S:
             return _visitor_stale
+    # Una sola visita a la home aunque lleguen varios plays a la vez (el play
+    # y las dos preparaciones): antes cada uno bajaba la home por su cuenta.
+    task = _visitor_task
+    if task is None or task.done() or task.get_loop() is not asyncio.get_running_loop():
+        task = _visitor_task = asyncio.ensure_future(_refresh_visitor())
+    return await asyncio.shield(task)
+
+
+_visitor_task: asyncio.Future | None = None
+
+
+async def _refresh_visitor() -> str | None:
+    global _visitor, _visitor_at, _visitor_failed_at, _visitor_stale
     data = await asyncio.to_thread(_fetch_visitor_sync)
     with _visitor_lock:
         if data:
@@ -212,10 +239,8 @@ async def fast_raw(url: str) -> dict | None:
     if not visitor:
         return None
     try:
-        with _pooled(visitor) as ydl:
-            raw = await asyncio.wait_for(
-                run_ytdlp(ydl.extract_info, url, download=False, process=False),
-                FAST_TIMEOUT_S)
+        raw = await asyncio.wait_for(
+            run_ytdlp(_fast_extract_sync, visitor, url), FAST_TIMEOUT_S)
     except Exception as e:
         log.info("stream: extraccion rapida para descargar fallo (%s)", type(e).__name__)
         return None
@@ -260,6 +285,10 @@ def _reset_pool() -> None:
 
 def _new_youtube(visitor: str | None):
     import yt_dlp
+
+    from .ytdlp_tls import share_ssl_contexts
+
+    share_ssl_contexts()
 
     args: dict[str, Any] = {
         "youtube": {
@@ -308,7 +337,15 @@ def _pooled(visitor: str | None):
         ydl = _new_youtube(visitor)
     try:
         yield ydl
-    except Exception:
+    except Exception as e:
+        if video_specific(e):
+            # El video no se puede ver (edad, privado, region): la instancia
+            # esta sana y vuelve al pool como si nada.
+            try:
+                _pool.put_nowait(ydl)
+                raise
+            except queue.Full:
+                pass
         close = getattr(ydl, "close", None)
         if callable(close):
             try:
@@ -326,6 +363,31 @@ def _pooled(visitor: str | None):
                     close()
                 except Exception:
                     pass
+
+
+#: Errores de UN video, no del visitor_data ni de la instancia: un video con
+#: limite de edad no puede tirar el pool y el visitor de todos los demas (cada
+#: play siguiente volvia a pagar la home de YouTube y un YoutubeDL nuevo).
+_VIDEO_SPECIFIC = (
+    "confirm your age", "age-restricted", "inappropriate for some users",
+    "video unavailable", "private video", "this video is private",
+    "has been removed", "no longer available", "not available in your country",
+    "members-only", "join this channel", "premieres in", "live event will begin",
+    "copyright",
+)
+
+
+def video_specific(e: BaseException) -> bool:
+    """True si el fallo es del video pedido y no del camino rapido."""
+    texto = str(e).lower()
+    return any(m in texto for m in _VIDEO_SPECIFIC)
+
+
+def _fast_extract_sync(visitor: str | None, url: str) -> dict:
+    """La extraccion rapida entera en el hilo de yt-dlp: pedir la instancia,
+    construirla si hace falta (antes eso pasaba en el loop) y devolverla."""
+    with _pooled(visitor) as ydl:
+        return ydl.extract_info(url, download=False, process=False)
 
 
 # ------------------------------------------------------------------- resolucion
@@ -485,6 +547,7 @@ def clear() -> None:
         _cache.clear()
         _pending.clear()
         _refreshing.clear()
+        _bytes.clear()
     _client = None
     _visitor_stale = None
     invalidate()
@@ -529,16 +592,16 @@ async def _resolve_uncached(url: str, clave: str,
         if not visitor:
             # Sin visitor_data el camino rapido choca con el muro: ni se intenta.
             raise RuntimeError("sin visitor_data")
-        with _pooled(visitor) as ydl:
-            info = await asyncio.wait_for(
-                run_ytdlp(ydl.extract_info, url, download=False, process=False),
-                FAST_TIMEOUT_S)
+        info = await asyncio.wait_for(
+            run_ytdlp(_fast_extract_sync, visitor, url), FAST_TIMEOUT_S)
         salida = _from_info(pick_audio(info, quality), "fast")
     except Exception as e:
         # Un visitor_data viejo es la causa mas comun: se descarta y se reintenta
-        # con el camino completo, que es mas lento pero aguanta el muro.
+        # con el camino completo, que es mas lento pero aguanta el muro. Un
+        # fallo del video (edad, privado) no dice nada del visitor: se queda.
         log.info("stream: camino rapido fallo (%s), probando el completo", type(e).__name__)
-        invalidate(visitor)
+        if not video_specific(e):
+            invalidate(visitor)
         try:
             formato = _FORMAT_POR_CALIDAD.get(quality, "bestaudio")
             info = await asyncio.wait_for(
@@ -625,17 +688,131 @@ async def aclose() -> None:
         _client = None
 
 
+# ------------------------------------------------------------- cache de bytes
+#: Lo ya bajado de cada pista, desde el byte 0 y sin huecos, en memoria. Con
+#: esto volver a la anterior, repetir o saltar a una que ya sono no sale a la
+#: red: se sirve de aca sin resolver la URL ni esperar a googlevideo. Las
+#: preparaciones dejan aca la cabeza de las que siguen (`HEAD_BYTES`), asi que
+#: tocarlas arranca con bytes locales y el resto se pide mientras ya suena.
+#: Los bytes de una pista no caducan (la URL si): la clave es video y calidad.
+BYTES_BUDGET = 48 * 1024 * 1024
+#: ~13 s de un opus de 160 kbit/s: de sobra para empezar a sonar mientras el
+#: proxy abre el resto en googlevideo.
+HEAD_BYTES = 256 * 1024
+#: Trozos con que se sirve lo que ya esta en memoria.
+SERVE_PIECE = 64 * 1024
+
+
+class Bytes:
+    """El prefijo bajado de una pista. `total` es su tamano entero."""
+
+    __slots__ = ("data", "total", "ext", "mime")
+
+    def __init__(self, total: int | None, ext: str, mime: str) -> None:
+        self.data = bytearray()
+        self.total = total
+        self.ext = ext
+        self.mime = mime
+
+    @property
+    def have(self) -> int:
+        return len(self.data)
+
+    @property
+    def complete(self) -> bool:
+        return self.total is not None and len(self.data) >= self.total
+
+    def add(self, pos: int, piece: bytes) -> None:
+        """Solo crece por el final: un trozo de otra posicion se ignora."""
+        if pos != len(self.data):
+            return
+        if self.total is not None:
+            piece = piece[:max(0, self.total - pos)]
+        self.data += piece
+
+    def matches(self, info: StreamInfo) -> bool:
+        """El mismo archivo: otro formato (otra calidad, el camino completo
+        eligiendo distinto) no puede continuar estos bytes."""
+        return info.ext == self.ext and (
+            self.total is None or info.filesize is None or info.filesize == self.total)
+
+
+_bytes: dict[str, Bytes] = {}
+
+
+def cached_bytes(key: str) -> Bytes | None:
+    """La entrada de la clave, si hay algo bajado; la marca como reciente."""
+    with _lock:
+        entry = _bytes.pop(key, None)
+        if entry is not None:
+            _bytes[key] = entry
+    return entry if entry is not None and entry.have else None
+
+
+def bytes_entry(key: str, info: StreamInfo) -> Bytes:
+    """La entrada donde guardar lo que se baje de `info` (nueva si no casa)."""
+    with _lock:
+        entry = _bytes.pop(key, None)
+        if entry is None or not entry.matches(info):
+            entry = Bytes(info.filesize, info.ext, info.mime)
+        elif entry.total is None:
+            entry.total = info.filesize
+        _bytes[key] = entry
+    return entry
+
+
+def drop_bytes(key: str) -> None:
+    with _lock:
+        _bytes.pop(key, None)
+
+
+def trim_bytes(keep: Bytes | None = None) -> None:
+    """Suelta las pistas menos recientes hasta entrar en `BYTES_BUDGET`."""
+    with _lock:
+        total = sum(e.have for e in _bytes.values())
+        for key in list(_bytes):
+            if total <= BYTES_BUDGET:
+                break
+            if _bytes[key] is keep:
+                continue
+            total -= _bytes.pop(key).have
+
+
+async def prefetch_head(key: str, info: StreamInfo, size: int = HEAD_BYTES) -> None:
+    """Baja los primeros `size` bytes de una pista que todavia no los tiene."""
+    entry = bytes_entry(key, info)
+    if entry.have >= size or entry.complete:
+        return
+    up = Upstream(info, client(), entry.have, size - 1, cache=entry)
+    await up.open()
+    async for _ in up.body():
+        pass
+
+
 class Upstream:
-    """Encadena rangos de 1 MiB hacia el cliente, cerrando al desconectarse."""
+    """Encadena rangos de 1 MiB hacia el cliente, cerrando al desconectarse.
+
+    `cache` guarda de paso lo bajado (solo si continua el prefijo que ya tiene).
+    `renew(info)` da una URL nueva del MISMO archivo si googlevideo niega un
+    trozo despues de haber mandado bytes: sin esto el navegador recibia una
+    respuesta cortada en el primer MiB y tenia que volver a pedirla.
+    """
+
+    #: Renovaciones de la URL dentro de una misma respuesta.
+    MAX_RENEW = 2
 
     def __init__(self, info: StreamInfo, client: httpx.AsyncClient,
-                 start: int = 0, end: int | None = None) -> None:
+                 start: int = 0, end: int | None = None, *,
+                 cache: Bytes | None = None, renew=None) -> None:
         self.info = info
         self.client = client
         self.start = start
         self.end = end
         self.total = info.filesize
         self.pos = start
+        self.cache = cache
+        self.renew = renew
+        self._renewed = 0
         self._cm = None
         self._resp = None
 
@@ -671,19 +848,39 @@ class Upstream:
         await self._enter(self._open_chunk())
         return self.total
 
+    async def _open_more(self) -> None:
+        """Abre el trozo siguiente; con un 403 renueva la URL y reintenta."""
+        try:
+            await self._enter(self._open_chunk())
+        except UpstreamGone:
+            if self.renew is None or self._renewed >= self.MAX_RENEW:
+                raise
+            self._renewed += 1
+            nueva = await self.renew(self.info)
+            if nueva is None or nueva.ext != self.info.ext or (
+                    self.total is not None and nueva.filesize not in (None, self.total)):
+                raise
+            log.info("stream: URL renovada a mitad de la respuesta (byte %d)", self.pos)
+            self.info = nueva
+            await self._enter(self._open_chunk())
+
     async def body(self):
         try:
             while True:
                 if self._resp is None:
                     if self.end is not None and self.pos > self.end:
                         break
-                    await self._enter(self._open_chunk())
+                    await self._open_more()
                 got = 0
                 async for piece in self._resp.aiter_bytes(65536):
+                    if self.cache is not None:
+                        self.cache.add(self.pos + got, piece)
                     got += len(piece)
                     yield piece
                 await self._cm.__aexit__(None, None, None)
                 self._cm, self._resp = None, None
+                if self.cache is not None:
+                    trim_bytes(self.cache)
                 if got == 0:
                     break
                 self.pos += got
@@ -691,6 +888,9 @@ class Upstream:
                     break
                 if self.end is not None and self.pos > self.end:
                     break
+        except Exception as e:
+            log.warning("stream: upstream cortado en %d de %s: %r", self.pos, self.total, e)
+            raise
         finally:
             if self._resp is not None:
                 await self._cm.__aexit__(None, None, None)

@@ -1,7 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { streamTrack } from "../download/streamTrack.js";
 import { autoSaver, quality } from "../settings/playbackSettings.js";
-import { PREPARE_DELAY_MS, bindStreamPrefetch, nextPrepares, shouldPrepareAhead } from "./streamPrefetch.js";
+import {
+  PREPARE_DELAY_MS,
+  WIDE_AHEAD,
+  WIDE_DELAY_MS,
+  bindStreamPrefetch,
+  nextPrepares,
+  shouldPrepareAhead,
+} from "./streamPrefetch.js";
 
 const url = (n) => `https://www.youtube.com/watch?v=track00000${n}`;
 const stream = (n) => ({ key: `stream:${url(n)}`, kind: "stream", result: { extra: { webpage_url: url(n) } } });
@@ -72,6 +79,29 @@ describe("bindStreamPrefetch", () => {
     p.go(4, { playing: false, buffering: true });
     await p.settle();
     expect(p.fetchFn).toHaveBeenCalledTimes(6);
+  });
+
+  it("staying on a track a while prepares the rest of the window, once", async () => {
+    const p = setup();
+    p.go(0);
+    await p.settle();
+    expect(p.sent().map((b) => b.url)).toEqual([2, 3].map(url));
+    await vi.advanceTimersByTimeAsync(WIDE_DELAY_MS);
+    expect(p.sent().map((b) => b.url)).toEqual(
+      [2, 3, 4, 5, 6].map(url).slice(0, WIDE_AHEAD));
+    /* La ventana avanza de a una: la siguiente pista solo agrega la 7. */
+    p.go(1);
+    await vi.advanceTimersByTimeAsync(WIDE_DELAY_MS);
+    expect(p.sent().map((b) => b.url)).toEqual([2, 3, 4, 5, 6, 7].map(url));
+  });
+
+  it("changing track before the wide delay does not prepare the old window", async () => {
+    const p = setup();
+    p.go(0);
+    await p.settle();
+    p.go(4, { playing: false, buffering: false });
+    await vi.advanceTimersByTimeAsync(WIDE_DELAY_MS);
+    expect(p.sent().map((b) => b.url)).toEqual([2, 3].map(url));
   });
 
   it("skipping fast only prepares what follows the track you land on", async () => {

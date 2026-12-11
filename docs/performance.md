@@ -1263,6 +1263,56 @@ On the Pixel_3a emulator (ARM code translated on x86, so far slower than a
 phone) a prepared result starts in about 1 s from the tap. The first two full
 search results and the next queued stream are prepared ahead.
 
+### Track changes and the first play (2026-12-11, T77)
+
+Measured with `scripts/perf/stream_bench.py`, which drives the real
+`player/engine.js` and `streamPrefetch.js` in headless Chromium against the
+backend of a checkout, with the same warm-up the app gets (the first
+`/api/library`). Every round takes 8 songs nobody asked for before; times go
+from the call to the audio element's `playing` (`seeked` for the bar). PC on
+home fiber, yt-dlp 2026.12.06 on both sides, medians of 3-4 rounds; `main` is
+9953e6f.
+
+| Measure | main | Now | |
+| --- | --- | --- | --- |
+| Previous (back to the song that just played) | 34 ms | 1.8 ms | ×19 |
+| Tap another song of the queue (6th) | 473 ms (first round 1,228 ms) | 12 ms | ×39 (×96 first round) |
+| Next | 1.1 ms | 1.1 ms | already a swap |
+| Cold play, first of the session | 467 ms | 244 ms | ×1.9 |
+| Cold play, median | 245 ms | 245 ms | network-bound |
+| Move the bar | 6-10 ms | 10 ms | already buffered |
+| Stream URL resolve (backend log) | median 234 ms, up to 1.2 s | median 186 ms, max 311 ms | |
+
+What changed:
+
+- **A third `<audio>` keeps the song that just played** (`engine.js`,
+  `back`): "previous" is a swap like "next", with no request.
+- **The queue is prepared further ahead** (`streamPrefetch.js`): after 4 s on
+  the same song, up to the 5 next streams, one new one per song.
+- **The backend keeps the bytes it serves** (`stream.py`, `Bytes`, 48 MiB LRU
+  by video and quality): replays, "previous" and seeks inside a song already
+  heard never leave the machine, and a prepared song keeps its first 256 KiB,
+  so tapping it starts from memory while the rest is fetched.
+- **Every YoutubeDL shares one TLS context** (`ytdlp_tls.py`): loading the
+  certificates cost ~230 ms of CPU per instance, and the play plus the two
+  prepares built three at once (~1.5 s each).
+- **The pool is filled and warmed after start** (3 instances, one real
+  extraction of a fixed public video): the first play no longer pays
+  ~450 ms of one-off CPU (modules, regexes).
+- **One visit to YouTube's home for `visitor_data`**, even with several plays
+  at once (it was one per request, ~800 ms each).
+- **An age-restricted or private video no longer throws away** the
+  `visitor_data` and the pool for everyone else.
+- **googlevideo sometimes denies the second MiB** of a URL that served the
+  first (403): the proxy renews the URL and goes on in the same response,
+  instead of cutting it and making the `<audio>` ask again.
+- **`requests` is a dependency now**: only with it does yt-dlp keep its
+  connection to YouTube open (~220 → ~130 ms per resolve, measured alone).
+
+A cold play is still bound by one round trip to YouTube for the stream URL
+plus one to googlevideo: around 200 ms on the PC is the floor without
+predicting the tap.
+
 ## Android battery and background cost (2026-11-25)
 
 Reproduced from the code, not from a device profile: no Pixel or
