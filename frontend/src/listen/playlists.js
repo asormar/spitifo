@@ -230,6 +230,16 @@ export function createPlaylists({
     return true;
   };
 
+  /* «Quitar de esta lista» (la X de la fila y el item del menu): sale y el
+     aviso deja deshacer, que la devuelve a su sitio. */
+  const dropKey = (id, key, show) => {
+    const p = find(id);
+    const at = p?.keys.indexOf(key);
+    if (!removeKey(id, key)) return false;
+    show(`Quitada de «${p.name}»`, { label: "Deshacer", run: () => restoreKey(id, key, at) });
+    return true;
+  };
+
   const move = (id, from, to) => {
     const p = find(id);
     const keys = p && moveKey(p.keys, from, to);
@@ -302,6 +312,7 @@ export function createPlaylists({
     rename,
     addKeys,
     removeKey,
+    dropKey,
     removeKeys,
     replaceKeys,
     restoreKey,

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createEngine, engine as shared, prefetchKey } from "./engine.js";
+import { createEngine, engine as shared, enqueueAll, prefetchKey } from "./engine.js";
 import { setCrossfade } from "./playbackSettings.js";
 
 /* El motor se prueba con fundidos de 4-6 s, cuyas rampas se leen mejor; el
@@ -501,6 +501,20 @@ describe("queue edits", () => {
     expect(engine.enqueue(C)).toBe(true);
     expect(engine.getState().queue.map((t) => t.key)).toEqual(["a", "b", "c"]);
     expect(engine.enqueue(C)).toBe(false);
+  });
+
+  it("enqueueAll anade todas al final, sin repetir, y el aviso dice lo que paso", () => {
+    const play = vi.spyOn(shared, "getState");
+    const enqueue = vi.spyOn(shared, "enqueue");
+    play.mockReturnValue({ track: A });
+    enqueue.mockReturnValueOnce(true).mockReturnValueOnce(false);
+    expect(enqueueAll([B, C])).toBe("Añadidas a la cola");
+    enqueue.mockReturnValue(false);
+    expect(enqueueAll([B, C])).toBe("Ya están en la cola");
+    play.mockReturnValue({ track: null });
+    enqueue.mockReturnValue(true);
+    expect(enqueueAll([B])).toBe("Reproduciendo");
+    vi.restoreAllMocks();
   });
 
   it("move reorders only the upcoming part", () => {

@@ -10,55 +10,72 @@ import { needsResolve } from "./resolveResult.js";
    la pantalla para no leer almacenes aqui. Puro, sin React ni DOM.
    ------------------------------------------------------------------------- */
 
+/* Un item de menu: { kind, icon, text } mas lo que se anada (sub, disabled...). */
+export const mi = (kind, icon, text, more) => ({ kind, icon, text, ...more });
+
 const canDownload = (t) => trackState(t) === "full" || needsResolve(t);
 
 /* «Escuchar» es igual en Buscar y en la biblioteca: una sola copia de las
    acciones y del texto, que comparten los dos menus. */
 export const PLAY_ITEMS = [
-  { kind: "next", icon: "Playlist", text: "Reproducir a continuación" },
-  { kind: "end", icon: "Queue", text: "Añadir al final de la cola" },
+  mi("next", "Playlist", "Reproducir a continuación"),
+  mi("end", "Queue", "Añadir al final de la cola"),
 ];
 
 /* «Cerrar reproductor» va siempre el ultimo, tanto en el menu de la biblioteca
    abierto desde "Ahora suena" como en el menu de resultados de un stream. */
 export const CLOSE_PLAYER_GROUP = {
   label: "Reproductor",
-  items: [{ kind: "closePlayer", icon: "X", text: "Cerrar reproductor" }],
+  items: [mi("closePlayer", "X", "Cerrar reproductor")],
 };
 
-export function resultMenuGroups(t, { fmt, downloaded = false } = {}) {
-  const groups = [{ label: "Escuchar", items: PLAY_ITEMS }];
+/* Las acciones de «Tu biblioteca» y «Quitar» tienen un solo texto y una sola
+   clave en todos los menus de cancion (resultado, stream, biblioteca). */
+export const LIST_ITEM = mi("list", "ListPlus", "Añadir a una lista…");
+export const SAVE_ITEM = mi("save", "Heart", "Guardar en tu biblioteca");
+export const QUEUE_ITEM = mi("queue", "Queue", "Añadir a la cola");
+export const SHARE_ITEM = mi("share", "Share", "Compartir");
+export const UNLIST_ITEM = mi("unlist", "X", "Quitar de esta lista");
+export const REMOVE_ITEM = mi("remove", "Trash", "Quitar de tu biblioteca", { danger: true });
+
+/* El orden de todos los menus de una cancion: Escuchar, Tu biblioteca, Ir a,
+   Archivo, Quitar y, solo desde "Ahora suena", Reproductor. Cada contexto
+   rellena lo que le aplica; los grupos vacios no se pintan. */
+export function menuGroups({ library = [], go = [], file = [], remove = [], closePlayer = false }) {
+  const groups = [
+    { label: "Escuchar", items: PLAY_ITEMS },
+    { label: "Tu biblioteca", items: library },
+    { label: "Ir a", items: go },
+    { label: "Archivo", items: file },
+    { label: "Quitar", items: remove },
+  ].filter((g) => g.items.length);
+  return closePlayer ? [...groups, CLOSE_PLAYER_GROUP] : groups;
+}
+
+/* `saved` y `canSave` salen de useSaveTarget (el mismo estado que el corazon):
+   un resultado que solo suena 30 s no se puede guardar ni meter en una lista. */
+export function resultMenuGroups(t, { fmt, downloaded = false, saved = false, canSave = false, closePlayer = false } = {}) {
+  const library = canSave ? [LIST_ITEM, ...(saved ? [] : [SAVE_ITEM])] : [];
 
   if (downloaded) {
-    groups.push({
-      label: "Tu biblioteca",
-      items: [{ kind: "downloaded", icon: "Check", text: "Descargada", disabled: true }],
-    });
+    library.push(mi("downloaded", "Check", "Descargada", { disabled: true }));
   } else if (canDownload(t)) {
     /* El formato llega de la misma preferencia que usa Ajustes y la descarga;
        la etiqueta visible sale de FORMATS, no de un literal new. */
     const format = FORMATS.find((f) => f.value === fmt);
-    groups.push({
-      label: "Tu biblioteca",
-      items: [
-        { kind: "download", icon: "DownloadSimple", text: "Descargar", ...(format && { sub: format.label, pill: true }) },
-      ],
-    });
+    library.push(mi("download", "DownloadSimple", "Descargar", format && { sub: format.label, pill: true }));
   }
-
-  groups.push({
-    label: "Compartir",
-    items: [{ kind: "share", icon: "Share", text: "Compartir" }],
-  });
+  library.push(SHARE_ITEM);
 
   const go = [];
-  if (canOpenAlbumSheet(t)) go.push({ kind: "album", icon: "VinylRecord", text: `Ir al álbum «${t.album}»` });
-  if (t?.artist) go.push({ kind: "artist", icon: "User", text: `Ir a ${t.artist}` });
-  if (go.length) groups.push({ label: "Ir a", items: go });
+  if (canOpenAlbumSheet(t)) go.push(mi("album", "VinylRecord", `Ir al álbum «${t.album}»`));
+  if (t?.artist) go.push(mi("artist", "User", `Ir a ${t.artist}`));
 
-  groups.push({
-    label: "Archivo",
-    items: [{ kind: "ficha", icon: "File", text: "Ver ficha del archivo" }],
+  return menuGroups({
+    library,
+    go,
+    file: [mi("ficha", "File", "Ver ficha del archivo")],
+    remove: saved && canSave ? [REMOVE_ITEM] : [],
+    closePlayer,
   });
-  return groups;
 }

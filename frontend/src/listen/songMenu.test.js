@@ -88,6 +88,15 @@ describe("songMenuGroups", () => {
     expect(item(groups, "closePlayer")).toEqual({ kind: "closePlayer", icon: "X", text: "Cerrar reproductor" });
   });
 
+  it("inside a playlist, «Quitar de esta lista» comes right before removing from the library", () => {
+    const groups = songMenuGroups(base, { inList: true });
+    expect(labels(groups)).toEqual(["Escuchar", "Tu biblioteca", "Ir a", "Archivo", "Quitar"]);
+    expect(kinds(groups).at(-1)).toEqual(["unlist", "remove"]);
+    expect(item(groups, "unlist").text).toBe("Quitar de esta lista");
+    /* Fuera de una lista no existe. */
+    expect(flat(songMenuGroups(base)).map((i) => i.kind)).not.toContain("unlist");
+  });
+
   it("never paints an empty group", () => {
     expect(songMenuGroups({ key: "s" }).every((g) => g.items.length > 0)).toBe(true);
   });

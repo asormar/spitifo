@@ -120,15 +120,21 @@ describe("las mismas filas que el resto", () => {
     }
   });
 
-  it("el menú del álbum sigue dando «Cambiar foto» y quitar", async () => {
+  it("el menú del álbum: cola, lista, «Cambiar foto» y quitar, en el orden de los de canción", async () => {
     const onPick = vi.fn();
     const onPhoto = vi.fn();
     await mount(<AlbumMenu name="Motomami" anchor={null} onClose={() => {}} onPick={onPick} onPhoto={onPhoto} />);
-    expect(labels()).toEqual(["Cambiar foto", "Quitar álbum de tu biblioteca"]);
+    expect(labels()).toEqual([
+      "Añadir a la cola", "Añadir a una lista…", "Cambiar foto", "Quitar álbum de tu biblioteca",
+    ]);
     await act(() => tap(items(dom.root)[0]));
-    expect(onPhoto).toHaveBeenCalledTimes(1);
+    expect(onPick).toHaveBeenLastCalledWith("queue");
     await act(() => tap(items(dom.root)[1]));
-    expect(onPick).toHaveBeenCalledWith("remove");
+    expect(onPick).toHaveBeenLastCalledWith("list");
+    await act(() => tap(items(dom.root)[2]));
+    expect(onPhoto).toHaveBeenCalledTimes(1);
+    await act(() => tap(items(dom.root)[3]));
+    expect(onPick).toHaveBeenLastCalledWith("remove");
   });
 
   it("el menú del artista solo ofrece «Cambiar foto»", async () => {

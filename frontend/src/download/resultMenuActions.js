@@ -1,13 +1,13 @@
 import { rowKey } from "../shared/api.js";
 import { share } from "../shared/share.js";
-import { engine } from "../player/engine.js";
+import { engine, queueNotice } from "../player/engine.js";
 import { canOpenAlbumSheet, npLinks } from "../player/npLinks.js";
 import { resolveArtistLink } from "./artistLink.js";
 import { resultTrackFor } from "./resultPlayback.js";
 
 /* Un solo importador de resultMenu.js: asi Vite mete sus grupos en este chunk
    compartido en vez de partirlos en otro para cada vista perezosa. */
-export { CLOSE_PLAYER_GROUP, PLAY_ITEMS, resultMenuGroups } from "./resultMenu.js";
+export { CLOSE_PLAYER_GROUP, LIST_ITEM, PLAY_ITEMS, QUEUE_ITEM, REMOVE_ITEM, SHARE_ITEM, UNLIST_ITEM, menuGroups, mi, resultMenuGroups } from "./resultMenu.js";
 
 /* ---------------------------------------------------------------------------
    QUE HACE CADA OPCION DEL MENU ⋯ DE UNA CANCION
@@ -35,7 +35,7 @@ export async function goToArtistWhenCurrent({
 
 export async function pickResultAction(kind, {
   t, query = "", source = null,
-  onDownload, onAlbum, onArtist, onFicha, show, nav, anchor, closeMenu = true, locationToken,
+  onDownload, onAlbum, onArtist, onFicha, onSave, show, nav, anchor, closeMenu = true, locationToken,
   resolveArtist = resolveArtistLink,
 } = {}) {
   if (!t) return;
@@ -51,6 +51,12 @@ export async function pickResultAction(kind, {
   if (closeMenu) nav.back();
   if (kind === "download") {
     return onDownload?.(t, anchor);
+  } else if (kind === "save" || kind === "remove") {
+    /* Guardar y quitar de la biblioteca son el toggle del corazon (useSaveTarget). */
+    return onSave?.(t);
+  } else if (kind === "list") {
+    /* La hoja de listas guarda lo que falte antes de anadir (PlaylistPicker). */
+    return nav.open({ type: "picker", results: [t], query, title: t.title, anchor });
   } else if (kind === "ficha") {
     if (onFicha) return onFicha(t, anchor);
     nav.open({ type: "ficha", key: rowKey(t), t, anchor });
@@ -59,15 +65,7 @@ export async function pickResultAction(kind, {
     if (!pista) return show?.("No se pudo añadir a la cola");
     const idle = !engine.getState().track;
     const done = kind === "next" ? engine.playNext(pista) : engine.enqueue(pista);
-    show?.(
-      idle
-        ? "Reproduciendo"
-        : !done
-        ? "Ya está en la cola"
-        : kind === "next"
-        ? "Sonará a continuación"
-        : "Añadida a la cola"
-    );
+    show?.(queueNotice(idle, done, kind === "next"));
   } else if (kind === "album" && canOpenAlbumSheet(t)) {
     if (onAlbum) return onAlbum(t, anchor);
     nav.open({ ...npLinks({ result: t }, null).album.sheet, anchor });

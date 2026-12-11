@@ -7,40 +7,39 @@
    sin React ni DOM: se prueba en Node.
    ------------------------------------------------------------------------- */
 
-import { CLOSE_PLAYER_GROUP, PLAY_ITEMS } from "../download/resultMenuActions.js";
+import { LIST_ITEM, REMOVE_ITEM, SHARE_ITEM, UNLIST_ITEM, menuGroups, mi } from "../download/resultMenuActions.js";
+
+/* «Cambiar foto» es de la cancion y del album: un solo item. */
+export const PHOTO_ITEM = mi("photo", "UploadSimple", "Cambiar foto");
 
 const streamable = (song) => song?.id && /^(yt:|ia:)/.test(song.id);
 
-export function songMenuGroups(entry, { fmt = "m4a", closePlayer = false, pc = false } = {}) {
-  const groups = [{ label: "Escuchar", items: PLAY_ITEMS }];
-
-  const library = [{ kind: "list", icon: "ListPlus", text: "Añadir a una lista…" }];
+/* `inList`: se abrio desde la pagina de una lista, que anade «Quitar de esta
+   lista» justo antes de quitarla de la biblioteca. */
+export function songMenuGroups(entry, { fmt = "m4a", closePlayer = false, pc = false, inList = false } = {}) {
+  const library = [LIST_ITEM];
   const saved = !!entry?.sid;
   const downloaded = !!entry?.downloaded;
   if (saved && !downloaded && streamable(entry?.song)) {
-    library.push({ kind: "download", icon: "DownloadSimple", text: "Descargar", sub: fmt });
+    library.push(mi("download", "DownloadSimple", "Descargar", { sub: fmt }));
   } else if (saved && downloaded) {
-    library.push({ kind: "undownload", icon: "Prohibit", text: "Quitar descarga" });
+    library.push(mi("undownload", "Prohibit", "Quitar descarga"));
   }
-  library.push({ kind: "share", icon: "Share", text: "Compartir" });
-  groups.push({ label: "Tu biblioteca", items: library });
+  library.push(SHARE_ITEM);
 
   const go = [];
-  if (entry?.album) go.push({ kind: "album", icon: "VinylRecord", text: "Ir al álbum" });
-  if (entry?.artist) go.push({ kind: "artist", icon: "User", text: "Ir al artista" });
-  if (go.length) groups.push({ label: "Ir a", items: go });
+  if (entry?.album) go.push(mi("album", "VinylRecord", "Ir al álbum"));
+  if (entry?.artist) go.push(mi("artist", "User", "Ir al artista"));
 
-  const file = [{ kind: "photo", icon: "UploadSimple", text: "Cambiar foto" }];
+  const file = [PHOTO_ITEM];
   /* La ficha del archivo solo existe cuando la cancion lo tiene descargado. */
-  if (downloaded) file.push({ kind: "file", icon: "File", text: pc ? "Ver la ficha del archivo" : "Ficha del archivo" });
-  groups.push({ label: "Archivo", items: file });
+  if (downloaded) file.push(mi("file", "File", pc ? "Ver la ficha del archivo" : "Ficha del archivo"));
 
-  groups.push({
-    label: "Quitar",
-    items: [{ kind: "remove", icon: "Trash", text: "Quitar de tu biblioteca", danger: true }],
+  return menuGroups({
+    library,
+    go,
+    file,
+    remove: inList ? [UNLIST_ITEM, REMOVE_ITEM] : [REMOVE_ITEM],
+    closePlayer,
   });
-
-  /* Abierto desde "Ahora suena": el cierre de la pastilla va siempre el ultimo. */
-  if (closePlayer) groups.push(CLOSE_PLAYER_GROUP);
-  return groups;
 }

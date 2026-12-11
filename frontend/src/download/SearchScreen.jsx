@@ -45,6 +45,7 @@ import ResolutionMenu from "./ResolutionMenu.jsx";
 import { npLinks } from "../player/npLinks.js";
 import { useShow } from "../listen/Notice.jsx";
 import { useListen } from "../listen/ListenProvider.jsx";
+import { useSaveTarget } from "../listen/saveSong.js";
 import ShowGroup from "./ShowGroup.jsx";
 import Strip from "./Strip.jsx";
 import "../shared/chips.css";
@@ -138,6 +139,8 @@ export default function SearchScreen({
   const albumAt = stack.find((e) => e.type === "albumsheet" && !e.from);
   const menuT = menuAt && results.find((t) => rowKey(t) === menuAt.key);
   const resmoreT = resmoreAt && results.find((t) => rowKey(t) === resmoreAt.key);
+  /* Guardar y «Añadir a una lista» del menu ⋯: el estado y el toggle del corazon. */
+  const resmoreSave = useSaveTarget({ t: resmoreT || null, query });
   /* La ficha de una pista del album trae su resultado en la entrada: no esta
      entre los resultados de Buscar. */
   const fichaT = fichaAt?.t || (fichaAt && results.find((t) => rowKey(t) === fichaAt.key));
@@ -263,12 +266,13 @@ export default function SearchScreen({
         onDownload: onDl,
         onAlbum: onAlbumFromResult,
         onArtist: onArtistFromResult,
+        onSave: resmoreSave.toggle,
         show,
         locationToken: listenCtx.locationToken,
         nav,
         anchor: resmoreAt?.anchor,
       }),
-    [resmoreT, resmoreAt, query, onDl, onAlbumFromResult, onArtistFromResult, show, listenCtx.locationToken, nav]
+    [resmoreT, resmoreAt, query, onDl, onAlbumFromResult, onArtistFromResult, resmoreSave.toggle, show, listenCtx.locationToken, nav]
   );
 
   /* Un fallo de busqueda y uno de descarga son el mismo aviso: el ultimo. El
@@ -808,6 +812,8 @@ export default function SearchScreen({
           groups={resultMenuGroups(resmoreT, {
             fmt,
             downloaded: dl.downloadedIds.has(resmoreAt.key),
+            saved: resmoreSave.filled,
+            canSave: resmoreSave.show,
           })}
           title={resmoreT.title || "sin título"}
           anchor={resmoreAt.anchor}

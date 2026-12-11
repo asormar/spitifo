@@ -7,6 +7,7 @@ import BulkBar from "../app/BulkBar.jsx";
 import { selection } from "../app/selection.js";
 import { songs } from "./home.js";
 import { playlists } from "./playlists.js";
+import { saved } from "./saved.js";
 import { deferred, fakeDom, json, tap } from "../shared/fakeDom.testkit.js";
 
 /* La hoja solo envuelve: sin portal ni gestos. */
@@ -14,7 +15,7 @@ vi.mock("../shared/Sheet.jsx", () => ({
   default: ({ children }) => <div>{children}</div>,
   SheetBar: ({ title }) => <div>{title}</div>,
 }));
-vi.mock("./saveSong.js", () => ({ maybeAutoDownload: vi.fn() }));
+vi.mock("../settings/autoDownload.js", () => ({ autoDownload: { get: () => false } }));
 const library = vi.hoisted(() => ({ byKey: new Map() }));
 vi.mock("./ListenProvider.jsx", () => ({ useListen: () => ({ ctx: {}, model: library }) }));
 
@@ -33,7 +34,9 @@ const LISTS = [
   list("empty", "Vacia", []),
 ];
 
-const record = { id: "saved:1", title: "Tema" };
+/* Un stream de Buscar que aun no esta guardado: su id sale del video. */
+const result = { source: "ytdlp", source_id: "abcdefghijk", title: "Tema", artist: "Artista", extra: {} };
+const SID = "yt:abcdefghijk";
 let dom, saving, onNotice, onClose, writes;
 
 const settle = () => act(() => vi.advanceTimersByTimeAsync(0));
@@ -44,11 +47,14 @@ const cells = (node) => node.find((n) => n.has("cv")).length;
 const spinners = (node) => node.find((n) => n.has("sp")).length;
 const checks = (node) => node.find((n) => n.has("pl__ok")).length;
 /* Dos toques seguidos, sin repintado en medio. */
-const twice = (name) =>
-  act(() => {
+const twice = async (name) => {
+  await act(() => {
     tap(row(name));
     tap(row(name));
   });
+  /* Resolver y guardar es asincrono: la peticion sale un instante despues. */
+  await settle();
+};
 const puts = (path) => writes.filter((url) => url.includes(path)).length;
 
 const open = async (props) => {
@@ -72,11 +78,12 @@ beforeEach(async () => {
   vi.stubGlobal("fetch", vi.fn(async (url, init) => {
     if (!init) return json(200, { playlists: structuredClone(LISTS) });
     writes.push(url);
-    if (!url.endsWith("/saved")) return json(200, JSON.parse(init.body));
+    if (!url.endsWith("/saved")) return json(200, init.body ? JSON.parse(init.body) : {});
     const reply = deferred();
     saving.push(reply);
     return reply.promise;
   }));
+  saved.hide([SID]);
   await playlists.load(true);
 });
 
@@ -91,7 +98,7 @@ afterEach(async () => {
 describe("añadir a una lista", () => {
   it("un doble toque guarda y añade una sola vez, con spinner y luego check", async () => {
     const add = vi.spyOn(playlists, "addKeys");
-    await open({ savedRecord: record });
+    await open({ results: [result] });
 
     await twice("Dos");
     expect(puts("/saved")).toBe(1);
@@ -113,7 +120,9 @@ describe("añadir a una lista", () => {
 
     await wait(500);
     expect(onClose).toHaveBeenCalledTimes(1);
-    expect(onNotice.mock.calls).toEqual([["Añadida a «Dos»"]]);
+    expect(onNotice.mock.calls).toEqual([
+      ["Añadida a «Dos» y guardada en tu biblioteca", { label: "Deshacer", run: expect.any(Function) }],
+    ]);
   });
 
   it("sin nada que guardar, el doble toque tambien añade una vez", async () => {
@@ -129,8 +138,9 @@ describe("añadir a una lista", () => {
 
   it("si guardar falla, la fila vuelve a admitir toques y el error sale como hoy", async () => {
     const add = vi.spyOn(playlists, "addKeys");
-    await open({ savedRecord: record });
+    await open({ results: [result] });
     await act(() => tap(row("Dos")));
+    await settle();
     saving[0].resolve(json(500, {}));
     await settle();
 
@@ -141,17 +151,19 @@ describe("añadir a una lista", () => {
     expect(row("Dos").attrs["aria-busy"]).toBeUndefined();
 
     await act(() => tap(row("Dos")));
+    await settle();
     expect(puts("/saved")).toBe(2);
   });
 
   it("cerrada la hoja durante la espera, se avisa pero no se vuelve a cerrar", async () => {
-    await open({ savedRecord: record });
+    await open({ results: [result] });
     await act(() => tap(row("Dos")));
+    await settle();
     await act(() => render(null, dom.root));
     saving[0].resolve(json(200, {}));
     await settle();
     await wait(500);
-    expect(onNotice).toHaveBeenCalledWith("Añadida a «Dos»");
+    expect(onNotice).toHaveBeenCalledWith("Añadida a «Dos» y guardada en tu biblioteca", expect.any(Object));
     expect(onClose).not.toHaveBeenCalled();
   });
 
@@ -165,7 +177,7 @@ describe("añadir a una lista", () => {
 
   it("«Crear» dos veces seguidas crea una sola lista", async () => {
     const create = vi.spyOn(playlists, "create");
-    await open({ savedRecord: record });
+    await open({ results: [result] });
     await act(() => tap(row("Nueva lista")));
     const input = dom.root.tags("input")[0];
     await act(() => {
@@ -179,11 +191,84 @@ describe("añadir a una lista", () => {
       submit();
       submit();
     });
+    await settle();
     expect(puts("/saved")).toBe(1);
     expect(spinners(row("Nueva lista"))).toBe(1);
     saving[0].resolve(json(200, {}));
     await settle();
     expect(create).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("añadir un resultado sin guardar: guarda y añade, y deshacer revierte las dos cosas", () => {
+  const keysOf = (id) => playlists.getState().list.find((p) => p.id === id).keys;
+  const finish = async () => {
+    await act(() => tap(row("Dos")));
+    await settle();
+    saving[0].resolve(json(200, {}));
+    await settle();
+  };
+
+  it("guarda el tema, lo mete en la lista con su id y lo dice en el aviso", async () => {
+    await open({ results: [result] });
+    await finish();
+    expect(saved.getState().byId.has(SID)).toBe(true);
+    expect(keysOf("two")).toEqual(["k1", "k2", SID]);
+  });
+
+  it("Deshacer lo saca de la lista y lo quita de la biblioteca", async () => {
+    await open({ results: [result] });
+    await finish();
+    const [, undo] = onNotice.mock.calls[0];
+    writes.length = 0;
+    await act(() => undo.run());
+    await settle();
+    expect(keysOf("two")).toEqual(["k1", "k2"]);
+    expect(saved.getState().byId.has(SID)).toBe(false);
+    expect(puts("/saved/remove")).toBe(1);
+  });
+
+  it("si ya estaba guardado no lo vuelve a guardar y el aviso no ofrece deshacer", async () => {
+    saved.upsert({ id: SID, title: "Tema" });
+    await open({ results: [result] });
+    await act(() => tap(row("Dos")));
+    await settle();
+    expect(puts("/saved")).toBe(0);
+    expect(keysOf("two")).toEqual(["k1", "k2", SID]);
+    expect(onNotice.mock.calls).toEqual([["Añadida a «Dos»"]]);
+  });
+
+  it("deshacer una lista nueva borra la lista si se queda vacia", async () => {
+    await open({ results: [result] });
+    await act(() => tap(row("Nueva lista")));
+    const input = dom.root.tags("input")[0];
+    await act(() => {
+      input.value = "Viaje";
+      const { type, fn } = input.listeners.input || input.listeners.change;
+      fn.call(input, { type, target: input });
+    });
+    const { type, fn } = dom.root.tags("form")[0].listeners.submit;
+    await act(() => fn.call(dom.root.tags("form")[0], { type, preventDefault() {} }));
+    await settle();
+    saving[0].resolve(json(200, {}));
+    await settle();
+    expect(playlists.getState().list.some((p) => p.name === "Viaje")).toBe(true);
+    await act(() => onNotice.mock.calls[0][1].run());
+    await settle();
+    expect(playlists.getState().list.some((p) => p.name === "Viaje")).toBe(false);
+  });
+
+  it("un disco entero se guarda en una sola petición y avisa de lo que solo tiene 30 s", async () => {
+    const other = { ...result, source_id: "bcdefghijkl", title: "Otro" };
+    const preview = { source: "itunes", source_id: "9", title: "Avance", extra: {} };
+    await open({ results: [result, other, preview] });
+    await finish();
+    expect(puts("/saved")).toBe(1);
+    expect(keysOf("two")).toEqual(["k1", "k2", SID, "yt:bcdefghijkl"]);
+    expect(onNotice.mock.calls[0][0]).toBe(
+      "Añadidas a «Dos» y guardadas en tu biblioteca · 1 sin añadir (solo 30 s)"
+    );
+    saved.hide(["yt:bcdefghijkl"]);
   });
 });
 

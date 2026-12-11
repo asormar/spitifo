@@ -41,6 +41,36 @@ export function maybeAutoDownloadMany(pairs) {
   return items.length;
 }
 
+/* Guarda unos resultados de Buscar y devuelve su clave de biblioteca: la fila
+   que ya tienen (`lib`: entries y byKey) o, si no, el id guardado (el archivo
+   si el registro ya lo trae). Los que aun no tienen id se resuelven y los que
+   faltan en el registro se guardan en una sola PUT, encolando la descarga si el
+   ajuste esta encendido. Es el UNICO camino de guardar un resultado: el
+   corazon, «Guardar» del menu y «Añadir a una lista» pasan por aqui. `null` si
+   no se pudo guardar; `fresh` son los ids que guardo esta llamada y `skipped`
+   los que no tienen identidad (un avance de 30 s). */
+export async function saveResults(results, query = "", lib = {}) {
+  const known = saved.getState().byId;
+  const rows = await Promise.all(results.map(async (t) => {
+    const owned = ownedEntryFor(t, lib.entries, known, lib.byKey);
+    if (owned) return { key: owned.key };
+    const resolved = await resolveResult(t, query).catch(() => null);
+    const song = resolved && songFromResult(resolved);
+    return song && { song, resolved };
+  }));
+  const found = rows.filter((r) => r?.song);
+  const fresh = found.filter((r) => !known.has(r.song.id));
+  if (!rows.some(Boolean)) return null;
+  if (fresh.length && !(await saved.saveAll(fresh.map((r) => r.song)))) return null;
+  maybeAutoDownloadMany(fresh.map((r) => [r.song, r.resolved, { downloaded: false }]));
+  const now = saved.getState().byId;
+  return {
+    keys: rows.filter(Boolean).map((r) => r.key || now.get(r.song.id)?.file_key || r.song.id),
+    fresh: fresh.map((r) => r.song.id),
+    skipped: rows.filter((r) => !r).length,
+  };
+}
+
 /* `t` es un resultado de Buscar; `track` es la pista del motor. Los dos llegan
    aqui y devuelven lo mismo: si se pinta el corazon, si esta lleno y que hacer
    al tocarlo. */
@@ -94,20 +124,12 @@ export function useSaveTarget({ t = null, track = null, query = "" } = {}) {
       setOptimistic(null);
       return;
     }
-    let resolved = null;
-    try {
-      resolved = await resolveResult(result, query);
-    } catch {
-      /* Sin resolucion no hay id: se dice y el corazon vuelve atras. */
-    }
-    const song = resolved ? songFromResult(resolved) : null;
-    if (!song || !(await saved.save(song))) {
+    if (!(await saveResults([result], query, { entries: model?.entries, byKey: model?.byKey }))?.keys.length) {
       deps.show?.(saveNotice.fail(title));
       setOptimistic(null);
       setBusy(false);
       return;
     }
-    maybeAutoDownload(song, resolved, { downloaded: false });
     deps.show?.(saveNotice.ok);
     setOptimistic(null);
     setBusy(false);

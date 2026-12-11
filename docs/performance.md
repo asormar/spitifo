@@ -290,6 +290,14 @@ open to DevTools); everything else comes from the published files.
   them out of the bundle, so removing the `export` would save nothing),
   duplicated function bodies (none, exact or renamed) and `manualChunks`
   (already measured worse, see R65).
+- **2026-12-11 (T80, one song menu everywhere)**: total JS limit 574,000 →
+  **578,000 B**. `main` (04983f0) measured 573,637 B; the branch, rebased on
+  it, 576,677 B (+3,040 B, rounded up to the next 1,000 B). The growth is new
+  behaviour, not waste: «Añadir a una lista» and «Guardar» on every search
+  result, one save path (`saveResults` in `listen/saveSong.js`) shared by the
+  heart, the menu and the list picker, «Quitar de esta lista» with undo, and
+  the queue notices. Entry JS does not move past its limit (173.3 of
+  186.5 KiB) and CSS stays under its own (197.5 of 199.2 KiB).
 - The speed numbers are medians of several runs (see each section). The PC
   figures were taken with nothing else running: a compile in the background
   made every start-up number about 20% worse.
