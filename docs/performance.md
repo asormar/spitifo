@@ -298,6 +298,14 @@ open to DevTools); everything else comes from the published files.
   heart, the menu and the list picker, «Quitar de esta lista» with undo, and
   the queue notices. Entry JS does not move past its limit (173.3 of
   186.5 KiB) and CSS stays under its own (197.5 of 199.2 KiB).
+- **2026-12-11 (T81, fill a list without leaving it)**: total JS limit
+  578,000 → **582,000 B**. `main` (b9a3473) measured 576,677 B; the branch
+  581,922 B (+5,245 B, almost all of it in the PageHost chunk). New
+  behaviour again: the search inside a list (`listen/ListAdd.jsx`, library as
+  you type and catalogue on Enter, «Añadir» on every row through the same
+  `saveResults`), and «Nueva lista» creating «Mi lista n.º N» and opening it
+  with that search. The old naming field in «Ver todo» is gone. Entry JS
+  173.7 of 186.5 KiB; CSS 198.4 of 199.2 KiB.
 - The speed numbers are medians of several runs (see each section). The PC
   figures were taken with nothing else running: a compile in the background
   made every start-up number about 20% worse.

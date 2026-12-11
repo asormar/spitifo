@@ -1,23 +1,49 @@
-/* ---------------------------------------------------------------------------
-   UNA SOLA ACCION PARA «NUEVA LISTA» (fase 14)
+import { playlists } from "./playlists.js";
 
-   Las listas viven en Tu biblioteca. El riel de PC, la casilla del telefono,
-   el estante y la propia pagina «Ver todo» llaman a esta misma funcion: el
-   destino es la pagina de listas con el campo de nombre abierto. Antes habia
-   tres codigos distintos, uno de ellos sin pasar por la navegacion.
+/* ---------------------------------------------------------------------------
+   UNA SOLA ACCION PARA «NUEVA LISTA»
+
+   El riel de PC, la casilla del telefono, el estante y la pagina «Ver todo»
+   llaman a esta misma funcion: crea al momento una lista «Mi lista n.º N» y la
+   abre con su buscador enfocado, para llenarla sin salir de ella. El nombre se
+   cambia luego con «Cambiar nombre» de la propia lista.
    ------------------------------------------------------------------------- */
 
-export const NEW_LIST_VIEW = Object.freeze({ type: "all", what: "lists", naming: true });
+const MINE = /^Mi lista n\.º (\d+)$/i;
 
-export function openNewList(nav, ctx) {
-  /* Una vista nueva por pedido: la pagina abierta se entera aunque la anterior
-     fuera igual (cancelar y volver a pulsar). */
-  const view = { ...NEW_LIST_VIEW };
-  /* `ctx.goTo` sustituye la entrada de arriba (la pagina de listas sigue
-     siendo la misma, solo cambia el foco), por eso no deja historial nuevo. */
-  if (ctx?.goTo) {
-    ctx.goTo(view);
-    return;
+/* El primer numero libre entre los nombres que ya existen: con «Mi lista n.º 1»
+   y «Mi lista n.º 3», la nueva es la 2. Otros nombres no cuentan. */
+export function nextListName(names = []) {
+  const used = new Set();
+  for (const name of names) {
+    const hit = MINE.exec(String(name ?? "").trim());
+    if (hit) used.add(Number(hit[1]));
   }
-  nav.goTo("library", view);
+  let n = 1;
+  while (used.has(n)) n += 1;
+  return `Mi lista n.º ${n}`;
+}
+
+/* Cada pedido lleva una vista nueva con `adding`: el buscador sigue pedido
+   mientras esa vista no se cierre con «Listo» (la pagina puede montarse mas de
+   una vez con la misma vista; un contador de usos no lo aguantaria). */
+const closed = new WeakSet();
+export const wantsAdding = (view) => Boolean(view?.adding) && !closed.has(view);
+export const closeAdding = (view) => closed.add(view);
+
+/* Con `ctx` (una pantalla de la biblioteca) la lista se abre en la pila; desde
+   el riel, que no tiene ctx, se salta a su pestana. Sin listas cargadas el
+   nombre podria repetirse: se esperan, y si no llegan se avisa. */
+export async function openNewList(nav, ctx) {
+  await playlists.load();
+  const { ready, list } = playlists.getState();
+  if (!ready) {
+    ctx?.show?.("No se pudieron cargar las listas. Inténtalo de nuevo.");
+    return null;
+  }
+  const id = playlists.create(nextListName(list.map((p) => p.name)));
+  const view = { type: "list", id, adding: true };
+  if (ctx?.open) ctx.open(view);
+  else nav.goTo("library", view);
+  return id;
 }

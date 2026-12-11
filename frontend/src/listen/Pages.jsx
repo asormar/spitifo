@@ -4,8 +4,6 @@ import { usePc } from "../shared/viewport.js";
 import "../shared/pinkPlay.css";
 import { useHistory } from "./history.js";
 import { Icon } from "./icons.jsx";
-import { playlists } from "./playlists.js";
-import { NameField } from "./PlaylistPicker.jsx";
 import VirtualList from "./VirtualList.jsx";
 import { SortableHead } from "./PlaylistTools.jsx";
 import { cycleSort, sortRows } from "./libraryView.js";
@@ -63,29 +61,14 @@ const TITLES = {
   "r-lists": "Listas",
 };
 
-/* Cada vista pide abrir el campo una sola vez: la entrada de la pila sigue
-   diciendo `naming` al volver a ella (cancelar, abrir una lista, atras), y
-   no tiene que reabrirlo. */
-const spent = new WeakSet();
-const asked = (view) => Boolean(view.naming) && !spent.has(view) && Boolean(spent.add(view));
-
 export const AllPage = memo(function AllPage({ view, index, byKey, lists, listsReady, r, active, ctx }) {
   const { what } = view;
   const pc = usePc();
   const hist = useHistory();
   const backRef = useRef(null);
-  const newRef = useRef(null);
-  const [naming, setNaming] = useState(() => asked(view));
   const [download, setDownload] = useState("all");
   const [colSort, setColSort] = useState(null);
   useFocusBack(backRef);
-
-  /* El «+» de esta pagina llama a la misma funcion que el riel y la casilla:
-     sustituye la entrada por la pagina de listas con el nombre abierto. Cada
-     pedido trae una vista nueva, asi reabre el campo tambien tras cancelar. */
-  useEffect(() => {
-    if (asked(view)) setNaming(true);
-  }, [view]);
 
   /* Lo que se lista, sin depender de `ctx`: ordenar miles de canciones no puede
      repetirse por eso. El historial solo cuenta en "top": las demas no se
@@ -154,11 +137,6 @@ export const AllPage = memo(function AllPage({ view, index, byKey, lists, listsR
       : ctx.song(shown[i], shown, { enter, from, table: pc && "lib" });
 
   const isLists = what === "lists";
-  const endNaming = () => {
-    setNaming(false);
-    requestAnimationFrame(() => newRef.current?.focus({ preventScroll: true }));
-  };
-
   return (
     <div className="lpage">
       <div className="phead">
@@ -169,23 +147,10 @@ export const AllPage = memo(function AllPage({ view, index, byKey, lists, listsR
 
       {isLists && (
         <div className="phead__act">
-          {naming ? (
-            <NameField
-              label="Nombre de la nueva lista"
-              submit="Crear"
-              onSubmit={(name) => {
-                playlists.create(name);
-                ctx.show(`Lista «${name}» creada`);
-                endNaming();
-              }}
-              onCancel={endNaming}
-            />
-          ) : (
-            <button ref={newRef} type="button" className="lbtn lbtn--go" onClick={() => openNewList(null, ctx)}>
-              <Icon name="Plus" size="sm" />
-              Nueva lista
-            </button>
-          )}
+          <button type="button" className="lbtn lbtn--go" onClick={() => openNewList(null, ctx)}>
+            <Icon name="Plus" size="sm" />
+            Nueva lista
+          </button>
         </div>
       )}
 

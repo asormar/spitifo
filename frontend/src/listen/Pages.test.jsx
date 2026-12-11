@@ -3,7 +3,6 @@ import { act } from "preact/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AllPage, LibraryPage } from "./Pages.jsx";
 import { SongRow } from "./rows.jsx";
-import { NEW_LIST_VIEW, openNewList } from "./newList.js";
 import { normalizeLibrary } from "./library.js";
 import { buildIndex } from "./home.js";
 import renderToString from "preact-render-to-string";
@@ -13,6 +12,11 @@ import { ROW_H_PC, ROW_H_PHONE } from "./VirtualList.jsx";
 vi.mock("../player/engine.js", async (original) => ({ ...(await original()), prefetchKey() {} }));
 
 const fake = vi.hoisted(() => ({ pc: false, top: [], painted: [] }));
+const newList = vi.hoisted(() => ({ openNewList: vi.fn() }));
+vi.mock("./newList.js", async (original) => ({
+  ...(await original()),
+  openNewList: (...args) => newList.openNewList(...args),
+}));
 vi.mock("../shared/viewport.js", async (original) => ({
   ...(await original()), usePc: () => fake.pc, isPc: () => fake.pc,
 }));
@@ -101,84 +105,20 @@ const click = (label) => {
   const { type, fn } = el.listeners.click;
   act(() => fn.call(el, { type, currentTarget: el, preventDefault() {} }));
 };
-const field = () => root.find((n) => n.localName === "input" && n.parentNode?.localName === "form");
-
-describe("«Nueva lista» despues de cancelar", () => {
-  /* La pila de navegacion en miniatura: ir a una vista repinta la pagina con
-     ella (la pagina de listas conserva su clave, no se vuelve a montar). */
-  const nav = { goTo: (_, view) => draw(view) };
-  const ctx = { goTo: (view) => draw(view), back() {}, show() {}, song: () => null };
-  const r = { songs: [], artists: [], albums: [], lists: [] };
-  const index = { entries: [], artists: [], albums: [] };
-  const byKey = new Map();
-  const lists = [];
-  function draw(view) {
+describe("«Nueva lista» de la pagina de listas", () => {
+  it("llama a la accion comun, con el ctx de la pagina", () => {
+    const ctx = { back() {}, show() {}, song: () => null };
+    const r = { songs: [], artists: [], albums: [], lists: [] };
     act(() =>
       render(
-        <AllPage view={view} index={index} byKey={byKey} lists={lists} listsReady r={r} active ctx={ctx} />,
+        <AllPage view={{ type: "all", what: "lists" }} index={{ entries: [], artists: [], albums: [] }}
+          byKey={new Map()} lists={[]} listsReady r={r} active ctx={ctx} />,
         root
       )
     );
-  }
-
-  it.each([
-    ["el boton de la pagina", () => click("Nueva lista")],
-    ["la tarjeta y el «+» de la biblioteca (ctx)", () => openNewList(nav, ctx)],
-    ["el riel de PC (nav)", () => openNewList(nav, null)],
-  ])("%s vuelve a abrir el campo, una y otra vez", (_, again) => {
-    openNewList(nav, null);
-    expect(field()).toBeTruthy();
-    for (let i = 0; i < 2; i++) {
-      click("Cancelar");
-      expect(field()).toBeFalsy();
-      act(() => again());
-      expect(field()).toBeTruthy();
-      /* `autoFocus` solo vale una vez por documento: el campo se enfoca solo. */
-      expect(field().focused).toBe(true);
-    }
-  });
-
-  it("repintar la pagina con la misma vista no reabre lo cancelado", () => {
-    const view = { ...NEW_LIST_VIEW };
-    draw(view);
-    click("Cancelar");
-    draw(view);
-    expect(field()).toBeFalsy();
-  });
-});
-
-describe("«Nueva lista» al volver a la pagina", () => {
-  const r = { songs: [], artists: [], albums: [], lists: [] };
-  const index = { entries: [], artists: [], albums: [] };
-  const draw = (view) =>
-    act(() =>
-      render(
-        <AllPage view={view} index={index} byKey={new Map()} lists={[]} listsReady r={r} active
-          ctx={{ goTo() {}, back() {}, show() {}, song: () => null }} />,
-        root
-      )
-    );
-
-  /* Cancelar, abrir una lista y volver: la pagina se monta otra vez con la
-     entrada de la pila de siempre, que sigue diciendo `naming`. */
-  it("no reabre el campo cancelado al montarse otra vez con la misma vista", () => {
-    const view = { ...NEW_LIST_VIEW };
-    draw(view);
-    expect(field()).toBeTruthy();
-    click("Cancelar");
-    act(() => render(null, root));
-    draw(view);
-    expect(field()).toBeFalsy();
-  });
-
-  it("una vista nueva con `naming` si lo abre, tambien tras montarse de nuevo", () => {
-    const view = { ...NEW_LIST_VIEW };
-    draw(view);
-    click("Cancelar");
-    act(() => render(null, root));
-    draw(view);
-    draw({ ...NEW_LIST_VIEW });
-    expect(field()).toBeTruthy();
+    click("Nueva lista");
+    expect(newList.openNewList).toHaveBeenCalledWith(null, ctx);
+    expect(root.find((n) => n.localName === "input")).toBeFalsy();
   });
 });
 

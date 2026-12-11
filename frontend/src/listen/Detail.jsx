@@ -32,6 +32,8 @@ import { BulkBar, CoverSheet, DescriptionField, DuplicateSheet, ImportSheet, Pic
 import { cycleSort, filterRows, libraryOrder, membersOf, mosaicSources, sortRows, withOrder } from "./libraryView.js";
 import { duplicatesIn } from "./playlists.js";
 import PlaylistSongs from "./PlaylistSongs.jsx";
+import ListAdd from "./ListAdd.jsx";
+import { closeAdding, wantsAdding } from "./newList.js";
 import MissingRow from "./MissingRow.jsx";
 import VirtualList from "./VirtualList.jsx";
 import { playlists, usePlaylists } from "./playlists.js";
@@ -189,6 +191,13 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
   const [sheet, setSheet] = useState(null);
   const [dup, setDup] = useState(null);
   const [descEdit, setDescEdit] = useState(false);
+  /* El buscador para llenar la lista, abierto (la lista a la que pertenece):
+     «Nueva lista» lo pide en su vista (hasta que se cierre con «Listo»);
+     «Añadir canciones» lo abre a mano en una lista que ya tiene. */
+  const [addingId, setAddingId] = useState(() => (wantsAdding(view) ? view.id : null));
+  useEffect(() => {
+    if (wantsAdding(view)) setAddingId(view.id);
+  }, [view]);
   const listRef = useRef(null);
 
   useEffect(() => {
@@ -207,7 +216,8 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
     window.addEventListener("scroll", onScroll, { passive: true });
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
-  useFocusBack(backRef);
+  /* Con el buscador pedido («Nueva lista») el foco es del campo, no de «Volver». */
+  useFocusBack(backRef, addingId !== view.id);
 
   /* Un album o un artista no dependen de las listas: no se recalcula con cada
      cambio de ellas. */
@@ -490,14 +500,31 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
   const kindOf = isList ? "lst" : "trk";
   const folderMembers = isList && pl.is_folder ? membersOf(lists, pl) : [];
   const searchSongs = () => nav.goTab("search");
+  /* Una lista vacia es solo el buscador (nada que filtrar ni ordenar); con
+     canciones, el buscador se abre con «Añadir canciones». */
+  const adding = addingId === view.id;
+  /* Un solo sitio para el buscador: al entrar la primera cancion la lista deja
+     de estar vacia y el buscador sigue montado (con su texto y sus resultados). */
   const tracks = isList && (
-    <PlaylistToolbar
-      query={query} onQuery={setQuery}
-      filters={filters} onFilter={setFilters}
-      sort={sort} onSort={onSortMenu}
-      canDrag={!empty}
-      selecting={selecting} onSelecting={(on) => (on ? setSelecting(true) : endSelect())}
-    />
+    <>
+      {empty || adding ? (
+        <ListAdd pl={pl} index={index} byKey={byKey} savedById={savedById} show={ctx.show}
+          onAdded={() => setAddingId(view.id)} onClose={empty ? undefined : () => { closeAdding(view); setAddingId(null); }} />
+      ) : (
+        <button type="button" className="lbtn ladd__open" onClick={() => setAddingId(view.id)}>
+          <Icon name="Plus" size="sm" />
+          Añadir canciones
+        </button>
+      )}
+      {!empty && (
+        <PlaylistToolbar
+          query={query} onQuery={setQuery}
+          filters={filters} onFilter={setFilters}
+          sort={sort} onSort={onSortMenu}
+          selecting={selecting} onSelecting={(on) => (on ? setSelecting(true) : endSelect())}
+        />
+      )}
+    </>
   );
   const bulkRemove = () => {
     const before = [...pl.keys];
@@ -509,20 +536,18 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
   };
 
   const body = empty ? (
-    <div className="lnote">
-      <p>
-        {isList ? (
-          d.gone
-            ? "Ninguna canción de esta lista sigue en tu biblioteca."
-            : "Esta lista está vacía. Añade canciones desde el menú ⋯ de cualquier canción, o búscalas ahora mismo."
-        ) : "No hay canciones."}
-      </p>
-      {/* U11: el texto explica y ademas ofrece una salida real. */}
-      <button type="button" className="btn btn--acc" onClick={searchSongs}>
-        <Icon name="MagnifyingGlass" size="md" />
-        Buscar canciones
-      </button>
-    </div>
+    isList ? (
+      d.gone && <p className="lnote">Ninguna canción de esta lista sigue en tu biblioteca.</p>
+    ) : (
+      <div className="lnote">
+        <p>No hay canciones.</p>
+        {/* U11: el texto explica y ademas ofrece una salida real. */}
+        <button type="button" className="btn btn--acc" onClick={searchSongs}>
+          <Icon name="MagnifyingGlass" size="md" />
+          Buscar canciones
+        </button>
+      </div>
+    )
   ) : !shownRows.length ? (
     <p className="lnote">Ninguna canción coincide con la búsqueda o los filtros.</p>
   ) : (
