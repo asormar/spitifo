@@ -48,10 +48,21 @@ def test_la_instantanea_sobrevive_al_reinicio(library, monkeypatch):
 
 
 def test_un_cambio_en_disco_invalida_la_instantanea(library):
+    # Un cambio FUERA de la app puede tardar la ventana de reutilizacion de
+    # la firma (T84): dentro de ella se sirve la instantanea, y al vencer
+    # se firma de nuevo y el cambio aparece. Se reintenta como el frontend
+    # hasta verlo, sin asumir un instante concreto.
+    import time
+
     with TestClient(main.create_app()) as c:
         assert c.get("/api/library").json()["count"] == 1
         (library / "A" / "b.mp3").write_bytes(b"y" * 8)
-        assert c.get("/api/library").json()["count"] == 2
+        limite = time.monotonic() + main.LIBRARY_SIGNATURE_TTL_S + 10
+        while True:
+            if c.get("/api/library").json()["count"] == 2:
+                break
+            assert time.monotonic() < limite, "el cambio externo no aparecio"
+            time.sleep(0.1)
 
 
 def test_la_firma_cambia_con_un_veredicto_nuevo(tmp_path):

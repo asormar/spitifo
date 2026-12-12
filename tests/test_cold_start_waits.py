@@ -491,7 +491,10 @@ def test_tras_un_drive_roto_la_biblioteca_local_usa_la_instantanea(
             assert segunda.json()["count"] == 1
             assert not escaneos, "recorrio la carpeta sin cambios"
 
-            # Y un cambio se avisa como pendiente mientras se escanea.
+            # Y un cambio se avisa como pendiente mientras se escanea. El
+            # cambio es de fuera de la app: se vence a mano la ventana de
+            # reutilizacion de la firma (T84) para que este pedido si firme.
+            c.app.state.library_state._signature_checked_at = 0.0
             (library / "A" / "b.mp3").write_bytes(b"y" * 8)
             soltar = threading.Event()
             real = main.library_scan

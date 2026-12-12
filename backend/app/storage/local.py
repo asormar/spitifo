@@ -162,8 +162,30 @@ class LocalStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         self._media_pending: dict[str, dict] = {}
         self._media_gone: set[str] = set()
         self._media_store = MediaCache(self.root / STATE_DIR)
+        # Generacion de la firma de la biblioteca: sube con cada escritura de
+        # la propia app que cambiaria la firma (altas, bajas y fichas de
+        # fileinfo/silencio). `/api/library` la lee sin recorrer la carpeta
+        # para saber si la firma que reutiliza sigue vigente aunque la
+        # ventana de reutilizacion no haya vencido (T84).
+        self._signature_generation = 0
+        self._signature_generation_lock = threading.Lock()
 
     # ------------------------------------------------------------- internos
+    @property
+    def signature_generation(self) -> int:
+        """Cuantas escrituras propias cambiaron la firma desde el arranque.
+
+        Leerlo no recorre nada: es el testigo barato con el que
+        `/api/library` invalida al instante la firma reutilizada cuando la
+        propia app descarga, borra o guarda una ficha (T84).
+        """
+        with self._signature_generation_lock:
+            return self._signature_generation
+
+    def _bump_signature_generation(self) -> None:
+        with self._signature_generation_lock:
+            self._signature_generation += 1
+
     def _path(self, key: str) -> Path:
         """Valida la clave y devuelve la ruta local.
 
@@ -450,6 +472,7 @@ class LocalStorage(ListensStorageMixin, ArtistInfoStorageMixin,
                 self._move_cross_fs(Path(src), p)
         else:
             self._move_cross_fs(Path(src), p)
+        self._bump_signature_generation()
         return self._stored(p, key)
 
     def _move_cross_fs(self, src: Path, dst: Path) -> None:
@@ -544,6 +567,7 @@ class LocalStorage(ListensStorageMixin, ArtistInfoStorageMixin,
             raise PermissionError(f"el sistema no dejo borrar '{key}'")
         if not existed:
             raise FileNotFoundError(key)
+        self._bump_signature_generation()
 
     def delete_files(self, keys: list[str],
                      followers: dict[str, list[str]] | None = None,
@@ -854,6 +878,8 @@ class LocalStorage(ListensStorageMixin, ArtistInfoStorageMixin,
             except OSError:
                 pass
             raise
+        if name.startswith((FILEINFO_PREFIX, SILENCE_PREFIX)):
+            self._bump_signature_generation()
         return name
 
     # ----------------------------------------------------------- artistinfo
