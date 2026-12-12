@@ -33,16 +33,12 @@ import {
   canStartSwipe,
   inSwipeEdge,
   nextGuess,
-  readPhoneNav,
-  readSwipeHint,
   readView,
   viewKey,
-  writePhoneNav,
-  writeSwipeHint,
 } from "./navigation.js";
 import { createLocationToken, createNpHistory } from "./npHistory.js";
 import useNavController, { NavContext } from "./useNav.js";
-import { ITEMS, SwipeDots, TabBar } from "./Nav.jsx";
+import { ITEMS, TabBar } from "./Nav.jsx";
 import { crossGo } from "./crossMode.js";
 import LeftNav from "./LeftNav.jsx";
 import TopBar from "./TopBar.jsx";
@@ -362,8 +358,6 @@ export default function App() {
   libRef.current = lib;
 
   const pc = usePc();
-  const [phoneNav, setPhoneNav] = useState(readPhoneNav);
-  const [swipeHint, setSwipeHint] = useState(readSwipeHint);
   const screensRef = useRef(null);
 
   /* "Ahora suena" abierta. Como Ajustes, abrirla empuja UNA entrada al
@@ -798,25 +792,13 @@ export default function App() {
     wasNp.current = np;
   }, [np]);
 
-  /* La barra inferior cambia de alto segun la preferencia; el CSS lo lee de
-     --nav-h (body.nav-swipe). */
-  useEffect(() => {
-    document.body.classList.toggle("nav-swipe", phoneNav === "swipe");
-    return () => document.body.classList.remove("nav-swipe");
-  }, [phoneNav]);
-
-  const changePhoneNav = useCallback((value) => {
-    writePhoneNav(value);
-    setPhoneNav(value);
-  }, []);
-
   /* Swipe entre pestanas: solo en telefono, con la barra de puntos, en la raiz
      de la pestana (con una pagina abierta el gesto es de la pagina y soltaria
      la pila) y con Ajustes cerrado. Sigue al dedo con translate3d y decide al
      soltar con la MISMA aritmetica del reproductor: 35 % del ancho o 0,5 px/ms.
      Los 20 dp de cada borde se ceden al attras del sistema (Decision 1). */
   const { tab, goTab } = nav;
-  const canSwipe = phoneNav === "swipe" && nav.stack.length === 0;
+  const canSwipe = !pc && nav.stack.length === 0;
   useEffect(() => {
     if (!canSwipe) return undefined;
     const root = screensRef.current;
@@ -895,8 +877,6 @@ export default function App() {
       root.style.transform = "";
       if (commit && to >= 0 && to < TABS.length) {
         settle();
-        writeSwipeHint();
-        setSwipeHint(false);
         goTab(TABS[to]);
       } else {
         clean = motionAfter(settle, SWIPE_BACK_MS);
@@ -1144,8 +1124,6 @@ export default function App() {
                   focus={nav.settings?.focus ?? null}
                   onClose={nav.back}
                   onChanged={onStorageChanged}
-                  phoneNav={phoneNav}
-                  onPhoneNav={changePhoneNav}
                 />
               </Screen>
             )}
@@ -1175,15 +1153,7 @@ export default function App() {
             <VideoHost />
           </Suspense>
 
-          {!pc &&
-            (phoneNav === "tabs" ? (
-              <TabBar tab={nav.activeId} onTab={nav.goTab} />
-            ) : (
-              <>
-                {swipeHint && <p className="swipe-hint">Desliza para cambiar de modo</p>}
-                <SwipeDots tab={nav.activeId} onTab={nav.goTab} />
-              </>
-            ))}
+          {!pc && <TabBar tab={nav.tab} onTab={nav.goTab} />}
         </main>
         <StripAnnounce full={full} pending={libPending} error={libErr && libReady} code={libErrCode} />
         {/* Fuera de <main>: este se vuelve inerte mientras la vista esta a pantalla
