@@ -266,7 +266,7 @@
   background: var(--s1);
 }
 
-/* --- Reproductor flotante: pastilla de cristal (telefono) y barra (escritorio).
+/* --- Reproductor flotante: franja solida pegada a la barra (telefono) y barra (escritorio).
    Siempre montados; data-state decide si se ven: entran subiendo (transform +
    opacity) y salen rapido. */
 

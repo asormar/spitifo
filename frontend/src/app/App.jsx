@@ -792,7 +792,7 @@ export default function App() {
     wasNp.current = np;
   }, [np]);
 
-  /* Swipe entre pestanas: solo en telefono, con la barra de puntos, en la raiz
+  /* Swipe entre pestanas: solo en telefono, como atajo oculto, en la raiz
      de la pestana (con una pagina abierta el gesto es de la pagina y soltaria
      la pila) y con Ajustes cerrado. Sigue al dedo con translate3d y decide al
      soltar con la MISMA aritmetica del reproductor: 35 % del ancho o 0,5 px/ms.

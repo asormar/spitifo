@@ -63,7 +63,7 @@ export function TabBar({ tab, onTab }) {
   return (
     <nav ref={ref} className="tabbar" aria-label="Secciones">
       {/* La pastilla del icono viaja con transform: es lo unico que se mueve al
-          cambiar de pestana. Con Ajustes abierta no hay pestana activa. */}
+          cambiar de pestana. Con Ajustes abierta sigue encendida la pestana de origen. */}
       {found >= 0 && <span className="tabbar__ind" aria-hidden="true" style={{ "--i": index }} />}
       {ITEMS.map(({ id, label }) => {
         const active = tab === id;
