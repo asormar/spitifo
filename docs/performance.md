@@ -318,6 +318,11 @@ open to DevTools); everything else comes from the published files.
   JS limit 584,000 → **585,000 B**. `main` (4bbbd40) measured 583,158 B; the
   branch 584,091 B (+933 B): the unread rows, the count strip and the polling
   while a new folder is read. CSS 198.8 of 199.2 KiB.
+- **2026-12-12 (T94, the Filtros sheet closes with Escape and back)**: total
+  JS limit 585,000 → **586,000 B**. `main` (e3f8cb8) measured 584,912 B
+  after the UX/UI critique fixes (T89-T92); the branch 585,010 B (+98 B):
+  the «Filtros» sheet moves into the navigation stack, so Escape and the
+  Android back button close it like every other sheet.
 - The speed numbers are medians of several runs (see each section). The PC
   figures were taken with nothing else running: a compile in the background
   made every start-up number about 20% worse.

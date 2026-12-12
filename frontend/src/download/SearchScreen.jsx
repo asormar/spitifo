@@ -105,7 +105,6 @@ export default function SearchScreen({
   const [linkHint, setLinkHint] = useState(false);
   /* La hoja de filtros no vive en la pila: abrirla y cerrarla es solo pintar,
      y el foco vuelve a su botón al cerrarse (lo hace Sheet). */
-  const [filtersOpen, setFiltersOpen] = useState(false);
   useEffect(() => {
     setTypeChip("all");
     setSourceChip("all");
@@ -141,6 +140,8 @@ export default function SearchScreen({
   const stack = nav.stackOf("search");
   const menuAt = stack.at(-1)?.type === "resmenu" ? stack.at(-1) : null;
   const resmoreAt = stack.at(-1)?.type === "resmore" ? stack.at(-1) : null;
+  /* La hoja «Filtros» vive en la pila: Escape y el atras de Android la cierran. */
+  const filtersOpen = stack.at(-1)?.type === "filters";
   const fichaAt = stack.find((e) => e.type === "ficha");
   /* Solo la ficha del estante de Buscar (sin `from`); la que abre la pagina
      del artista o Escuchar trae su propio album en la entrada. */
@@ -554,7 +555,7 @@ export default function SearchScreen({
           <button
             type="button"
             className={cx("chip", filtersOn > 0 && "is-on")}
-            onClick={() => setFiltersOpen(true)}
+            onClick={() => nav.open({ type: "filters" })}
             aria-haspopup="dialog"
           >
             <Icon name="SlidersHorizontal" size="sm" />
@@ -825,7 +826,7 @@ export default function SearchScreen({
 
       {filtersOpen && (
         <FiltersSheet
-          onClose={() => setFiltersOpen(false)}
+          onClose={nav.back}
           mode={mode}
           setMode={setMode}
           filter={filter}
