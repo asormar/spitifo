@@ -497,7 +497,8 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
     />
   );
 
-  const kindOf = isList ? "lst" : "trk";
+  const kindOf = isList ? "lst" : album ? "alb" : "trk";
+  const tableKind = pc ? kindOf : undefined;
   const folderMembers = isList && pl.is_folder ? membersOf(lists, pl) : [];
   const searchSongs = () => nav.goTab("search");
   /* Una lista vacia es solo el buscador (nada que filtrar ni ordenar); con
@@ -552,13 +553,12 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
     <p className="lnote">Ninguna canción coincide con la búsqueda o los filtros.</p>
   ) : (
     <>
-      {pc && isList && (
-        <SortableHead kind="lst" sort={sort} onSort={onSortColumn} sticky
-          bulk={selectMode} onSelectAll={selectAll}
+      {pc && (
+        <SortableHead kind={kindOf} sort={sort} onSort={onSortColumn} sticky
+          bulk={isList && selectMode} onSelectAll={isList ? selectAll : undefined}
           allSelected={picked.length > 0 && picked.length === shownRows.length} />
       )}
-      {pc && !isList && <SortableHead kind="trk" sort={sort} onSort={onSortColumn} sticky />}
-      <div className="tcard" aria-busy={loadingTracks || undefined}>
+      <div className={album ? "tcard tcard--album" : "tcard"} aria-busy={loadingTracks || undefined}>
         {tracklistId && (
           <p className="sr-only" aria-live="polite">
             {loadingTracks ? "Cargando canciones…" : ""}
@@ -571,7 +571,7 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
             active={active}
             ctx={ctx}
             from={from}
-            table={pc ? kindOf : undefined}
+            table={tableKind}
             onRemove={removeSong}
             selectFor={selectFor}
             draggable={!sort?.key}
@@ -588,7 +588,7 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
                   <MissingRow
                     num={i + 1}
                     title={row.title}
-                    table={pc ? kindOf : undefined}
+                    table={tableKind}
                     onOpen={openAlbumSheet}
                     prefetch={loadAlbumChunk}
                   />
@@ -598,7 +598,7 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
                 enter,
                 num: i + 1,
                 from,
-                table: pc ? kindOf : undefined,
+                table: tableKind,
                 sub: "",
               });
             }}
@@ -613,7 +613,7 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
                 enter,
                 num: i + 1,
                 from,
-                table: pc ? kindOf : undefined,
+                table: tableKind,
                 sub: artist ? shownRows[i].album || "" : "",
               })
             }

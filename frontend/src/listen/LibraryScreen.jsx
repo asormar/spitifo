@@ -60,7 +60,7 @@ export default function LibraryScreen({ ready, error, errorCode, active, onRetry
   return (
     <section className="listen" aria-label="Tu biblioteca">
       <header className="lhead">
-        <h1 className="lhead__h" id="library-title">
+        <h1 className="lhead__h lhead__h--fit" id="library-title">
           Tu biblioteca
         </h1>
         <span className="lhead__acts">

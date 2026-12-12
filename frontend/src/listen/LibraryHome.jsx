@@ -167,9 +167,9 @@ export default function LibraryHome({ model, ctx }) {
       onSubmit={newFolder} onCancel={() => setNaming(false)} />
   );
 
-  const head = (title) => (
+  const carpetasHead = () => (
     <div className="shead">
-      <h3>{title}</h3>
+      <h2>Carpetas</h2>
       <ViewSwitch view={view} onChange={setView} />
     </div>
   );
@@ -199,7 +199,7 @@ export default function LibraryHome({ model, ctx }) {
           <Tile icon="ChartBar" label="Lo que más escuchas" onClick={open("top")} />
           <Tile icon="Clock" label="Añadido hace poco" onClick={open("recent")} />
         </div>
-        {head("Tu biblioteca")}
+        {carpetasHead()}
         {folderRow}
         {folderField}
         <div className="chips" role="group" aria-label="Qué mostrar">
@@ -209,7 +209,11 @@ export default function LibraryHome({ model, ctx }) {
               aria-pressed={filter === id}
               onClick={() => setFilter((cur) => toggleFilter(cur, id))}>
               {label}
-              {id !== "all" && <span className="chip__n">{countsFor(count, folders)[id]}</span>}
+              {id !== "all" && (
+                <span className="chip__n">
+                  {{ lists: count.lists - folders.length, artists: count.artists, albums: count.albums }[id]}
+                </span>
+              )}
             </button>
           ))}
         </div>
@@ -227,7 +231,7 @@ export default function LibraryHome({ model, ctx }) {
         <Tile n={count.artists} label="Artistas" onClick={open("artists")} />
         <Tile icon="ChartBar" label="Lo que más escuchas" onClick={open("top")} />
       </div>
-      {head("Tu biblioteca")}
+      {carpetasHead()}
       {folderRow}
       {folderField}
       {listsReady && (
@@ -260,8 +264,3 @@ export default function LibraryHome({ model, ctx }) {
   );
 }
 
-const countsFor = (count, folders) => ({
-  lists: count.lists - folders.length,
-  artists: count.artists,
-  albums: count.albums,
-});

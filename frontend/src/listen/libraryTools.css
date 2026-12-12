@@ -115,7 +115,7 @@
   color: var(--dim);
 }
 .lsearch:focus-within { box-shadow: inset 0 0 0 2px var(--action); }
-.lsearch input { border: 0; outline: 0; background: transparent; width: 100%; color: var(--ink); font: 500 var(--fs-caption) var(--font-body); }
+.lsearch input { border: 0; outline: 0; background: transparent; width: 100%; height: 100%; color: var(--ink); font: 500 var(--fs-caption) var(--font-body); }
 .lsearch input::placeholder { color: var(--dim); }
 .lchips { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
 .lchips .chip { min-height: var(--hit); }

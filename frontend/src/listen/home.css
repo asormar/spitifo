@@ -102,11 +102,11 @@ button.allsongs__main:active {
 }
 
 /* El azul es el mismo en los dos temas: el texto blanco sobre #3045ff pasa 6:1.
-   180 px y el disco de adorno dejan que la musica propia entre antes del pliegue. */
+   El hero se ajusta a su contenido y el disco de adorno asoma por la esquina
+   inferior derecha. */
 .mezcla {
   --hero: var(--listen-mezcla-blue);
   position: relative;
-  height: 180px;
   margin: var(--sp-2) calc(var(--listen-hero-inset) - var(--gutter)) 0;
   padding: var(--sp-4);
   overflow: hidden;
@@ -258,6 +258,16 @@ button.allsongs__main:active {
   font: 500 var(--fs-caption) / 1.2 var(--font-body);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Telefono: atajos en dos columnas como filas (portada y titulo). */
+@media (--pc-down) {
+  .shortcuts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .shortcut { flex-direction: row; gap: var(--sp-2); height: var(--row-h-pc); padding: 0 var(--sp-2) 0 0; overflow: hidden; border-radius: var(--r-sm); background: var(--s1); box-shadow: var(--shadow-sm); text-align: left; }
+  .shortcut .cv { --s: var(--row-h-pc); border-radius: 0; }
+  .shortcut__t { min-width: 0; font-weight: 700; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .shortcut .eq { flex: none; margin-left: auto; }
+  .shortcut.is-current { background: var(--sound-tint); box-shadow: none; }
 }
 
 /* Las cuatro mezclas: una fila que se desplaza bajo los atajos. */

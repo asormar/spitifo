@@ -1,10 +1,3 @@
-/* La cabecera de Descubrir solo lleva la guia y Ajustes en el telefono; en PC
-   los pone el riel y la barra de arriba (ver shell.css). */
-.discoverhead {
-  justify-content: flex-end;
-  min-height: var(--hit);
-}
-
 /* ---------------------------------------------------------------------------
    DESCUBRIR: el mapa de generos
 
@@ -235,26 +228,15 @@ body.has-mini .gmap {
   transform: scale(0.97);
 }
 
-.gmap__note {
-  position: absolute;
-  z-index: 1;
-  left: var(--sp-3);
-  bottom: var(--sp-3);
-  max-width: calc(100% - var(--sp-6) - var(--fy-right, 0px));
-  margin: 0;
-  padding: var(--sp-2) var(--sp-3);
-  border-radius: var(--r-pill);
-  background: var(--s1);
-  box-shadow: var(--shadow);
-  color: var(--mut);
-  font-size: var(--fs-caption);
-  font-weight: 700;
-  line-height: 1.4;
-  pointer-events: none;
-}
+/* La nota del mapa es solo para lectores de pantalla (.sr-only): la ayuda
+   visible es la guia, una sola vez. */
+.gmap__note { pointer-events: none; }
 
-/* La guia de la primera visita: se cierra y se puede volver a abrir. */
+/* La guia de la primera visita: texto y cierre en una fila (como la maqueta). */
 .gmap__coach {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
   position: absolute;
   z-index: 3;
   left: var(--sp-3);
@@ -269,22 +251,15 @@ body.has-mini .gmap {
   animation: var(--rise-enter);
 }
 
-.gmap__coach-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-2);
-  margin-top: var(--sp-2);
-  color: var(--mut);
-  font: 700 var(--fs-micro) / 1.2 var(--font-body);
-}
+.gmap__coach p { flex: 1; min-width: 0; }
 
 .gmap__coach-x {
   display: grid;
+  flex: none;
   place-items: center;
   width: var(--hit);
   height: var(--hit);
-  margin: calc(var(--sp-3) * -1);
+  margin: calc(var(--sp-3) * -1) calc(var(--sp-3) * -1) 0 0;
   padding: 0;
   border: 0;
   background: none;
@@ -293,28 +268,20 @@ body.has-mini .gmap {
   transition: var(--tr-btnc);
 }
 
-.gmap__coach-again {
-  position: absolute;
-  z-index: 3;
-  left: var(--sp-3);
-  top: var(--row-h-phone);
-  min-height: var(--hit);
-  padding: 0 var(--sp-3);
-  border: 0;
-  border-radius: var(--r-pill);
-  background: var(--s1);
-  box-shadow: var(--shadow-sm);
-  color: var(--acc);
-  font: 700 var(--fs-label) / 1.2 var(--font-body);
-  cursor: pointer;
+.gmap__coach-keys { display: block; color: var(--mut); }
+
+/* Telefono: la guia va al pie del mapa, sobre la hoja de «Para ti». */
+@media (--pc-down) {
+  .gmap__coach { z-index: 5; top: auto; right: var(--sp-3); bottom: calc(var(--row-h-phone) + var(--sp-3)); left: var(--sp-3); max-width: none; }
 }
 
-/* Una etiqueta por color en PC, con el genero que mas pesa en cada cluster. */
+/* Una etiqueta por color en PC, con el genero que mas pesa en cada cluster:
+   plegada en un boton; al abrirla, la leyenda sale sobre el. */
+.gmap__colors { position: absolute; z-index: 1; right: calc(var(--sp-3) + var(--fy-right, 0px)); bottom: var(--sp-3); }
+.gmap__colors > summary { display: inline-flex; align-items: center; min-height: var(--hit); padding: 0 var(--sp-4); border-radius: var(--r-pill); background: var(--s1); box-shadow: var(--shadow-sm); font: 700 var(--fs-caption) var(--font-body); cursor: pointer; list-style: none; }
+.gmap__colors .gmap__legend { position: static; margin-bottom: var(--sp-2); }
+
 .gmap__legend {
-  position: absolute;
-  z-index: 1;
-  right: calc(var(--sp-3) + var(--fy-right, 0px));
-  bottom: var(--sp-3);
   display: grid;
   gap: var(--sp-1);
   max-width: 240px;
@@ -341,13 +308,6 @@ body.has-mini .gmap {
 
 .gmap__legend--more {
   color: var(--dim);
-}
-
-/* Con la hoja de "Para ti" abajo la nota sube sobre su barra. */
-.gmap.has-sheet .gmap__note {
-  bottom: calc(var(--row-h-phone) + var(--sp-3));
-  padding: var(--sp-1) var(--sp-3);
-  font-size: var(--fs-caption);
 }
 
 /* --- Tarjeta del genero ---------------------------------------------------- */

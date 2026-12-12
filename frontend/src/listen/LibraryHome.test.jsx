@@ -132,6 +132,18 @@ describe("vista de lista de Tu biblioteca en escritorio", () => {
   });
 });
 
+/* T92.4: el encabezado sobre las carpetas se llama «Carpetas» y es un h2 (sin
+   salto desde el h1 de la página). */
+describe("el encabezado «Carpetas»", () => {
+  it.each([true, false])("en %s es un h2 y no hay h3", async (onPc) => {
+    pc = onPc;
+    await mount("list", onPc ? "Todo" : undefined);
+    expect(root.tags("h2").map((n) => n.textContent)).toContain("Carpetas");
+    expect(root.tags("h3")).toHaveLength(0);
+    expect(root.tags("h2").map((n) => n.textContent)).not.toContain("Tu biblioteca");
+  });
+});
+
 describe("estantes de Tu biblioteca en el teléfono", () => {
   beforeEach(() => { pc = false; });
 

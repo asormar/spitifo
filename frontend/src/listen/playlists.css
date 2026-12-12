@@ -58,8 +58,8 @@
   transition: var(--tr-btnc);
 }
 .seg__btn[aria-pressed="true"] {
-  background: var(--ink);
-  color: var(--on);
+  background: var(--action);
+  color: var(--action-ink);
 }
 @media (hover: hover) and (pointer: fine) {
   .seg__btn:not([aria-pressed="true"]):hover { color: var(--ink); }

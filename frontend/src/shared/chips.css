@@ -44,9 +44,9 @@
 }
 
 .chip.is-on {
-  background: var(--ink);
+  background: var(--action);
   box-shadow: none;
-  color: var(--on);
+  color: var(--action-ink);
 }
 
 /* YouTube apagado en el servidor: se marca sin deshabilitar (el usuario puede
@@ -62,6 +62,8 @@
   font-variant-numeric: tabular-nums;
   opacity: 0.7;
 }
+
+.chip.is-on .chip__n { opacity: 1; }
 
 /* Lo descargado, con icono y palabras: Buscar lo pinta en la fila y Tu
    biblioteca lo reutiliza, por eso vive aqui y no en una sola vista. */

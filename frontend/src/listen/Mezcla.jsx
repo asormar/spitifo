@@ -7,6 +7,7 @@ import { useHistory } from "./history.js";
 import { Icon } from "./icons.jsx";
 import { entryTone, shortcutEntries } from "./home.js";
 import { Cover, coverOf } from "./cards.jsx";
+import { Bars } from "./rows.jsx";
 import { MIXES, mixEntries, mixName, mixReady, mixSub } from "./mixes.js";
 
 /* ---------------------------------------------------------------------------
@@ -30,6 +31,7 @@ export default function Mezcla({ entries, byKey, ctx, top, recent }) {
   const [key, setKey] = useState(() => keyOf(engine.getState().source) || lastKey);
   const source = useEngine((s) => s.source);
   const sounding = useEngine((s) => s.playing);
+  const curKey = useEngine((s) => s.track?.key);
   const ref = useRef(null);
   const pc = usePc();
 
@@ -117,12 +119,13 @@ export default function Mezcla({ entries, byKey, ctx, top, recent }) {
             <button
               key={entry.key}
               type="button"
-              className="shortcut"
+              className={cx("shortcut", entry.key === curKey && "is-current")}
               aria-label={`Reproducir ${entry.title}, ${entry.artist}`}
               onClick={(e) => ctx.play(entry, e.currentTarget, shortcuts, "library:Atajos")}
             >
               <Cover tone={entryTone(entry)} label={entry.title} src={coverOf([entry])} target={entry.key} />
               <span className="shortcut__t">{entry.title}</span>
+              {entry.key === curKey && <Bars on={sounding} />}
             </button>
           ))}
         </div>

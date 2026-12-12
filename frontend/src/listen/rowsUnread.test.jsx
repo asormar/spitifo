@@ -68,3 +68,43 @@ describe("fila de un primer escaneo", () => {
     expect(out).not.toContain("is-wait");
   });
 });
+
+/* T92.3: lo descargado se dice con icono y palabras («En este dispositivo»),
+   primero en la línea de metadatos; sin metadatos (pista de álbum) esa línea
+   es solo la etiqueta. Sin descarga, nada. */
+describe("«En este dispositivo» en las filas", () => {
+  const row = (entry, props) =>
+    renderToString(<SongRow entry={entry} list={[entry]} onPlay={() => {}} onMenu={() => {}} {...props} />);
+
+  it("la fila descargada lo lleva como primer texto de los metadatos", () => {
+    const [entry] = normalizeLibrary([read]);
+    const out = row(entry);
+    expect(out).toContain('class="here"');
+    const meta = out.slice(out.indexOf('class="srow__m"'));
+    expect(meta.indexOf("En este dispositivo")).toBeLessThan(meta.indexOf("Rosalía"));
+    expect(out).not.toContain("srow__dl");
+  });
+
+  it("la pista de álbum (sin metadatos) lo enseña igual, como su línea", () => {
+    const [entry] = normalizeLibrary([read]);
+    const out = row(entry, { sub: "", num: 1 });
+    expect(out).toContain('class="here"');
+    expect(out).toContain("En este dispositivo");
+    expect(out).not.toContain("El mal querer");
+  });
+
+  it("en la tabla de PC queda en la celda del título, tras el título", () => {
+    const [entry] = normalizeLibrary([read]);
+    const out = row(entry, { table: "alb", num: 1, sub: "" });
+    expect(out).toContain('class="here"');
+    expect(out.indexOf("Malamente")).toBeLessThan(out.indexOf("En este dispositivo"));
+    expect(out).not.toContain("El mal querer");
+  });
+
+  it("sin descargar no sale nada extra", () => {
+    const [entry] = normalizeLibrary([read]);
+    const out = row({ ...entry, downloaded: false });
+    expect(out).not.toContain('class="here"');
+    expect(out).not.toContain("En este dispositivo");
+  });
+});

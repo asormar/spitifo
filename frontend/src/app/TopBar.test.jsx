@@ -237,6 +237,32 @@ describe("flecha abajo", () => {
   });
 });
 
+/* T92.4: en la raíz de Tu biblioteca el buscador de encima sobra (ya está el
+   de la página); en una página abierta desde ahí, o con Ajustes, vuelve. */
+describe("sin buscador en la raíz de Tu biblioteca", () => {
+  const fields = () => root.find((n) => n.localName === "input");
+
+  it("en la raíz no hay campo, pero sí los botones de atajos y tema", async () => {
+    nav = { tab: "library", settings: false, pageOf: () => null, goTab: vi.fn(), back: vi.fn() };
+    await mount();
+    expect(fields()).toHaveLength(0);
+    expect(root.find((n) => n.attrs["aria-label"] === "Ver atajos de teclado")).toHaveLength(1);
+    expect(root.find((n) => n.attrs["aria-label"]?.startsWith("Cambiar al tema"))).toHaveLength(1);
+  });
+
+  it("en un álbum abierto desde Tu biblioteca el campo vuelve", async () => {
+    nav = { tab: "library", settings: false, pageOf: () => ({ type: "album" }), goTab: vi.fn(), back: vi.fn() };
+    await mount();
+    expect(fields()).toHaveLength(1);
+  });
+
+  it("con Ajustes abierto el campo vuelve", async () => {
+    nav = { tab: "library", settings: "settings", pageOf: () => null, goTab: vi.fn(), back: vi.fn() };
+    await mount();
+    expect(fields()).toHaveLength(1);
+  });
+});
+
 describe("cuando cambia de vista", () => {
   it("enfocar no navega", async () => {
     await mount();

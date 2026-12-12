@@ -58,9 +58,10 @@ export default function TopBar({ onHelp }) {
     row.focus({ preventScroll: true });
   };
 
+  const page = nav.pageOf(nav.tab);
   return (
     <header className="topbar">
-      {(nav.pageOf(nav.tab) || nav.settings) && (
+      {(page || nav.settings) && (
         <button
           type="button"
           className="cbtn cbtn--soft"
@@ -72,6 +73,7 @@ export default function TopBar({ onHelp }) {
         </button>
       )}
 
+      {!(nav.tab === "library" && !page && !nav.settings) && (
       <SearchField
         className="topbar__field"
         value={q}
@@ -89,6 +91,7 @@ export default function TopBar({ onHelp }) {
         placeholder={PLACEHOLDER.default}
         label="Qué quieres escuchar"
       />
+      )}
 
       <button
         type="button"

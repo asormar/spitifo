@@ -47,6 +47,8 @@
   letter-spacing: -0.04em;
 }
 
+@media (--pc-down) { .lhead__h--fit { font-size: var(--fs-headline); white-space: nowrap; } }
+
 .lhead__new {
   display: grid;
   flex: none;
@@ -573,25 +575,6 @@
   flex: none;
   color: var(--dim);
   font-size: var(--fs-label);
-}
-
-/* Punto verde de "descargada": el texto lo dice la etiqueta de la fila. */
-.srow__dl {
-  flex: none;
-  width: 6px;
-  height: 6px;
-  margin-left: var(--sp-1);
-  border-radius: 50%;
-  background: var(--ok);
-}
-
-/* En la tabla de escritorio el punto va dentro de la celda del titulo, mas
-   pequeno y centrado con el texto. */
-.srow__dl--t {
-  width: 5px;
-  height: 5px;
-  margin-left: var(--sp-1);
-  align-self: center;
 }
 
 .tag {
