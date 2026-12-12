@@ -314,12 +314,12 @@ describe("aviso con <main> inerte", () => {
 describe("primer escaneo de una carpeta nueva (T85)", () => {
   const progress = { read: 1240, total: 5000 };
 
-  it("dice cuantas canciones lleva, con barra fina y la frase de que ya se puede reproducir", () => {
+  it("dice cuantas canciones lleva, con barra fina, en una sola linea de texto", () => {
     const out = html({ pending: true, progress });
     expect(out).toContain('class="lib-sync lib-sync--read"');
     expect(out).toContain("Leyendo tus canciones");
     expect(out).toContain("1.240 de 5.000");
-    expect(out).toContain("Ya puedes reproducir. Los datos que faltan aparecen solos.");
+    expect(out).not.toContain("Ya puedes reproducir");
     expect(out).toContain("lib-sync__bar");
     expect(out).toContain("width:24.8%");
     expect(out).not.toContain("Actualizando biblioteca…");

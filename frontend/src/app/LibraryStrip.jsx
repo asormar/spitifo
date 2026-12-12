@@ -118,7 +118,6 @@ export default function LibraryStrip({ pending, progress, error, code, onRetry, 
           <span className="lib-sync__bar">
             <i style={{ width: `${(progress.read / progress.total) * 100}%` }} />
           </span>
-          <span>Ya puedes reproducir. Los datos que faltan aparecen solos.</span>
         </>
       )}
       {!shown && !pending && done > 0 && `Biblioteca lista · ${num(done)} canciones`}

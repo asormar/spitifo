@@ -314,6 +314,10 @@ open to DevTools); everything else comes from the published files.
   prepares its stream (one shared IntersectionObserver, at most 2 in flight
   and 60 a minute, nothing on mobile data or Save-Data), so a tap without
   hover plays in ~12 ms instead of ~250 ms. Entry JS 173.8 of 186.5 KiB.
+- **2026-12-12 (T85, a new folder lists its songs before their tags)**: total
+  JS limit 584,000 → **585,000 B**. `main` (4bbbd40) measured 583,158 B; the
+  branch 584,091 B (+933 B): the unread rows, the count strip and the polling
+  while a new folder is read. CSS 198.8 of 199.2 KiB.
 - The speed numbers are medians of several runs (see each section). The PC
   figures were taken with nothing else running: a compile in the background
   made every start-up number about 20% worse.
@@ -765,8 +769,8 @@ In the frontend `loadLib.js` asks again about every 1.2 s while the read
 count rises (without spending retries or growing the wait; a stuck count
 falls back to the old backoff and its limit) and keeps the partial rows out
 of the localStorage mirror. `LibraryStrip` says «Leyendo tus canciones ·
-1.240 de 5.000» with a thin bar and «Ya puedes reproducir. Los datos que faltan
-aparecen solos.» (the count is hidden from the screen reader, which hears the
+1.240 de 5.000» on one line over a thin bar, so the floating strip covers
+nothing (the count is hidden from the screen reader, which hears the
 start and the end) and then «Biblioteca lista · 5.000 canciones» for 2.5 s.
 `SongRow` shows an unread row with «–:––», «<artista> · leyendo…» (in the
 table, «leyendo…» in the album column) and a grey cover, and the row plays at
