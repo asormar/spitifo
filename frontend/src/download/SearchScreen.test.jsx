@@ -135,13 +135,27 @@ const SONG = { source: "itunes", source_id: "1", title: "Creep", artist: "Radioh
 const mount = async ({ pc = false, topbar = false, health = null, files = [], active = true } = {}) => {
   view.pc = pc;
   let page = null;
+  let shown = active;
+  /* Solo la hoja «Filtros» entra de verdad en la pila: el resto de llamadas
+     se espian, como antes. */
+  let stack = [];
   const nav = {
-    tab: "search", settings: false, pageOf: () => page, stackOf: () => [], getStack: () => [],
-    goTab: vi.fn(), back: vi.fn(), open: vi.fn(),
+    tab: "search", settings: false, pageOf: () => page, stackOf: () => stack, getStack: () => stack,
+    goTab: vi.fn(),
+    back: vi.fn(() => {
+      stack = stack.slice(0, -1);
+      return nav.show({ active: shown, over: page });
+    }),
+    open: vi.fn((v) => {
+      if (v.type !== "filters") return;
+      stack = [...stack, v];
+      return nav.show({ active: shown, over: page });
+    }),
   };
   /* Cambiar de pestana (o abrir una pagina encima) sin desmontar Buscar. */
   nav.show = async ({ active = true, over = null } = {}) => {
     page = over;
+    shown = active;
     await act(() =>
       render(
         <NavContext.Provider value={{ ...nav }}>
@@ -343,15 +357,24 @@ describe("filtros de resultados", () => {
 
   beforeEach(async () => {
     api["/search"] = () => json({ results: [SONG, live], catalog: "match" });
-    await mount();
+    navF = await mount();
     await search("creep");
   });
+  let navF;
 
   /* La fuente vive en la hoja de filtros: primero se abre con «Filtros». */
   const openFilters = async () => {
     await fire(buttons("Filtros")[0], "click");
     await flush();
   };
+
+  it("la hoja «Filtros» entra en la pila y se cierra con atras (Escape, Android)", async () => {
+    await openFilters();
+    expect(navF.open).toHaveBeenCalledWith({ type: "filters" });
+    expect(buttons("Quitar filtros")).toHaveLength(1);
+    await act(() => navF.back());
+    expect(buttons("Quitar filtros")).toHaveLength(0);
+  });
 
   it.each([
     ["tocando «Todas»", "Todas2"],
