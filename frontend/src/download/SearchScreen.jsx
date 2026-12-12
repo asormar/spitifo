@@ -8,9 +8,9 @@ import { cx } from "../shared/ui.jsx";
 import { listKey } from "../shared/keyNav.js";
 import { useOnline } from "../shared/online.js";
 import { usePc } from "../shared/viewport.js";
-import { MODES, PLACEHOLDER } from "./constants.js";
+import { PLACEHOLDER } from "./constants.js";
 import { useDownloadFormat, useDownloadMedia } from "../settings/downloadPrefs.js";
-import { catalogFallback, entranceOn, noticeFromError, resultsHead, summarize } from "./searchPlan.js";
+import { catalogFallback, entranceOn, noticeFromError, resultsHead, summarize, urlFor } from "./searchPlan.js";
 import useDownloads from "./useDownloads.js";
 import useSearchRun from "./useSearchRun.js";
 import AlbumShelf, { AlbumShelfSkeleton } from "./AlbumShelf.jsx";
@@ -22,7 +22,7 @@ import { pickBest } from "./bestPick.js";
 import { didYouMean } from "./suggestions.js";
 import { entriesFor, TYPE_CHIPS, SOURCE_CHIPS, countKind, countSource, filterEntries } from "./resultTypes.js";
 import { needsProgress, progressOf } from "./searchProgress.js";
-import { OFFLINE, YT_OFF, shelfErrorText, typoBody, typoHead } from "./searchNotices.js";
+import { OFFLINE, shelfErrorText, typoBody, typoHead } from "./searchNotices.js";
 import { rememberRecent } from "./recentSearches.js";
 import useLibraryHits from "./useLibraryHits.js";
 import { libraryAfter } from "./searchQueue.js";
@@ -34,10 +34,11 @@ import PasteNote from "./PasteNote.jsx";
 import useSuggestions from "./useSuggestions.js";
 import Choice from "./Choice.jsx";
 import Ficha from "./Ficha.jsx";
+import FiltersSheet from "./FiltersSheet.jsx";
 import Idle from "./Idle.jsx";
+import { Icon } from "./icons.jsx";
 import LibraryHits from "./LibraryHits.jsx";
 import RecentSearches from "./RecentSearches.jsx";
-import SourceLegend from "./SourceLegend.jsx";
 import { ResultRow, Skeleton } from "./ResultRow.jsx";
 import { MenuSurface } from "./ResultMenu.jsx";
 import { pickResultAction, resultMenuGroups } from "./resultMenuActions.js";
@@ -64,16 +65,10 @@ import "./notices.css";
 const LINK_HINT = "Pega un enlace de YouTube";
 /* [modo, titulo, linea] para las salidas del catalogo. "link" no cambia de modo. */
 const EXITS = [
-  ["ytdlp", "Buscar en YouTube", "Canciones completas, sin ficha del disco"],
+  ["ytdlp", "Buscar en YouTube", "Canciones enteras, sin los datos del disco"],
   ["sources", "Buscar en todas las fuentes", "Incluye Internet Archive y Wikimedia"],
   ["link", "Pegar un enlace de YouTube", "Se descarga directamente"],
 ];
-/* Los chips antes elegian la fuente sin decir que hacia cada uno. */
-const MODE_SUB = {
-  matched: "Música · ficha y audio completo",
-  sources: "Todas las fuentes · iTunes, Archive, Jamendo, Wikimedia y YouTube",
-  ytdlp: "YouTube · solo audio completo, sin ficha del disco",
-};
 
 /* La ficha del album (y la hoja de Descargas) viven en un chunk aparte, que se
    adelanta al enfocar una tarjeta de album. */
@@ -108,10 +103,23 @@ export default function SearchScreen({
   const [typeChip, setTypeChip] = useState("all");
   const [sourceChip, setSourceChip] = useState("all");
   const [linkHint, setLinkHint] = useState(false);
+  /* La hoja de filtros no vive en la pila: abrirla y cerrarla es solo pintar,
+     y el foco vuelve a su botón al cerrarse (lo hace Sheet). */
+  const [filtersOpen, setFiltersOpen] = useState(false);
   useEffect(() => {
     setTypeChip("all");
     setSourceChip("all");
   }, [run.resultsRun]);
+
+  /* Al salir de Buscar el texto buscado deja de arrastrarse en la dirección:
+     `q` sale de la URL y el campo conserva su texto en memoria (searchDraft),
+     así que al volver se ve igual. El resto de parámetros no se toca. */
+  useEffect(() => {
+    if (active) return;
+    const qs = urlFor(window.location.search, { mode, query: "" });
+    if (qs !== window.location.search)
+      window.history.replaceState(window.history.state, "", qs || window.location.pathname);
+  }, [active, mode]);
 
   /* Formato y contenido se eligen en Ajustes y se leen igual que antes: la
      descarga recibe exactamente estos valores. M4A por defecto (en YouTube es
@@ -486,10 +494,11 @@ export default function SearchScreen({
       : "Sin resultados"
     : "";
 
-  const modeOptions = MODES.map((m) =>
-    m.id === "ytdlp" && ytDead
-      ? { ...m, dead: true, title: YT_OFF }
-      : m
+  /* Filtros alejados de su valor por defecto: el contador del botón abre la
+     hoja sabiendo que hay algo puesto, y las fuentes sin resultados no salen. */
+  const filtersOn = [mode !== "matched", filter === "full", sourceChip !== "all"].filter(Boolean).length;
+  const sheetSources = SOURCE_CHIPS.map((c) => ({ ...c, n: countSource(entries, c.id) })).filter(
+    (c) => c.id === "all" || c.n > 0
   );
 
   return (
@@ -534,11 +543,25 @@ export default function SearchScreen({
       )}
       <PasteNote q={q} away={!active || Boolean(nav.pageOf("search"))} />
 
-      <div className="tbar" role="group" aria-label="Cómo buscar">
-        <Choice options={modeOptions} value={mode} onChange={setMode} ariaLabel="Modo de búsqueda" />
-        <SourceLegend />
-      </div>
-      <p className="tbar__sub" aria-live="polite">{MODE_SUB[mode] || MODE_SUB.matched}</p>
+      {results.length > 0 && (
+        <div className="chips sscr__types" role="group" aria-label="Filtrar resultados">
+          <button
+            type="button"
+            className={cx("chip", filtersOn > 0 && "is-on")}
+            onClick={() => setFiltersOpen(true)}
+            aria-haspopup="dialog"
+          >
+            <Icon name="SlidersHorizontal" size="sm" />
+            Filtros{filtersOn > 0 && <span className="chip__n">{filtersOn}</span>}
+          </button>
+          <Choice
+            options={TYPE_CHIPS.map((c) => ({ ...c, n: countKind(entries, c.id) }))}
+            value={typeChip}
+            onChange={setTypeChip}
+            ariaLabel="Filtrar por tipo"
+          />
+        </div>
+      )}
 
       {notice?.tone === "err" && (
         <Strip tone="err" innerRef={msgRef} onClose={dl.notice ? dl.clearNotice : run.clearErr}>
@@ -609,11 +632,14 @@ export default function SearchScreen({
         shelvesPending && <BestResultSkeleton />
       )}
 
-      {shelvesPending && !albums.length ? (
-        <AlbumShelfSkeleton />
-      ) : (
-        <AlbumShelf albums={albums} stale={shelvesPending} onOpen={onOpenAlbum} />
-      )}
+      {/* El estante sigue al chip de tipo: con «Canciones» elegido se pliega y
+          las canciones empiezan justo debajo de la fila de chips. */}
+      {(typeChip === "all" || typeChip === "album") &&
+        (shelvesPending && !albums.length ? (
+          <AlbumShelfSkeleton />
+        ) : (
+          <AlbumShelf albums={albums} stale={shelvesPending} onOpen={onOpenAlbum} />
+        ))}
 
       {fallback && !loading && searched && !err && (
         <div className={cx("empty", small && "fbweak")}
@@ -622,7 +648,7 @@ export default function SearchScreen({
             {small
               ? fallback === "weak"
                 ? `No encontré exactamente «${query}» en el catálogo`
-                : "Ninguno se puede descargar completo"
+                : "Ninguno se puede descargar entero"
               : "No está en el catálogo"}
           </h3>
           {!small && <p>iTunes no tiene «{query}». Prueba en otra fuente:</p>}
@@ -643,36 +669,6 @@ export default function SearchScreen({
                 <p className="rhead__progress">{progressOf(results, results.length).text}</p>
               )}
             </div>
-            <Choice
-              kind="toggle"
-              options={[
-                { id: "all", label: "Todos", n: results.length },
-                { id: "full", label: "Completas", n: streamDone ? fullCount : undefined },
-              ]}
-              value={filter}
-              onChange={setFilter}
-              ariaLabel="Filtrar resultados"
-            />
-          </div>
-
-          {/* Chips por lo que es (no por donde vive) y por la fuente, con
-              recuentos sobre lo que ya hay en pantalla. */}
-          <div className="rfilters">
-            <Choice
-              kind="toggle"
-              options={TYPE_CHIPS.map((c) => ({ ...c, n: countKind(entries, c.id) }))}
-              value={typeChip}
-              onChange={setTypeChip}
-              ariaLabel="Filtrar por tipo"
-            />
-            <Choice
-              kind="toggle"
-              options={SOURCE_CHIPS.map((c) => ({ ...c, n: countSource(entries, c.id) }))}
-              value={sourceChip}
-              /* Tocar otra vez la fuente elegida la quita. */
-              onChange={(id) => setSourceChip((cur) => (cur === id ? "all" : id))}
-              ariaLabel="Filtrar por fuente"
-            />
           </div>
 
           {!filterEmpty && (
@@ -742,7 +738,7 @@ export default function SearchScreen({
           </ul>
           {filterEmpty && (
             <div className="empty">
-              <h3>Ningún resultado con descarga completa</h3>
+              <h3>Ningún resultado con descarga entera</h3>
               <p>
                 Hay {results.length} resultados, pero todos son avances de 30 segundos o temas que no
                 coinciden con lo que buscaste. Prueba con Todas las fuentes.
@@ -820,6 +816,21 @@ export default function SearchScreen({
           point={resmoreAt.point}
           onPick={pickResult}
           onClose={nav.back}
+        />
+      )}
+
+      {filtersOpen && (
+        <FiltersSheet
+          onClose={() => setFiltersOpen(false)}
+          mode={mode}
+          setMode={setMode}
+          filter={filter}
+          setFilter={setFilter}
+          sourceChip={sourceChip}
+          setSourceChip={setSourceChip}
+          sources={sheetSources}
+          count={entriesShown.length}
+          ytDead={ytDead}
         />
       )}
     </div>

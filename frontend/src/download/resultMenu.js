@@ -1,4 +1,5 @@
 import { canOpenAlbumSheet } from "../player/npLinks.js";
+import { autoDownload } from "../settings/autoDownload.js";
 import { FORMATS, trackState } from "./constants.js";
 import { needsResolve } from "./resolveResult.js";
 
@@ -32,7 +33,15 @@ export const CLOSE_PLAYER_GROUP = {
 /* Las acciones de «Tu biblioteca» y «Quitar» tienen un solo texto y una sola
    clave en todos los menus de cancion (resultado, stream, biblioteca). */
 export const LIST_ITEM = mi("list", "ListPlus", "Añadir a una lista…");
-export const SAVE_ITEM = mi("save", "Heart", "Guardar en tu biblioteca");
+/* El subtítulo de Guardar depende del ajuste de descarga automática, así que
+   se arma al abrir el menú y no una sola vez al cargar el módulo. */
+export const saveItem = () =>
+  mi("save", "Heart", "Guardar en tu biblioteca", {
+    sub: autoDownload.get()
+      ? "Sale en tu biblioteca y se descarga sola"
+      : "Sale en tu biblioteca y se escucha con conexión",
+  });
+export const SAVE_ITEM = saveItem();
 export const QUEUE_ITEM = mi("queue", "Queue", "Añadir a la cola");
 export const SHARE_ITEM = mi("share", "Share", "Compartir");
 export const UNLIST_ITEM = mi("unlist", "X", "Quitar de esta lista");
@@ -55,7 +64,7 @@ export function menuGroups({ library = [], go = [], file = [], remove = [], clos
 /* `saved` y `canSave` salen de useSaveTarget (el mismo estado que el corazon):
    un resultado que solo suena 30 s no se puede guardar ni meter en una lista. */
 export function resultMenuGroups(t, { fmt, downloaded = false, saved = false, canSave = false, closePlayer = false } = {}) {
-  const library = canSave ? [LIST_ITEM, ...(saved ? [] : [SAVE_ITEM])] : [];
+  const library = canSave ? [LIST_ITEM, ...(saved ? [] : [saveItem()])] : [];
 
   if (downloaded) {
     library.push(mi("downloaded", "Check", "Descargada", { disabled: true }));
@@ -63,7 +72,14 @@ export function resultMenuGroups(t, { fmt, downloaded = false, saved = false, ca
     /* El formato llega de la misma preferencia que usa Ajustes y la descarga;
        la etiqueta visible sale de FORMATS, no de un literal new. */
     const format = FORMATS.find((f) => f.value === fmt);
-    library.push(mi("download", "DownloadSimple", "Descargar", format && { sub: format.label, pill: true }));
+    library.push(
+      mi(
+        "download",
+        "DownloadSimple",
+        "Descargar",
+        format && { sub: `Baja el archivo ${format.label.toUpperCase()} para escucharlo sin conexión` }
+      )
+    );
   }
   library.push(SHARE_ITEM);
 
@@ -74,7 +90,7 @@ export function resultMenuGroups(t, { fmt, downloaded = false, saved = false, ca
   return menuGroups({
     library,
     go,
-    file: [mi("ficha", "File", "Ver ficha del archivo")],
+    file: [mi("ficha", "File", "Ver datos del archivo")],
     remove: saved && canSave ? [REMOVE_ITEM] : [],
     closePlayer,
   });

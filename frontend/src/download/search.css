@@ -8,25 +8,15 @@
   margin-bottom: var(--sp-3);
 }
 
-/* Los controles de busqueda: en telefono, un grupo por fila. */
-.tbar {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--sp-3);
+/* Una sola fila de chips por tipo, sin salto en el teléfono. */
+.sscr__types {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
 
-.cgroup {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--sp-2) var(--sp-2);
-}
-
-.cgroup__lbl {
-  color: var(--mut);
-  font-size: var(--fs-caption);
-  font-weight: 600;
+.sscr__types .chips {
+  flex-wrap: nowrap;
 }
 
 @keyframes hint-in {
@@ -251,13 +241,6 @@
 /* --- Escritorio: la barra de controles en una fila, tres columnas de generos ---- */
 
 @media (--pc) {
-  .tbar {
-    flex-direction: row;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--sp-3) var(--sp-6);
-  }
-
   .sh2 {
     margin-top: var(--sp-10);
     font-size: var(--fs-title);
@@ -362,14 +345,7 @@
   font-size: var(--fs-caption);
 }
 
-/* --- Explicacion de los chips de modo y leyenda de fuentes ------------------- */
-
-.tbar__sub {
-  margin: 0;
-  min-height: var(--fs-caption);
-  color: var(--mut);
-  font-size: var(--fs-caption);
-}
+/* --- Leyenda de fuentes ------------------------------------------------------ */
 
 .legend {
   position: relative;
@@ -490,12 +466,68 @@
   transform: scale(var(--press));
 }
 
-/* --- Filtros por tipo y fuente, avance y «quizas querias» -------------------- */
+/* --- Hoja de filtros, avance y «quizas querias» ------------------------------ */
 
-.rfilters {
+.filt {
+  padding: 0 var(--sp-2);
+}
+
+/* El aro del radio, a la derecha de cada modo; el elegido se llena. */
+.fradio {
+  flex: none;
+  width: var(--sp-5);
+  height: var(--sp-5);
+  border: 2px solid var(--s3);
+  border-radius: 50%;
+}
+
+.fradio.is-on {
+  border-color: var(--acc);
+  background: radial-gradient(circle, var(--acc) 0 3px, transparent 4px);
+}
+
+/* El interruptor de «Solo canciones enteras»: el mismo patrón que Ajustes,
+   repetido aquí porque settings.css no viaja con el chunk de Buscar. */
+.settings__switch {
+  position: relative;
+  flex: none;
+  width: 48px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: var(--s3);
+  cursor: pointer;
+}
+
+.settings__switch.is-on {
+  background: var(--acc);
+}
+
+.settings__switch span {
+  position: absolute;
+  top: var(--sp-1);
+  left: var(--sp-1);
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--ink);
+  transition: transform var(--tr-press);
+}
+
+.settings__switch.is-on span {
+  transform: translateX(20px);
+}
+
+.filt__foot {
   display: flex;
-  flex-direction: column;
   gap: var(--sp-2);
+  margin-top: var(--sp-3);
+}
+
+.filt__foot .btn {
+  flex: 1;
+  min-height: var(--hit);
 }
 
 .rhead__progress,

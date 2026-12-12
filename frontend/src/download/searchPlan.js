@@ -103,14 +103,14 @@ export function summarize(results, filter) {
   };
 }
 
-/* «12 resultados · 5 completas». `full` cuenta los resultados con cancion
-   completa disponible (lo que antes se llamaba "descargable"); el marco es de
+/* «12 resultados · 5 enteras». `full` cuenta los resultados con cancion
+   entera disponible (lo que antes se llamaba "descargable"); el marco es de
    escucha, no de descarga. Mientras las filas siguen buscando (`done` falso)
    el recuento no es definitivo y no se dice. */
 export function resultsHead(total, full, done = true) {
   const n = (k, one, many) => `${k} ${k === 1 ? one : many}`;
   const head = n(total, "resultado", "resultados");
-  return done ? `${head} · ${n(full, "completa", "completas")}` : head;
+  return done ? `${head} · ${n(full, "entera", "enteras")}` : head;
 }
 
 /* El estado y el aviso del job viven aparte (los usa el shell en el chunk de
@@ -129,8 +129,8 @@ export { dlState, dlWaiting, dlText, noticeFromJob } from "./dlState.js";
 export function noticeFromSuccess({ filename, size_mb: size, match, real_title: real }, query) {
   if (match === "mismatch" || match === "unknown") {
     const text = real
-      ? `El archivo no coincide con lo que buscaste: dice «${real}». Revisa la ficha antes de guardarlo.`
-      : "No pudimos comprobar de dónde viene este audio. Revisa la ficha antes de guardarlo.";
+      ? `El archivo no coincide con lo que buscaste: dice «${real}». Revisa los datos del archivo antes de guardarlo.`
+      : "No pudimos comprobar de dónde viene este audio. Revisa los datos del archivo antes de guardarlo.";
     return { tone: "warn", text, key: `w:${filename}` };
   }
   return {

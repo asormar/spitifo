@@ -169,7 +169,7 @@ export default function SearchField({
           onKeyDown={onKeyDown}
         />
         {value && (
-          <button type="button" className="cbtn cbtn--sm" aria-label={clearLabel} title={clearLabel} onClick={clear}>
+          <button type="button" className={big ? "cbtn" : "cbtn cbtn--sm"} aria-label={clearLabel} title={clearLabel} onClick={clear}>
             <Icon name="X" size="sm" />
           </button>
         )}

@@ -1,6 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { h } from "preact";
 import { renderToStaticMarkup } from "react-dom/server";
+
+const auto = vi.hoisted(() => ({ on: false }));
+vi.mock("../settings/autoDownload.js", () => ({ autoDownload: { get: () => auto.on } }));
+
 import { resultMenuGroups } from "./resultMenu.js";
 import { MenuBody } from "./ResultMenu.jsx";
 
@@ -57,17 +61,34 @@ describe("resultMenuGroups", () => {
     expect(kinds).not.toContain("remove");
   });
 
-  it("la fila de descarga lleva el formato elegido y cambia si cambia el ajuste", () => {
+  it("la fila de descarga explica el formato en el subtítulo, sin píldora, y cambia si cambia el ajuste", () => {
     const downloadItem = (fmt) => resultMenuGroups(full, { fmt }).find((g) => g.label === "Tu biblioteca").items[0];
-    expect(downloadItem("m4a")).toMatchObject({ kind: "download", sub: "m4a", pill: true });
-    expect(downloadItem("mp3")).toMatchObject({ sub: "mp3", pill: true });
-    expect(downloadItem("original")).toMatchObject({ sub: "original", pill: true });
+    expect(downloadItem("m4a")).toEqual({
+      kind: "download",
+      icon: "DownloadSimple",
+      text: "Descargar",
+      sub: "Baja el archivo M4A para escucharlo sin conexión",
+    });
+    expect(downloadItem("mp3")).toMatchObject({ sub: "Baja el archivo MP3 para escucharlo sin conexión" });
+    expect(downloadItem("original")).toMatchObject({ sub: "Baja el archivo ORIGINAL para escucharlo sin conexión" });
+    expect(downloadItem("m4a")).not.toHaveProperty("pill");
 
     const html = renderToStaticMarkup(
-      h(MenuBody, { groups: resultMenuGroups(full, { fmt: "m4a" }), title: "Creep", onPick: () => {} })
+      h(MenuBody, { groups: resultMenuGroups(full, { fmt: "m4a", canSave: true }), title: "Creep", onPick: () => {} })
     );
-    expect(html).toContain('aria-label="Descargar · m4a"');
-    expect(html).toContain('class="rm__pill num">m4a<');
+    expect(html).toContain("<small>Baja el archivo M4A para escucharlo sin conexión</small>");
+    expect(html).not.toContain("rm__pill");
+    expect(html).toContain("<small>Sale en tu biblioteca y se escucha con conexión</small>");
+  });
+
+  it("«Guardar» dice que se descarga sola solo con la descarga automática encendida", () => {
+    const saveItem = () =>
+      resultMenuGroups(full, { canSave: true }).flatMap((g) => g.items).find((i) => i.kind === "save");
+    auto.on = false;
+    expect(saveItem().sub).toBe("Sale en tu biblioteca y se escucha con conexión");
+    auto.on = true;
+    expect(saveItem().sub).toBe("Sale en tu biblioteca y se descarga sola");
+    auto.on = false;
   });
 
   it("no ofrece descargar un resultado que solo tiene 30 s, pero sí compartirlo", () => {
