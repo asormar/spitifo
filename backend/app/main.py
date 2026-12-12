@@ -82,7 +82,8 @@ from .playlists import (MAX_NAME_LEN, Playlist, m3u_text, validate_playlist,
 from .saved import (MAX_SONGS, SavedBook, SavedSong, song_id_for_track,
                     validate_saved_payload, validate_song_id)
 from .security import TokenAuthMiddleware
-from .sources import ALL_SOURCES, BY_NAME, search_all, _register_ytdlp
+from .sources import (ALL_SOURCES, BY_NAME, _register_ytdlp, apply_search_rank,
+                      rank_score, relevance, search_all)
 from .storage import (InvalidKey, built_storage, cloud_storage_pending,
                       get_storage, reset_storage, served_backend,
                       validate_key)
@@ -975,7 +976,21 @@ async def search(request: Request):
         t.extra["needs_resolve"] = (
             t.source in ("archive", "ytdlp") and not t.audio_url)
     tracks = _group_shows(tracks)
-    tracks.sort(key=lambda t: 0 if t.downloadable or t.extra.get("needs_resolve") else 1)
+    # El boost del artista escrito va EN la clave de orden, no solo en el
+    # orden de entrada: este sort (descargable primero) es estable, pero
+    # sin el puntaje en la clave una version descargable dejaba atras a la
+    # original del artista nombrado dentro del mismo grupo. Se conserva
+    # `extra["relevance"]` si la fuente ya lo trajo (p. ej. un enlace de
+    # YouTube pegado vale 1.0) y se marca `version` en las que lo son.
+    for t in tracks:
+        apply_search_rank(t, q, base=t.extra.get("relevance"))
+
+    def _clave_busqueda(t: Track) -> tuple:
+        base = t.extra.get("relevance") or 0.0
+        return (0 if t.downloadable or t.extra.get("needs_resolve") else 1,
+                -rank_score(q, t.title, t.artist, base=base), -base)
+
+    tracks.sort(key=_clave_busqueda)
 
     payload = {
         "query": q, "mode": mode, "count": len(tracks),
@@ -1167,6 +1182,24 @@ def _itunes_track(raw: dict, match: dict | None = None,
                   else "preview de iTunes (30s)") if checked else None),
         extra=extra,
     )
+
+
+def _rank_itunes_items(q: str, items: list[dict]) -> list[dict]:
+    """Ordena el catalogo de iTunes para esta consulta (estable).
+
+    iTunes devuelve covers y versiones infantiles primero («rosalia
+    despecha» abria con KIDZ BOP): con el puntaje de `rank_score` la
+    grabacion del artista escrito sube y sus versiones bajan. A igual
+    puntaje y relevancia manda el orden de iTunes, como hasta ahora; sin
+    artista en la consulta no hay boost y queda la relevancia.
+    """
+    def clave(raw: dict) -> tuple:
+        titulo = raw.get("trackName", "")
+        artista = raw.get("artistName", "")
+        base = relevance(q, titulo, artista)
+        return (-rank_score(q, titulo, artista, base=base), -base)
+
+    return sorted(items, key=clave)
 
 
 def _album_dict(raw: dict) -> dict:
@@ -1931,6 +1964,10 @@ async def _search_songs_eventos(q: str, limit: int, *,
         if videos:
             videos.cancel()
         raise
+    # El orden del catalogo sale ordenado para ESTA consulta antes de
+    # emitirlo: asi el boost del artista escrito sobrevive al sort
+    # full-first del final (estable: dentro de cada grupo se conserva).
+    it_items = _rank_itunes_items(q, it_items)
     catalog = catalog_status(q, it_items)
     if not it_items:
         if videos:
@@ -1953,6 +1990,7 @@ async def _search_songs_eventos(q: str, limit: int, *,
         if state in ("pending", "lazy"):
             t.extra["has_full"] = None
         t.extra["match_state"] = state
+        apply_search_rank(t, q)
         return t.to_dict()
 
     # Lo que se sabe de busquedas anteriores va ya en el catalogo: con video,
@@ -2032,8 +2070,11 @@ async def _search_songs_eventos(q: str, limit: int, *,
             t.extra["has_full"] = None
         t.extra["match_state"] = state if stream else (
             "full" if state == "full" else "none")
+        apply_search_rank(t, q)
         out.append(t)
     if not stream:
+        # Full-first, estable: el boost ya aplicado al catalogo se conserva
+        # dentro de cada grupo (con video / sin video).
         out.sort(key=lambda t: 0 if t.extra.get("has_full") else 1)
     yield "done", {
         "query": q, "mode": "matched", "ytdlp": yt_on, "catalog": catalog,
