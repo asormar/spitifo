@@ -25,7 +25,7 @@ describe("songMenuGroups", () => {
       "Reproducir a continuación", "Añadir al final de la cola",
       "Añadir a una lista…", "Compartir",
       "Ir al álbum", "Ir al artista",
-      "Cambiar foto", "Ficha del archivo",
+      "Cambiar foto", "Datos del archivo",
       "Quitar de tu biblioteca",
     ]);
   });
@@ -62,7 +62,7 @@ describe("songMenuGroups", () => {
     expect(kinds(groups)[1]).toEqual(["list", "undownload", "share"]);
     expect(kinds(groups)[3]).toEqual(["photo", "file"]);
     expect(item(groups, "undownload").text).toBe("Quitar descarga");
-    expect(item(groups, "file").text).toBe("Ver la ficha del archivo");
+    expect(item(groups, "file").text).toBe("Ver los datos del archivo");
   });
 
   it("omits «Ir a» when there is no album or artist", () => {

@@ -830,6 +830,7 @@
 }
 
 .np--pane .np__tabs {
+  flex-wrap: nowrap;
   justify-content: flex-start;
   padding: 0;
 }
@@ -838,7 +839,7 @@
 .np--pane .np__tab {
   flex: none;
   min-height: 34px;
-  padding: 0 var(--sp-3);
+  padding: 0 var(--sp-2);
   font-size: var(--fs-caption);
   white-space: nowrap;
 }

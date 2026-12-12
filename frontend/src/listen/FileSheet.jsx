@@ -25,7 +25,7 @@ export default function FileSheet({ entry, storage, anchor, onClose }) {
   const sub = entry.album ? `${entry.artist} · ${entry.album}` : entry.artist;
 
   return (
-    <Sheet title={`Ficha de ${entry.title}`} onClose={onClose} anchor={anchor}>
+    <Sheet title={`Datos de ${entry.title}`} onClose={onClose} anchor={anchor}>
       <div className="mhead fsheet__h">
         <Cover tone={coverTone(entry.artist, entry.album)} label={entry.artist} src={rowArt(entry, keyUrl)} size={56} />
         <span className="mhead__x">
