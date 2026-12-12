@@ -39,8 +39,10 @@ const genreBg = (c) => ({ background: `var(--genre-${c})` });
    en el primer cuadro y nada salta cuando el panel llega. */
 function paintRoom(el, o) {
   if (!el) return;
-  if (o.right) el.style.setProperty("--fy-right", `${o.right}px`);
-  else el.style.removeProperty("--fy-right");
+  for (const k of ["right", "bottom"]) {
+    if (o[k]) el.style.setProperty(`--fy-${k}`, `${o[k]}px`);
+    else el.style.removeProperty(`--fy-${k}`);
+  }
 }
 
 /* El mapa: lienzo + buscador + zoom + tarjeta del genero elegido.

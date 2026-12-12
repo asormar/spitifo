@@ -272,7 +272,7 @@ body.has-mini .gmap {
 
 /* Telefono: la guia va al pie del mapa, sobre la hoja de «Para ti». */
 @media (--pc-down) {
-  .gmap__coach { z-index: 5; top: auto; right: var(--sp-3); bottom: calc(var(--row-h-phone) + var(--sp-3)); left: var(--sp-3); max-width: none; }
+  .gmap__coach { z-index: 5; top: auto; right: var(--sp-3); bottom: calc(var(--fy-bottom, 0px) + var(--sp-2)); left: var(--sp-3); max-width: none; }
 }
 
 /* Una etiqueta por color en PC, con el genero que mas pesa en cada cluster:
