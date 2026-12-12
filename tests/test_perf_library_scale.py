@@ -427,6 +427,9 @@ def test_library_etag_cambia_si_la_biblioteca_cambia(api):
     etag1 = client.get("/api/library").headers.get("etag")
 
     (root / "A" / "A - y.mp3").write_bytes(b"otra")
+    # Un cambio fuera de la app se ve al vencer la ventana de reutilizacion
+    # de la firma (T84); se vence aqui a mano en vez de esperar los 2 s.
+    client.app.state.library_state._signature_checked_at = 0.0
     r2 = client.get("/api/library", headers={"If-None-Match": etag1})
     assert r2.status_code == 200
     assert r2.headers.get("etag") != etag1

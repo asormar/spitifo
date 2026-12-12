@@ -692,6 +692,40 @@ and `ffmpeg/` next to the `spitifo.exe` it produces, and run
 `SPITIFO_CACHE_DIR`, `SPITIFO_TEMP_DIR` and `WEBVIEW2_USER_DATA_FOLDER` set to
 scratch folders.
 
+### Repeated `/api/library` requests skip the folder walk (2026-12-12, T84)
+
+Every `/api/library` signed the whole folder (`LocalStorage.fast_signature()`
+walks it with `os.scandir`) to learn whether the served snapshot was still
+valid — with 5,000 songs that floor is ~100 ms per request, even when the
+answer is a 304. The snapshot state now reuses the last signature it proved
+in this process for at most `LIBRARY_SIGNATURE_TTL_S` (2 s): inside the
+window the stored body and its ETag are served as they are, with no walk at
+all. There is no file watcher (there is no inotify on Android through
+Chaquopy), so a change made outside the app — a file added, deleted or
+retagged in the folder, a new `fileinfo-*` or `silence-*` state file —
+shows up when the window expires and the next request signs again, as late
+as ~2 s after the last walk. Writes made by the app itself never wait:
+`LocalStorage` carries a signature *generation* that rises on `put_file`,
+on a verified `delete` and on `fileinfo-*`/`silence-*` state writes, and a
+changed generation invalidates the reuse at once (the generation is read
+before signing, so a write mid-walk also forces the next request to sign
+again). An empty snapshot is never served from the reuse, a storage switch
+forces a fresh walk, and storages without a generation (Drive) keep signing
+on every request, as before.
+
+Seeded library (`seed_library.py --count 5000 --folders 250`), backend
+started the way `scripts/dev/app-check.py` starts it, warmed until the
+library answered fresh (5,000 tracks), then 7 requests each way; medians:
+
+| `GET /api/library?shape=compact` (5,000 tracks) | Before | After |
+| --- | --- | --- |
+| Plain | 106.19 ms | 4.48 ms |
+| `If-None-Match` (304) | 93.41 ms | 2.36 ms |
+
+The conditional runs include two 18–23 ms outliers on a loaded machine; the
+median is what the window buys: the 304 now comes from memory instead of
+from a fresh signature over 250 folders.
+
 ## Música search (2026-11-20)
 
 `_search_matched` used to wait for iTunes before searching YouTube, although the

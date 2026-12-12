@@ -2769,6 +2769,19 @@ _LIBRARY_CACHE = {"Cache-Control": "private, no-cache"}
 #: una vacia, no hay plazo.
 LIBRARY_SNAPSHOT_WAIT_S = 0.25
 
+#: Cuanto se reutiliza la ultima firma ya comprobada de la carpeta sin
+#: recorrerla otra vez (T84). Recorrer 5.000 canciones cuesta ~100 ms aunque
+#: nada haya cambiado y la respuesta sea un 304: dentro de esta ventana se
+#: sirve la instantanea tal cual (con su ETag, asi que el 304 sale de
+#: memoria). Pasada la ventana se firma de nuevo, asi que un cambio hecho
+#: fuera de la app (un archivo copiado, borrado o retocado en la carpeta, una
+#: ficha `fileinfo-*`/`silence-*` nueva) se ve como tarde a los ~2 s. No
+#: aplica a una instantanea vacia (ver `_LibraryState._signature_reusable`)
+#: ni tras una escritura de la propia app: el storage lleva una generacion
+#: que sube con cada escritura suya y eso invalida la reutilizacion en el
+#: acto. Sin watcher de archivos: no hay inotify en Android via Chaquopy.
+LIBRARY_SIGNATURE_TTL_S = 2.0
+
 #: Tope de TODA la respuesta de `/api/library`, esperas incluidas: sin
 #: instantanea (o con una vacia) la primera respuesta espera al escaneo, y uno
 #: eterno dejaba a la UI en el esqueleto para siempre. Pasado el tope, 503
@@ -2792,6 +2805,19 @@ def _fast_signature(storage) -> str | None:
     except Exception as exc:
         log.info("no se pudo firmar la biblioteca: %s", exc)
         return None
+
+
+def _storage_generation(storage) -> int | None:
+    """Generacion de firma del storage, o None si no la lleva (Drive, fakes).
+
+    Sube con cada escritura de la propia app que cambiaria la firma; leerla
+    no recorre nada. Sin generacion no hay reutilizacion de la firma: se
+    firma en cada pedido, como siempre.
+    """
+    generation = getattr(storage, "signature_generation", None)
+    if generation is None or callable(generation):
+        return None
+    return generation if isinstance(generation, int) else None
 
 
 class _Refresh:
@@ -2823,6 +2849,13 @@ class _LibraryState:
         self._current: _Refresh | None = None
         self._next: _Refresh | None = None
         self._task: asyncio.Task | None = None
+        #: Ultima firma comprobada en ESTE proceso (T84): cuando se tomo
+        #: (`time.monotonic()`), de que storage era y con que generacion de
+        #: escrituras propias. Solo se anota cuando la instantanea quedo al
+        #: dia con esa firma (coincidia o el escaneo termino bien).
+        self._signature_checked_at: float | None = None
+        self._signature_storage = None
+        self._signature_generation: int | None = None
 
     def load(self) -> None:
         guardado = self.store.load()
@@ -2845,13 +2878,53 @@ class _LibraryState:
         """Sin instantanea, o con una de cero canciones: nada que ensenar."""
         return self.body_files == _library_body(self.describe, [], False)[0]
 
+    def _signature_reusable(self) -> bool:
+        """True si la firma comprobada hace nada sigue valiendo (T84).
+
+        Exige instantanea no vacia y al dia con aquella firma, sin vuelta
+        en marcha, mismo storage y misma generacion de escrituras propias.
+        Un cambio fuera de la app no se ve hasta que vence la ventana; una
+        escritura de la propia app sube la generacion y lo ve al instante.
+        """
+        if self.signature is None or self.empty:
+            return False
+        if self._signature_checked_at is None:
+            return False
+        if self._current is not None or self._next is not None:
+            return False
+        if self._task is not None and not self._task.done():
+            return False
+        if self.storage is not self._signature_storage:
+            return False
+        generation = _storage_generation(self.storage)
+        if generation is None or generation != self._signature_generation:
+            return False
+        age = time.monotonic() - self._signature_checked_at
+        return age < LIBRARY_SIGNATURE_TTL_S
+
+    def _remember_signature(self, storage, generation: int | None,
+                            checked_at: float) -> None:
+        self._signature_storage = storage
+        self._signature_generation = generation
+        self._signature_checked_at = checked_at
+
     def refresh(self) -> _Refresh:
         """Pide una vuelta que firme la carpeta DESPUES de esta llamada.
 
         Las vueltas van de a una: quien pide mientras otra corre comparte la
         siguiente. Asi no hay recorridos en paralelo ni se da por bueno uno que
         empezo antes del pedido.
+
+        Si la firma de hace nada sigue vigente (ver `_signature_reusable`)
+        la vuelta nace terminada y al dia, sin recorrer la carpeta.
         """
+        if self._signature_reusable():
+            vuelta = _Refresh()
+            vuelta.signature = self.signature
+            vuelta.fresh = True
+            vuelta.checked.set()
+            vuelta.done.set()
+            return vuelta
         if self._next is None:
             self._next = _Refresh()
         if self._task is None or self._task.done():
@@ -2895,11 +2968,19 @@ class _LibraryState:
 
     async def _refresh(self, vuelta: _Refresh) -> None:
         storage = self.storage
+        # La generacion se toma ANTES de firmar: una escritura de la propia
+        # app durante el recorrido o el escaneo la sube y el proximo pedido
+        # firma de nuevo en vez de reutilizar esta firma, aunque la
+        # ventana no haya vencido (T84).
+        generation = _storage_generation(storage)
         signature = await asyncio.to_thread(_fast_signature, storage)
+        checked_at = time.monotonic()
         vuelta.signature = signature
         vuelta.fresh = signature is not None and signature == self.signature
         vuelta.checked.set()
         if signature is None or vuelta.fresh:
+            if vuelta.fresh:
+                self._remember_signature(storage, generation, checked_at)
             return
         # La firma es la de ANTES de escanear: si algo cambia mientras tanto,
         # el proximo pedido ve otra firma y vuelve a escanear, sin recorrer la
@@ -2921,6 +3002,7 @@ class _LibraryState:
         self.body_compact = body_compact
         self.etag_compact = etag_compact
         vuelta.fresh = True
+        self._remember_signature(storage, generation, checked_at)
         vuelta.done.set()  # quien espera no paga la escritura en SQLite
         await asyncio.to_thread(self.store.save, {
             "signature": signature, "describe": describe,
