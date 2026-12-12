@@ -9,7 +9,7 @@ import { SOURCE_LABEL } from "./constants.js";
    ------------------------------------------------------------------------- */
 
 export const TYPE_CHIPS = [
-  { id: "all", label: "Todas" },
+  { id: "all", label: "Todo" },
   { id: "song", label: "Canciones" },
   { id: "album", label: "Álbumes" },
   { id: "artist", label: "Artistas" },

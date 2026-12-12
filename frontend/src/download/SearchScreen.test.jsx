@@ -28,6 +28,15 @@ vi.mock("./RecentSearches.jsx", () => ({ default: () => null }));
 vi.mock("./SourceLegend.jsx", () => ({ default: () => null }));
 vi.mock("./ResultRow.jsx", () => ({ ResultRow: ({ t }) => <li data-row="">{t.title}</li>, Skeleton: () => null }));
 vi.mock("./ResultMenu.jsx", () => ({ MenuSurface: () => null }));
+vi.mock("../shared/Sheet.jsx", () => ({
+  default: ({ children, title }) => <div role="dialog" aria-label={title}>{children}</div>,
+  SheetBar: ({ title, onClose }) => (
+    <div>
+      <h2>{title}</h2>
+      <button type="button" aria-label="Cerrar" onClick={onClose}>Cerrar</button>
+    </div>
+  ),
+}));
 vi.mock("./ResolutionMenu.jsx", () => ({ default: () => null }));
 vi.mock("./ShowGroup.jsx", () => ({ default: () => null }));
 
@@ -269,7 +278,10 @@ describe("un solo «Reintentar» en cada estado de error", () => {
   });
 
   it("YouTube apagado: la opcion de Fuentes dice lo mismo que el resto de la app", async () => {
+    api["/search"] = found;
     await mount({ health: { sources: [] } });
+    await search("creep");
+    await fire(buttons("Filtros")[0], "click");
     expect(root.find((n) => n.attrs.title === "YouTube no está disponible aquí.")).toHaveLength(1);
   });
 
@@ -335,10 +347,17 @@ describe("filtros de resultados", () => {
     await search("creep");
   });
 
+  /* La fuente vive en la hoja de filtros: primero se abre con «Filtros». */
+  const openFilters = async () => {
+    await fire(buttons("Filtros")[0], "click");
+    await flush();
+  };
+
   it.each([
     ["tocando «Todas»", "Todas2"],
     ["tocando otra vez la fuente elegida", "YouTube1"],
   ])("%s vuelven todas las fuentes", async (_, back) => {
+    await openFilters();
     expect(pressed()).toEqual(["Todas2"]);
     await fire(chip("YouTube1"), "click");
     expect(pressed()).toEqual(["YouTube1"]);
@@ -350,6 +369,7 @@ describe("filtros de resultados", () => {
   });
 
   it("otra fuente sustituye a la elegida, y «Todas» repetida se queda", async () => {
+    await openFilters();
     await fire(chip("YouTube1"), "click");
     await fire(chip("iTunes1"), "click");
     expect(pressed()).toEqual(["iTunes1"]);
@@ -360,8 +380,36 @@ describe("filtros de resultados", () => {
   });
 
   it("un directo cuenta como canción y no hay chip «En vivo»", () => {
+    expect(buttons("Filtros")).toHaveLength(1);
     expect(chips("Filtrar por tipo").map((n) => n.text))
-      .toEqual(["Todas2", "Canciones2", "Álbumes0", "Artistas0"]);
+      .toEqual(["Todo2", "Canciones2", "Álbumes0", "Artistas0"]);
+  });
+
+  it("«Quitar filtros» restablece la fuente y «Ver resultados» cierra la hoja", async () => {
+    await openFilters();
+    expect(root.text).toContain("Dónde buscar");
+    expect(root.text).toContain("Solo canciones enteras");
+    expect(buttons("Ver 2 resultados")).toHaveLength(1);
+    await fire(chip("YouTube1"), "click");
+    expect(rows()).toEqual(["Directo"]);
+    await fire(buttons("Quitar filtros")[0], "click");
+    expect(pressed()).toEqual(["Todas2"]);
+    expect(rows()).toEqual(["Creep", "Directo"]);
+    await fire(buttons("Ver 2 resultados")[0], "click");
+    expect(buttons("Ver 2 resultados")).toHaveLength(0);
+  });
+
+  it("al salir de Buscar la URL deja de llevar q= y el campo conserva el texto", async () => {
+    const replace = vi.spyOn(window.history, "replaceState");
+    window.location.search = "?view=search&mode=matched&q=creep";
+    const nav = await mount();
+    await flush();
+    await nav.show({ active: false });
+    const last = replace.mock.calls.at(-1)?.[2] || "";
+    expect(last).not.toContain("q=");
+    expect(last).toContain("mode=matched");
+    await nav.show({ active: true });
+    expect(input().value).toBe("creep");
   });
 });
 

@@ -63,6 +63,17 @@
   opacity: 0.7;
 }
 
+/* Lo descargado, con icono y palabras: Buscar lo pinta en la fila y Tu
+   biblioteca lo reutiliza, por eso vive aqui y no en una sola vista. */
+.here {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--sp-1);
+  color: var(--ok-t);
+  font: 700 var(--fs-micro) / 1.2 var(--font-body);
+}
+
 @media (pointer: coarse) {
   .chip {
     min-height: 44px;
