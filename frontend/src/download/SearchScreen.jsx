@@ -501,6 +501,12 @@ export default function SearchScreen({
     (c) => c.id === "all" || c.n > 0
   );
 
+  const shelf = shelvesPending && !albums.length ? (
+    <AlbumShelfSkeleton />
+  ) : (
+    <AlbumShelf albums={albums} stale={shelvesPending} onOpen={onOpenAlbum} />
+  );
+
   return (
     <div className="sscr">
       <p className="sr-only" role="status" aria-live="polite">
@@ -632,14 +638,10 @@ export default function SearchScreen({
         shelvesPending && <BestResultSkeleton />
       )}
 
-      {/* El estante sigue al chip de tipo: con «Canciones» elegido se pliega y
-          las canciones empiezan justo debajo de la fila de chips. */}
-      {(typeChip === "all" || typeChip === "album") &&
-        (shelvesPending && !albums.length ? (
-          <AlbumShelfSkeleton />
-        ) : (
-          <AlbumShelf albums={albums} stale={shelvesPending} onOpen={onOpenAlbum} />
-        ))}
+      {/* El estante sigue al chip de tipo: con «Álbumes» va arriba; con «Todo»
+          va despues de las canciones, que empiezan justo bajo la fila de
+          chips (maqueta T88); con «Canciones» se pliega. */}
+      {typeChip === "album" && shelf}
 
       {fallback && !loading && searched && !err && (
         <div className={cx("empty", small && "fbweak")}
@@ -753,6 +755,8 @@ export default function SearchScreen({
           )}
         </section>
       )}
+
+      {typeChip === "all" && shelf}
 
       {loading && !results.length && <Skeleton />}
 

@@ -9,14 +9,16 @@
 }
 
 /* Una sola fila de chips por tipo, sin salto en el teléfono. */
-.sscr__types {
+.chips.sscr__types {
   flex-wrap: nowrap;
   overflow-x: auto;
   scrollbar-width: none;
 }
 
-.sscr__types .chips {
-  flex-wrap: nowrap;
+/* Choice pinta su propio .chips: se funde en la fila para que «Filtros» y
+   los tipos vayan en una sola linea. */
+.sscr__types > .chips {
+  display: contents;
 }
 
 @keyframes hint-in {
