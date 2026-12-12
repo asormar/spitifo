@@ -69,6 +69,7 @@ from .art import (
 from .downloader import (
     _thumb_sidecar,
     download_track,
+    library_rows,
     library_scan,
     thumb_small_sidecar,
 )
@@ -2731,18 +2732,26 @@ COMPACT_FIELDS = (
 )
 
 
-def _compact_rows(files: list[dict]) -> list[list]:
+#: Columnas de la respuesta parcial del primer escaneo (T85): las de siempre
+#: y una ultima, `unread`, que marca las filas cuyas etiquetas aun no se
+#: leyeron. La respuesta ya dice sus columnas (`fields`), asi que un frontend
+#: que no la conoce la ignora, y la biblioteca terminada no lleva la columna.
+PARTIAL_FIELDS = (*COMPACT_FIELDS, "unread")
+
+
+def _compact_rows(files: list[dict], fields=COMPACT_FIELDS) -> list[list]:
     """Las mismas filas de `library_scan`/`with_checks`, en columnas."""
-    return [[f.get(name) for name in COMPACT_FIELDS] for f in files]
+    return [[f.get(name) for name in fields] for f in files]
 
 
-def _library_body(describe, files: list, compact: bool) -> tuple[bytes, str]:
+def _library_body(describe, files: list, compact: bool,
+                  fields=COMPACT_FIELDS) -> tuple[bytes, str]:
     """JSON de `/api/library` y su ETag. Corre en un hilo: con miles de
     pistas son cerca de un megabyte que no se serializa en el loop."""
     payload = {"library": describe, "count": len(files)}
     if compact:
-        payload["fields"] = COMPACT_FIELDS
-        payload["rows"] = _compact_rows(files)
+        payload["fields"] = fields
+        payload["rows"] = _compact_rows(files, fields)
     else:
         payload["files"] = files
     body = json.dumps(payload, ensure_ascii=False,
@@ -2794,6 +2803,17 @@ LIBRARY_SCAN_TIMEOUT_S = 120.0
 #: el escaneo real sigue corriendo. El frontend pide de nuevo al rato.
 LIBRARY_PENDING_HEADER = "x-spitifo-library-pending"
 
+#: Con la respuesta parcial del primer escaneo (T85), `leidas/total`: cuantos
+#: archivos tienen ya sus etiquetas leidas y cuantos hay. Va junto a la marca
+#: de pendiente; sin ella (una respuesta normal, o un backend viejo) la
+#: interfaz sigue con su aviso de siempre.
+LIBRARY_PROGRESS_HEADER = "x-spitifo-library-progress"
+
+#: Con cuantos archivos sin leer merece la pena ensenar la lista antes que
+#: las etiquetas (T85): leerlos tarda ~1 ms cada uno, asi que por debajo de
+#: esto el escaneo termina antes de que la lista parcial se vea.
+LIBRARY_PARTIAL_MIN_UNREAD = 200
+
 
 def _fast_signature(storage) -> str | None:
     """Firma barata del contenido, o None si el storage no la ofrece."""
@@ -2805,6 +2825,15 @@ def _fast_signature(storage) -> str | None:
     except Exception as exc:
         log.info("no se pudo firmar la biblioteca: %s", exc)
         return None
+
+
+def _signed_scan(storage):
+    """`(recorrido, firma)` del storage, o `(None, None)` si no se pudo."""
+    try:
+        return storage.signed_scan()
+    except Exception as exc:
+        log.info("no se pudo firmar la biblioteca: %s", exc)
+        return None, None
 
 
 def _storage_generation(storage) -> int | None:
@@ -2832,6 +2861,52 @@ class _Refresh:
         self.fresh = False
         #: Por que fallo la vuelta, si fallo.
         self.error: Exception | None = None
+        #: Ya hay algo que ensenar (la lista parcial del primer escaneo) o la
+        #: vuelta termino: quien espera una biblioteca vacia sale con esto.
+        self.partial = asyncio.Event()
+
+
+class _Partial:
+    """La lista de un primer escaneo, armada sin abrir ningun archivo (T85).
+
+    Guarda el recorrido de la carpeta (que no cambia durante la vuelta, asi
+    las filas guardan su sitio) y arma la respuesta cada vez que se pide con
+    lo que los lectores de etiquetas ya subieron a la cache. Las filas van en
+    el orden final de la biblioteca (`library_rows`: lo mas nuevo primero, y
+    los empates en el de las claves), asi al completarse no cambian de sitio.
+    """
+
+    def __init__(self, found, describe: str, records: dict,
+                 silence_records: dict, first) -> None:
+        self.found = found
+        self.describe = describe
+        self.records = records
+        self.silence_records = silence_records
+        #: Lo que `unread_files` ya dijo al decidir si habia lista parcial:
+        #: la primera respuesta lo usa en vez de contarlo otra vez.
+        self._first = first
+        #: La primera respuesta ya salio: el escaneo de verdad puede empezar.
+        self.served = asyncio.Event()
+        #: compacto -> (leidas, cuerpo, etag): sin cambios no se rehace.
+        self._memo: dict[bool, tuple[int, bytes, str]] = {}
+
+    def build(self, storage, compact: bool) -> tuple[bytes, str, int, int]:
+        """`(cuerpo, etag, leidas, total)`. Corre en un hilo."""
+        first, self._first = self._first, None
+        files, unread, total = first or storage.unread_files(self.found)
+        read = total - len(unread)
+        memo = self._memo.get(compact)
+        if memo is not None and memo[0] == read:
+            return memo[1], memo[2], read, total
+        rows = with_silence(with_checks(library_rows(files), self.records),
+                            self.silence_records)
+        pending = set(unread)
+        for row in rows:
+            if row["key"] in pending:
+                row["unread"] = True
+        body, etag = _library_body(self.describe, rows, compact, PARTIAL_FIELDS)
+        self._memo[compact] = (read, body, etag)
+        return body, etag, read, total
 
 
 class _LibraryState:
@@ -2849,6 +2924,8 @@ class _LibraryState:
         self._current: _Refresh | None = None
         self._next: _Refresh | None = None
         self._task: asyncio.Task | None = None
+        #: La lista parcial del primer escaneo mientras corre (T85).
+        self.partial: _Partial | None = None
         #: Ultima firma comprobada en ESTE proceso (T84): cuando se tomo
         #: (`time.monotonic()`), de que storage era y con que generacion de
         #: escrituras propias. Solo se anota cuando la instantanea quedo al
@@ -2923,6 +3000,7 @@ class _LibraryState:
             vuelta.signature = self.signature
             vuelta.fresh = True
             vuelta.checked.set()
+            vuelta.partial.set()
             vuelta.done.set()
             return vuelta
         if self._next is None:
@@ -2934,12 +3012,12 @@ class _LibraryState:
         return self._next
 
     async def wait_first_snapshot(self, vuelta: _Refresh) -> None:
-        """Sin nada que ensenar: espera a la primera vuelta que deje canciones,
-        sea la que ya corre o `vuelta`. Si sigue sin nada es que `vuelta` ya
-        termino: vacia de verdad, o fallida."""
+        """Sin nada que ensenar: espera a la primera vuelta que deje canciones
+        (o su lista parcial, T85), sea la que ya corre o `vuelta`. Si sigue
+        sin nada es que `vuelta` ya termino: vacia de verdad, o fallida."""
         for ronda in (self._current, vuelta):
-            if ronda is not None and self.empty:
-                await ronda.done.wait()
+            if ronda is not None and self.empty and self.partial is None:
+                await ronda.partial.wait()
 
     async def wait_signature(self, vuelta: _Refresh) -> None:
         """Espera la firma de `vuelta`, salvo que antes haya un escaneo en
@@ -2962,9 +3040,34 @@ class _LibraryState:
                 log.info("no se pudo refrescar la instantanea de la "
                          "biblioteca: %s", exc)
             finally:
+                self.partial = None
                 vuelta.checked.set()
+                vuelta.partial.set()
                 vuelta.done.set()
         self._current = None
+
+    async def _publish_partial(self, storage, found, vuelta: _Refresh) -> None:
+        """Deja lista la lista parcial si hay muchos archivos sin leer (T85).
+
+        Sin ella, una carpeta nueva no ensenaba nada hasta leer la ultima
+        etiqueta. Con menos archivos por leer que `LIBRARY_PARTIAL_MIN_UNREAD`
+        el escaneo termina antes de que la lista parcial se viera.
+        """
+        first = await asyncio.to_thread(storage.unread_files, found)
+        if len(first[1]) < LIBRARY_PARTIAL_MIN_UNREAD:
+            return
+        records, silence_records, describe = await asyncio.gather(
+            _fileinfo_records(storage), _silence_records(storage),
+            asyncio.to_thread(storage.describe))
+        partial = self.partial = _Partial(found, describe, records,
+                                          silence_records, first)
+        vuelta.partial.set()
+        # Los lectores de etiquetas se llevan el procesador: la primera lista
+        # sale antes de que empiecen (con un plazo, por si nadie la pide).
+        try:
+            await asyncio.wait_for(partial.served.wait(), 1.0)
+        except asyncio.TimeoutError:
+            pass
 
     async def _refresh(self, vuelta: _Refresh) -> None:
         storage = self.storage
@@ -2973,7 +3076,14 @@ class _LibraryState:
         # firma de nuevo en vez de reutilizar esta firma, aunque la
         # ventana no haya vencido (T84).
         generation = _storage_generation(storage)
-        signature = await asyncio.to_thread(_fast_signature, storage)
+        # Una biblioteca sin nada que ensenar firma y recorre de una vez: con
+        # lo recorrido se arma la lista parcial (T85).
+        found = None
+        if (self.empty and getattr(storage, "signed_scan", None) is not None
+                and getattr(storage, "unread_files", None) is not None):
+            found, signature = await asyncio.to_thread(_signed_scan, storage)
+        else:
+            signature = await asyncio.to_thread(_fast_signature, storage)
         checked_at = time.monotonic()
         vuelta.signature = signature
         vuelta.fresh = signature is not None and signature == self.signature
@@ -2982,6 +3092,8 @@ class _LibraryState:
             if vuelta.fresh:
                 self._remember_signature(storage, generation, checked_at)
             return
+        if found:
+            await self._publish_partial(storage, found, vuelta)
         # La firma es la de ANTES de escanear: si algo cambia mientras tanto,
         # el proximo pedido ve otra firma y vuelve a escanear, sin recorrer la
         # carpeta otra vez aqui para comprobarlo.
@@ -3001,8 +3113,10 @@ class _LibraryState:
         self.etag_files = etag_files
         self.body_compact = body_compact
         self.etag_compact = etag_compact
+        self.partial = None
         vuelta.fresh = True
         self._remember_signature(storage, generation, checked_at)
+        vuelta.partial.set()
         vuelta.done.set()  # quien espera no paga la escritura en SQLite
         await asyncio.to_thread(self.store.save, {
             "signature": signature, "describe": describe,
@@ -3069,23 +3183,35 @@ async def _library_response(request: Request) -> Response:
 
     pending = False
     vuelta = None
+    partial = None
+    progress = None
     if state is not None:
         vuelta = state.refresh()
         if state.empty:
             # No hay nada que ensenar: una lista vacia marcada como pendiente
             # se pintaria como biblioteca vacia. Se espera al escaneo, sin
-            # plazo, y la UI sigue con su esqueleto.
+            # plazo, y la UI sigue con su esqueleto. Con muchos archivos por
+            # leer se espera solo al recorrido de la carpeta: sale la lista
+            # por nombres, y las etiquetas siguen leyendose (T85).
             await state.wait_first_snapshot(vuelta)
             if await asyncio.to_thread(get_storage) is not state.storage:
                 # Cambio durante la espera: esta carpeta ya no es la activa.
                 return await _library_response(request)
-            if state.empty:
+            partial = state.partial if state.empty else None
+            if state.empty and partial is None:
                 if vuelta.error is not None:
                     # Ya fallo aqui: repetirlo solo retrasa el "Reintentar".
                     raise vuelta.error
                 if not vuelta.fresh:
                     vuelta = None  # no se pudo firmar: camino sincronico
-    if vuelta is not None:
+    if partial is not None:
+        body, etag, read, total = await asyncio.to_thread(
+            partial.build, state.storage, compact)
+        partial.served.set()
+        pending = True
+        progress = f"{read}/{total}"
+        state.answered = True
+    elif vuelta is not None:
         loop = asyncio.get_running_loop()
         deadline = loop.time() + LIBRARY_SNAPSHOT_WAIT_S
         if state.answered:
@@ -3105,7 +3231,9 @@ async def _library_response(request: Request) -> Response:
             pending = not vuelta.fresh
             state.answered = True
 
-    if vuelta is None:
+    if partial is not None:
+        pass  # el cuerpo ya esta armado
+    elif vuelta is None:
         # Drive (u otro storage sin firma barata): se mantiene el camino de
         # siempre, que ya corre en el pool de storage.
         files, records, silence_records = await asyncio.gather(
@@ -3121,6 +3249,8 @@ async def _library_response(request: Request) -> Response:
     headers = {**_LIBRARY_CACHE, "ETag": etag}
     if pending:
         headers[LIBRARY_PENDING_HEADER] = "1"
+    if progress is not None:
+        headers[LIBRARY_PROGRESS_HEADER] = progress
     if_none_match = request.headers.get("if-none-match")
     if if_none_match and etag in [v.strip() for v in if_none_match.split(",")]:
         return Response(status_code=304, headers=headers)

@@ -362,11 +362,24 @@ class LocalStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         vigente. `stat()` sale de la propia entrada de `scandir`; no hay
         `mutagen`, que es lo que tarda durante el primer escaneo (P-cold-start-1).
         """
+        return self._signature_of(self._scan_files())
+
+    def signed_scan(self) -> tuple[list[tuple[str, int, float]], str]:
+        """El recorrido de `_scan_files` y la firma de ESE mismo recorrido.
+
+        Con el primer escaneo de una carpeta nueva, `/api/library` lista las
+        canciones por su nombre con esto y la firma sale del mismo paseo, no
+        de otro (T85).
+        """
+        found = self._scan_files()
+        return found, self._signature_of(found)
+
+    def _signature_of(self, found: list[tuple[str, int, float]]) -> str:
         h = hashlib.sha256()
         # La raiz entra en la firma: dos bibliotecas con los mismos archivos
         # (y la misma mtime) no pueden compartir instantanea.
         h.update(f"{self.root.resolve()}\n".encode("utf-8"))
-        for key, size, mtime in self._scan_files():
+        for key, size, mtime in found:
             h.update(f"{key}\0{size}\0{mtime}\n".encode("utf-8"))
         # Las fichas de verificacion (`fileinfo-*.json`) cambian lo que
         # `with_checks` agrega a cada fila (veredicto, `file_src`), y las de
@@ -382,6 +395,42 @@ class LocalStorage(ListensStorageMixin, ArtistInfoStorageMixin,
                     continue
                 h.update(f"{tag}\0{name}\0{st.st_size}\0{st.st_mtime_ns}\n".encode("utf-8"))
         return h.hexdigest()
+
+    def unread_files(self, found: list[tuple[str, int, float]]
+                     ) -> tuple[list[StoredFile], list[str], int]:
+        """La biblioteca tal como esta ahora, sin abrir ningun archivo (T85).
+
+        `found` es un recorrido de `_scan_files`. Lo que la cache de media ya
+        tiene sale completo; lo demas, solo con clave, tamano y fecha: la
+        interfaz saca titulo y artista del nombre y de la carpeta, y la
+        duracion llega cuando el archivo se lee. Devuelve los archivos, las
+        claves aun sin leer y cuantos archivos de audio o video hay: cada
+        llamada ve lo que los lectores de `_read_missing_media` ya subieron.
+        """
+        out: list[StoredFile] = []
+        unread: list[str] = []
+        total = 0
+        with self._media_lock:
+            if self._media_cache is None:
+                self._media_cache = self._load_media_cache()
+            cache = self._media_cache
+            for key, size, mtime in found:
+                if os.path.splitext(key)[1].lower() in IMAGE_EXTS:
+                    out.append(StoredFile(key=key, size=size, mtime=mtime))
+                    continue
+                total += 1
+                hit = cache.get(key)
+                if hit and hit.get("size") == size and hit.get("mtime") == mtime:
+                    out.append(StoredFile(
+                        key=key, size=size, mtime=mtime,
+                        duration=hit.get("duration"), title=hit.get("title"),
+                        artist=hit.get("artist"), album=hit.get("album"),
+                        track_no=hit.get("track_no"), disc_no=hit.get("disc_no"),
+                        album_id=hit.get("album_id")))
+                else:
+                    unread.append(key)
+                    out.append(StoredFile(key=key, size=size, mtime=mtime))
+        return out, unread, total
 
     def list(self) -> Iterable[StoredFile]:
         """Media de la biblioteca, saltando ocultos y symlinks que escapan.
