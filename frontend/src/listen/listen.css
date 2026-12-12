@@ -339,6 +339,11 @@
   color: var(--listen-ink-fixed);
 }
 
+/* Fila de un primer escaneo (T85): sin etiquetas leidas aun, portada gris. */
+.is-wait .art {
+  --c: var(--s3) !important;
+}
+
 .cv {
   container-type: inline-size;
   width: var(--s, var(--sp-10));

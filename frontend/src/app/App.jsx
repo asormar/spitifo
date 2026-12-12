@@ -340,6 +340,8 @@ export default function App() {
   /* El servidor sirvio la biblioteca de la instantanea mientras el escaneo
      sigue corriendo: se avisa y se pide de nuevo en cuanto hay hueco. */
   const [libPending, setLibPending] = useState(false);
+  /* Primer escaneo de una carpeta nueva: { read, total } de archivos leidos. */
+  const [libProgress, setLibProgress] = useState(null);
   /* El reintento de una respuesta pendiente acabo sin biblioteca al dia. */
   const [libStalled, setLibStalled] = useState(false);
   const pendingCache = useRef(null);
@@ -531,10 +533,11 @@ export default function App() {
         saved.load(true, (songs) => pendingDeletes.current.filterSaved(songs));
         art.load(true);
       },
-      status: (error, code, pending, stalled) => {
+      status: (error, code, pending, stalled, progress) => {
         setLibErr(error);
         setLibErrCode(code);
         setLibPending(pending);
+        setLibProgress(progress);
         setLibStalled(stalled);
       },
     })
@@ -627,6 +630,7 @@ export default function App() {
       setLibErr(false);
       setLibErrCode(null);
       setLibPending(false);
+      setLibProgress(null);
       setLibStalled(false);
     }
     loadHealth();
@@ -1069,6 +1073,7 @@ export default function App() {
               ya habla LibraryGate). */}
           <LibraryStrip
             pending={libPending}
+            progress={libProgress}
             error={libErr && libReady}
             code={libErrCode}
             onRetry={async () => Boolean(await loadLib())}

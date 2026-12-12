@@ -12,6 +12,12 @@
       cargas ajenas no reinician la cuenta.
    3. Solo la respuesta de la ultima carga toca algo. Otra mas nueva o un
       cambio de storage (`reset`) dejan viejas a las anteriores.
+   4. El primer escaneo de una carpeta nueva llega por partes (T85): filas
+      con lo que dicen los nombres y `leidas/total` en la cabecera de
+      progreso. Mientras las leidas suban se pide de nuevo cada ~1,2 s (sin
+      gastar reintentos ni alargar la espera) y las filas parciales no van al
+      espejo. El servidor las manda en el orden final de la biblioteca: las
+      filas se completan sin cambiar de sitio.
 
    Sin React ni window: se prueba en Node.
    ------------------------------------------------------------------------- */
@@ -28,7 +34,7 @@ export function createLibraryLoader({
   apply, // la reemplaza; tiene que verse en `current()` en el acto
   cache, // (fields, rows) para el espejo local
   after, // lo que se recarga junto a la biblioteca
-  status, // (error, codigo, pendiente, atascado)
+  status, // (error, codigo, pendiente, atascado, progreso { read, total } | null)
 }) {
   let timer = null;
   /* Reintentos ya lanzados de la cadena, y la hora del programado (0: ninguno).
@@ -41,6 +47,9 @@ export function createLibraryLoader({
   let last = null;
   /* Se agoto o se corto el reintento: sigue en error hasta que algo responda. */
   let stalled = false;
+  /* Primer escaneo: cuantas filas tenian ya sus etiquetas en la ultima
+     respuesta. */
+  let seen = -1;
 
   /* Acaba la cadena; `stuck`: sin biblioteca al dia. */
   const settle = (stuck) => {
@@ -90,6 +99,8 @@ export function createLibraryLoader({
         return;
       }
       const etag = r.headers.get("etag");
+      const [read, total] = (r.headers.get("x-spitifo-library-progress") || "").split("/").map(Number);
+      const progress = total ? { read, total } : null;
       let files;
       /* Solo vale si a la vista siguen esas mismas filas: un borrado o un
          deshacer obligan a aplicar de nuevo, y una lista en null (cambio de
@@ -107,7 +118,7 @@ export function createLibraryLoader({
           apply(deletes.filter(files));
           last = { etag, files };
           /* El espejo se guarda compacto aunque el backend mande `files`. */
-          cache(fields, rows || compactLibraryRows(files, fields));
+          if (!progress) cache(fields, rows || compactLibraryRows(files, fields));
         }
       }
       /* Una respuesta vieja no toca nada, pero el borrado que la pidio si
@@ -115,11 +126,14 @@ export function createLibraryLoader({
       if (mine !== turn) return files;
       after();
       const pending = r.headers.get("x-spitifo-library-pending") === "1";
+      /* Mientras las leidas suben no se gastan reintentos ni crece la espera. */
+      if (progress && read > seen) tries = 0;
+      seen = progress ? read : -1;
       if (pending && tries < RETRY_LIMIT) {
         stalled = false;
         schedule();
       } else settle(pending);
-      status(stalled, null, pending && !stalled, stalled);
+      status(stalled, null, pending && !stalled, stalled, progress);
       /* El borrado mira esta lista, sin filtrar, para saber que se fue. */
       return files;
     } catch {
@@ -134,6 +148,7 @@ export function createLibraryLoader({
     /* Otro storage, o App se desmonta: nada de lo pedido antes vale ya. */
     reset: () => {
       turn += 1;
+      seen = -1;
       clearTimeout(timer);
       settle(false);
     },

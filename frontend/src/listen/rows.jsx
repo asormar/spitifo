@@ -207,6 +207,7 @@ export function useVisibleStream(url) {
    una cadena, para que la fila siga siendo memo. `visible` lo pasa una seccion
    que solo ensena las primeras filas de `list` (la cola): Mayus+clic no sale de
    ellas. Ambos identifican ademas la lista de la seleccion. */
+const READING = "leyendo…";
 export const SongRow = memo(function SongRow({
   entry,
   list,
@@ -253,7 +254,10 @@ export const SongRow = memo(function SongRow({
      «Coincide»); fuera de ellas, la pastilla va antes de la duracion. */
   const checked = lib || page;
   const pill = checked || all ? checkOf(entry) : rowPill(entry);
-  const meta = lib ? "" : sub ?? (album ? `${artist} · ${album}` : artist);
+  /* Primer escaneo: sin etiquetas leidas aun (titulo y artista salen del
+     nombre), sin duracion y con la portada gris. Se puede reproducir ya. */
+  const wait = entry.unread;
+  const meta = lib ? "" : wait ? `${artist} · ${READING}` : sub ?? (album ? `${artist} · ${album}` : artist);
   /* Los nombres de la fila son enlaces a una sola pagina por entidad. */
   const entityLink = (kind, name, cls) => linkProps(kind, name, () => onEntity?.(kind, name), cls);
   /* Con enlaces, el boton que reproduce es hermano de lo visible y lo cubre
@@ -279,6 +283,7 @@ export const SongRow = memo(function SongRow({
         {artist && <span {...entityLink("artista", artist)}>{artist}</span>}
         {artist && album && <span aria-hidden="true"> · </span>}
         {album && <span {...entityLink("álbum", album)}>{album}</span>}
+        {wait && ` · ${READING}`}
       </>
     ) : (
       <>
@@ -287,7 +292,7 @@ export const SongRow = memo(function SongRow({
       </>
     );
   const tone = coverTone(artist, album);
-  const dur = entry.duration ? clock(Math.round(entry.duration)) : null;
+  const dur = wait ? "–:––" : entry.duration ? clock(Math.round(entry.duration)) : null;
   const artRec = useArtRecord(songTarget(entry));
   const src = rowArt(entry, keyUrl, true, artRec);
   const img = src && !BAD_ART.has(src);
@@ -363,6 +368,7 @@ export const SongRow = memo(function SongRow({
         "srow",
         table && "srow--t",
         lib && "srow--lib",
+        wait && "is-wait",
         page && `srow--${table}`,
         num != null && "srow--n",
         drag && "qrow",
@@ -439,7 +445,7 @@ export const SongRow = memo(function SongRow({
       {linked && body}
       </Box>
       {lib && cell("artista", artist)}
-      {table && cell("álbum", album)}
+      {table && (wait ? <span className="srow__c">{READING}</span> : cell("álbum", album))}
       {page && <span className="srow__c c-add">{addedOn(entry.added)}</span>}
       {checked && <span className="srow__v c-ver">{pill && <VerdictPill v={pill} />}</span>}
       {table && <span className="srow__c srow__d">{dur}</span>}

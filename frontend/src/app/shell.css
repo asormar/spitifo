@@ -821,6 +821,9 @@ html[data-rp="wide"] .screens .eq i {
   top: var(--sp-2);
   left: 50%;
   transform: translateX(-50%);
+  /* Con left: 50% el ancho disponible es la mitad: sin esto el texto se parte. */
+  width: max-content;
+  max-width: min(92vw, 360px);
   padding: var(--sp-1) var(--sp-3);
   border: 1px solid var(--line);
   border-radius: var(--r-pill);
@@ -867,6 +870,31 @@ html[data-rp="wide"] .screens .eq i {
   --leave: calc(var(--sp-2) * -1);
   animation: leave var(--t-quick) var(--ease) both;
   pointer-events: none;
+}
+
+/* Primer escaneo de una carpeta nueva (T85): el mismo aviso, con el contador,
+   una barra fina y la frase de que ya se puede reproducir. */
+.lib-sync--read {
+  display: grid;
+  gap: var(--sp-1);
+  justify-items: center;
+  border-radius: var(--r-md);
+  text-align: center;
+}
+
+.lib-sync__bar {
+  width: 100%;
+  height: 3px;
+  overflow: hidden;
+  border-radius: var(--r-pill);
+  background: var(--s3);
+}
+
+.lib-sync__bar i {
+  display: block;
+  height: 100%;
+  background: var(--acc);
+  transition: width var(--t-move) var(--ease);
 }
 
 /* Rueda de espera del boton de reintentar: la misma forma que la de Buscar. */

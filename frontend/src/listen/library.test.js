@@ -81,6 +81,7 @@ describe("normalizeEntry", () => {
       artist_id: null,
       added: 0,
       hasAudio: true,
+      unread: false,
       downloaded: true,
       search: "song artist album",
       titleKey: "song",
