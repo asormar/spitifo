@@ -83,6 +83,8 @@ def test_un_registro_de_otro_tamano_no_se_aplica(api):
     assert "lead_s" in _por_key(client)["A/a.mp3"]
 
     _plantar(root, "A/a.mp3", size=20)  # otro contenido bajo la misma clave
+    # Cambio fuera de la app: se vence a mano la ventana de la firma (T84).
+    client.app.state.library_state._signature_checked_at = 0.0
     fila = _por_key(client)["A/a.mp3"]
     assert "lead_s" not in fila and "tail_s" not in fila
 
