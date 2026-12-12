@@ -67,8 +67,8 @@ export const YT_URL = /^(https?:\/\/)?(www\.|m\.|music\.)?(youtube\.com|youtu\.b
 export const isYouTubeUrl = (text) => YT_URL.test(text.trim());
 
 export const PLACEHOLDER = {
-  ytdlp: "Busca el título o pega la URL",
-  default: "Busca una canción, un artista, un género",
+  ytdlp: "Título o enlace de YouTube",
+  default: "Canción, artista o enlace",
 };
 
 export const ORIGINAL_HINT = "Original: el archivo tal cual. Lo que venga de YouTube conserva su audio, sin recomprimir (normalmente Opus o AAC).";

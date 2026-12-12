@@ -266,15 +266,14 @@
   background: var(--s1);
 }
 
-/* --- Reproductor flotante: pastilla de cristal (telefono) y barra (escritorio).
+/* --- Reproductor flotante: franja solida pegada a la barra (telefono) y barra (escritorio).
    Siempre montados; data-state decide si se ven: entran subiendo (transform +
-   opacity) y salen rapido. El desenfoque es de 14 px a proposito: es la capa mas
-   cara al hacer scroll en Android. */
+   opacity) y salen rapido. */
 
 :root {
   /* Alto del reproductor mas su aire. Lo usan el hueco de la pagina y la subida
      de los avisos (112 en escritorio, ver shell.css). */
-  --mini-h: 74px;
+  --mini-h: 62px;
 }
 
 /* Misma curva y duracion al entrar y al salir (antes 260ms var(--ease) al
@@ -287,8 +286,7 @@
   z-index: 45;
   overflow: hidden;
   border: 0;
-  background: var(--glass);
-  backdrop-filter: blur(14px);
+  background: var(--s1);
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
@@ -308,15 +306,14 @@
 
 /* Pastilla del telefono: izquierda y derecha a 10 px sobre la barra inferior. */
 .mini {
-  left: var(--sp-2);
-  right: var(--sp-2);
-  bottom: calc(var(--nav-h) + var(--sp-2));
-  max-width: 560px;
+  z-index: 43;
+  left: 0;
+  right: 0;
+  bottom: var(--nav-h);
   height: 62px;
-  margin: 0 auto;
-  padding: 0 var(--sp-1) 0 var(--sp-2);
-  border-radius: var(--r-field);
-  box-shadow: var(--shadow), inset 0 0 0 1px var(--line);
+  padding: 0 var(--sp-1) 0 var(--sp-3);
+  border-radius: var(--r-card) var(--r-card) 0 0;
+  box-shadow: var(--shadow);
 }
 
 /* Barra del escritorio: a la derecha del menu lateral. Transporte, pantallita
@@ -421,7 +418,7 @@
    muestra: no recibe toques. */
 .mini__bar {
   position: absolute;
-  inset: auto var(--sp-5) 0;
+  inset: auto var(--sp-3) 0;
   display: flex;
   align-items: flex-end;
   height: 10px;

@@ -41,11 +41,15 @@ const hidden = /display:\s*none/;
 const search = (sel) => !sel.includes(".rlist--compact");
 
 describe("la fuente de cada resultado en el movil", () => {
-  it("ninguna regla esconde la sigla ni la duracion", () => {
-    const hiding = rules.filter(
-      ([sel, body]) => hidden.test(body) && sel.some((s) => search(s) && /\.(src|num)$/.test(s)),
+  it("la sigla ya no se ve en el movil, pero la duracion sigue en su linea", () => {
+    const hidingSrc = rules.filter(
+      ([sel, body]) => hidden.test(body) && sel.some((s) => search(s) && /(^|[.\s])\.res__src$/.test(s)),
     );
-    expect(hiding).toEqual([]);
+    expect(hidingSrc.length).toBeGreaterThan(0);
+    const hidingNum = rules.filter(
+      ([sel, body]) => hidden.test(body) && sel.some((s) => search(s) && /\.(num)$/.test(s)),
+    );
+    expect(hidingNum).toEqual([]);
   });
 
   it("la duracion no se repite en una columna aparte", () => {
@@ -59,7 +63,7 @@ describe("la fuente de cada resultado en el movil", () => {
     }
   });
 
-  it("la linea lleva la sigla y solo la duracion; el nombre accesible, todo", () => {
+  it("la linea lleva solo la duracion; el nombre accesible, todo", () => {
     const html = renderToString(
       <ResultRow
         t={{ source: "archive", title: "Malamente", artist: "ROSALÍA", duration_s: 221, extra: { size_mb: 34, format: "FLAC" } }}
@@ -68,7 +72,9 @@ describe("la fuente de cada resultado en el movil", () => {
         onMenu={() => {}}
       />,
     );
-    expect(html).toMatch(/title="Internet Archive" class="src">IA<\/span><span class="num">3:41<\/span>/);
+    expect(html).not.toContain('class="src"');
+    expect(html).toContain("Internet Archive");
+    expect(html).toContain('<span class="num">3:41</span>');
     expect(html).toContain("3:41 · 34 MB · FLAC");
   });
 
@@ -77,5 +83,40 @@ describe("la fuente de cada resultado en el movil", () => {
       <ResultRow t={{ source: "ytdlp", title: "x", artist: "y", extra: {} }} i={0} query="x" onMenu={() => {}} />,
     );
     expect(html).not.toContain('<span class="num">');
+  });
+});
+
+describe("etiqueta de versión y descarga al final de la fila", () => {
+  const row = (t, props = {}) =>
+    renderToString(<ResultRow t={t} i={0} query="rosalia despecha" onMenu={() => {}} onDl={() => {}} {...props} />);
+
+  it("una remezcla lleva «Remezcla» y una versión de otro, «Versión»", () => {
+    expect(row({ source: "ytdlp", title: "DESPECHÁ (Jersey Club Remix)", artist: "nusar3000", extra: {} }))
+      .toContain('<span class="vb">Remezcla</span>');
+    expect(row({ source: "itunes", title: "Despechá", artist: "KIDZ BOP Kids", extra: {} }))
+      .toContain('<span class="vb">Versión</span>');
+    expect(row({ source: "itunes", title: "DESPECHÁ", artist: "ROSALÍA", extra: {} })).not.toContain('class="vb"');
+  });
+
+  it("la marca del backend (`extra.version`) cuenta aunque el texto no la diga", () => {
+    const html = row({ source: "ytdlp", title: "Despechá (en vivo)", artist: "ROSALÍA", extra: { version: true } });
+    expect(html).toContain('<span class="vb">Versión</span>');
+  });
+
+  it("el hueco final es Descargar, sin corazón en la fila", () => {
+    const html = row({ source: "itunes", title: "DESPECHÁ", artist: "ROSALÍA", extra: {} });
+    expect(html).toContain('aria-label="Descargar"');
+    expect(html).not.toContain("Guardar «DESPECHÁ»");
+    expect(html).not.toContain("en tu biblioteca\"");
+  });
+
+  it("lo descargado dice «En este dispositivo» y su hueco ya no es un botón", () => {
+    const html = row(
+      { source: "itunes", title: "DESPECHÁ", artist: "ROSALÍA", extra: {} },
+      { downloaded: true }
+    );
+    expect(html).toContain("En este dispositivo");
+    expect(html).toContain('aria-label="En este dispositivo"');
+    expect(html).not.toContain('aria-label="Descargar"');
   });
 });

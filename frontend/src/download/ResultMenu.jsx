@@ -41,16 +41,21 @@ export function MenuBody({ groups, title, onPick, icon: Glyph = Icon }) {
               type="button"
               role="menuitem"
               className={it.danger ? "rm__i rm__i--bad" : "rm__i"}
-              aria-label={it.pill ? `${it.text} · ${it.sub}` : undefined}
               data-autofocus={it.kind === first ? "" : undefined}
               disabled={it.disabled || undefined}
               onClick={() => onPick(it.kind)}
             >
               <span className="rm__h">
                 <Glyph name={it.icon} size="md" />
-                {it.text}
+                {it.sub ? (
+                  <span className="rm__tx">
+                    {it.text}
+                    <small>{it.sub}</small>
+                  </span>
+                ) : (
+                  it.text
+                )}
               </span>
-              {it.sub && <span className={it.pill ? "rm__pill num" : "rm__d num"}>{it.sub}</span>}
             </button>
           ))}
         </div>

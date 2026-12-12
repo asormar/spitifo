@@ -92,19 +92,16 @@ describe("shell.css: las barras crecen con el texto", () => {
     return css.slice(start, end);
   };
 
-  it("tabbar y dots usan min-height con su token, sin alto fijo", () => {
-    // Hay otras .tabbar/.dots (view transitions): la de la barra es la que
+  it("tabbar usa min-height con su token, sin alto fijo", () => {
+    // Hay otras .tabbar (view transitions): la de la barra es la que
     // abre con su plantilla/disposicion.
     const tabbar = block(/\.tabbar \{\s*grid-template-columns/);
-    const dots = block(/\.dots \{\s*\/\* Arriba/);
     expect(tabbar).toContain("min-height: calc(var(--app-nav-h)");
     expect(tabbar).not.toContain("\n  height:");
-    expect(dots).toContain("min-height: calc(var(--app-nav-h-swipe)");
-    expect(dots).not.toContain("\n  height:");
   });
 
   it("las etiquetas envuelven en vez de recortarse con ellipsis", () => {
-    for (const sel of [".tabbar__btn span", ".dots__name"]) {
+    for (const sel of [".tabbar__btn span"]) {
       const b = block(sel + " {");
       expect(b, sel).toContain("text-wrap: balance");
       expect(b, sel).not.toContain("nowrap");
