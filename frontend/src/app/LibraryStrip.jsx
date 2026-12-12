@@ -1,17 +1,33 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { libraryError, loadingText, okText } from "./libraryError.js";
 import { motionAfter } from "../shared/motion.js";
 import { nudge } from "../shared/nudge.js";
 
 const pendingText = "Actualizando biblioteca…";
+const readingText = "Leyendo tus canciones";
+/* 1240 -> «1.240»: el separador de millares tambien con cuatro cifras. */
+const num = (n) => String(n).replace(/\B(?=(\d{3})+$)/g, ".");
 
 /* Estado de la biblioteca sobre las pantallas: actualizando, o sin poder
    cargar con la lista a la vista. La region viva esta siempre montada: muchos
    lectores no anuncian una que nace con el texto dentro. */
-export default function LibraryStrip({ pending, error, code, onRetry, openSettings }) {
+export default function LibraryStrip({ pending, progress, error, code, onRetry, openSettings }) {
   const fail = !pending && error && libraryError(code, onRetry, openSettings);
   const [phase, setPhase] = useState("");
   const strip = useRef(null);
+  /* Primer escaneo: al acabar, «Biblioteca lista» unos segundos. El contador
+     cambia cada segundo y va oculto al lector, que solo oye el principio y el
+     final. */
+  const [done, setDone] = useState(0);
+  const total = useRef(0);
+  useEffect(() => {
+    if (progress) return void (total.current = progress.total);
+    if (!total.current) return;
+    setDone(total.current);
+    total.current = 0;
+    const id = setTimeout(setDone, 2500, 0);
+    return () => clearTimeout(id);
+  }, [progress]);
 
   /* FLIP: la franja va en el flujo, asi que al irse las pantallas suben. Se
      las tiene abajo con transform y se sueltan con la curva de mover. Aqui no
@@ -67,8 +83,8 @@ export default function LibraryStrip({ pending, error, code, onRetry, openSettin
       className={
         shown
           ? `lib-sync lib-sync--error${phase === "out" ? " lib-sync--exit" : ""}`
-          : pending
-            ? "lib-sync"
+          : pending || done
+            ? `lib-sync${progress ? " lib-sync--read" : ""}`
             : undefined
       }
       role="status"
@@ -92,7 +108,19 @@ export default function LibraryStrip({ pending, error, code, onRetry, openSettin
           )}
         </div>
       )}
-      {pending && !shown && pendingText}
+      {!shown && pending && !progress && pendingText}
+      {!shown && pending && progress && (
+        <>
+          <span>
+            {readingText}
+            <span aria-hidden="true">{` · ${num(progress.read)} de ${num(progress.total)}`}</span>
+          </span>
+          <span className="lib-sync__bar">
+            <i style={{ width: `${(progress.read / progress.total) * 100}%` }} />
+          </span>
+        </>
+      )}
+      {!shown && !pending && done > 0 && `Biblioteca lista · ${num(done)} canciones`}
     </div>
   );
 }

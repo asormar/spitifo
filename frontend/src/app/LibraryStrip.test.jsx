@@ -19,6 +19,7 @@ const fakeDocument = () => {
     parentNode: null,
     listeners: {},
     classes: new Set(),
+    style: {},
     offsetWidth: 10,
     offsetHeight: 20,
     get classList() {
@@ -307,5 +308,66 @@ describe("aviso con <main> inerte", () => {
     const at = app.indexOf("<StripAnnounce");
     expect(at).toBeGreaterThan(out);
     expect(app).toContain("<StripAnnounce full={full}");
+  });
+});
+
+describe("primer escaneo de una carpeta nueva (T85)", () => {
+  const progress = { read: 1240, total: 5000 };
+
+  it("dice cuantas canciones lleva, con barra fina, en una sola linea de texto", () => {
+    const out = html({ pending: true, progress });
+    expect(out).toContain('class="lib-sync lib-sync--read"');
+    expect(out).toContain("Leyendo tus canciones");
+    expect(out).toContain("1.240 de 5.000");
+    expect(out).not.toContain("Ya puedes reproducir");
+    expect(out).toContain("lib-sync__bar");
+    expect(out).toContain("width:24.8%");
+    expect(out).not.toContain("Actualizando biblioteca…");
+    expect(out).not.toContain("<button");
+  });
+
+  it("el contador queda fuera de la region viva para el lector", () => {
+    const out = html({ pending: true, progress });
+    expect(out).toContain('role="status" aria-live="polite"');
+    expect(out).toContain('<span aria-hidden="true"> · 1.240 de 5.000</span>');
+  });
+
+  it("sin progreso sigue diciendo «Actualizando biblioteca…»", () => {
+    const out = html({ pending: true });
+    expect(out).toContain("Actualizando biblioteca…");
+    expect(out).not.toContain("Leyendo tus canciones");
+  });
+
+  describe("al terminar", () => {
+    let doc;
+    beforeEach(() => {
+      vi.useFakeTimers();
+      doc = fakeDocument();
+      vi.stubGlobal("document", doc);
+    });
+    afterEach(() => {
+      render(null, doc.body);
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    });
+
+    it("dice «Biblioteca lista · 5.000 canciones» unos segundos y se va", async () => {
+      await act(() => render(<LibraryStrip pending progress={progress} />, doc.body));
+      expect(text(doc.body)).toContain("1.240 de 5.000");
+      await act(() => render(<LibraryStrip progress={{ read: 5000, total: 5000 }} pending />, doc.body));
+      await act(() => render(<LibraryStrip />, doc.body));
+      expect(text(doc.body)).toBe("Biblioteca lista · 5.000 canciones");
+      await act(() => vi.advanceTimersByTime(2400));
+      expect(text(doc.body)).toBe("Biblioteca lista · 5.000 canciones");
+      await act(() => vi.advanceTimersByTime(200));
+      expect(text(doc.body)).toBe("");
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("una biblioteca que no paso por el primer escaneo no dice nada", async () => {
+      await act(() => render(<LibraryStrip pending />, doc.body));
+      await act(() => render(<LibraryStrip />, doc.body));
+      expect(text(doc.body)).toBe("");
+    });
   });
 });

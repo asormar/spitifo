@@ -390,6 +390,15 @@ def library_scan(storage=None) -> list[dict]:
     # `storage` explicito para las tareas de fondo: leer el global aqui las
     # pondria a competir con un test (o una request) que lo cambia en caliente.
     files = list((storage if storage is not None else get_storage()).list())
+    return library_rows(files)
+
+
+def library_rows(files: list) -> list[dict]:
+    """Las filas de `library_scan` para una lista ya armada de archivos.
+
+    Aparte para que el primer escaneo de una carpeta nueva pueda armarlas con
+    lo que hay antes de leer las etiquetas (T85).
+    """
     thumbs = {f.key for f in files
               if os.path.splitext(f.key)[1].lower() in IMAGE_EXTS}
     out = []

@@ -76,6 +76,8 @@ export function normalizeEntry(file) {
     /* Cuando llego a la biblioteca (mtime en segundos); 0 = no se sabe. */
     added: Number(f.modified) || 0,
     hasAudio: Boolean(f.has_audio),
+    /* Primer escaneo (T85): sus etiquetas aun no se leyeron. */
+    unread: !!f.unread,
     /* Un archivo de /api/library esta descargado por definicion. Las canciones
        guardadas sin archivo lo marcan a false al entrar en la mezcla. */
     downloaded: true,

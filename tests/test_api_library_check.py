@@ -101,6 +101,9 @@ def test_un_archivo_reemplazado_vuelve_a_ser_sin_verificar(api):
     assert "verdict" in _por_key(client)["A/a.mp3"]
 
     _plantar(root, "A/a.mp3", size=20)  # otro contenido bajo la misma clave
+    # Un cambio fuera de la app se ve al vencer la ventana de reutilizacion de
+    # la firma (T84); se vence a mano en vez de esperar los 2 s.
+    client.app.state.library_state._signature_checked_at = 0.0
     assert not CAMPOS_NUEVOS & set(_por_key(client)["A/a.mp3"])
 
 

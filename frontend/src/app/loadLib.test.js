@@ -8,12 +8,13 @@ const B = [["A/c.mp3", 3]];
 
 /* Una respuesta de /api/library tal como la ve fetch(): con un 304 revalidado
    el navegador entrega un 200 con el cuerpo y el ETag de su cache. */
-const reply = ({ rows = A, etag = 'W/"a"', pending = false, status = 200, body } = {}) => {
+const reply = ({ rows = A, etag = 'W/"a"', pending = false, progress, status = 200, body } = {}) => {
   const json = vi.fn(async () => body ?? { fields: FIELDS, rows });
   const arrayBuffer = vi.fn(async () => new ArrayBuffer(0));
   const headers = new Headers();
   if (etag) headers.set("etag", etag);
   if (pending) headers.set("x-spitifo-library-pending", "1");
+  if (progress) headers.set("x-spitifo-library-progress", progress);
   return { ok: status < 400, status, headers, json, arrayBuffer };
 };
 
@@ -40,7 +41,8 @@ const setup = (cached = null) => {
     cache: host.cache,
     after: host.after,
     status: (...s) => {
-      host.status = s;
+      host.status = s.slice(0, 4);
+      host.progress = s[4];
     },
   });
   return host;
@@ -585,5 +587,72 @@ describe("respuestas viejas", () => {
     h.next = new TypeError("Failed to fetch");
     await h.loader.load();
     expect(h.status).toEqual([true, null, false, false]);
+  });
+});
+
+describe("primer escaneo de una carpeta nueva (T85)", () => {
+  const partial = (read, rows = A) => reply({ rows, etag: `W/"p${read}"`, pending: true, progress: `${read}/20` });
+
+  it("pide cada ~1,2 s mientras las leidas suben y no gasta reintentos", async () => {
+    const h = setup();
+    h.next = partial(0);
+    await h.loader.load();
+    expect(h.progress).toEqual({ read: 0, total: 20 });
+    expect(h.status).toEqual([false, null, true, false]);
+    for (let n = 1; n <= RETRIES + 5; n += 1) {
+      h.next = partial(n);
+      const t = Date.now();
+      await vi.advanceTimersToNextTimerAsync();
+      expect(Date.now() - t).toBe(1200);
+      expect(h.progress).toEqual({ read: n, total: 20 });
+    }
+    expect(h.requests.length).toBe(RETRIES + 6);
+    expect(h.status).toEqual([false, null, true, false]);
+  });
+
+  it("si las leidas se quedan quietas, acaba en error como cualquier pendiente", async () => {
+    const h = setup();
+    h.next = () => partial(7);
+    await h.loader.load();
+    for (let i = 0; i < 100; i += 1) await vi.advanceTimersToNextTimerAsync();
+    expect(h.requests.length).toBeLessThanOrEqual(RETRIES + 3);
+    expect(h.status).toEqual([true, null, false, true]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("las filas parciales se aplican pero no van al espejo", async () => {
+    const h = setup();
+    h.next = partial(3);
+    await h.loader.load();
+    expect(keys(h.shown)).toEqual(["A/a.mp3", "A/b.mp3"]);
+    expect(h.apply).toHaveBeenCalledTimes(1);
+    expect(h.cache).not.toHaveBeenCalled();
+  });
+
+  it("las filas no cambian de sitio al completarse y la final si va al espejo", async () => {
+    const h = setup();
+    h.next = partial(0);
+    await h.loader.load();
+    const before = keys(h.shown);
+    h.next = partial(2);
+    await vi.advanceTimersToNextTimerAsync();
+    expect(keys(h.shown)).toEqual(before);
+    h.next = reply({ etag: 'W/"final"' });
+    await vi.advanceTimersToNextTimerAsync();
+    expect(keys(h.shown)).toEqual(before);
+    expect(h.progress).toBeNull();
+    expect(h.status).toEqual([false, null, false, false]);
+    expect(h.cache).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("sin cabecera de progreso (un servidor viejo) todo sigue igual", async () => {
+    const h = setup();
+    h.next = reply({ pending: true });
+    await h.loader.load();
+    expect(h.progress).toBeNull();
+    expect(h.cache).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersToNextTimerAsync();
+    expect(h.requests.at(-1)).toEqual({ cache: "reload" });
   });
 });

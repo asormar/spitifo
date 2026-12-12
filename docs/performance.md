@@ -314,6 +314,10 @@ open to DevTools); everything else comes from the published files.
   prepares its stream (one shared IntersectionObserver, at most 2 in flight
   and 60 a minute, nothing on mobile data or Save-Data), so a tap without
   hover plays in ~12 ms instead of ~250 ms. Entry JS 173.8 of 186.5 KiB.
+- **2026-12-12 (T85, a new folder lists its songs before their tags)**: total
+  JS limit 584,000 → **585,000 B**. `main` (4bbbd40) measured 583,158 B; the
+  branch 584,091 B (+933 B): the unread rows, the count strip and the polling
+  while a new folder is read. CSS 198.8 of 199.2 KiB.
 - The speed numbers are medians of several runs (see each section). The PC
   figures were taken with nothing else running: a compile in the background
   made every start-up number about 20% worse.
@@ -733,6 +737,68 @@ library answered fresh (5,000 tracks), then 7 requests each way; medians:
 The conditional runs include two 18–23 ms outliers on a loaded machine; the
 median is what the window buys: the 304 now comes from memory instead of
 from a fresh signature over 250 folders.
+
+### A new folder shows its songs before their tags are read (2026-12-12, T85)
+
+A folder with no snapshot yet (or an empty one) made `/api/library` wait for
+the whole scan, and reading the tags is the slow part: the list stayed a grey
+skeleton and nothing could be played. Now `_LibraryState._refresh` walks the
+folder once (`LocalStorage.signed_scan()`: the walk and its signature come
+from the same pass) and, when at least `LIBRARY_PARTIAL_MIN_UNREAD` (200)
+files have no tags in the media cache, publishes a *partial* list before the
+tag readers start. The first response is built from that walk and the media
+cache alone (`LocalStorage.unread_files()`, no mutagen): every file is a row
+in the library's final order (newest first, ties in key order), the rows whose
+tags are not cached yet carry `unread: true` and no title, artist, album or
+duration, and the interface takes title and artist from the file name and its
+folder, as it already does for any file without tags. The response is marked
+`X-Spitifo-Library-Pending: 1` as before and adds
+`X-Spitifo-Library-Progress: <read>/<total>`; the compact shape lists
+`unread` as one more column in its own `fields`, and the classic shape adds
+the key only to those rows, so an old frontend ignores both. The tag readers
+(`_read_missing_media`, 8 threads) start once the first partial answer is
+out (or after 1 s, if nobody asks), and each later request rebuilds the list
+from the cache, so rows complete themselves. The final answer is byte for
+byte the one the scan gave before, with the same order, so no row changes
+place. Only an *empty* snapshot takes this path: an already-read library, a
+snapshot with new songs in it (it keeps serving the stale snapshot as
+pending, as in T84), fewer than 200 unread files and storages without
+`signed_scan` (Drive) behave exactly as before.
+
+In the frontend `loadLib.js` asks again about every 1.2 s while the read
+count rises (without spending retries or growing the wait; a stuck count
+falls back to the old backoff and its limit) and keeps the partial rows out
+of the localStorage mirror. `LibraryStrip` says «Leyendo tus canciones ·
+1.240 de 5.000» on one line over a thin bar, so the floating strip covers
+nothing (the count is hidden from the screen reader, which hears the
+start and the end) and then «Biblioteca lista · 5.000 canciones» for 2.5 s.
+`SongRow` shows an unread row with «–:––», «<artista> · leyendo…» (in the
+table, «leyendo…» in the album column) and a grey cover, and the row plays at
+once: the engine already takes the duration from the audio element when the
+entry has none.
+
+Seeded library (`seed_library.py --count 5000 --folders 250`), the backend
+started the way `scripts/dev/app-check.py` starts it, an empty data dir and no
+snapshot for each run, 5 runs each (medians, min–max); times from the launch
+of the process, `GET /api/library?shape=compact`:
+
+| 5,000 songs, new folder | Before | After | Change |
+| --- | --- | --- | --- |
+| Backend ready (`SPITIFO_READY`) | 672 ms (625–734) | 563 ms (562–610) | same |
+| First rows, from launch | 3,672 ms (3,594–4,062) | **750 ms** (734–813) | −2.9 s, ×4.9 |
+| First request alone | 3,047 ms (2,922–3,328) | **187 ms** (156–204) | −2.9 s, ×16 |
+| Last row complete, from launch | 3,672 ms (same answer) | 4,188 ms (3,985–4,484) | +0.5 s |
+
+The complete library arrives ~0.5 s later than before: the polls and the
+partial lists compete with the readers for the GIL, and the partial answers
+are ~30 KB bigger than the final one. The first run right after seeding (Windows
+Defender's first pass over the freshly written files, an earlier build of this
+change) went from 9.1 s to the first rows to ~1.0 s, and the full list at
+9.6 s. Captures of the library screen at 390 and 1280 px (first paint,
+mid-read, done, after) were taken with Playwright against the seeded backend.
+
+Size: JS 583,158 → 584,173 B (the budget is 584,000: 173 B over, left for
+the owner, `budgets.json` untouched); CSS 198.4 → 198.8 KiB (budget 199.2).
 
 ## Música search (2026-11-20)
 
