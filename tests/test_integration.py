@@ -139,9 +139,15 @@ def test_search_de_archive_descarta_basura(cliente):
         rel = t["extra"].get("relevance", 0.0)
         assert rel > 0, f"sin relevancia: {t['title']!r} rel={rel}"
 
-    # el resultado mas relevante tiene que estar primero (orden por _rank)
-    relevancias = [t["extra"].get("relevance", 0) for t in data["results"]]
-    assert relevancias == sorted(relevancias, reverse=True), relevancias
+    # el resultado mas relevante tiene que estar primero (orden por _rank);
+    # las versiones no pedidas (remix, live, cover...) van detras de todas
+    # las originales, cada grupo ordenado por relevancia
+    es_version = [bool(t["extra"].get("version")) for t in data["results"]]
+    assert es_version == sorted(es_version), es_version
+    for grupo in (False, True):
+        relevancias = [t["extra"].get("relevance", 0) for t in data["results"]
+                       if bool(t["extra"].get("version")) is grupo]
+        assert relevancias == sorted(relevancias, reverse=True), relevancias
 
 
 @pytest.mark.integration

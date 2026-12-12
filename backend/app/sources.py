@@ -111,24 +111,26 @@ def relevance(query: str, title: str, artist: str = "") -> float:
 # titulo o en el artista, con borde de palabra: "alive" no es "live".
 _VERSION_MARKERS = (
     "kidz bop", "karaoke", "remix", "cover", "tribute", "live",
-    "sped up", "instrumental",
+    "sped up", "instrumental", "version", "rmx", "slowed",
 )
 # Alias que se normalizan al marcador canonico (pedir "speed up" es pedir
 # la version acelerada, igual que "sped up").
 _VERSION_ALIASES = {"speed up": "sped up"}
 _MARKER_PATTERNS = tuple(
-    (canon, re.compile(rf"(?<!\w){re.escape(texto)}(?!\w)"))
+    # "remix" tambien como prefijo: "Remix3000", "remixed".
+    (canon, re.compile(rf"(?<!\w){re.escape(texto)}"
+                       + (r"" if texto == "remix" else r"(?!\w)")))
     for texto, canon in (
         [(m, m) for m in _VERSION_MARKERS]
         + [(alias, canon) for alias, canon in _VERSION_ALIASES.items()])
 )
 
-# Peso del artista escrito en la consulta y de las versiones. Chicos a
-# proposito: alcanzan para desempatar y para bajar una version del mismo
-# artista bajo su original, sin voltear un orden por relevancia que ya era
-# claro (las diferencias de relevancia entre niveles suelen ser mayores).
+# Pesos del orden. El artista escrito y el titulo que casa desempatan;
+# una version que la consulta no pidio baja un nivel entero (la
+# relevancia va de 0 a 1), asi que siempre queda detras de las originales.
 _ARTIST_BOOST = 0.15
-_VERSION_PENALTY = 0.30
+_TITLE_BONUS = 0.05
+_VERSION_PENALTY = 1.0  # relevancia <= 1: una version no pedida va siempre detras
 
 
 def _markers_in(text: str) -> set[str]:
@@ -162,20 +164,27 @@ def is_version_track(query: str, title: str, artist: str = "") -> bool:
 
 def rank_score(query: str, title: str, artist: str = "",
                base: float | None = None) -> float:
-    """Puntaje de orden: relevancia base + boost del artista escrito.
+    """Puntaje de orden: relevancia base, con dos ajustes.
 
-    Solo entre las pistas del artista que la consulta nombra: ahi la
-    original sube y las versiones (remix, cover, karaoke...) bajan. Sin
-    nombre de artista en la consulta no hay boost ni penalizacion y el
-    orden queda el de `relevance()` de siempre.
+    - Una version que la consulta no pidio (remix, cover, karaoke, «Piano
+      Version»...) baja siempre: la original va antes, se nombre o no al
+      artista.
+    - El artista escrito sube solo si el TITULO tambien casa con el resto
+      de la consulta. Con «rosalia despecha», otras canciones de ROSALÍA
+      que no son «Despechá» no adelantan a las que si lo son.
     """
     if base is None:
         base = relevance(query, title, artist)
     score = base
-    if artist_matches(query, artist):
-        score += _ARTIST_BOOST
-        if is_version_track(query, title, artist):
-            score -= _VERSION_PENALTY
+    if is_version_track(query, title, artist):
+        score -= _VERSION_PENALTY
+    resto = (_distinctive(query) or set(_words(query))) - _distinctive(artist)
+    if resto & _distinctive(title):
+        # A igual relevancia, casar por el titulo pesa mas que solo por el
+        # artista: «Despechá» de otro va antes que «BESO» de ROSALÍA.
+        score += _TITLE_BONUS
+        if artist_matches(query, artist):
+            score += _ARTIST_BOOST
     return score
 
 
