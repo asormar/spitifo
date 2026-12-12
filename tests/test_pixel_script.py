@@ -48,9 +48,12 @@ def _load():
 pixel = _load()
 
 
-@pytest.fixture(autouse=True, scope="session")
+@pytest.fixture(autouse=True, scope="module")
 def system_temp_unchanged():
-    """Count the system temp folder's entries before and after the session."""
+    """Count the system temp folder's entries before and after this module.
+
+    Module scope, not session: with session scope it also judged every other
+    test file of the run (CI failed on partial-* files from other tests)."""
     temp = Path(tempfile.gettempdir())
     before = set(os.listdir(temp))
     yield
