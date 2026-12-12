@@ -3,8 +3,8 @@
 Bug (T93): buscar «rosalia despecha» abria con las versiones de KIDZ BOP,
 remezclas y karaoke; la original de ROSALÍA quedaba atras. El orden ahora
 sube al artista nombrado en la consulta y baja sus versiones (remezcla,
-cover, karaoke, en vivo, infantil/tributo...), sin tocar el orden por
-relevancia cuando la consulta no nombra a ningun artista.
+cover, karaoke, en vivo, infantil/tributo...) por debajo de todas las
+originales, se nombre o no al artista.
 
 Todo OFFLINE: listas de Track armadas a mano, sin red ni archivos. El
 orden de entrada de `_despecha_tracks` imita lo que devolvia la fuente
@@ -51,18 +51,43 @@ def test_typed_artist_original_ranks_first():
     assert _ids(out) == ["original", "remix", "kidz", "karaoke"]
 
 
-def test_query_without_artist_keeps_relevance_order():
-    """Sin artista escrito no hay boost: manda la relevancia, como siempre.
+def test_query_without_artist_still_puts_versions_last():
+    """Sin artista escrito, las versiones no pedidas tambien bajan.
 
-    Con una sola palabra las cuatro empatan en relevancia (1.0) y el orden
-    queda el de entrada, estable.
+    Con una sola palabra las cuatro empatan en relevancia (1.0): la unica
+    sin marcador de version (la original) va primero y el resto conserva
+    el orden de entrada, estable.
     """
     src = InternetArchiveSource()
-    tracks = _despecha_tracks()
-    esperado = _ids(tracks)
-    out = src._rank("despecha", tracks)
-    assert _ids(out) == esperado
+    out = src._rank("despecha", _despecha_tracks())
+    assert _ids(out) == ["original", "kidz", "remix", "karaoke"]
     assert all(t.extra["relevance"] == 1.0 for t in out)
+
+
+def test_other_songs_by_the_typed_artist_do_not_jump_ahead():
+    """Lo que devuelve iTunes de verdad (2026-12-12) para «rosalia despecha».
+
+    No trae la original de ROSALÍA: trae otras canciones suyas y versiones
+    de «Despechá». Las otras canciones de ROSALÍA no deben adelantar a una
+    «Despechá» sin marcador, y las versiones («Karaoke Version», «Dance
+    Version», «Remix3000», «Instrumental») van al final.
+    """
+    src = InternetArchiveSource()
+    tracks = [
+        _track("karaoke", "DESPECHÁ (Karaoke Version Originally Performed by Rosalía)",
+               "Backing Business"),
+        _track("dance", "Despechá (Rosalia) (Dance Version)", "Manu Sambad"),
+        _track("beso", "BESO", "ROSALÍA & Rauw Alejandro"),
+        _track("club", "DESPECHÁ (Jersey Club Remix3000)", "nusar3000"),
+        _track("piano", "Despechá (Instrumental)", "Piano Dreamers"),
+        _track("juerga", "Despechá", "La Juerga Flamenca"),
+    ]
+    out = src._rank("rosalia despecha", tracks)
+    ids = _ids(out)
+    assert ids.index("juerga") < ids.index("beso")
+    assert set(ids[-4:]) == {"karaoke", "dance", "club", "piano"}
+    assert all(t.extra.get("version") for t in out if t.source_id in
+               {"karaoke", "dance", "club", "piano"})
 
 
 def test_query_asking_for_a_remix_does_not_push_remixes_down():
