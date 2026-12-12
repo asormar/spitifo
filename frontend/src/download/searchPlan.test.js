@@ -92,7 +92,7 @@ describe("catalogFallback", () => {
   });
 
   it("nofull espera al final de la busqueda; weak y empty valen desde el catalogo", () => {
-    /* En el catalogo todas las filas buscan todavia: 0 completas no es un veredicto. */
+    /* En el catalogo todas las filas buscan todavia: 0 enteras no es un veredicto. */
     expect(catalogFallback({ mode: "matched", catalog: "match", count: 14, full: 0, done: false })).toBeNull();
     expect(catalogFallback({ mode: "matched", catalog: "match", count: 14, full: 0, done: true })).toBe("nofull");
     expect(catalogFallback({ mode: "matched", catalog: "weak", count: 14, full: 0, done: false })).toBe("weak");
@@ -205,13 +205,13 @@ describe("avisos de la descarga", () => {
   it("mismatch avisa con el titulo real y una accion", () => {
     const n = noticeFromSuccess({ filename: "a.mp3", match: "mismatch", real_title: "Otra" }, "creep");
     expect(n.tone).toBe("warn");
-    expect(n.text).toBe("El archivo no coincide con lo que buscaste: dice «Otra». Revisa la ficha antes de guardarlo.");
+    expect(n.text).toBe("El archivo no coincide con lo que buscaste: dice «Otra». Revisa los datos del archivo antes de guardarlo.");
   });
 
   it("unknown avisa que no se pudo verificar, nunca da un visto bueno", () => {
     const n = noticeFromSuccess({ filename: "a.mp3", match: "unknown" }, "creep");
     expect(n.tone).toBe("warn");
-    expect(n.text).toBe("No pudimos comprobar de dónde viene este audio. Revisa la ficha antes de guardarlo.");
+    expect(n.text).toBe("No pudimos comprobar de dónde viene este audio. Revisa los datos del archivo antes de guardarlo.");
   });
 
   it("partial no avisa: es un ok sin la linea Verificado", () => {
@@ -267,21 +267,21 @@ describe("avisos de la descarga", () => {
 });
 
 describe("resultsHead", () => {
-  it("cuenta resultados y completas, con singular", () => {
-    expect(resultsHead(12, 5)).toBe("12 resultados · 5 completas");
-    expect(resultsHead(1, 1)).toBe("1 resultado · 1 completa");
-    expect(resultsHead(3, 0)).toBe("3 resultados · 0 completas");
+  it("cuenta resultados y enteras, con singular", () => {
+    expect(resultsHead(12, 5)).toBe("12 resultados · 5 enteras");
+    expect(resultsHead(1, 1)).toBe("1 resultado · 1 entera");
+    expect(resultsHead(3, 0)).toBe("3 resultados · 0 enteras");
   });
 
-  it("mientras la busqueda sigue no cuenta las completas", () => {
+  it("mientras la busqueda sigue no cuenta las enteras", () => {
     expect(resultsHead(30, 0, false)).toBe("30 resultados");
     expect(resultsHead(1, 0, false)).toBe("1 resultado");
-    expect(resultsHead(30, 4, true)).toBe("30 resultados · 4 completas");
+    expect(resultsHead(30, 4, true)).toBe("30 resultados · 4 enteras");
   });
 
-  it("sirve de resumen para lectores de pantalla: incluye las completas", () => {
-    expect(resultsHead(14, 3)).toBe("14 resultados · 3 completas");
-    expect(resultsHead(1, 0)).toBe("1 resultado · 0 completas");
+  it("sirve de resumen para lectores de pantalla: incluye las enteras", () => {
+    expect(resultsHead(14, 3)).toBe("14 resultados · 3 enteras");
+    expect(resultsHead(1, 0)).toBe("1 resultado · 0 enteras");
   });
 });
 

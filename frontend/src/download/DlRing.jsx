@@ -44,7 +44,7 @@ export default function DlRing({ t, name, busy, downloaded, onDl, small = false 
             ? `Descargado: ${title}`
             : failed
               ? `${dlText(s)}. Reintentar descarga de ${title}`
-              : `Descargando ${title}`
+              : dlText(s)
       }
       title={
         idle

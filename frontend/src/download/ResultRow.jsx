@@ -9,14 +9,14 @@ import { rowKey } from "../shared/api.js";
 import { coverTone, toneClass, toneVars } from "../shared/cover.js";
 import { fmtSize, fmtTime } from "../shared/format.js";
 import { cx } from "../shared/ui.jsx";
-import { SOURCE_CODE, provenance } from "./constants.js";
+import { provenance } from "./constants.js";
 import { thumbUrl } from "./artwork.js";
 import DlRing, { useDl } from "./DlRing.jsx";
 import { Icon } from "./icons.jsx";
-import SaveHeart from "../listen/SaveHeart.jsx";
 import { V_LABEL, VerdictPill } from "../shared/Verdict.jsx";
 import { useVerdict, verdictKey, verdictOf } from "./verdict.js";
 import { dlWaiting } from "./searchPlan.js";
+import { versionTag } from "./versionTag.js";
 import { rowChip, rowPlayPlan } from "./rowPlayPlan.js";
 import { matchState } from "./searchWaves.js";
 import { useResultPlayback } from "./resultPlayback.js";
@@ -27,7 +27,7 @@ import { useResultPlayback } from "./resultPlayback.js";
    Una sola marca para el telefono (fila) y el escritorio (tabla, desde 960 px:
    lo decide el CSS). Las dos formas de la fuente (codigo corto / nombre entero)
    y de los datos estan en el DOM; el CSS enseña una. Tocar el cuerpo reproduce,
-   el corazon guarda y el ⋯ abre el menu: la descarga ya no manda en la fila.
+   el ultimo hueco descarga y el ⋯ abre el menu (guardar vive en el menu).
    ------------------------------------------------------------------------- */
 
 /* La portada de iTunes/YouTube; sin ella (o si no carga) la generada. */
@@ -82,10 +82,15 @@ export const ResultRow = memo(function ResultRow({ t, i, query, busy, downloaded
   const realV = v === "match" || v === "partial" || v === "mismatch" ? v : null;
   const title = t.title || "sin título";
   const prov = provenance(t);
-  const provText = prov.split ? `ficha de ${prov.ficha}, archivo de ${prov.archivo}` : prov.archivo;
+  const provText = prov.split ? `datos de ${prov.ficha}, archivo de ${prov.archivo}` : prov.archivo;
   const mainEl = (e) => e.currentTarget.querySelector(".res__main") || e.currentTarget;
   const facts = factsOf(t);
   const artist = t.artist || "artista desconocido";
+  /* «Remezcla» o «Versión» cuando la búsqueda no pidió esa versión: manda el
+     texto (versionTag) y, si el backend ya marcó la pista con
+     `extra.version`, esa marca también cuenta aunque el texto no traiga la
+     palabra (un directo, por ejemplo, cae como «Versión»). */
+  const vtag = versionTag(title, artist, query) || (t.extra?.version ? "Versión" : null);
   const alb = t.album && t.album !== t.title ? t.album : null;
   const year = t.year;
   /* En una pista de album no se repite la portada ni «Artista, Album, año»:
@@ -115,7 +120,7 @@ export const ResultRow = memo(function ResultRow({ t, i, query, busy, downloaded
   const dls = useDl(t, busy, downloaded);
   /* El anillo se queda en pantalla mientras corre Y mientras esta fallido: un
      error no puede volver la fila a su estado de "nunca se intento". */
-  const progress = dlWaiting(dls) || dls.id === "err";
+  const wait = dlWaiting(dls);
 
   /* El nombre accesible empieza por lo que hace el toque. Las comas separan las
      partes (lector encadena "Let Down Radiohead" sin ellas) y el nombre entero
@@ -123,8 +128,9 @@ export const ResultRow = memo(function ResultRow({ t, i, query, busy, downloaded
   const people = [artist, alb, year].filter(Boolean).join(", ");
   const aria = [
     `${isCurrent && playing ? "Pausar" : "Reproducir"} ${title}, ${people}`,
+    vtag,
     realV && V_LABEL[realV],
-    resolving ? "buscando la canción completa" : null,
+    resolving ? "buscando la canción entera" : null,
     chip === "seek" ? "buscando la versión entera" : null,
     chip === "30" && !resolving ? "avance de 30 s" : null,
     chip === "busy" && !resolving ? "YouTube ocupado, avance de 30 s" : null,
@@ -150,6 +156,7 @@ export const ResultRow = memo(function ResultRow({ t, i, query, busy, downloaded
           </span>
         )}
         <span className="res__m">
+          {vtag && <span className="vb">{vtag}</span>}
           {isCurrent && <Bars on={playing} />}
           {chip === "seek" && !resolving && <span className="res__seek">Buscando</span>}
           {chip === "30" && !resolving && <span className="res__30">Avance de 30 s</span>}
@@ -165,25 +172,42 @@ export const ResultRow = memo(function ResultRow({ t, i, query, busy, downloaded
               Buscando…
             </span>
           )}
-          {downloaded && <span className="res__dl" aria-hidden="true" />}
+          {downloaded && (
+            <span className="here">
+              <Icon name="ArrowCircleDown:fill" size="sm" />
+              En este dispositivo
+            </span>
+          )}
           {!track && (
-            <>
-              <span className="sr-only">
-                , {provText},{" "}
-              </span>
-              <span
-                className="src"
-                aria-hidden="true"
-                title={prov.split ? `ficha: ${prov.ficha} · archivo: ${prov.archivo}` : prov.archivo}
-              >
-                {SOURCE_CODE[t.source] || prov.ficha}
-              </span>
-            </>
+            <span className="sr-only">
+              , {provText},{" "}
+            </span>
           )}
           {t.duration_s > 0 && <span className="num">{fmtTime(t.duration_s)}</span>}
         </span>
       </span>
     </>
+  );
+
+  /* El ultimo hueco es Descargar, con los mismos estados que DlRing lee de
+     dlState: en reposo un boton redondo, corriendo el anillo cobalto con su
+     porcentaje, fallido para reintentar y, ya descargada, la marca verde sin
+     boton. Guardar queda en el menu ⋯. */
+  const dlControl = wait || dls.id === "err" ? (
+    <DlRing t={t} busy={busy} downloaded={downloaded} onDl={onDl} />
+  ) : dls.id === "done" ? (
+    <span className="dlr res__done" data-s="done" role="img" aria-label="En este dispositivo">
+      <Icon name="ArrowCircleDown:fill" size="md" />
+    </span>
+  ) : (
+    <button
+      type="button"
+      className="cbtn"
+      aria-label="Descargar"
+      onClick={(e) => onDl?.(t, e.currentTarget)}
+    >
+      <Icon name="DownloadSimple" size="md" />
+    </button>
   );
 
   return (
@@ -230,8 +254,7 @@ export const ResultRow = memo(function ResultRow({ t, i, query, busy, downloaded
       </span>
       <span className="res__f num">{facts}</span>
       <span className="res__acts">
-        <SaveHeart t={t} query={query} />
-        {progress && <DlRing t={t} busy={busy} downloaded={downloaded} onDl={onDl} small />}
+        {dlControl}
         <button
           type="button"
           className="res__more"
