@@ -306,6 +306,14 @@ open to DevTools); everything else comes from the published files.
   `saveResults`), and «Nueva lista» creating «Mi lista n.º N» and opening it
   with that search. The old naming field in «Ver todo» is gone. Entry JS
   173.7 of 186.5 KiB; CSS 198.4 of 199.2 KiB.
+- **2026-12-12 (T87, prepare the streams of visible rows)**: total JS limit
+  582,000 → **584,000 B**. `main` (18a0375) measured 581,922 B; the branch
+  583,158 B (+1,236 B, after folding shared row pieces into `Grip`,
+  `RemoveBtn`, `RowTxt`, `ArtBox` and `RowImg` to offset part of it). New
+  behaviour: a row of a list, album or artist page that comes into view
+  prepares its stream (one shared IntersectionObserver, at most 2 in flight
+  and 60 a minute, nothing on mobile data or Save-Data), so a tap without
+  hover plays in ~12 ms instead of ~250 ms. Entry JS 173.8 of 186.5 KiB.
 - The speed numbers are medians of several runs (see each section). The PC
   figures were taken with nothing else running: a compile in the background
   made every start-up number about 20% worse.

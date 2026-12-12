@@ -19,7 +19,6 @@ import { useVerdict, verdictKey, verdictOf } from "./verdict.js";
 import { dlWaiting } from "./searchPlan.js";
 import { rowChip, rowPlayPlan } from "./rowPlayPlan.js";
 import { matchState } from "./searchWaves.js";
-
 import { useResultPlayback } from "./resultPlayback.js";
 
 /* ---------------------------------------------------------------------------
@@ -175,7 +174,7 @@ export const ResultRow = memo(function ResultRow({ t, i, query, busy, downloaded
               <span
                 className="src"
                 aria-hidden="true"
-                title={provText}
+                title={prov.split ? `ficha: ${prov.ficha} · archivo: ${prov.archivo}` : prov.archivo}
               >
                 {SOURCE_CODE[t.source] || prov.ficha}
               </span>
