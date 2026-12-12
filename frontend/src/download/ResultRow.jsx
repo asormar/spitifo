@@ -4,7 +4,7 @@ import { useListen } from "../listen/ListenProvider.jsx";
 import { npLinks } from "../player/npLinks.js";
 import { goToArtistWhenCurrent } from "./resultMenuActions.js";
 import { requestSearch } from "./searchRequest.js";
-import { Bars, initial, linkProps } from "../listen/rows.jsx";
+import { Bars, RowImg, initial, linkProps, useVisibleStream } from "../listen/rows.jsx";
 import { rowKey } from "../shared/api.js";
 import { coverTone, toneClass, toneVars } from "../shared/cover.js";
 import { fmtSize, fmtTime } from "../shared/format.js";
@@ -38,15 +38,7 @@ export function Thumb({ t }) {
   return (
     <span className={cx("thumb", video && "thumb--wide")}>
       {t.artwork_url && !broken ? (
-        <img
-          src={thumbUrl(t.artwork_url)}
-          alt=""
-          loading="lazy"
-          decoding="async"
-          width={video ? 96 : 58}
-          height={video ? 54 : 58}
-          onError={() => setBroken(true)}
-        />
+        <RowImg src={thumbUrl(t.artwork_url)} w={video ? 96 : 58} h={video ? 54 : 58} onError={() => setBroken(true)} />
       ) : (
         <span className={cx("cv", toneClass(tone))} style={toneVars(tone)} aria-hidden="true">
           <span>{initial(t.artist || t.title)}</span>
@@ -90,6 +82,8 @@ export const ResultRow = memo(function ResultRow({ t, i, query, busy, downloaded
   const realV = v === "match" || v === "partial" || v === "mismatch" ? v : null;
   const title = t.title || "sin título";
   const prov = provenance(t);
+  const provText = prov.split ? `ficha de ${prov.ficha}, archivo de ${prov.archivo}` : prov.archivo;
+  const mainEl = (e) => e.currentTarget.querySelector(".res__main") || e.currentTarget;
   const facts = factsOf(t);
   const artist = t.artist || "artista desconocido";
   const alb = t.album && t.album !== t.title ? t.album : null;
@@ -112,6 +106,9 @@ export const ResultRow = memo(function ResultRow({ t, i, query, busy, downloaded
   const linked = sub.some((part) => part[2]);
   const Box = linked ? "div" : Fragment;
   const plan = rowPlayPlan(t);
+  /* En disco/artista (no en Buscar, que ya prepara los dos primeros): la fila
+     que entra en pantalla deja su stream listo antes del toque. */
+  const visRef = useVisibleStream(variant && plan === "stream" ? t.extra.webpage_url : null);
   const state = matchState(t);
   const chip = rowChip(t, plan);
   const { play, intent, isCurrent, playing, resolving } = useResultPlayback({ t, query, queue, source, afterQueue });
@@ -132,7 +129,7 @@ export const ResultRow = memo(function ResultRow({ t, i, query, busy, downloaded
     chip === "30" && !resolving ? "avance de 30 s" : null,
     chip === "busy" && !resolving ? "YouTube ocupado, avance de 30 s" : null,
     downloaded ? "descargada" : null,
-    prov.split ? `ficha de ${prov.ficha}, archivo de ${prov.archivo}` : prov.archivo,
+    provText,
     facts || null,
   ].filter(Boolean).join(", ");
 
@@ -172,7 +169,7 @@ export const ResultRow = memo(function ResultRow({ t, i, query, busy, downloaded
           {!track && (
             <>
               <span className="sr-only">
-                , {prov.split ? `ficha de ${prov.ficha}, archivo de ${prov.archivo}` : prov.archivo},{" "}
+                , {provText},{" "}
               </span>
               <span
                 className="src"
@@ -191,6 +188,7 @@ export const ResultRow = memo(function ResultRow({ t, i, query, busy, downloaded
 
   return (
     <li
+      ref={visRef}
       className={cx("res", isCurrent && "is-current", resolving && "is-resolving")}
       style={{ "--i": i }}
       data-k={rowKey(t)}
@@ -198,13 +196,13 @@ export const ResultRow = memo(function ResultRow({ t, i, query, busy, downloaded
       onContextMenu={(e) => {
         if (!onMenu) return;
         e.preventDefault();
-        const el = e.currentTarget.querySelector(".res__main") || e.currentTarget;
+        const el = mainEl(e);
         onMenu(t, el, { x: e.clientX, y: e.clientY });
       }}
       onKeyDown={(e) => {
         if (!onMenu || !(e.shiftKey && e.key === "F10") && e.key !== "ContextMenu") return;
         e.preventDefault();
-        const el = e.currentTarget.querySelector(".res__main") || e.currentTarget;
+        const el = mainEl(e);
         const r = el.getBoundingClientRect();
         onMenu(t, el, { x: r.left + 24, y: r.bottom });
       }}
