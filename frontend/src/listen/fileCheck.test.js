@@ -84,7 +84,7 @@ describe("provText", () => {
   });
 
   it("names both when they differ", () => {
-    expect(provText(rec("match"))).toBe("Ficha: iTunes · Archivo: YouTube");
+    expect(provText(rec("match"))).toBe("Datos: iTunes · Archivo: YouTube");
   });
 
   it("is empty without a record or with a source it does not know", () => {

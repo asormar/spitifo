@@ -24,18 +24,18 @@ const SaveHeart = lazy(() => import("../listen/SaveHeart.jsx"));
    motor que ve useDock (la del telefono es MiniPlayer): transporte a la
    izquierda, una pantallita "LCD" en el centro (portada, tiempo, titulo,
    tiempo que falta y la barra de progreso pegada al borde de abajo) y silencio,
-   volumen, Cola y Ficha a la derecha. Aparece con una pista y se esconde
+   volumen, Cola y Datos a la derecha. Aparece con una pista y se esconde
    mientras el video esta abierto; la columna de "Ahora suena" no la tapa (la
    barra es su transporte).
 
-   La pastilla de veredicto de la pista abre la Ficha (no la alterna). La
-   portada abre "Ahora suena". Cola y Ficha abren su pestana y son
+   La pastilla de veredicto de la pista abre Datos (no la alterna). La
+   portada abre "Ahora suena". Cola y Datos abren su pestana y son
    interruptores: `tab` es la pestana que se ve (-1 = ninguna) y pulsar la que
    esta a la vista cierra la columna (onOpen(tab, true)).
    ------------------------------------------------------------------------- */
 
 export default function PlayerBar({ onOpen, npOpen, tab }) {
-  /* La pestana la lee aqui, no en App: asi cambiar de Cola a Ficha no
+  /* La pestana la lee aqui, no en App: asi cambiar de Cola a Datos no
      reconstruye todo el shell por encima de la barra. */
   const panelOpen = usePanel((s) => s.open);
   const panelTab = usePanel((s) => s.tab);
@@ -102,7 +102,7 @@ export default function PlayerBar({ onOpen, npOpen, tab }) {
         <Volume className="dock__vol" />
         {[
           [1, "Cola", "Queue"],
-          [2, "Ficha del archivo", "File"],
+          [2, "Datos del archivo", "File"],
         ].map(([i, label, name]) => (
           <button
             key={i}

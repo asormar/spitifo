@@ -89,7 +89,7 @@ export function fileFacts(entry, { plays = 0, storage = "", now = new Date(), fu
   const split = full || sheet;
   if (SRC[entry.metaSrc]) {
     if (split) {
-      rows.push({ k: "Ficha", v: SRC[entry.metaSrc] });
+      rows.push({ k: "Datos", v: SRC[entry.metaSrc] });
       rows.push({ k: "Archivo", v: SRC[entry.fileSrc] || SRC[entry.metaSrc] });
     } else {
       rows.push({ k: "Procedencia", v: provText(entry) });

@@ -20,7 +20,7 @@ export function provText(entry) {
   const meta = SRC[entry?.metaSrc];
   if (!meta) return "";
   const file = SRC[entry.fileSrc];
-  return file && file !== meta ? `Ficha: ${meta} · Archivo: ${file}` : meta;
+  return file && file !== meta ? `Datos: ${meta} · Archivo: ${file}` : meta;
 }
 
 /* La frase bajo la pastilla. `card`: la tarjeta de Ahora suena (con la

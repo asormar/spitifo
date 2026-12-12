@@ -33,7 +33,7 @@ export function songMenuGroups(entry, { fmt = "m4a", closePlayer = false, pc = f
 
   const file = [PHOTO_ITEM];
   /* La ficha del archivo solo existe cuando la cancion lo tiene descargado. */
-  if (downloaded) file.push(mi("file", "File", pc ? "Ver la ficha del archivo" : "Ficha del archivo"));
+  if (downloaded) file.push(mi("file", "File", pc ? "Ver los datos del archivo" : "Datos del archivo"));
 
   return menuGroups({
     library,

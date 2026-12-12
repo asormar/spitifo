@@ -24,10 +24,10 @@ import { fileFacts, readReco, relatedTo } from "./nowInfo.js";
    y, si hay, el mapa).
    ------------------------------------------------------------------------- */
 
-/* "Ficha del archivo": el veredicto con su frase y, de la fila de la biblioteca,
+/* "Datos del archivo": el veredicto con su frase y, de la fila de la biblioteca,
    de donde salen los datos, el formato, tamano, duracion, donde esta guardada y
    cuantas veces se ha oido. Solo canciones de la biblioteca. `full` (la
-   pestana Ficha) separa Ficha y Archivo y suma el nombre y la fecha. */
+   pestana Datos) separa Ficha y Archivo y suma el nombre y la fecha. */
 export function FichaCard({ track, full = false, onReveal }) {
   const { model } = useListen();
   const entry = model.byKey.get(track.key);
@@ -39,8 +39,8 @@ export function FichaCard({ track, full = false, onReveal }) {
   if (!rows.length) return null;
 
   return (
-    <section className="ncard" aria-label="Ficha del archivo">
-      <h3 className="ncard__h">Ficha del archivo</h3>
+    <section className="ncard" aria-label="Datos del archivo">
+      <h3 className="ncard__h">Datos del archivo</h3>
       <VerdictPill v={filePill(entry)} />
       <p className="ncard__p">{checkText(entry, { card: true })}</p>
       <dl className="dfacts ncard__facts">
@@ -143,8 +143,8 @@ export function GenresCard({ artist }) {
   );
 }
 
-/* Las tarjetas de la vista principal, cada una independiente. La ficha del
-   archivo ya no se repite aqui: solo se pinta en la pestana Ficha (con `full`). */
+/* Las tarjetas de la vista principal, cada una independiente. Los datos del
+   archivo ya no se repiten aqui: solo se pintan en la pestana Datos (con `full`). */
 export default function NowCards({ artist, trackKey }) {
   return (
     <>

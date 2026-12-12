@@ -123,7 +123,7 @@ describe("pickResultAction: acciones del ⋯ con callbacks inyectados", () => {
     expect(onSave).toHaveBeenCalledWith(t);
   });
 
-  it("«Ver ficha» en Buscar cierra el menu y abre la hoja", async () => {
+  it("«Ver datos» en Buscar cierra el menu y abre la hoja", async () => {
     const n = nav();
     await pickResultAction("ficha", { t, nav: n, show: vi.fn(), anchor: "ancla" });
     expect(n.back).toHaveBeenCalledOnce();
@@ -131,7 +131,7 @@ describe("pickResultAction: acciones del ⋯ con callbacks inyectados", () => {
     expect(n.goTo).not.toHaveBeenCalled();
   });
 
-  it("«Ver ficha» del menu de Ahora suena abre la hoja encima sin cerrar la vista", async () => {
+  it("«Ver datos» del menu de Ahora suena abre la hoja encima sin cerrar la vista", async () => {
     const n = nav();
     const replace = vi.fn();
     await pickResultAction("ficha", {
