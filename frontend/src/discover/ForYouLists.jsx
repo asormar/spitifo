@@ -111,7 +111,7 @@ function RowMenu({ name, onPick, listRef }) {
     el.querySelector("button").focus({ preventScroll: true });
     /* En la hoja la lista llega mas abajo que la ventana: el borde es el de la
        barra de pestanas (en ancho no hay y `height` es 0). */
-    const nav = document.querySelector(".tabbar, .dots")?.getBoundingClientRect();
+    const nav = document.querySelector(".tabbar")?.getBoundingClientRect();
     const edge = Math.min(
       (listRef.current || document.documentElement).getBoundingClientRect().bottom,
       nav?.height ? nav.top : Infinity

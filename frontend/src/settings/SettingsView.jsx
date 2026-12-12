@@ -29,11 +29,6 @@ const THEME_OPTIONS = [
   { id: "dark", label: "Oscuro" },
 ];
 
-const NAV_OPTIONS = [
-  { id: "tabs", label: "Pestañas" },
-  { id: "swipe", label: "Páginas deslizables" },
-];
-
 const YES_NO = [
   { id: "no", label: "No" },
   { id: "yes", label: "Sí" },
@@ -109,7 +104,7 @@ function ChipRadio({ label, options, value, onPick }) {
    cabecera de Inicio y el boton atras del telefono la cierra (App escucha popstate).
    Es UNA pagina de secciones (h1 + cuatro h2), no subpaginas: los destinos de
    `focus` son un scrollIntoView con el foco en el titulo. */
-export default function SettingsView({ active, focus, onClose, onChanged, phoneNav, onPhoneNav }) {
+export default function SettingsView({ active, focus, onClose, onChanged }) {
   const storageRef = useRef(null);
   const storageHeadRef = useRef(null);
   const cookiesRef = useRef(null);
@@ -353,20 +348,6 @@ export default function SettingsView({ active, focus, onClose, onChanged, phoneN
             <ChipRadio label="Vibraciones" options={ON_OFF} value={hapticsOn} onPick={setHaptics} />
             <p className="settings__note">Solo confirmaciones, en el teléfono.</p>
           </div>
-          {/* Solo en el telefono: en el escritorio la navegacion es el menu
-              lateral y la barra de arriba. El ajuste se guarda igual. */}
-          {!pc && (
-            <div className="settings__row">
-              <p className="settings__label">Navegación en el teléfono</p>
-              <ChipRadio
-                label="Navegación en el teléfono"
-                options={NAV_OPTIONS}
-                value={phoneNav}
-                onPick={onPhoneNav}
-              />
-              <p className="settings__note">Solo en teléfonos. Se guarda en este dispositivo.</p>
-            </div>
-          )}
         </div>
       </section>
 

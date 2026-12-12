@@ -18,8 +18,6 @@ import {
   npState,
   pageOf,
   pagesOf,
-  readPhoneNav,
-  readSwipeHint,
   readView,
   replaceTop,
   stackAfterPop,
@@ -31,8 +29,6 @@ import {
   viewKey,
   withStack,
   writePage,
-  writeSwipeHint,
-  writePhoneNav,
   writeRoute,
   writeView,
 } from "./navigation.js";
@@ -859,49 +855,5 @@ describe("inSwipeEdge", () => {
   it("accepts an adjustable edge and ignores a missing rect", () => {
     expect(inSwipeEdge(30, rect, 40)).toBe(true);
     expect(inSwipeEdge(100, null)).toBe(false);
-  });
-});
-
-describe("phone navigation preference", () => {
-  it("defaults to swipe when storage is missing", () => {
-    vi.stubGlobal("localStorage", undefined);
-    expect(readPhoneNav()).toBe("swipe");
-  });
-
-  it("reads and writes the stored value", () => {
-    const store = new Map();
-    vi.stubGlobal("localStorage", {
-      getItem: (key) => store.get(key) ?? null,
-      setItem: (key, value) => store.set(key, value),
-    });
-    writePhoneNav("swipe");
-    expect(store.get("spitifo.phoneNav")).toBe("swipe");
-    expect(readPhoneNav()).toBe("swipe");
-    store.set("spitifo.phoneNav", "otra-cosa");
-    expect(readPhoneNav()).toBe("swipe");
-  });
-
-  it("survives storage that throws", () => {
-    vi.stubGlobal("localStorage", {
-      getItem() {
-        throw new Error("blocked");
-      },
-      setItem() {
-        throw new Error("blocked");
-      },
-    });
-    expect(readPhoneNav()).toBe("swipe");
-    expect(() => writePhoneNav("swipe")).not.toThrow();
-  });
-
-  it("la pista del swipe se muestra una sola vez", () => {
-    const store = new Map();
-    vi.stubGlobal("localStorage", {
-      getItem: (key) => store.get(key) ?? null,
-      setItem: (key, value) => store.set(key, value),
-    });
-    expect(readSwipeHint()).toBe(true);
-    writeSwipeHint();
-    expect(readSwipeHint()).toBe(false);
   });
 });
