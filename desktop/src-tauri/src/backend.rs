@@ -5,38 +5,89 @@
 //! every request without the per-launch secret (`SPITIFO_TOKEN`). The shell
 //! waits for that line and then points the window at the backend, which serves
 //! the React UI exactly as in the browser version.
+//!
+//! The sidecar starts from a plugin, in `Builder::build`, and not from the
+//! `setup` hook: Tauri creates the window (and with it WebView2, which takes
+//! most of a second) after the plugins and before `setup`, so spawning from
+//! `setup` made the two run one after the other. Now they overlap, and the
+//! window is handed over by `attach` whenever it exists.
 
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use tauri::{AppHandle, Manager, Url, WebviewWindow};
+use tauri::plugin::TauriPlugin;
+use tauri::{AppHandle, Manager, Url, WebviewWindow, Wry};
 
 const READY_PREFIX: &str = "SPITIFO_READY port=";
 /// The first launch after install can be slow while antivirus scans the
 /// unpacked Python runtime.
 const READY_TIMEOUT: Duration = Duration::from_secs(60);
 
+/// The window, which may be created after the sidecar is already running: the
+/// threads that need it wait here until `attach` puts it in.
+#[derive(Default)]
+struct WindowSlot {
+    window: Mutex<Option<WebviewWindow>>,
+    created: Condvar,
+}
+
+impl WindowSlot {
+    fn put(&self, window: WebviewWindow) {
+        *self.window.lock().unwrap() = Some(window);
+        self.created.notify_all();
+    }
+
+    fn wait(&self) -> WebviewWindow {
+        let mut guard = self.window.lock().unwrap();
+        loop {
+            if let Some(window) = guard.as_ref() {
+                return window.clone();
+            }
+            guard = self.created.wait(guard).unwrap();
+        }
+    }
+}
+
 /// The running sidecar, so it can be killed when the app exits.
 #[derive(Default)]
-pub struct Backend(Mutex<Option<Child>>);
+pub struct Backend {
+    child: Mutex<Option<Child>>,
+    slot: Arc<WindowSlot>,
+}
 
 impl Backend {
     pub fn stop(&self) {
-        if let Some(mut child) = self.0.lock().unwrap().take() {
+        if let Some(mut child) = self.child.lock().unwrap().take() {
             let _ = child.kill();
             let _ = child.wait();
         }
     }
 }
 
-/// Spawns the sidecar and navigates `window` to it once it is ready.
-pub fn start(app: &AppHandle, window: WebviewWindow) -> Result<(), String> {
+/// Starts the sidecar while the app is still being built, before the window
+/// exists. Register it with `Builder::plugin`.
+pub fn plugin() -> TauriPlugin<Wry> {
+    tauri::plugin::Builder::new("spitifo-backend")
+        .setup(|app, _api| {
+            app.manage(Backend::default());
+            start(app).map_err(Into::into)
+        })
+        .build()
+}
+
+/// Gives the sidecar the window to navigate once the backend answers.
+pub fn attach(app: &AppHandle, window: WebviewWindow) {
+    app.state::<Backend>().slot.put(window);
+}
+
+/// Spawns the sidecar. The window arrives later through `attach`.
+fn start(app: &AppHandle) -> Result<(), String> {
     let resources = app.path().resource_dir().map_err(|e| e.to_string())?;
     let library = app
         .path()
@@ -51,12 +102,14 @@ pub fn start(app: &AppHandle, window: WebviewWindow) -> Result<(), String> {
     let mut child = spawn(&resources, &library, &log_path, &token)
         .map_err(|e| format!("No se pudo iniciar el backend: {e}"))?;
     let stdout = child.stdout.take().expect("stdout is piped");
-    app.state::<Backend>().0.lock().unwrap().replace(child);
+    let backend = app.state::<Backend>();
+    backend.child.lock().unwrap().replace(child);
+    let slot = backend.slot.clone();
 
     let settled = Arc::new(AtomicBool::new(false));
 
     let reader_settled = settled.clone();
-    let reader_window = window.clone();
+    let reader_slot = slot.clone();
     let reader_log = log_path.clone();
     thread::spawn(move || {
         let mut lines = BufReader::new(stdout).lines();
@@ -68,6 +121,7 @@ pub fn start(app: &AppHandle, window: WebviewWindow) -> Result<(), String> {
                 return;
             }
             let url = format!("http://127.0.0.1:{}/?token={token}", port.trim());
+            let reader_window = reader_slot.wait();
             match Url::parse(&url) {
                 Ok(url) => {
                     if let Err(e) = reader_window.navigate(url) {
@@ -82,7 +136,7 @@ pub fn start(app: &AppHandle, window: WebviewWindow) -> Result<(), String> {
         for _ in lines {}
         if !reader_settled.swap(true, Ordering::SeqCst) {
             fail(
-                &reader_window,
+                &reader_slot.wait(),
                 &format!(
                     "El backend se cerró al iniciar.\nDetalles en {}",
                     reader_log.display()
@@ -95,7 +149,7 @@ pub fn start(app: &AppHandle, window: WebviewWindow) -> Result<(), String> {
         thread::sleep(READY_TIMEOUT);
         if !settled.swap(true, Ordering::SeqCst) {
             fail(
-                &window,
+                &slot.wait(),
                 &format!(
                     "El backend no respondió en {} s.\nDetalles en {}",
                     READY_TIMEOUT.as_secs(),
