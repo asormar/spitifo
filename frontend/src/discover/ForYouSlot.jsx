@@ -13,13 +13,10 @@ import { useReco, visibleArtists } from "./reco.js";
    que el panel (la camara ya encuadra para ese espacio), asi que nada se mueve.
    ------------------------------------------------------------------------- */
 
-const plural = (n) => `${n} ${n === 1 ? "artista" : "artistas"}`;
-
 /* El texto del titulo del panel. */
 export function panelHead(rec) {
   const count = visibleArtists(rec.artists, rec.hidden).length;
-  if (count === 0 && rec.status.running) return "Para ti · Conociendo tus artistas…";
-  return count ? `Para ti · ${plural(count)}` : "Para ti";
+  return count ? `Para ti · ${count} ${count === 1 ? "artista" : "artistas"}` : "Para ti";
 }
 
 /* El titulo, el mismo en el marco y en el panel. */

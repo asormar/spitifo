@@ -249,7 +249,7 @@ export const SongRow = memo(function SongRow({
 
   const lib = table === "lib";
   /* Tabla de pagina: sin portada ni album. */
-  const page = table === "trk" || table === "lst";
+  const page = typeof table === "string" && !lib;
   /* Las tablas de canciones llevan la columna Verificacion (siempre, con
      «Coincide»); fuera de ellas, la pastilla va antes de la duracion. */
   const checked = lib || page;
@@ -276,21 +276,25 @@ export const SongRow = memo(function SongRow({
   const videoTag = video && (
     <span className="tag">{entry.hasAudio ? "Vídeo" : "Vídeo sin audio"}</span>
   );
-  const metaNode =
-    !lib && !sub && onEntity ? (
-      <>
-        {videoTag}
-        {artist && <span {...entityLink("artista", artist)}>{artist}</span>}
-        {artist && album && <span aria-hidden="true"> · </span>}
-        {album && <span {...entityLink("álbum", album)}>{album}</span>}
-        {wait && ` · ${READING}`}
-      </>
-    ) : (
-      <>
-        {videoTag}
-        {meta}
-      </>
-    );
+  const here = !video && entry.downloaded && (
+    <span className="here"><Icon name="ArrowCircleDown:fill" size="sm" />En este dispositivo</span>
+  );
+  const metaNode = (
+    <>
+      {here}
+      {videoTag}
+      {!lib && !sub && onEntity && (meta || video) ? (
+        <>
+          {artist && <span {...entityLink("artista", artist)}>{artist}</span>}
+          {artist && album && <span aria-hidden="true"> · </span>}
+          {album && <span {...entityLink("álbum", album)}>{album}</span>}
+          {wait && ` · ${READING}`}
+        </>
+      ) : (
+        meta
+      )}
+    </>
+  );
   const tone = coverTone(artist, album);
   const dur = wait ? "–:––" : entry.duration ? clock(Math.round(entry.duration)) : null;
   const artRec = useArtRecord(songTarget(entry));
@@ -351,10 +355,9 @@ export const SongRow = memo(function SongRow({
         </ArtBox>
       )}
       <RowTxt title={title} hidden={linked || undefined}>
-        {(video || meta) && <span className="srow__m">{metaNode}</span>}
+        {(video || meta || here) && <span className="srow__m">{metaNode}</span>}
       </RowTxt>
       {!table && pill && <VerdictPill v={pill} />}
-      {!video && entry.downloaded && <span className={cx("srow__dl", table && "srow__dl--t")} aria-hidden="true" />}
       {/* La duración tiene su propia columna aunque la fila lleve número de
           pista: en teléfono antes no se veía (U7). */}
       {!table && dur && <span className="srow__d">{dur}</span>}
@@ -445,7 +448,7 @@ export const SongRow = memo(function SongRow({
       {linked && body}
       </Box>
       {lib && cell("artista", artist)}
-      {table && (wait ? <span className="srow__c">{READING}</span> : cell("álbum", album))}
+      {table && table !== "alb" && (wait ? <span className="srow__c">{READING}</span> : cell("álbum", album))}
       {page && <span className="srow__c c-add">{addedOn(entry.added)}</span>}
       {checked && <span className="srow__v c-ver">{pill && <VerdictPill v={pill} />}</span>}
       {table && <span className="srow__c srow__d">{dur}</span>}

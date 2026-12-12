@@ -33,7 +33,7 @@ export default function MissingRow({ num, title, table, onOpen, prefetch }) {
           Descargar
         </button>
       </div>
-      {table && <><span className="srow__c" /><span className="srow__c c-add" /></>}
+      {table && <span className="srow__c c-add" />}
       {table && <span className="srow__v c-ver" />}
       {table && <span className="srow__c srow__d" />}
       {table && <span />}

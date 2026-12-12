@@ -504,7 +504,8 @@ export default function ForYou({
     <>
       {/* Lo que diferencia el producto va arriba, no tras toda la lista. */}
       <p className="fy-privacy">
-        Privado: calculado en tu dispositivo con MusicBrainz y ListenBrainz. Tu historial no sale de aquí.
+        <Icon name="LockSimple" size="sm" />
+        Privado: se calcula en tu dispositivo con MusicBrainz y ListenBrainz. Tu historial no sale de aquí.
       </p>
       {tab === "art" ? (
         rows.length === 0 ? (

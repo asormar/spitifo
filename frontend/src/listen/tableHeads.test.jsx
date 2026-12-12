@@ -69,6 +69,7 @@ const row = (props) => (
 const ROWS = {
   /* El menú ⋯ cuenta; en una lista también el asa y «Quitar». */
   trk: () => row({ table: "trk" }),
+  alb: () => row({ table: "alb", sub: "" }),
   lst: () => row({ table: "lst", onRemove: noop, drag: { handleProps: {}, dragging: false } }),
   lib: () => row({ table: "lib", num: undefined }),
   top: () => row({ table: true, num: undefined, rank: 1, sub: "ROSALÍA · 2 reproducciones" }),
@@ -80,9 +81,9 @@ describe("la cabecera tiene tantos hijos como columnas pinta la fila", () => {
     expect(head).toBe(await kids(ROWS[kind]()));
   });
 
-  it("la fila que falta de un álbum (trk) también", async () => {
-    const head = await kids(<SortableHead kind="trk" sort={null} onSort={noop} />);
-    expect(await kids(<MissingRow num={3} title="Candy" table="trk" />)).toBe(head);
+  it("la fila que falta de un álbum (alb) también", async () => {
+    const head = await kids(<SortableHead kind="alb" sort={null} onSort={noop} />);
+    expect(await kids(<MissingRow num={3} title="Candy" table="alb" />)).toBe(head);
   });
 
   it("con la columna de selección de una lista, cabecera y fila suman uno", async () => {
@@ -101,8 +102,13 @@ describe("los títulos de la cabecera son los de la fila", () => {
     return dom.root.childNodes[0].childNodes.map((n) => n.textContent.trim()).filter(Boolean);
   };
 
-  it.each(["trk", "lst"])("%s: # · Título · Álbum · Añadido · Verificación · Duración", async (kind) => {
-    expect(await titles(kind)).toEqual(["#", "Título", "Álbum", "Añadido", "Verificación", "Duración"]);
+  it.each([
+    ["trk", ["#", "Título", "Álbum", "Añadido", "Verificación", "Duración"]],
+    ["lst", ["#", "Título", "Álbum", "Añadido", "Verificación", "Duración"]],
+    /* T92.5: en un álbum la columna Álbum se va (se repetiría en cada fila). */
+    ["alb", ["#", "Título", "Añadido", "Verificación", "Duración"]],
+  ])("%s: %j", async (kind, expected) => {
+    expect(await titles(kind)).toEqual(expected);
   });
 
   it("Verificación no ordena y las demás sí", async () => {
@@ -111,10 +117,23 @@ describe("los títulos de la cabecera son los de la fila", () => {
     expect(sorts).toEqual(["Título", "Álbum", "Añadido", "Duración"]);
   });
 
+  it("en un álbum tampoco se ordena por Álbum: esa columna no está", async () => {
+    await act(() => render(<SortableHead kind="alb" sort={null} onSort={noop} />, dom.root));
+    const sorts = dom.root.tags("button").map((b) => b.textContent.trim());
+    expect(sorts).toEqual(["Título", "Añadido", "Duración"]);
+  });
+
   it("la fila pinta el álbum y la fecha de cuando se añadió", async () => {
     await act(() => render(row({ table: "trk" }), dom.root));
     const text = dom.root.textContent;
     expect(text).toContain("El mal querer");
+    expect(text).toMatch(/12\s+nov/);
+  });
+
+  it("la fila de un álbum (alb) no repite el álbum y sí pinta la fecha", async () => {
+    await act(() => render(row({ table: "alb", sub: "" }), dom.root));
+    const text = dom.root.textContent;
+    expect(text).not.toContain("El mal querer");
     expect(text).toMatch(/12\s+nov/);
   });
 });
@@ -209,7 +228,7 @@ describe("la tabla de la ficha se estrecha sin aplastar el título", () => {
     return null;
   };
   const colsOf = (body, kind) =>
-    body?.match(new RegExp(`\\.thd--${kind},\\s*\\.srow--${kind}\\s*\\{[^}]*--cols:\\s*([^;]+);`))?.[1];
+    body?.match(new RegExp(`\\.thd--${kind},\\s*(?:\\.\\w[\\w-]*\\s+)?\\.srow--${kind}\\s*\\{[^}]*--cols:\\s*([^;]+);`))?.[1];
   /* Pistas de la rejilla: palabras de primer nivel (minmax(0, 2fr) es una). */
   const tracks = (cols) => cols.replace(/\([^)]*\)/g, "()").trim().split(/\s+/).length;
   const hides = (body) => [...(body || "").matchAll(/\.dmain \.(c-[a-z]+)\s*\{\s*display:\s*none;?\s*\}/g)].map((m) => m[1]);
@@ -247,22 +266,22 @@ describe("la tabla de la ficha se estrecha sin aplastar el título", () => {
       await act(() => render(null, dom.root));
       return out;
     };
-    for (const kind of ["trk", "lst"]) {
+    for (const kind of ["trk", "lst", "alb"]) {
       const head = await classes(<SortableHead kind={kind} sort={null} onSort={noop} />);
       expect(head.filter(Boolean)).toEqual(["c-add", "c-ver"]);
       expect(await classes(ROWS[kind]())).toEqual(head);
     }
-    expect(await classes(<MissingRow num={3} title="Candy" table="trk" />))
-      .toEqual(await classes(<SortableHead kind="trk" sort={null} onSort={noop} />));
+    expect(await classes(<MissingRow num={3} title="Candy" table="alb" />))
+      .toEqual(await classes(<SortableHead kind="alb" sort={null} onSort={noop} />));
   });
 
-  it.each(TRAMOS.flatMap(([px]) => ["trk", "lst"].map((kind) => [kind, px])))(
+  it.each(TRAMOS.flatMap(([px]) => ["trk", "lst", "alb"].map((kind) => [kind, px])))(
     "%s por debajo de %s px: cabecera y filas pintan tantas celdas como columnas",
     async (kind, px) => {
       const cols = tracks(colsAt(kind, px));
       expect(await visible(<SortableHead kind={kind} sort={null} onSort={noop} />, px)).toBe(cols);
       expect(await visible(ROWS[kind](), px)).toBe(cols);
-      if (kind === "trk") expect(await visible(<MissingRow num={3} title="Candy" table="trk" />, px)).toBe(cols);
+      if (kind === "alb") expect(await visible(<MissingRow num={3} title="Candy" table="alb" />, px)).toBe(cols);
     }
   );
 });

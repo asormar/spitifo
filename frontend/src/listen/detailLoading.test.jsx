@@ -70,7 +70,7 @@ afterEach(async () => {
 describe("esqueleto mientras llegan las canciones", () => {
   it("con el fetch pendiente, la lista lleva aria-busy y 8 filas esqueleto como mucho", () => {
     const html = toString(page(albumView({ track_count: 20 })));
-    expect(html).toMatch(/class="tcard"[^>]*aria-busy="true"|aria-busy="true"[^>]*class="tcard"/);
+    expect(html).toMatch(/class="tcard[^"]*"[^>]*aria-busy="true"|aria-busy="true"[^>]*class="tcard[^"]*"/);
     expect((html.match(/class="lskel skel/g) ?? [])).toHaveLength(8);
   });
 

@@ -177,12 +177,15 @@
 
 /* La privacidad sube a la cabecera: es la promesa del producto, no un pie. */
 .fy-privacy {
+  display: flex;
+  gap: var(--sp-2);
+  align-items: flex-start;
   margin: 0 var(--sp-3) var(--sp-2);
-  padding-left: var(--sp-3);
-  border-left: 2px solid var(--acc);
   color: var(--mut);
   font: 700 var(--fs-label) / 1.4 var(--font-body);
 }
+
+.fy-privacy svg { flex: none; color: var(--acc); }
 
 .fy-note {
   margin-top: var(--sp-1);

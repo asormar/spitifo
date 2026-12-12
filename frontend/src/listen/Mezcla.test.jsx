@@ -1,14 +1,20 @@
 import { renderToStringAsync } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /* X53: en PC home.css coloca los chips dentro del bloque azul (position:
    absolute); si se pintan fuera, flotan al pie de la ventana. En el telefono
    van debajo de los atajos. */
 let pc = false;
+let engineState = { source: null, playing: false, track: null };
 vi.mock("../shared/viewport.js", () => ({ usePc: () => pc, isPc: () => pc }));
 vi.mock("./history.js", () => ({ useHistory: () => [] }));
 vi.mock("../player/engine.js", () => ({ engine: { getState: () => ({ source: null }), toggle: () => {} } }));
-vi.mock("../player/useEngine.js", () => ({ useEngine: (pick) => pick({ source: null, playing: false }) }));
+vi.mock("../player/useEngine.js", () => ({ useEngine: (pick) => pick(engineState) }));
+
+beforeEach(() => {
+  pc = false;
+  engineState = { source: null, playing: false, track: null };
+});
 
 import Mezcla from "./Mezcla.jsx";
 import { HomeSkeleton } from "./HomeScreen.jsx";
@@ -73,5 +79,32 @@ describe("atajos de Inicio", () => {
     pc = false;
     expect(await count(5)).toBe(5);
     expect(await count(12)).toBe(8);
+  });
+});
+
+/* T92.2: el atajo que suena va teñido (is-current) y lleva las barras tras el
+   título, sonando o en pausa. */
+describe("el atajo que suena", () => {
+  it("sonando: is-current con las barras en marcha", async () => {
+    engineState = { source: "library:Atajos", playing: true, track: { key: entries[0].key } };
+    const html = await mezcla();
+    expect(html).toContain('class="shortcut is-current"');
+    expect(html).toContain('class="eq"');
+    expect(html).toContain("data-on");
+  });
+
+  it("en pausa: is-current con las barras quietas", async () => {
+    engineState = { source: "library:Atajos", playing: false, track: { key: entries[0].key } };
+    const html = await mezcla();
+    expect(html).toContain('class="shortcut is-current"');
+    expect(html).toContain('class="eq"');
+    expect(html).not.toContain("data-on");
+  });
+
+  it("si suena otra canción, ningún atajo va marcado", async () => {
+    engineState = { source: "library:Atajos", playing: true, track: { key: "otra.mp3" } };
+    const html = await mezcla();
+    expect(html).not.toContain("is-current");
+    expect(html).not.toContain('class="eq"');
   });
 });

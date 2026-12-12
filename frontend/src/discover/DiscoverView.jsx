@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { requestSearch } from "../download/searchRequest.js";
 import { subscribeGenre, takeGenre } from "./genreRequest.js";
 import { useShow } from "../listen/Notice.jsx";
+import { usePc } from "../shared/viewport.js";
 import ChromeButtons from "../app/ChromeButtons.jsx";
 import { engine } from "../player/engine.js";
 import ForYouSlot from "./ForYouSlot.jsx";
@@ -47,6 +48,7 @@ const NONE = new Set();
    recomendaciones (una vez por visita y, mientras el servidor siga
    trabajando, cada pocos segundos). */
 export default function DiscoverView({ active = true, onOpenDownload }) {
+  const pc = usePc();
   const [state, setState] = useState(() =>
     mapData ? { status: "ready", data: mapData } : { status: "loading", data: null }
   );
@@ -162,10 +164,14 @@ export default function DiscoverView({ active = true, onOpenDownload }) {
 
   return (
     <>
-      <h1 className="sr-only">Descubrir</h1>
-      <header className="apphead discoverhead">
-        <ChromeButtons className="apphead__gear" />
-      </header>
+      {pc ? (
+        <h1 className="sr-only">Descubrir</h1>
+      ) : (
+        <header className="lhead">
+          <h1 className="lhead__h">Descubrir</h1>
+          <ChromeButtons />
+        </header>
+      )}
       {state.status === "ready" ? (
         <GenreMap
           data={state.data}

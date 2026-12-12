@@ -31,13 +31,18 @@ const guideRemember = () => {
 /* Lo que tapa el panel, siempre con las dos claves. */
 const clean = (o) => ({ right: Math.max(0, o.right || 0), bottom: Math.max(0, o.bottom || 0) });
 
+/* El color de un genero, para las muestras del buscador, la leyenda y la tarjeta. */
+const genreBg = (c) => ({ background: `var(--genre-${c})` });
+
 /* Controles y buscador se corren a la izquierda del panel con esta variable
    del CSS. Se escribe en el nodo y no por estado de React: asi ya esta puesta
    en el primer cuadro y nada salta cuando el panel llega. */
 function paintRoom(el, o) {
   if (!el) return;
-  if (o.right) el.style.setProperty("--fy-right", `${o.right}px`);
-  else el.style.removeProperty("--fy-right");
+  for (const k of ["right", "bottom"]) {
+    if (o[k]) el.style.setProperty(`--fy-${k}`, `${o[k]}px`);
+    else el.style.removeProperty(`--fy-${k}`);
+  }
 }
 
 /* El mapa: lienzo + buscador + zoom + tarjeta del genero elegido.
@@ -101,7 +106,6 @@ export default function GenreMap({
   /* Estado de la muestra del genero elegido: idle | loading | empty | error. */
   const [sample, setSample] = useState({ name: "", status: "idle" });
   const [guide, setGuide] = useState(() => !guideSeen());
-  const [guideAgain, setGuideAgain] = useState(guideSeen);
   const listId = useId();
 
   const results = useMemo(() => searchGenres(data, query, 8), [data, query]);
@@ -371,7 +375,7 @@ export default function GenreMap({
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => goTo(i)}
               >
-                <i style={{ background: `var(--genre-${data.c[i]})` }} aria-hidden="true" />
+                <i style={genreBg(data.c[i])} aria-hidden="true" />
                 {data.names[i]}
               </li>
             ))}
@@ -380,76 +384,64 @@ export default function GenreMap({
       </div>
 
       <div className="gmap__zoom" role="group" aria-label="Zoom del mapa">
-        <button type="button" className="gmap__btn" aria-label="Acercar" onClick={() => engineRef.current?.zoomBy(1.6)}>
-          <Icon name="Plus" size="md" />
-        </button>
-        <button type="button" className="gmap__btn" aria-label="Alejar" onClick={() => engineRef.current?.zoomBy(1 / 1.6)}>
-          <Icon name="Minus" size="md" />
-        </button>
-        <button type="button" className="gmap__btn" aria-label="Ver todo el mapa" onClick={() => engineRef.current?.fit()}>
-          <Icon name="CornersOut" size="md" />
-        </button>
+        {[
+          ["Acercar", "Plus", () => engineRef.current?.zoomBy(1.6)],
+          ["Alejar", "Minus", () => engineRef.current?.zoomBy(1 / 1.6)],
+          ["Ver todo el mapa", "CornersOut", () => engineRef.current?.fit()],
+        ].map(([label, icon, go]) => (
+          <button key={label} type="button" className="gmap__btn" aria-label={label} onClick={go}>
+            <Icon name={icon} size="md" />
+          </button>
+        ))}
       </div>
 
       {guide && (
         <div className="gmap__coach" role="note" aria-label="Guía del mapa">
           <p>
-            Cada punto es un género.
-            <br />
-            Cerca = comparten artistas.
-            <br />
-            Pellizca para acercar.
+            {"Cada punto es un género; los que están cerca comparten artistas."}
+            {narrow ? (
+              " Pellizca para acercar."
+            ) : (
+              <>
+                {" Busca un género para ir a él."}
+                <span className="gmap__coach-keys">Con el teclado: flechas para moverte, + y − para acercar, 0 para verlo todo.</span>
+              </>
+            )}
           </p>
-          <div className="gmap__coach-row">
-            <span>Toca para explorar</span>
-            <button
-              type="button"
-              className="gmap__coach-x"
-              aria-label="Cerrar la guía del mapa"
-              onClick={() => {
-                setGuide(false);
-                setGuideAgain(true);
-                guideRemember();
-              }}
-            >
-              <Icon name="X" size="sm" />
-            </button>
-          </div>
+          <button
+            type="button"
+            className="gmap__coach-x"
+            aria-label="Cerrar la guía"
+            onClick={() => {
+              setGuide(false);
+              guideRemember();
+            }}
+          >
+            <Icon name="X" size="sm" />
+          </button>
         </div>
-      )}
-      {guideAgain && !guide && (
-        <button
-          type="button"
-          className="gmap__coach-again"
-          onClick={() => {
-            setGuide(true);
-            setGuideAgain(false);
-          }}
-        >
-          Mostrar la guía de nuevo
-        </button>
       )}
       {!narrow && legend.shown.length > 0 && (
-        <div className="gmap__legend" role="list" aria-label="Colores de los géneros">
-          {legend.shown.map(({ c, name }) => (
-            <span key={c} className="gmap__legend-i" role="listitem">
-              <i style={{ background: `var(--genre-${c})` }} aria-hidden="true" />
-              {name}
-            </span>
-          ))}
-          {legend.more > 0 && (
-            <span className="gmap__legend-i gmap__legend--more" role="listitem">
-              +{legend.more} más
-            </span>
-          )}
-        </div>
+        <details className="gmap__colors">
+          <summary>Colores de los géneros</summary>
+          <div className="gmap__legend" role="list">
+            {legend.shown.map(({ c, name }) => (
+              <span key={c} className="gmap__legend-i" role="listitem">
+                <i style={genreBg(c)} aria-hidden="true" />
+                {name}
+              </span>
+            ))}
+            {legend.more > 0 && (
+              <span className="gmap__legend-i gmap__legend--more" role="listitem">
+                +{legend.more} más
+              </span>
+            )}
+          </div>
+        </details>
       )}
       {!(narrow && sel >= 0) && (
-        <p className="gmap__note" id={`${listId}-desc`}>
-          Los géneros cercanos comparten artistas.
-          <br />
-          Busca un género para ir a él.
-          <br />
+        <p className="gmap__note sr-only" id={`${listId}-desc`}>
+          Los géneros cercanos comparten artistas. Busca un género para ir a él.
           Flechas: mover. Más y menos: acercar. Cero: ver todo.
         </p>
       )}
@@ -463,7 +455,7 @@ export default function GenreMap({
         >
           <div className="gmap__cardin">
             <div className="gmap__head">
-              <span className="gmap__dot" style={{ background: `var(--genre-${data.c[sel]})` }} aria-hidden="true" />
+              <span className="gmap__dot" style={genreBg(data.c[sel])} aria-hidden="true" />
               <h2 className="gmap__name">{name}</h2>
               <button
                 type="button"
@@ -486,7 +478,7 @@ export default function GenreMap({
                   {rel.map((j) => (
                     <li key={j}>
                       <button type="button" className="gmap__chip" onClick={() => choose(j, "fly")}>
-                        <i style={{ background: `var(--genre-${data.c[j]})` }} aria-hidden="true" />
+                        <i style={genreBg(data.c[j])} aria-hidden="true" />
                         {data.names[j]}
                       </button>
                     </li>
