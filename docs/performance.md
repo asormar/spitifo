@@ -620,6 +620,78 @@ With 8 readers the time per file falls from 5.2 ms to ~1.1 ms in the real
 scan (0.4 ms in isolation); what is left is mutagen's own Python, which holds
 the GIL. 16 readers measured the same as 8.
 
+### Start-up again (2026-12-12, T86)
+
+Measured on `main` (18a0375), nothing real touched: a frozen sidecar built
+from the checkout (`PyInstaller` into a scratch folder), a seeded 300-track
+library (`seed_library.py --count 300 --verdicts`), an empty data dir, headless
+Chrome for the page, and, for the whole launch, the Tauri shell built into a
+scratch target dir with one local change (the library folder read from
+`SPITIFO_BENCH_LIBRARY` instead of `%USERPROFILE%\Music\Spitifo`) and
+`WEBVIEW2_USER_DATA_FOLDER` pointing at a scratch profile. `ui.mjs --launch`'s
+start-up part, medians of 7 runs after one warm-up, A and B interleaved
+because this PC drifts by ±100 ms over a few minutes (other sessions compile
+and test on it).
+
+| Piece (PC, 300 local tracks) | Before | After | Change |
+| --- | --- | --- | --- |
+| Launch to the app's navigation (shell + sidecar) | 0.84 s (0.69–0.95) | **0.48 s** (0.44–0.75) | −0.36 s, −43% |
+| Launch to usable | 1.21 s (1.12–1.28) | **0.94 s** (0.74–1.09) | −0.27 s, −22% |
+| Sidecar alone, `SPITIFO_READY` (frozen) | 0.32–0.36 s | 0.32–0.36 s | same |
+| Importing `backend.app.main` from the venv | 0.34–0.43 s | same | same |
+| First `GET /api/library`, from navigation | 125–150 ms | same | same |
+| First contentful paint, from navigation (WebView2) | 0.40–0.45 s | same | same |
+
+What was found:
+
+- **The shell was the serial part, not the sidecar.** Tauri creates the window
+  (so WebView2, about 0.4 s) after the plugins and before the `setup` hook, and
+  `backend::start` ran in `setup`, so the sidecar only began once the window
+  existed: launch to navigation was the window plus the sidecar. It now starts
+  from a plugin (`backend::plugin`, which runs at the end of
+  `Builder::build`, before the window) and `setup` only hands the window over
+  (`backend::attach`; the thread that reads `SPITIFO_READY` waits on a
+  `Condvar` until the window exists, so it works whichever finishes first).
+  Same environment, same arguments, same failure messages. Launch to
+  navigation went from window + sidecar to the longer of the two.
+- **The sidecar no longer dominates.** Frozen, `SPITIFO_READY` takes 0.32–0.36 s
+  here (the 1.0 s above I could not reproduce today; a frozen `--help`, which imports uvicorn and
+  nothing else, takes 0.17 s). Of the venv's import time, uvicorn (with
+  `click` and its reload supervisors, which the app never uses) is 0.17–0.25 s,
+  `backend.app.main` about 0.10 s, and 54 ms of that is
+  `mimetypes` reading the Windows registry on the first `add_type`.
+  `httpx` and yt-dlp are not imported before `SPITIFO_READY`: `httpx` arrives
+  with `stream.py` after the first library, yt-dlp after it too. With the
+  sidecar overlapped it fits inside the window's 0.4 s, so cutting more import
+  time (a stub for `uvicorn.main`, about 45 ms; `mimetypes` in a thread, about
+  20 ms) would not move the launch on this PC; both stay undone. On a machine
+  where the sidecar takes longer than the window they would.
+- **The page does little before its first paint.** CPU profile of the reload:
+  30 ms of JavaScript, the main thread idle for the rest; in WebView2's trace
+  the renderer's main thread is done at 255 ms after navigation (module
+  evaluation 38 ms, layout 25+17 ms) and the first frame waits for the GPU
+  process (`RasterDecoderImpl::DoEndRasterCHROMIUM` 172 ms, Dawn worker tasks
+  up to 375 ms). A trivial page paints 60–100 ms after navigation in the same
+  shell. Stripping every `backdrop-filter`/`filter`/`mix-blend-mode`, every
+  `box-shadow`, every gradient or every `@font-face` from the built CSS (one
+  at a time, interleaved with the untouched build) did not move the first
+  paint; `--renderer-process-limit=1` did not either. Nothing was changed in the
+  frontend: the bundle is untouched.
+- **Left over:** the 0.4 s of WebView2 creation and the first GPU frame are the
+  floor of the launch now (most of the 0.94 s); the page's own
+  JavaScript and the first `/api/library` (125–150 ms, owned by the library
+  snapshot work) are under it.
+
+To repeat this without the installed app: build the sidecar with
+`python -m PyInstaller desktop/sidecar/spitifo-backend.spec --distpath <scratch>/dist --workpath <scratch>/work`,
+build the shell with `CARGO_TARGET_DIR=<scratch> cargo build --release` from a
+copy of `desktop/src-tauri` (the copy's `tauri.conf.json` with `resources`
+emptied and the library line changed as above), put `backend/`, `frontend/`
+and `ffmpeg/` next to the `spitifo.exe` it produces, and run
+`node scripts/perf/ui.mjs --launch <that exe>` with `SPITIFO_DATA_DIR`,
+`SPITIFO_CACHE_DIR`, `SPITIFO_TEMP_DIR` and `WEBVIEW2_USER_DATA_FOLDER` set to
+scratch folders.
+
 ## Música search (2026-11-20)
 
 `_search_matched` used to wait for iTunes before searching YouTube, although the

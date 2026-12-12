@@ -8,12 +8,13 @@ use tauri::{Manager, RunEvent};
 
 fn main() {
     tauri::Builder::default()
-        .manage(Backend::default())
+        // Starts the sidecar before the window is created, so the two overlap.
+        .plugin(backend::plugin())
         .setup(|app| {
             let window = app
                 .get_webview_window("main")
                 .expect("main window is declared in tauri.conf.json");
-            backend::start(app.handle(), window)?;
+            backend::attach(app.handle(), window);
             Ok(())
         })
         .build(tauri::generate_context!())
