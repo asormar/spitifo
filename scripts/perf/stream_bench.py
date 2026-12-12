@@ -20,7 +20,9 @@ to the audio element's `playing` (or `seeked`) event:
 - `seek`: move the bar to 60 % of the song, 8 s later;
 - `tap`: a search result nobody prepared, tapped: the row's pointerdown
   prepares it (as `resultPlayback.js` does) 100 ms before the click;
-- `hover`: the same with the mouse resting 400 ms on the row first.
+- `hover`: the same with the mouse resting 400 ms on the row first;
+- `visible`: a row already on screen (no hover, no touch): its stream is
+  prepared when it becomes visible and the tap counts from the play call.
 
 `tap` and `hover` count from the click. On a checkout without the pointer
 intent, pass `--no-intent`: then nothing is prepared before the click.
@@ -79,8 +81,8 @@ QUERIES = [
     "The Strokes Last Nite audio", "Cafe Tacvba Eres audio",
 ]
 QUEUE_LEN = 8
-#: Two more songs per round play as lone search results (`tap`, `hover`).
-ROUND_LEN = QUEUE_LEN + 2
+#: Three more songs per round play as lone results: `visible`, `tap`, `hover`.
+ROUND_LEN = QUEUE_LEN + 3
 #: pointerdown -> click of a tap or a mouse click, and mouse dwell before one.
 TAP_LEAD_MS = 100
 HOVER_LEAD_MS = 400
@@ -88,7 +90,8 @@ HOVER_LEAD_MS = 400
 ENTRY = """
 import { createEngine } from "./src/player/engine.js";
 import { bindStreamPrefetch } from "./src/player/streamPrefetch.js";
-window.__bench = { createEngine, bindStreamPrefetch };
+import { prepareVisibleStream, watchVisible } from "./src/listen/rows.jsx";
+window.__bench = { createEngine, bindStreamPrefetch, prepareVisibleStream, watchVisible };
 """
 
 PAGE = """<!doctype html><meta charset="utf-8"><title>stream bench</title>
@@ -155,6 +158,18 @@ PAGE = """<!doctype html><meta charset="utf-8"><title>stream bench</title>
     t0 = performance.now();
     engine.seek(dur * 0.6);
     out.seek = await waitFor("seeked", t0, q[5].src);
+    await sleep(1500);
+    /* Visible row, no hover or touch: watchVisible prepares it on sight. */
+    const visTrack = all[10];
+    const vel = document.createElement("div");
+    vel.dataset.streamUrl = visTrack.result.extra.webpage_url;
+    document.body.append(vel);
+    if (intent) window.__bench.watchVisible(vel);
+    await sleep(1200);
+    t0 = performance.now();
+    engine.play(visTrack, { queue: [visTrack], index: 0 });
+    out.visible = await waitFor("playing", t0, visTrack.src);
+    vel.remove();
     await sleep(1500);
     for (const [name, lead, track] of [["tap", 100, all[8]], ["hover", 400, all[9]]]) {
       if (intent) prepare(track);

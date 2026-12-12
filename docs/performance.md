@@ -1471,6 +1471,39 @@ The first play right after start (`--warm-s 1`, the warm-up not done yet)
 went 1,039 → 901 ms in one run each: it still pays a cold extraction, and
 the warm-up waits 4 s on purpose so it does not compete with start-up.
 
+### Visible rows prepare their stream (2026-12-12, T87)
+
+A phone has no hover, so a tap on a streamed song that nobody prepared paid
+the full resolve (~150-250 ms on this PC). Now the first visible rows of a
+playlist, album or artist page prepare their stream when they enter the
+screen (`useVisibleStream` in `listen/rows.jsx`, one shared
+IntersectionObserver for every row, one prepare per frame), on top of what
+Buscar already did (its first two results and the pointer intent). Every
+speculative prepare from a row goes through one gate: at most 2 in flight
+and 60 starts per minute for the whole session, and nothing at all on
+mobile data or with Save-Data on (`navigator.connection`). What the gate
+turns away is not marked, so the tap or the pointer intent can still
+prepare it. Measured with `stream_bench.py --rounds 3 --requests`, medians
+of 3 rounds, same evening and conditions as the tables above; the new
+`visible` case shows a row on screen with no hover or touch, waits 1.2 s
+and taps it. Before, that tap is the cold play of the same song:
+
+| Measure | Before | After | |
+| --- | --- | --- | --- |
+| Tap a visible row, no hover (bench `visible` vs cold) | 248.7 ms | 11.7 ms | ×21 |
+| Tap a search result (bench `tap`, 100 ms pointer lead) | 152.6 ms | 132.3 ms | same within network variance |
+| Cold play, first of the session | 248.7 ms | 242.6 ms | unchanged (network-bound) |
+| Click after resting the mouse (bench `hover`) | 12.5 ms | 10.9 ms | already prepared |
+
+Backend resolves in the after run: 32, median 125 ms (before: 29, median
+156 ms). Size: total JS 581,922 → 583,097 B (+1,175 B) over the 582,000 B
+budget by 1,097 B, reported here as decided for this task;
+`scripts/perf/budgets.json` does not move. The growth is the gate, the
+observer and the row hooks in `listen/rows.jsx`, partly offset by shared
+row pieces (`Grip`, `RemoveBtn`, `RowTxt`, `ArtBox`, `RowImg`) factored
+out of `SongRow`/`QueueRow`/`Thumb` and a deduplicated provenance text in
+`ResultRow`. Entry JS does not move (177,915 → 177,924 B, same file).
+
 ## Android battery and background cost (2026-11-25)
 
 Reproduced from the code, not from a device profile: no Pixel or

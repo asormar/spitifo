@@ -1,7 +1,8 @@
-import { Fragment, memo } from "react";
+import { Fragment, memo, useEffect, useRef } from "react";
 import { cx, initial } from "../shared/ui.jsx";
-import { keyUrl } from "../shared/api.js";
-import { addBoundedSet } from "../shared/bounded.js";
+import { API, keyUrl } from "../shared/api.js";
+import { PREPARE_TTL_MS, addBoundedSet, askOnce } from "../shared/bounded.js";
+import { onMobileData, streamQualityParam } from "../settings/playbackSettings.js";
 import { clock } from "../shared/format.js";
 import { coverTone, toneClass, toneVars } from "../shared/cover.js";
 import { VerdictPill } from "../shared/Verdict.jsx";
@@ -71,12 +72,120 @@ export const linkProps = (kind, name, go, cls) => {
   };
 };
 
+/* Piezas que comparten SongRow y QueueRow (y Thumb, en Buscar): el asa de
+   arrastre, el boton de quitar, el texto de dos lineas, la caja de la
+   portada y la imagen miniatura. Una sola copia de cada una. */
+const Grip = ({ label, handleRef, handleProps }) => (
+  <button type="button" ref={handleRef} className="qrow__grip" data-no-swipe=""
+    aria-label={`Mover ${label}. Usa las flechas para subir o bajar`} {...handleProps}>
+    <Icon name="DotsSixVertical" size="md" />
+  </button>
+);
+const RemoveBtn = ({ label, title, onClick }) => (
+  <button type="button" className="srow__more" aria-label={label} title={title} onClick={onClick}>
+    <Icon name="X" size="md" />
+  </button>
+);
+const RowTxt = ({ title, hidden, children }) => (
+  <span className="srow__txt">
+    <span className="srow__t" aria-hidden={hidden}>{title}</span>
+    {children}
+  </span>
+);
+const ArtBox = ({ tone, hidden, children }) => (
+  <span className={cx("art", toneClass(tone))} style={toneVars(tone)} aria-hidden={hidden}>{children}</span>
+);
+export const RowImg = ({ src, w, h, cls, prio, onError }) => (
+  <img className={cls} src={src} alt="" width={w} height={h} loading="lazy" decoding="async"
+    fetchpriority={prio} onError={onError} />
+);
+
 /* Miniaturas que dieron error: una fila que se vuelve a montar (lista
    virtual) no reintenta un 404. Acotado: una sesion larga con muchas
    portadas caidas no puede crecer sin limite; la mas vieja se desaloja y, en
    el peor caso, esa fila reintenta una vez mas. */
 const BAD_ART_CAP = 200;
 const BAD_ART = new Set();
+
+/* ---------------------------------------------------------------------------
+   FILA VISIBLE, STREAM LISTO (T87)
+
+   En el telefono no hay hover: la fila que entra en pantalla deja su stream
+   preparado antes del toque, asi un toque sin puntero previo suena al
+   instante en vez de esperar la resolucion. Un solo IntersectionObserver
+   para todas las filas y una puerta global para todos los prepares que
+   salen de las filas: a lo sumo 2 en vuelo y 60 arranques por minuto en
+   toda la sesion (el backend rechaza con 429 cuando sus huecos de warm
+   estan llenos). Lo que no pasa la puerta no se marca: el toque o la
+   intencion del puntero lo preparan despues. En datos moviles o con
+   Save-Data no se prepara nada.
+   ------------------------------------------------------------------------- */
+const prepMarks = new Map();
+const prepStarts = [];
+let prepFlying = 0;
+
+export function prepareVisibleStream(url) {
+  if (!url || onMobileData() || globalThis.navigator?.connection?.saveData) return;
+  const now = Date.now();
+  while (prepStarts.length && prepStarts[0] <= now - 60_000) prepStarts.shift();
+  if (prepFlying >= 2 || prepStarts.length >= 60) return;
+  const level = streamQualityParam();
+  const body = JSON.stringify({ url, quality: level === "auto" ? undefined : level });
+  const send = () => {
+    prepFlying += 1;
+    prepStarts.push(Date.now());
+    let r;
+    try {
+      r = fetch(`${API}/stream/prepare`, { method: "POST", body });
+    } catch (e) {
+      prepFlying -= 1;
+      throw e;
+    }
+    return Promise.resolve(r).finally(() => { prepFlying -= 1; });
+  };
+  askOnce(prepMarks, body, send, PREPARE_TTL_MS, 200);
+}
+
+let visObserver = null;
+const visQueue = [];
+let visRaf = 0;
+
+/* Una fila por cuadro: la tanda que entra de golpe no se dispara entera en
+   el mismo instante contra la puerta. La URL viaja en el dataset de la
+   fila (`data-stream-url`), que pone el hook al observarla. */
+function drainVisible() {
+  visRaf = 0;
+  const el = visQueue.shift();
+  if (el) prepareVisibleStream(el.dataset.streamUrl);
+  if (visQueue.length) visRaf = requestAnimationFrame(drainVisible);
+}
+
+export function watchVisible(el) {
+  if (!el || typeof IntersectionObserver === "undefined") return () => {};
+  visObserver ??= new IntersectionObserver((entries) => {
+    for (const en of entries) {
+      if (!en.isIntersecting) continue;
+      visObserver.unobserve(en.target);
+      visQueue.push(en.target);
+    }
+    if (visQueue.length && !visRaf) visRaf = requestAnimationFrame(drainVisible);
+  }, { rootMargin: "200px" });
+  visObserver.observe(el);
+  return () => visObserver?.unobserve(el);
+}
+
+/* La fila se adjunta con el ref devuelto; cuando se ve, su stream queda
+   preparado antes del toque. Sin URL (no va a sonar en streaming) no mira. */
+export function useVisibleStream(url) {
+  const ref = useRef(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!url || !el) return undefined;
+    el.dataset.streamUrl = url;
+    return watchVisible(el);
+  }, [url]);
+  return ref;
+}
 
 /* Sin `onMenu` la fila no lleva boton de opciones (la reusa Buscar); con el, lo
    abre y cierra ListenProvider (un menu en la pila de navegacion), asi que la
@@ -129,6 +238,13 @@ export const SongRow = memo(function SongRow({
   const isCurrent = useEngine((s) => mine(s.track));
   const playing = useEngine((s) => mine(s.track) && s.playing);
   const video = entry.kind === "video";
+  /* Guardada sin archivo que suena en streaming: al verse, su stream queda
+     preparado, asi el toque en el telefono suena sin esperar la red. */
+  const visRef = useVisibleStream(
+    !entry.downloaded && entry.sid?.startsWith("yt:")
+      ? `https://www.youtube.com/watch?v=${entry.song?.source_id || entry.sid.slice(3)}`
+      : null
+  );
 
   const lib = table === "lib";
   /* Tabla de pagina: sin portada ni album. */
@@ -153,17 +269,20 @@ export const SongRow = memo(function SongRow({
   const cell = (kind, name) => (
     <span {...(onEntity && name ? entityLink(kind, name, "srow__c") : { className: "srow__c" })}>{name}</span>
   );
+  const videoTag = video && (
+    <span className="tag">{entry.hasAudio ? "Vídeo" : "Vídeo sin audio"}</span>
+  );
   const metaNode =
     !lib && !sub && onEntity ? (
       <>
-        {video && <span className="tag">{entry.hasAudio ? "Vídeo" : "Vídeo sin audio"}</span>}
+        {videoTag}
         {artist && <span {...entityLink("artista", artist)}>{artist}</span>}
         {artist && album && <span aria-hidden="true"> · </span>}
         {album && <span {...entityLink("álbum", album)}>{album}</span>}
       </>
     ) : (
       <>
-        {video && <span className="tag">{entry.hasAudio ? "Vídeo" : "Vídeo sin audio"}</span>}
+        {videoTag}
         {meta}
       </>
     );
@@ -172,6 +291,8 @@ export const SongRow = memo(function SongRow({
   const artRec = useArtRecord(songTarget(entry));
   const src = rowArt(entry, keyUrl, true, artRec);
   const img = src && !BAD_ART.has(src);
+  const bars = () => <Bars on={playing} />;
+  const mainEl = (e) => e.currentTarget.querySelector(".srow__main") || e.currentTarget;
   const rankCell = rank != null && (
     <span className={cx("srow__rank", rank <= 3 && "is-top")} aria-hidden="true">
       {rank}
@@ -180,7 +301,7 @@ export const SongRow = memo(function SongRow({
 
   const numCell = num != null && (
     <span className="srow__n" aria-hidden="true">
-      {isCurrent ? <Bars on={playing} /> : num}
+      {isCurrent ? bars() : num}
     </span>
   );
 
@@ -192,14 +313,14 @@ export const SongRow = memo(function SongRow({
   const onContext = (e) => {
     if (!onMenu) return;
     e.preventDefault();
-    const el = e.currentTarget.querySelector(".srow__main") || e.currentTarget;
+    const el = mainEl(e);
     openRowMenu(e.clientX, e.clientY, el);
   };
   const onRowKey = (e) => {
     if (!onMenu) return;
     if ((e.key === "F10" && e.shiftKey) || e.key === "ContextMenu") {
       e.preventDefault();
-      const el = e.currentTarget.querySelector(".srow__main") || e.currentTarget;
+      const el = mainEl(e);
       const r = el.getBoundingClientRect();
       openRowMenu(r.left + 24, r.bottom, el);
     }
@@ -210,39 +331,23 @@ export const SongRow = memo(function SongRow({
     <>
       {!table && (rankCell || numCell)}
       {num == null && (
-        <span className={cx("art", toneClass(tone))} style={toneVars(tone)} aria-hidden={linked || undefined}>
-          {isCurrent && !img ? <Bars on={playing} /> : initial(artist)}
+        <ArtBox tone={tone} hidden={linked || undefined}>
+          {isCurrent && !img ? bars() : initial(artist)}
           {img && (
-            <img
-              className="art__img"
-              src={src}
-              alt=""
-              width="48"
-              height="48"
-              loading="lazy"
-              decoding="async"
-              fetchpriority="low"
+            <RowImg src={src} w="48" h="48" cls="art__img" prio="low"
               onError={(e) => {
                 addBoundedSet(BAD_ART, src, BAD_ART_CAP);
                 e.currentTarget.hidden = true;
-              }}
-            />
+              }} />
           )}
           {isCurrent && img && (
-            <span className="cv__now">
-              <Bars on={playing} />
-            </span>
+            <span className="cv__now">{bars()}</span>
           )}
-        </span>
+        </ArtBox>
       )}
-      <span className="srow__txt">
-        <span className="srow__t" aria-hidden={linked || undefined}>{title}</span>
-        {(video || meta) && (
-          <span className="srow__m">
-            {metaNode}
-          </span>
-        )}
-      </span>
+      <RowTxt title={title} hidden={linked || undefined}>
+        {(video || meta) && <span className="srow__m">{metaNode}</span>}
+      </RowTxt>
       {!table && pill && <VerdictPill v={pill} />}
       {!video && entry.downloaded && <span className={cx("srow__dl", table && "srow__dl--t")} aria-hidden="true" />}
       {/* La duración tiene su propia columna aunque la fila lleve número de
@@ -253,6 +358,7 @@ export const SongRow = memo(function SongRow({
 
   return (
     <div
+      ref={visRef}
       className={cx(
         "srow",
         table && "srow--t",
@@ -286,18 +392,7 @@ export const SongRow = memo(function SongRow({
         if (!isCurrent && !state.blocked) onPlay(entry, undefined, list, from);
       }}
     >
-      {drag && (
-        <button
-          type="button"
-          ref={drag.handleRef}
-          className="qrow__grip"
-          data-no-swipe=""
-          aria-label={`Mover ${title}. Usa las flechas para subir o bajar`}
-          {...drag.handleProps}
-        >
-          <Icon name="DotsSixVertical" size="md" />
-        </button>
-      )}
+      {drag && <Grip label={title} handleRef={drag.handleRef} handleProps={drag.handleProps} />}
       {select && (
         <span className="srow__sel">
           <input type="checkbox" checked={Boolean(select.checked)}
@@ -349,15 +444,7 @@ export const SongRow = memo(function SongRow({
       {checked && <span className="srow__v c-ver">{pill && <VerdictPill v={pill} />}</span>}
       {table && <span className="srow__c srow__d">{dur}</span>}
       {onRemove && (
-        <button
-          type="button"
-          className="srow__more"
-          aria-label={`Quitar ${title} de la lista`}
-          title="Quitar de la lista"
-          onClick={() => onRemove(entry)}
-        >
-          <Icon name="X" size="md" />
-        </button>
+        <RemoveBtn label={`Quitar ${title} de la lista`} title="Quitar de la lista" onClick={() => onRemove(entry)} />
       )}
       {!video && onMenu ? (
         <button
@@ -420,18 +507,7 @@ export function QueueRow({
       )}
       style={{ "--i": enter, transform }}
     >
-      {!now && (
-        <button
-          type="button"
-          ref={handleRef}
-          className="qrow__grip"
-          data-no-swipe=""
-          aria-label={`Mover ${track.title}. Usa las flechas para subir o bajar`}
-          {...handleProps}
-        >
-          <Icon name="DotsSixVertical" size="md" />
-        </button>
-      )}
+      {!now && <Grip label={track.title} handleRef={handleRef} handleProps={handleProps} />}
       <button
         type="button"
         className="srow__main"
@@ -442,25 +518,10 @@ export function QueueRow({
         }
         onClick={() => (now ? engine.toggle() : engine.playAt(pos))}
       >
-        <span className={cx("art", toneClass(qtone))} style={toneVars(qtone)}>
-          {now ? <Bars on={playing} /> : initial(track.meta || track.title)}
-        </span>
-        <span className="srow__txt">
-          <span className="srow__t">{track.title}</span>
-          <span className="srow__m">{track.meta}</span>
-        </span>
+        <ArtBox tone={qtone}>{now ? <Bars on={playing} /> : initial(track.meta || track.title)}</ArtBox>
+        <RowTxt title={track.title}><span className="srow__m">{track.meta}</span></RowTxt>
       </button>
-      {!now && (
-        <button
-          type="button"
-          className="srow__more"
-          aria-label={`Quitar ${track.title} de la cola`}
-          title="Quitar de la cola"
-          onClick={() => engine.removeAt(pos)}
-        >
-          <Icon name="X" size="md" />
-        </button>
-      )}
+      {!now && <RemoveBtn label={`Quitar ${track.title} de la cola`} title="Quitar de la cola" onClick={() => engine.removeAt(pos)} />}
     </div>
   );
 }
