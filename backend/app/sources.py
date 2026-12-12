@@ -70,7 +70,11 @@ FILLER = {
 
 
 def _words(s: str) -> list[str]:
-    return [w for w in re.findall(r"[\w']+", (s or "").lower()) if len(w) > 1]
+    # Plegado (fold): minusculas y sin tildes, igual que el resto del backend.
+    # "ROSALÍA DESPECHÁ" y "rosalia despecha" son las mismas palabras: sin
+    # esto, la consulta sin acento no matcheaba el titulo con acento y la
+    # grabacion original quedaba con relevancia 0.
+    return [w for w in fold(s).split() if len(w) > 1]
 
 
 def _distinctive(s: str) -> set[str]:
@@ -99,6 +103,97 @@ def relevance(query: str, title: str, artist: str = "") -> float:
     if len(qd) > 1 and hits < max(2, len(qd) // 2 + 1):
         return coverage * 0.4
     return coverage
+
+
+# Marcadores de version: palabras/frases que delatan que una pista es OTRA
+# grabacion de la cancion (remezcla, cover, karaoke, en vivo, para chicos...)
+# y no la original. Se buscan plegados (sin tildes ni mayusculas) en el
+# titulo o en el artista, con borde de palabra: "alive" no es "live".
+_VERSION_MARKERS = (
+    "kidz bop", "karaoke", "remix", "cover", "tribute", "live",
+    "sped up", "instrumental",
+)
+# Alias que se normalizan al marcador canonico (pedir "speed up" es pedir
+# la version acelerada, igual que "sped up").
+_VERSION_ALIASES = {"speed up": "sped up"}
+_MARKER_PATTERNS = tuple(
+    (canon, re.compile(rf"(?<!\w){re.escape(texto)}(?!\w)"))
+    for texto, canon in (
+        [(m, m) for m in _VERSION_MARKERS]
+        + [(alias, canon) for alias, canon in _VERSION_ALIASES.items()])
+)
+
+# Peso del artista escrito en la consulta y de las versiones. Chicos a
+# proposito: alcanzan para desempatar y para bajar una version del mismo
+# artista bajo su original, sin voltear un orden por relevancia que ya era
+# claro (las diferencias de relevancia entre niveles suelen ser mayores).
+_ARTIST_BOOST = 0.15
+_VERSION_PENALTY = 0.30
+
+
+def _markers_in(text: str) -> set[str]:
+    """Marcadores de version presentes en `text` (plegado)."""
+    f = fold(text)
+    if not f:
+        return set()
+    return {canon for canon, rx in _MARKER_PATTERNS if rx.search(f)}
+
+
+def artist_matches(query: str, artist: str) -> bool:
+    """True si alguna palabra distintiva del artista esta en la consulta.
+
+    Plegado e insensible a mayusculas/acentos: "rosalia" matchea "ROSALÍA".
+    """
+    qd = _distinctive(query) or set(_words(query))
+    return bool(qd & _distinctive(artist))
+
+
+def is_version_track(query: str, title: str, artist: str = "") -> bool:
+    """True si titulo/artista marca una version que la consulta NO pidio.
+
+    Si la consulta ya trae el marcador ("despecha remix"), esa version es
+    lo que se buscaba: no hay conflicto y no se penaliza ni se marca.
+    """
+    marcadores = _markers_in(f"{title} {artist}")
+    if not marcadores:
+        return False
+    return bool(marcadores - _markers_in(query))
+
+
+def rank_score(query: str, title: str, artist: str = "",
+               base: float | None = None) -> float:
+    """Puntaje de orden: relevancia base + boost del artista escrito.
+
+    Solo entre las pistas del artista que la consulta nombra: ahi la
+    original sube y las versiones (remix, cover, karaoke...) bajan. Sin
+    nombre de artista en la consulta no hay boost ni penalizacion y el
+    orden queda el de `relevance()` de siempre.
+    """
+    if base is None:
+        base = relevance(query, title, artist)
+    score = base
+    if artist_matches(query, artist):
+        score += _ARTIST_BOOST
+        if is_version_track(query, title, artist):
+            score -= _VERSION_PENALTY
+    return score
+
+
+def apply_search_rank(track: Track, query: str,
+                      base: float | None = None) -> None:
+    """Deja en `track.extra` la relevancia base y, si es version, el flag.
+
+    `relevance` sigue siendo la cobertura 0..1 de siempre (el puntaje con
+    boost es solo para ordenar); `version=True` solo va en las pistas que
+    `is_version_track` marca para esta consulta.
+    """
+    if base is None:
+        base = relevance(query, track.title, track.artist)
+    track.extra["relevance"] = round(base, 2)
+    if is_version_track(query, track.title, track.artist):
+        track.extra["version"] = True
+    else:
+        track.extra.pop("version", None)
 
 
 def _loose(q: str) -> str | None:
@@ -489,19 +584,29 @@ class InternetArchiveSource(Source):
         podcast/noticias/sermones con `looks_like_music()`.
         `min_relevance` descarta ademas lo que no coincide en nada (rel==0),
         que en el OR son falsos positivos por una sola palabra comun.
+
+        El orden sale de `rank_score()`: relevancia base, con boost para el
+        artista que la consulta nombra y penalizacion para sus versiones
+        (remezcla, cover, karaoke, en vivo... que la consulta no pidio).
+        Sin artista escrito no hay boost y manda la relevancia de siempre.
+        Cada pista queda marcada con `relevance` (base) y `version` si es
+        una version.
         """
-        scored: list[tuple[float, Track]] = []
+        scored: list[tuple[float, float, Track]] = []
         for t in tracks:
             if not looks_like_music(t.title, t.artist):
                 continue
             r = relevance(query, t.title, t.artist)
             if r <= min_relevance:
                 continue
-            scored.append((r, t))
-        scored.sort(key=lambda x: -x[0])
-        for r, t in scored:
-            t.extra["relevance"] = round(r, 2)
-        return [t for _, t in scored]
+            score = rank_score(query, t.title, t.artist, base=r)
+            scored.append((score, r, t))
+        # Estable: a igual puntaje y relevancia se conserva el orden de
+        # entrada (el de la fuente), como hasta ahora.
+        scored.sort(key=lambda x: (-x[0], -x[1]))
+        for _, r, t in scored:
+            apply_search_rank(t, query, base=r)
+        return [t for _, _, t in scored]
 
     async def _search_one(self, q: str, limit: int) -> list[Track]:
         params = [
