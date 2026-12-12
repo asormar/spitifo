@@ -74,7 +74,7 @@ export function resultMenuGroups(t, { fmt, downloaded = false, saved = false, ca
   return menuGroups({
     library,
     go,
-    file: [mi("ficha", "File", "Ver ficha del archivo")],
+    file: [mi("ficha", "File", "Ver datos del archivo")],
     remove: saved && canSave ? [REMOVE_ITEM] : [],
     closePlayer,
   });

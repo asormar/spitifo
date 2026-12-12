@@ -16,6 +16,13 @@ describe("resultMenuGroups", () => {
     extra: { webpage_url: "https://youtu.be/abcdefghijk", collection_id: 123 },
   };
 
+  it("la accion de archivo se llama «Ver datos del archivo»", () => {
+    const groups = resultMenuGroups(full);
+    expect(groups.find((g) => g.label === "Archivo").items).toEqual([
+      { kind: "ficha", icon: "File", text: "Ver datos del archivo" },
+    ]);
+  });
+
   it("pinta los grupos en orden con la descarga y compartir, sin repetir el formato en cada fila", () => {
     const groups = resultMenuGroups(full);
     expect(labels(groups)).toEqual(["Escuchar", "Tu biblioteca", "Ir a", "Archivo"]);

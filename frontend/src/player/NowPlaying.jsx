@@ -36,7 +36,7 @@ import "./nowplaying.css";
 /* ---------------------------------------------------------------------------
    AHORA SUENA
 
-   Vista del reproductor con tres pestanas: Ahora suena, Cola y Ficha. Como el
+   Vista del reproductor con tres pestanas: Ahora suena, Cola y Datos. Como el
    mini-reproductor, no tiene estado de reproduccion propio: lee el motor y le
    manda ordenes. Que pestana se ve y si esta abierta lo guarda panel.js.
 
@@ -53,7 +53,7 @@ import "./nowplaying.css";
    no se abre Cola.
    ------------------------------------------------------------------------- */
 
-const TABS = ["Ahora suena", "Cola", "Ficha"];
+const TABS = ["Ahora suena", "Cola", "Datos"];
 
 /* Movimiento minimo antes de decidir si el arrastre es hacia abajo. */
 const SLOP = 8;
@@ -651,8 +651,8 @@ export default function NowPlaying({ mode, onClose, onReveal, onWide, onGo }) {
         ) : ficha?.note ? (
           <p className="lnote np__lnote">{ficha.note}</p>
         ) : ficha ? (
-          <section className="ncard" aria-label="Ficha del audio">
-            <h3 className="ncard__h">Ficha del audio</h3>
+          <section className="ncard" aria-label="Datos del audio">
+            <h3 className="ncard__h">Datos del audio</h3>
             <p className="ncard__p">{ficha.where}</p>
             <p className="ncard__p">{ficha.saved}</p>
             {ficha.link && (
@@ -743,7 +743,7 @@ export default function NowPlaying({ mode, onClose, onReveal, onWide, onGo }) {
   /* Transporte del telefono: fijo fuera del scroll (flex:none, debajo de
      np__body), asi reproducir y saltar siguen al alcance aunque la portada,
      el estado o las tarjetas no quepan en un telefono bajo. Solo en Ahora
-     suena: en Cola y Ficha el cuerpo vuelve a ocupar todo el alto. */
+     suena: en Cola y Datos el cuerpo vuelve a ocupar todo el alto. */
   const transport = !pc && tab === 0 && (
     <div className="np__transport">
       <div className="np__seek">

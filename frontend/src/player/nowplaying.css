@@ -149,6 +149,7 @@
 
 .np__tab {
   min-height: var(--hit);
+  white-space: nowrap;
   padding: 0 var(--sp-4);
   border: 0;
   border-radius: var(--r-pill);
@@ -458,6 +459,10 @@
   background: var(--player-bad-dot);
 }
 
+.np .vb--ok { background: color-mix(in srgb, var(--ok-glow) 14%, transparent); color: var(--ok-glow); }
+.np .vb--near { background: color-mix(in srgb, var(--player-near-dot) 14%, transparent); color: var(--player-near-dot); }
+.np .vb--bad { background: color-mix(in srgb, var(--player-bad-dot) 14%, transparent); color: var(--player-bad-dot); }
+
 /* Escritorio: blanco al 12 % (el 16 % del prototipo da 4.2:1 sobre el fondo mas
    claro; shared/tokens.test.js pide 4.5). */
 .np--pane .vb:not(.np__verdict) {
@@ -465,7 +470,8 @@
 }
 
 .np__sub {
-  margin: var(--sp-1) 0 0;
+  padding-block: calc((var(--hit) - 1lh) / 2);
+  margin: calc((1lh - var(--hit)) / 2 + var(--sp-1)) 0 calc((1lh - var(--hit)) / 2);
   overflow: hidden;
   color: var(--dim);
   font-size: var(--fs-body);
@@ -475,6 +481,7 @@
 }
 
 .np__sub a {
+  padding-block: calc((var(--hit) - 1lh) / 2);
   color: inherit;
   text-decoration: none;
 }
@@ -484,7 +491,8 @@
 }
 
 .np .scrub {
-  height: 24px;
+  height: var(--hit);
+  margin-block: calc(var(--sp-3) * -1);
 }
 
 .np .scrub__rail {

@@ -41,15 +41,15 @@ export function VerdictPill({ v }) {
   );
 }
 
-/* La misma pastilla como boton: abre la ficha del archivo (Ahora suena y la
+/* La misma pastilla como boton: abre los datos del archivo (Ahora suena y la
    barra del escritorio). */
 export function VerdictChip({ v, onOpen, className }) {
   return (
     <button
       type="button"
       className={cx("vb", `vb--${V_TONE[v]}`, className)}
-      title="Ver la ficha del archivo"
-      aria-label={`Ver la ficha del archivo: ${V_LABEL[v]}`}
+      title="Ver los datos del archivo"
+      aria-label={`Ver los datos del archivo: ${V_LABEL[v]}`}
       onClick={onOpen}
     >
       {V_LABEL[v]}
