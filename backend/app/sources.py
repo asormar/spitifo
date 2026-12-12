@@ -127,10 +127,10 @@ _MARKER_PATTERNS = tuple(
 
 # Pesos del orden. El artista escrito y el titulo que casa desempatan;
 # una version que la consulta no pidio baja un nivel entero (la
-# relevancia va de 0 a 1), asi que siempre queda detras de las originales.
+# relevancia va de 0 a 1, mas los bonos), asi que siempre queda detras.
 _ARTIST_BOOST = 0.15
 _TITLE_BONUS = 0.05
-_VERSION_PENALTY = 1.0  # relevancia <= 1: una version no pedida va siempre detras
+_VERSION_PENALTY = 2.0  # mas que relevancia (<= 1) y bonos juntos: siempre detras
 
 
 def _markers_in(text: str) -> set[str]:
