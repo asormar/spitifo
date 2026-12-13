@@ -581,6 +581,11 @@ export function createEngine({
       clearStall();
       /* Tambien la pausa del sistema (auriculares, otra app) calla al que sale. */
       endFade();
+      /* Al acabar sola la pista avisa `pause` justo antes de `ended`, que ya
+         decide que sigue (finishTrack). Contar esa pausa quita a Android el
+         servicio en primer plano, y en segundo plano no deja recuperarlo: una
+         siguiente sin precargar se quedaba parada. */
+      if (a.ended) return;
       emit({ playing: false, buffering: false });
     });
     on("timeupdate", () => {

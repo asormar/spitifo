@@ -219,6 +219,39 @@ describe("play", () => {
 });
 
 describe("ended", () => {
+  /* El navegador avisa `pause` (con `ended` ya a true) antes de `ended`. Si el
+     estado pasa por "en pausa", Android le quita a la app el primer plano y en
+     segundo plano no puede cargar la siguiente. */
+  it("never reports a pause between a track and a next one that is not preloaded", () => {
+    const { engine, audio } = setup();
+    engine.play(A, { queue: [A, PREVIEW], index: 0 });
+    const idle = [];
+    engine.subscribe(() => {
+      const s = engine.getState();
+      if (!s.playing && !s.buffering) idle.push(s.track.key);
+    });
+
+    audio().ended = true;
+    audio().pause();
+    audio().ended = false;
+    audio().dispatchEvent(new Event("ended"));
+
+    expect(engine.getState().track).toBe(PREVIEW);
+    expect(engine.getState().playing).toBe(true);
+    expect(idle).toEqual([]);
+  });
+
+  it("reports the pause when the last track ends", () => {
+    const { engine, audio } = setup();
+    engine.play(A, { queue: [A], index: 0 });
+
+    audio().ended = true;
+    audio().pause();
+    audio().dispatchEvent(new Event("ended"));
+
+    expect(engine.getState()).toMatchObject({ playing: false, buffering: false, time: 0 });
+  });
+
   it("advances to the next track", () => {
     const { engine, audio } = setup();
     engine.play(A, { queue: [A, B, C] });
