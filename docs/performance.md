@@ -1642,6 +1642,22 @@ streaming until the app restarted: 0 of 36 songs whole on one start. A 403 on
 a URL that has not expired now replaces the visitor: 100 of 100 songs whole
 over 20 starts, one bad visitor replaced on the way.
 
+**Direct player request** (#300): `stream_direct.py` sends the fast path's
+one request without yt-dlp and reads only the audio formats. Same phone, same
+bench, same songs:
+
+| Measure | main (9fb32e9) | #300 |
+| --- | --- | --- |
+| First play after opening the app | 1,059 ms (6 starts) | 449 ms (12 starts) |
+| Cold play | 378 ms (3 rounds) | about 280 ms (4 rounds) |
+
+The first play only gains once the app has saved the client data
+(`stream-client.json`), some seconds into the first session after installing.
+12 earlier starts, closed after a few seconds each, stayed at 999 ms. Plays
+of bytes already on the phone (queue jump, visible row) stay at 60-75 ms.
+On the PC the request takes 115 ms instead of 218 ms, and it picked the same
+audio as yt-dlp in 132 of 132 cases (44 songs, 3 qualities).
+
 ## Android battery and background cost (2026-11-25)
 
 Reproduced from the code, not from a device profile: no Pixel or
