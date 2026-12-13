@@ -5,8 +5,9 @@ El navegador (o el WebView de Android) pide `/api/stream?url=...` con un element
 YouTube y se sirven los bytes a trozos de 1 MiB, que es el limite que googlevideo
 acepta sin cortar ni devolver 403.
 
-Dos caminos de extraccion:
+Tres caminos de extraccion, cada uno respaldo del anterior:
 
+- directo (`stream_direct.py`): la peticion del rapido sin yt-dlp, ~0,1 s.
 - rapido (`visionos`, sin webpage, con visitor_data): ~0,2-0,3 s; es el
   que se usa siempre que funciona.
 - completo: el `probe_info` de ytdlp_source, con JS runtime, clientes de respaldo
@@ -31,6 +32,7 @@ from urllib.parse import parse_qs, urlparse
 
 import httpx
 
+from . import stream_direct
 from .config import USER_AGENT
 from .executors import run_ytdlp
 
@@ -197,6 +199,25 @@ def _prewarm_sync(visitor: str | None) -> StreamInfo | None:
     return muestra
 
 
+async def warm_direct() -> bool:
+    """Deja lista la peticion directa: certificados, visitor_data y las
+    conexiones con YouTube y googlevideo. Es casi todo red, asi que no espera
+    como el resto. False si todavia no hay con que hacerla."""
+    try:
+        if not stream_direct.ready():
+            return False
+        cliente = await asyncio.to_thread(client)
+        visitor = await ensure_visitor()
+        if not visitor:
+            return False
+        info = await stream_direct.extract(cliente, video_id(WARM_VIDEO), visitor)
+        await _open_connection(cliente, _from_info(pick_audio(info), "direct"))
+        return True
+    except Exception as e:
+        log.info("stream: la preparacion directa fallo: %r", e)
+        return False
+
+
 async def warm_visitor() -> None:
     """Arranca en background al levantar la app; un fallo solo se registra."""
     try:
@@ -205,6 +226,9 @@ async def warm_visitor() -> None:
         if visitor:
             await asyncio.sleep(PREWARM_DELAY_S)
             muestra = await run_ytdlp(_prewarm_sync, visitor)
+        # yt-dlp ya esta importado: sus datos del cliente valen para la
+        # peticion directa de ahora y la del proximo arranque.
+        await asyncio.to_thread(stream_direct.learn)
         # El cliente del proxy carga sus certificados al crearse: mejor ahora
         # que en el primer play.
         cliente = await asyncio.to_thread(client)
@@ -234,8 +258,17 @@ async def ensure_visitor() -> str | None:
     completo durante minutos. El backoff solo espacia los INTENTOS.
     """
     global _visitor_task
+    global _visitor, _visitor_at, _visitor_stale
     now = time.time()
     with _visitor_lock:
+        if _visitor is None and _visitor_stale is None:
+            # El de la sesion anterior, si no vencio: un visitor_data bueno lo
+            # sigue siendo, y pedir otro es volver a jugarsela.
+            guardado = stream_direct.saved_visitor()
+            if guardado and guardado[0] not in _rejected \
+                    and 0 <= now - guardado[1] < VISITOR_TTL_S:
+                _visitor, _visitor_at = guardado
+                _visitor_stale = _visitor
         if _visitor and now - _visitor_at < VISITOR_TTL_S:
             return _visitor
         if now - _visitor_failed_at < VISITOR_BACKOFF_S:
@@ -264,6 +297,7 @@ async def _refresh_visitor() -> str | None:
             _visitor_failed_at = time.time()
     if data:
         _reset_pool()
+        await asyncio.to_thread(stream_direct.save_visitor, data, time.time())
     return data if data else _visitor_stale
 
 
@@ -308,6 +342,7 @@ def invalidate(failed: str | None = None) -> None:
     with _visitor_lock:
         if failed is not None and failed == _visitor_stale and failed != _visitor:
             _visitor_stale = None
+            stream_direct.save_visitor(None)
         _visitor = None
         _visitor_at = 0.0
         _visitor_failed_at = 0.0
@@ -349,6 +384,7 @@ def discard_visitor(info: StreamInfo) -> bool:
             del _cache[clave]
     if actual:
         log.info("stream: visitor_data descartado, googlevideo niega sus URL")
+        stream_direct.save_visitor(None)
         _reset_pool()
     return True
 
@@ -639,6 +675,7 @@ def clear() -> None:
     _client = None
     _visitor_stale = None
     invalidate()
+    stream_direct.forget()
 
 
 async def resolve(url: str, *, force: bool = False,
@@ -664,12 +701,45 @@ async def resolve(url: str, *, force: bool = False,
     return await asyncio.shield(task)
 
 
+async def _resolve_direct(url: str, quality: str | None) -> StreamInfo | None:
+    """La peticion directa a YouTube, o None para seguir con yt-dlp."""
+    vid = video_id(url)
+    if not vid or not stream_direct.ready():
+        return None
+    try:
+        visitor = await ensure_visitor()
+        if not visitor:
+            return None
+        info = await stream_direct.extract(client(), vid, visitor)
+        return replace(_from_info(pick_audio(info, quality), "direct"), visitor=visitor)
+    except Exception as e:
+        log.info("stream: la peticion directa no sirvio (%r), sigue yt-dlp", e)
+        return None
+
+
 async def _resolve_uncached(url: str, clave: str,
                             quality: str | None = None) -> StreamInfo:
+    t0 = time.monotonic()
+    salida = await _resolve_direct(url, quality)
+    if salida is None:
+        salida = await _resolve_ytdlp(url, clave, quality)
+    with _lock:
+        # Un visitor descartado mientras se resolvia no vuelve a la cache.
+        if salida.visitor is None or salida.visitor not in _rejected:
+            _cache[clave] = salida
+        if len(_cache) > CACHE_MAX:
+            for vieja in sorted(_cache, key=lambda k: _cache[k].expires_at)[:len(_cache) - CACHE_MAX]:
+                del _cache[vieja]
+    pasado = time.monotonic() - t0
+    log.log(logging.WARNING if pasado > SLOW_LOG_S else logging.INFO,
+            "stream resolve %s: %s %d ms", clave, salida.path, int(pasado * 1000))
+    return salida
+
+
+async def _resolve_ytdlp(url: str, clave: str, quality: str | None) -> StreamInfo:
     from . import ytdlp_source
     from .ytdlp_source import BotCheckError
 
-    t0 = time.monotonic()
     visitor = None
     try:
         # Si el pool esta vacio (play antes de que termine el prewarm),
@@ -700,16 +770,6 @@ async def _resolve_uncached(url: str, clave: str,
         except Exception as e2:
             log.info("stream: resolve %s fallo: %s", clave, e2)
             raise
-    with _lock:
-        # Un visitor descartado mientras se resolvia no vuelve a la cache.
-        if salida.visitor is None or salida.visitor not in _rejected:
-            _cache[clave] = salida
-        if len(_cache) > CACHE_MAX:
-            for vieja in sorted(_cache, key=lambda k: _cache[k].expires_at)[:len(_cache) - CACHE_MAX]:
-                del _cache[vieja]
-    pasado = time.monotonic() - t0
-    log.log(logging.WARNING if pasado > SLOW_LOG_S else logging.INFO,
-            "stream resolve %s: %s %d ms", clave, salida.path, int(pasado * 1000))
     return salida
 
 

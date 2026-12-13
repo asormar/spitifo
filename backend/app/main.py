@@ -432,6 +432,11 @@ async def _warm_after_first_library() -> None:
         return
     from .ytdlp_source import ensure_yt_dlp_imported
     from . import stream as stream_mod
+    # Con la peticion directa lista, el primer play no necesita yt-dlp:
+    # importarlo (CPU pura) espera para no quitarle tiempo. Una busqueda que
+    # llegue antes lo importa ella.
+    if await stream_mod.warm_direct():
+        await asyncio.sleep(PREWARM_DELAY_S)
     for coro in (ensure_yt_dlp_imported(), stream_mod.warm_visitor(),
                  _prewarm_search()):
         tarea = asyncio.create_task(coro)
