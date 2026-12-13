@@ -539,6 +539,13 @@
 
 /* La caja del enlace sube 1 px sobre su linea: el hueco evita que pise el
    titulo (el toque redondea a pixel entero). */
+/* «En este dispositivo» va en la linea del artista: separada y a su altura
+   (por si sola se apoya en el icono, no en el texto). */
+.srow__m .here {
+  margin-right: var(--sp-2);
+  vertical-align: middle;
+}
+
 .srow__body .srow__m {
   margin-top: calc(var(--sp-1) * 0.75);
 }
