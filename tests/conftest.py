@@ -281,6 +281,15 @@ def _sin_cache_de_match_de_pista():
         main._prefetch_pendientes.clear()
 
 @pytest.fixture(scope="session", autouse=True)
+def _cada_cliente_en_su_bucle():
+    """Un `TestClient` que se apaga no cierra conexiones de otro."""
+    import bucles
+    with pytest.MonkeyPatch.context() as mp:
+        bucles.instalar(mp)
+        yield
+
+
+@pytest.fixture(scope="session", autouse=True)
 def _sin_hilo_de_autoupdate():
     """El lifespan no deja un hilo de autoupdate vivo.
 
