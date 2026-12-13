@@ -2436,7 +2436,9 @@ async def stream_audio(request: Request):
 
     async def renew(viejo):
         """URL nueva del mismo formato: la renovada en background si ya esta,
-        si no una resolucion forzada."""
+        si no una resolucion forzada. Si la vieja no habia vencido, el malo es
+        su visitor_data y se pide otro."""
+        stream_mod.discard_visitor(viejo)
         nueva = stream_mod.fresh_for(vid, viejo.expires_at, **opciones)
         if nueva is None:
             stream_mod.drop(vid, **opciones)
@@ -2470,7 +2472,6 @@ async def stream_audio(request: Request):
                         raise RuntimeError("el formato cambio: la cache no sirve")
                     up = stream_mod.Upstream(info, cliente, pos, last,
                                              cache=guardado, renew=renew)
-                    await up.open()
                     async for piece in up.body():
                         yield piece
                     return
@@ -2497,30 +2498,30 @@ async def stream_audio(request: Request):
         return Response(status_code=416, headers=headers)
     start, end, partial = rango
 
-    up = stream_mod.Upstream(info, cliente, start, end,
-                             cache=stream_mod.bytes_entry(clave, info), renew=renew)
-    try:
-        await up.open()
-    except stream_mod.UpstreamGone:
-        # La URL del formato vencio antes de mandar nada. Si la renovacion en
-        # background ya dejo una mas nueva, se usa SIN volver a extraer; solo
-        # como ultimo recurso se fuerza aqui una resolucion nueva.
-        try:
-            info = await renew(info)
-        except BotCheckError as e:
-            return JSONResponse({"detail": str(e), "code": e.code}, status_code=502)
-        except Exception as e:
-            log.warning("ytdlp stream reintento fallo: %s", e)
-            raise HTTPException(502, f"yt-dlp: {e}")
+    for intento in range(stream_mod.Upstream.MAX_RENEW + 1):
         up = stream_mod.Upstream(info, cliente, start, end,
                                  cache=stream_mod.bytes_entry(clave, info), renew=renew)
         try:
             await up.open()
+            break
+        except stream_mod.UpstreamGone as e:
+            # googlevideo nego la URL antes de mandar nada: vencio o salio de
+            # un visitor_data malo, y el siguiente puede serlo tambien. Si la
+            # renovacion en background ya dejo una mas nueva, se usa SIN volver
+            # a extraer.
+            if intento == stream_mod.Upstream.MAX_RENEW:
+                log.warning("stream upstream fallo: %s", e)
+                raise HTTPException(502, f"stream: {e}")
+            try:
+                info = await renew(info)
+            except BotCheckError as e2:
+                return JSONResponse({"detail": str(e2), "code": e2.code}, status_code=502)
+            except Exception as e2:
+                log.warning("ytdlp stream reintento fallo: %s", e2)
+                raise HTTPException(502, f"yt-dlp: {e2}")
         except Exception as e:
+            log.warning("stream upstream fallo: %s", e)
             raise HTTPException(502, f"stream: {e}")
-    except Exception as e:
-        log.warning("stream upstream fallo: %s", e)
-        raise HTTPException(502, f"stream: {e}")
 
     return StreamingResponse(up.body(), status_code=206 if partial else 200,
                              media_type=info.mime,
@@ -2543,15 +2544,23 @@ async def stream_prepare(request: Request):
     async def _bg():
         from . import stream as stream_mod
         try:
+            vid = stream_mod.video_id(canon) or canon
+            clave = stream_mod.cache_key(vid, opciones.get("quality"))
             info = await stream_mod.resolve(canon, **opciones)
             # Preparar también programa la renovación: una URL resuelta ahora
             # debe seguir sirviendo cuando venza dentro de unos minutos.
             stream_mod.maybe_refresh(canon, **opciones)
             # Y deja la cabeza de la pista en memoria: tocarla arranca sin
             # esperar el primer byte de googlevideo.
-            vid = stream_mod.video_id(canon) or canon
-            await stream_mod.prefetch_head(
-                stream_mod.cache_key(vid, opciones.get("quality")), info)
+            for _ in range(stream_mod.Upstream.MAX_RENEW):
+                try:
+                    await stream_mod.prefetch_head(clave, info)
+                    break
+                except stream_mod.UpstreamGone:
+                    # Mejor enterarse aca de un visitor_data malo que al tocar.
+                    if not stream_mod.discard_visitor(info):
+                        raise
+                    info = await stream_mod.resolve(canon, **opciones)
         except Exception as e:
             log.info("stream prepare fallo: %s", e)
 

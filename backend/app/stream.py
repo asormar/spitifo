@@ -25,7 +25,7 @@ import re
 import threading
 import time
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Iterator
 from urllib.parse import parse_qs, urlparse
 
@@ -96,6 +96,8 @@ class StreamInfo:
     duration: float | None
     expires_at: float
     path: str
+    #: El visitor_data con que se resolvio (None por el camino completo).
+    visitor: str | None = None
 
 
 # ---------------------------------------------------------------- visitor data
@@ -310,6 +312,45 @@ def invalidate(failed: str | None = None) -> None:
         _visitor_at = 0.0
         _visitor_failed_at = 0.0
     _reset_pool()
+
+
+#: Los ultimos visitor_data descartados por un 403 (ver `discard_visitor`).
+_rejected: list[str] = []
+REJECTED_MAX = 16
+
+
+def discard_visitor(info: StreamInfo) -> bool:
+    """Descarta el visitor_data de una URL que googlevideo nego sin vencer.
+
+    YouTube reparte visitor_data que valen para resolver pero no para bajar:
+    sus URL dan 403 en cuanto se piden, o al pasar del primer MiB, y siguen
+    asi siempre (medido el 2026-12-13: 4 de 24). Renovar la URL con el mismo
+    visitor da otra igual de mala, asi que una sesion que empezaba con uno de
+    esos no sonaba hasta vencer el TTL. Las demas URL resueltas con el se
+    borran tambien. Devuelve False si la URL simplemente vencio.
+    """
+    global _visitor, _visitor_at, _visitor_failed_at, _visitor_stale
+    malo = info.visitor
+    if not malo or info.expires_at <= time.time():
+        return False
+    with _visitor_lock:
+        if malo not in _rejected:
+            _rejected.append(malo)
+            del _rejected[:-REJECTED_MAX]
+        if _visitor_stale == malo:
+            _visitor_stale = None
+        actual = _visitor == malo
+        if actual:
+            _visitor = None
+            _visitor_at = 0.0
+            _visitor_failed_at = 0.0
+    with _lock:
+        for clave in [k for k, v in _cache.items() if v.visitor == malo]:
+            del _cache[clave]
+    if actual:
+        log.info("stream: visitor_data descartado, googlevideo niega sus URL")
+        _reset_pool()
+    return True
 
 
 def _reset_pool() -> None:
@@ -594,6 +635,7 @@ def clear() -> None:
         _pending.clear()
         _refreshing.clear()
         _bytes.clear()
+    _rejected.clear()
     _client = None
     _visitor_stale = None
     invalidate()
@@ -640,7 +682,7 @@ async def _resolve_uncached(url: str, clave: str,
             raise RuntimeError("sin visitor_data")
         info = await asyncio.wait_for(
             run_ytdlp(_fast_extract_sync, visitor, url), FAST_TIMEOUT_S)
-        salida = _from_info(pick_audio(info, quality), "fast")
+        salida = replace(_from_info(pick_audio(info, quality), "fast"), visitor=visitor)
     except Exception as e:
         # Un visitor_data viejo es la causa mas comun: se descarta y se reintenta
         # con el camino completo, que es mas lento pero aguanta el muro. Un
@@ -659,7 +701,9 @@ async def _resolve_uncached(url: str, clave: str,
             log.info("stream: resolve %s fallo: %s", clave, e2)
             raise
     with _lock:
-        _cache[clave] = salida
+        # Un visitor descartado mientras se resolvia no vuelve a la cache.
+        if salida.visitor is None or salida.visitor not in _rejected:
+            _cache[clave] = salida
         if len(_cache) > CACHE_MAX:
             for vieja in sorted(_cache, key=lambda k: _cache[k].expires_at)[:len(_cache) - CACHE_MAX]:
                 del _cache[vieja]
@@ -854,7 +898,7 @@ class Upstream:
     """
 
     #: Renovaciones de la URL dentro de una misma respuesta.
-    MAX_RENEW = 2
+    MAX_RENEW = 3
 
     def __init__(self, info: StreamInfo, client: httpx.AsyncClient,
                  start: int = 0, end: int | None = None, *,
@@ -904,20 +948,25 @@ class Upstream:
         return self.total
 
     async def _open_more(self) -> None:
-        """Abre el trozo siguiente; con un 403 renueva la URL y reintenta."""
-        try:
-            await self._enter(self._open_chunk())
-        except UpstreamGone:
-            if self.renew is None or self._renewed >= self.MAX_RENEW:
-                raise
-            self._renewed += 1
-            nueva = await self.renew(self.info)
-            if nueva is None or nueva.ext != self.info.ext or (
-                    self.total is not None and nueva.filesize not in (None, self.total)):
-                raise
-            log.info("stream: URL renovada a mitad de la respuesta (byte %d)", self.pos)
-            self.info = nueva
-            await self._enter(self._open_chunk())
+        """Abre el trozo siguiente; con un 403 renueva la URL y reintenta.
+
+        Hasta `MAX_RENEW` veces: la URL nueva puede salir de otro visitor_data
+        igual de malo."""
+        while True:
+            try:
+                await self._enter(self._open_chunk())
+                return
+            except UpstreamGone:
+                if self.renew is None or self._renewed >= self.MAX_RENEW:
+                    raise
+                self._renewed += 1
+                nueva = await self.renew(self.info)
+                if nueva is None or nueva.ext != self.info.ext or (
+                        self.total is not None
+                        and nueva.filesize not in (None, self.total)):
+                    raise
+                log.info("stream: URL renovada a mitad de la respuesta (byte %d)", self.pos)
+                self.info = nueva
 
     async def body(self):
         try:
