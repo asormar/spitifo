@@ -823,3 +823,109 @@ def test_al_arrancar_queda_abierta_una_conexion_con_googlevideo(monkeypatch):
     monkeypatch.setattr(stream, "run_ytdlp", run)
     asyncio.run(WARM_VISITOR())
     assert rangos == [("googlevideo.test", "bytes=0-0")]
+
+
+# ------------------------------------------------------- visitor_data malos
+def visitors_en_orden(monkeypatch, *valores):
+    """El camino rapido de verdad, con un visitor por visita a YouTube; la URL
+    de cada cancion dice con cual se resolvio."""
+    cola = list(valores)
+    monkeypatch.setattr(stream, "_fetch_visitor_sync", lambda: cola.pop(0))
+
+    @contextmanager
+    def pooled(visitor):
+        class Ydl:
+            def extract_info(self, url, download=False, process=True):
+                return format_info(
+                    f"https://googlevideo.test/{visitor}.webm?expire={int(time.time()) + 3600}")
+
+        yield Ydl()
+
+    monkeypatch.setattr(stream, "_pooled", pooled)
+    return cola
+
+
+def googlevideo(monkeypatch, *, desde):
+    """Niega las URL de los visitor `malo*` a partir del byte `desde`."""
+    pedidas = []
+
+    def handler(request):
+        a, b = map(int, request.headers["range"][6:].split("-"))
+        visitor = request.url.path[1:].split(".")[0]
+        pedidas.append((visitor, a))
+        if visitor.startswith("malo") and a >= desde:
+            return httpx.Response(403)
+        b = min(b, TOTAL - 1)
+        return httpx.Response(206, content=PAYLOAD[a:b + 1],
+                              headers={"Content-Range": f"bytes {a}-{b}/{TOTAL}"})
+
+    instalar_cliente(monkeypatch, httpx.MockTransport(handler))
+    return pedidas
+
+
+@pytest.mark.parametrize("desde", [0, stream.MAX_CHUNK])
+def test_un_visitor_malo_se_cambia_por_otro_y_la_cancion_llega_entera(api, monkeypatch, desde):
+    cola = visitors_en_orden(monkeypatch, "malo-1", "malo-2", "bueno")
+    googlevideo(monkeypatch, desde=desde)
+    r = api.get("/api/stream", params={"url": URL})
+    assert r.status_code == 200 and r.content == PAYLOAD
+    assert cola == [] and stream.cached_visitor() == "bueno"
+
+
+def test_la_cancion_siguiente_ya_no_usa_el_visitor_malo(api, monkeypatch):
+    visitors_en_orden(monkeypatch, "malo", "bueno")
+    pedidas = googlevideo(monkeypatch, desde=0)
+    otra = "https://www.youtube.com/watch?v=otracancion"
+    asyncio.run(stream.resolve(otra))  # en cache, con el malo
+    assert api.get("/api/stream", params={"url": URL}).content == PAYLOAD
+    pedidas.clear()
+    assert api.get("/api/stream", params={"url": otra}).content == PAYLOAD
+    assert {v for v, _ in pedidas} == {"bueno"}
+
+
+def test_si_todos_los_visitor_son_malos_acaba_en_502(api, monkeypatch):
+    cola = visitors_en_orden(monkeypatch, *[f"malo-{i}" for i in range(9)])
+    googlevideo(monkeypatch, desde=0)
+    assert api.get("/api/stream", params={"url": URL}).status_code == 502
+    assert len(cola) == 9 - 1 - stream.Upstream.MAX_RENEW
+
+
+def test_lo_que_sigue_a_la_cabeza_en_memoria_tambien_cambia_de_visitor(api, monkeypatch):
+    visitors_en_orden(monkeypatch, "malo", "bueno")
+    googlevideo(monkeypatch, desde=stream.HEAD_BYTES)
+
+    async def cabeza():
+        await stream.prefetch_head(VID, await stream.resolve(URL))
+
+    asyncio.run(cabeza())
+    stream._client = None
+    assert stream.cached_bytes(VID).have == stream.HEAD_BYTES
+    assert api.get("/api/stream", params={"url": URL}).content == PAYLOAD
+
+
+def test_preparar_cambia_un_visitor_malo_antes_del_play(api, monkeypatch):
+    visitors_en_orden(monkeypatch, "malo", "bueno")
+    googlevideo(monkeypatch, desde=0)
+    assert api.post("/api/stream/prepare", json={"url": URL}).status_code == 202
+    limite = time.time() + 5
+    while time.time() < limite and not stream.cached_bytes(VID):
+        time.sleep(0.01)
+    assert stream.cached_bytes(VID).have == stream.HEAD_BYTES
+    assert stream.cached_visitor() == "bueno"
+
+
+def test_una_url_vencida_no_descarta_el_visitor(monkeypatch):
+    visitors_en_orden(monkeypatch, "bueno")
+    info = asyncio.run(stream.resolve(URL))
+    assert stream.discard_visitor(stream.replace(info, expires_at=time.time() - 1)) is False
+    assert stream.cached_visitor() == "bueno"
+
+
+def test_un_403_de_un_visitor_anterior_no_tira_el_actual(monkeypatch):
+    visitors_en_orden(monkeypatch, "malo", "bueno")
+    viejo = asyncio.run(stream.resolve(URL))
+    assert stream.discard_visitor(viejo)
+    nuevo = asyncio.run(stream.resolve(URL))
+    assert stream.discard_visitor(viejo)
+    assert stream.cached_visitor() == "bueno"
+    assert asyncio.run(stream.resolve(URL)) is nuevo
