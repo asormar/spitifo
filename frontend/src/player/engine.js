@@ -33,6 +33,10 @@ const MAX_TAIL_S = 15;
    que una URL caducada necesita una peticion nueva, no seguir pulsando play
    sobre la misma. */
 const STALL_MS = 8000;
+/* Volumen con que entra la pista en un crossfade. Nunca 0: con la app en
+   segundo plano Chromium toma un elemento a volumen 0 por un video sin sonido
+   y lo pausa «para ahorrar», y la cancion se quedaba en 0:00. */
+const FADE_FLOOR = 0.01;
 /* Portadas de sesiones larguisimas (horas, cientos de temas): basta con la
    de las ultimas pistas para que volver atras siga teniendo su foto. */
 const BASE_ART_CAP = 50;
@@ -370,17 +374,21 @@ export function createEngine({
     audio.volume = state.volume;
   };
 
-  /* Rampa de volumen para el crossfade: el activo sube desde 0 y `from` baja.
+  /* Rampa de volumen para el crossfade: el activo sube desde
+     `FADE_FLOOR` y `from` baja.
      Se mide con el reloj, no contando pasos: en segundo plano el navegador
      espacia los timers y la rampa duraria mucho mas. */
   const startFade = (from, seconds) => {
     const began = Date.now();
-    audio.volume = 0;
+    const rise = (k) => {
+      audio.volume = Math.max(Math.min(FADE_FLOOR, state.volume), state.volume * k);
+    };
+    rise(0);
     const ramp = () => {
       const k = Math.min(1, Math.max(0, (Date.now() - began) / (seconds * 1000)));
       if (k < 1) {
         from.volume = state.volume * (1 - k);
-        audio.volume = state.volume * k;
+        rise(k);
         return;
       }
       endFade();

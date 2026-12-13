@@ -1421,7 +1421,8 @@ describe("cambio sin silencio y crossfade (P-time-to-audio-8 / R1)", () => {
     expect(engine.getState().track).toBe(B);
     expect(events.map((e) => e.reason)).toEqual(["end"]);
     expect([first.paused, second.paused]).toEqual([false, false]);
-    expect(second.volume).toBe(0);
+    /* Nunca 0: Chromium pausa un elemento mudo con la app en segundo plano. */
+    expect(second.volume).toBe(0.01);
     /* La rampa dura lo que le queda a la que sale (3,5 s). */
     vi.advanceTimersByTime(1750);
     expect(first.volume).toBeCloseTo(0.4);
@@ -1763,7 +1764,8 @@ describe("cambio sin silencio y crossfade (P-time-to-audio-8 / R1)", () => {
       first.tick(166);
       expect(engine.getState().track).toBe(B);
       expect([first.paused, second.paused]).toEqual([false, false]);
-      expect(second.volume).toBe(0);
+      /* Nunca 0: Chromium pausa un elemento mudo con la app en segundo plano. */
+      expect(second.volume).toBe(0.01);
       /* La rampa dura lo que queda hasta el fin util: 4 s. */
       vi.advanceTimersByTime(2000);
       expect(first.volume).toBeCloseTo(0.4);
