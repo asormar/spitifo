@@ -1617,6 +1617,31 @@ row pieces (`Grip`, `RemoveBtn`, `RowTxt`, `ArtBox`, `RowImg`) factored
 out of `SongRow`/`QueueRow`/`Thumb` and a deduplicated provenance text in
 `ResultRow`. Entry JS does not move (177,915 → 177,924 B, same file).
 
+### On the Pixel 9 Pro (2026-12-13, T78)
+
+The bench's page code ran inside the app's own WebView (inspectable release
+APK, Wi-Fi, audio muted), against the phone's backend. Medians of 3 rounds;
+the first play counts from a play call right after the UI appears, 8 starts
+on 0.11.0 and 6 on main:
+
+| Measure | 0.11.0 | main (9fb32e9) |
+| --- | --- | --- |
+| First play after opening the app | 1,452 ms | 1,059 ms |
+| Tap another song of the queue (6th) | 578 ms | 77 ms |
+| Previous | 25 ms | 11 ms |
+| Next | 7 ms | 7 ms |
+| Move the bar | 34 ms | 35 ms |
+| Cold play | 529 ms | 378 ms |
+| Tap a visible row | 552 ms (cold) | 67 ms |
+| Tap a search result (100 ms pointer lead) | 586 ms | 307 ms |
+
+**Bad `visitor_data`** (#296): some of the values YouTube hands out resolve
+formats, but googlevideo answers 403 to their URLs, at once or past the first
+MiB, and it stays that way (4 of 24 fresh ones on the PC). One of them broke
+streaming until the app restarted: 0 of 36 songs whole on one start. A 403 on
+a URL that has not expired now replaces the visitor: 100 of 100 songs whole
+over 20 starts, one bad visitor replaced on the way.
+
 ## Android battery and background cost (2026-11-25)
 
 Reproduced from the code, not from a device profile: no Pixel or
