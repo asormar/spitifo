@@ -1,0 +1,135 @@
+/* Tokens and shared pieces. The values come from DESIGN.md and
+   frontend/src/shared/tokens.css: no colour or size is invented here. */
+@font-face{font-family:"Unbounded Variable";font-display:swap;font-weight:200 900;src:url(../fonts/unbounded-latin-wght-normal.woff2) format("woff2")}
+@font-face{font-family:"Onest Variable";font-display:swap;font-weight:100 900;src:url(../fonts/onest-latin-wght-normal.woff2) format("woff2")}
+
+:root{
+  color-scheme:light dark;
+  --bg:light-dark(#f5f5fa,#0e0e18); --s1:light-dark(#fff,#181826); --s2:light-dark(#ebebf3,#232336); --s3:light-dark(#d8d8e6,#34344c);
+  --ink:light-dark(#11111c,#f3f3fb); --on:light-dark(#fff,#0e0e18); --mut:light-dark(#585870,#a7a7bf); --dim:light-dark(#66667e,#8e8ea7);
+  --line:light-dark(rgba(17,17,28,.12),rgba(255,255,255,.14)); --hover:light-dark(rgba(17,17,28,.05),rgba(255,255,255,.06));
+  --acc:light-dark(#3045ff,#8592ff); --acc-ink:light-dark(#fff,#0e0e18); --acc-bg:color-mix(in srgb,var(--acc) 13%,transparent);
+  --pink:light-dark(#ff4fa3,#ff7ec0); --pink2:light-dark(#ffe0ef,#3a2032); --on-pink:#11111c;
+  --ok-t:light-dark(#0b6338,#54d38f); --near-t:light-dark(#7a5000,#f5bb4d); --bad-t:light-dark(#ad262e,#ff8585);
+  --ok-bg:light-dark(rgba(15,116,66,.15),rgba(84,211,143,.15)); --near-bg:light-dark(rgba(141,92,0,.16),rgba(245,187,77,.16)); --bad-bg:light-dark(rgba(200,50,59,.15),rgba(255,133,133,.15));
+  --shadow:0 10px 30px light-dark(rgba(30,30,80,.13),rgba(0,0,0,.45)); --shadow-sm:0 2px 8px light-dark(rgba(30,30,80,.16),rgba(0,0,0,.4));
+  /* The hero cobalt and the record ink do not change with the theme, as in the app. */
+  --edge:light-dark(rgba(255,255,255,.45),rgba(205,205,235,.75)); --cobalt:#3045ff;
+  --genre-0:light-dark(#e45741,#ff866f); --genre-1:light-dark(#38a636,#6eca69); --genre-2:light-dark(#6182f8,#88aaff); --genre-3:light-dark(#e3526c,#ff8294);
+  --genre-4:light-dark(#51a31f,#7ec85d); --genre-5:light-dark(#218df5,#5fb5ff); --genre-6:light-dark(#d7559f,#f983c3); --genre-7:light-dark(#779c00,#9dc13f);
+  --genre-8:light-dark(#00a5c9,#00caea); --genre-9:light-dark(#c45dc2,#e789e3); --genre-10:light-dark(#a48d00,#c7b300); --genre-11:light-dark(#00ad7f,#00d1a5);
+  --genre-12:light-dark(#ac67de,#cf92fd); --genre-13:light-dark(#d66b00,#f8962e); --genre-14:light-dark(#00a94d,#56cd7a); --genre-15:light-dark(#8476f3,#a8a0ff);
+
+  --display:"Unbounded Variable",system-ui,sans-serif; --text:"Onest Variable",system-ui,sans-serif;
+  --fs-micro:.6875rem; --fs-label:.75rem; --fs-caption:.8125rem; --fs-ui:.875rem; --fs-body:.9375rem; --fs-title:1.125rem; --fs-headline:1.375rem; --fs-display:1.75rem; --fs-xl:2.75rem;
+  --fs-page:clamp(1.625rem,4.6vw,2.125rem);
+  --sp-1:4px; --sp-2:8px; --sp-3:12px; --sp-4:16px; --sp-5:20px; --sp-6:24px; --sp-8:32px; --sp-10:40px; --sp-12:48px;
+  --r-sm:12px; --r-md:16px; --r-lg:24px; --r-xl:30px; --r-pill:999px;
+  --gutter:clamp(16px,4.4vw,56px); --hit:48px; --top:calc(var(--hit) + 2*var(--sp-3));
+  --t-press:150ms; --t-quick:180ms; --t-enter:240ms; --t-move:360ms; --t-scene:550ms;
+  --ease:cubic-bezier(.23,1,.32,1); --drawer:cubic-bezier(.32,.72,0,1); --spring:cubic-bezier(.34,1.4,.64,1); --swing:cubic-bezier(.45,0,.55,1);
+}
+:root:has(> head > meta[name="color-scheme"][content="dark"]){color-scheme:dark}
+:root:has(> head > meta[name="color-scheme"][content="light"]){color-scheme:light}
+
+*,*::before,*::after{box-sizing:border-box}
+html{scroll-behavior:auto;scroll-padding-top:var(--sp-6);-webkit-text-size-adjust:100%;scrollbar-color:var(--s3) transparent}
+@media (prefers-reduced-motion:no-preference){html{scroll-behavior:smooth}}
+body{margin:0;background:var(--bg);color:var(--ink);font:500 var(--fs-body)/1.5 var(--text);-webkit-font-smoothing:antialiased;overflow-wrap:break-word}
+h1,h2,h3,p,ul,ol,dl,dd,figure,fieldset{margin:0;padding:0}
+ul[role=list],ol[role=list]{list-style:none}
+fieldset{border:0;min-width:0}
+h1,h2,h3{font-family:var(--display);text-wrap:balance}
+p{text-wrap:pretty;max-width:65ch}
+a{color:var(--acc);text-underline-offset:.2em;text-decoration-thickness:1.5px}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer}
+a,button,label,summary{-webkit-tap-highlight-color:transparent}
+::selection{background:var(--acc);color:var(--acc-ink)}
+:focus-visible{outline:3px solid var(--focus,var(--acc));outline-offset:3px}
+[hidden]{display:none!important}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.skip{position:fixed;left:var(--sp-4);top:var(--sp-4);z-index:10;padding:var(--sp-3) var(--sp-5);border-radius:var(--r-pill);background:var(--ink);color:var(--on);font-weight:700;transform:translateY(-200%)}
+.skip:focus{transform:none}
+.wrap{width:100%;max-width:1200px;margin-inline:auto;padding-inline:var(--gutter)}
+
+/* The Disco logo (frontend/src/shared/Logo.jsx). */
+.logo{display:inline-flex;align-items:center;min-height:var(--hit);font:700 var(--fs-headline)/1 var(--display);letter-spacing:-.045em;color:inherit;text-decoration:none}
+.logo svg{width:.84em;height:.84em;margin:.05em 0 0 .05em}
+.logo .rec{fill:var(--ink)} .logo .gr{fill:none;stroke:var(--mut)} .logo .p{fill:var(--pink)} .logo .p2{fill:var(--pink2)} .logo .hole{fill:var(--bg)}
+
+/* Header. It lies over the hero, which is part of <main> and leaves it this room. */
+.top{--focus:#fff;position:absolute;z-index:8;inset:0 0 auto;color:#fff;display:flex;align-items:center;gap:var(--sp-5);padding-block:var(--sp-3)}
+.top nav{display:flex;gap:var(--sp-5);margin-left:auto}
+.top nav a{display:inline-flex;align-items:center;min-height:var(--hit);color:inherit;font-weight:700;font-size:var(--fs-ui);text-decoration:none}
+.top nav a:hover{text-decoration:underline}
+.theme{display:grid;place-items:center;width:var(--hit);height:var(--hit);padding:0;border:0;border-radius:50%;background:none}
+.theme:hover{background:var(--hover)}
+/* The icon shows the theme you would switch to. */
+.theme .i-sun{display:none}
+@media (prefers-color-scheme:dark){.theme .i-sun{display:block}.theme .i-moon{display:none}}
+:root:has(> head > meta[name="color-scheme"][content="dark"]) .theme{& .i-sun{display:block} & .i-moon{display:none}}
+:root:has(> head > meta[name="color-scheme"][content="light"]) .theme{& .i-sun{display:none} & .i-moon{display:block}}
+@media (max-width:640px){.top nav{display:none}.theme{margin-left:auto}}
+
+/* Buttons. */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:var(--sp-2);min-height:var(--hit);padding:var(--sp-2) var(--sp-5);border:0;border-radius:var(--r-pill);background:var(--acc);color:var(--acc-ink);font:700 var(--fs-ui)/1.2 var(--text);text-align:center;text-decoration:none;transition:transform var(--t-quick) var(--ease),background-color var(--t-quick) var(--ease)}
+.btn .i{transition:transform var(--t-quick) var(--ease)}
+.btn:active{transform:scale(.97);transition-duration:var(--t-press)}
+.btn:hover{background:color-mix(in srgb,var(--acc) 90%,var(--ink))}
+/* The icon points where the button takes you. */
+@media (hover:hover) and (pointer:fine){
+  .btn:hover .i-download-simple{transform:translateY(2px)}
+  .btn:hover .i-arrow-right{transform:translateX(3px)}
+  .btn:hover .i-arrow-left{transform:translateX(-3px)}
+}
+.btn--soft{background:var(--s2);color:var(--ink)} .btn--soft:hover{background:var(--s3)}
+.btn--main{min-height:60px;padding-inline:var(--sp-8);font-size:var(--fs-title);--icon:24px}
+
+/* Download block: main.js fills it in. */
+.download{display:grid;justify-items:start;gap:var(--sp-3)}
+.download__meta{font-weight:700;text-wrap:balance}
+.download__others{display:flex;flex-wrap:wrap;gap:0 var(--sp-5)}
+.download__others a{display:inline-flex;align-items:center;gap:var(--sp-2);min-height:var(--hit);font-weight:700}
+@media (max-width:480px){.download,.download .btn--main{width:100%}.download .btn--main{padding-inline:var(--sp-4)}.download .said{font-size:var(--fs-ui)}}
+
+/* Next to the buttons, what comes after pressing one. Empty, it takes no room. */
+.said{font-weight:700}
+.said:has(>.i){padding-left:28px}
+.said .i{margin:0 var(--sp-2) 0 -28px;vertical-align:-.3em}
+.said a{display:inline-flex;align-items:center;min-height:var(--hit)}
+.said:empty{margin-top:calc(var(--sp-3)*-1)}
+
+/* Verdicts, as in the app. */
+.verdict{display:inline-flex;flex:none;align-items:center;height:22px;padding:0 var(--sp-2);border-radius:var(--r-pill);background:var(--s2);color:var(--mut);font:800 var(--fs-micro)/1 var(--text);white-space:nowrap}
+.verdict--ok{background:var(--ok-bg);color:var(--ok-t)} .verdict--bad{background:var(--bad-bg);color:var(--bad-t)}
+
+/* Album cover. */
+.cover{display:block;width:48px;height:48px;border-radius:var(--r-sm)}
+
+/* YouTube notice: short and visible, next to the sources. */
+.notice{display:flex;gap:var(--sp-3);align-items:flex-start;padding:var(--sp-3) var(--sp-4);border-radius:var(--r-md);background:var(--near-bg);color:var(--ink)}
+.notice .i{margin-top:1px;color:var(--near-t)}
+
+/* System picker (native radios). */
+.picker{position:relative;display:inline-grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:var(--sp-1);border-radius:var(--r-pill);background:var(--s2)}
+/* The chosen system is one piece that slides under the three names. */
+.picker::before{content:"";position:absolute;inset:var(--sp-1) auto var(--sp-1) var(--sp-1);width:calc((100% - 2*var(--sp-1))/3);border-radius:var(--r-pill);background:var(--ink);transition:transform var(--t-move) var(--ease)}
+.picker:has(label:nth-child(2) :checked)::before{transform:translateX(100%)}
+.picker:has(label:nth-child(3) :checked)::before{transform:translateX(200%)}
+.picker label{position:relative;display:inline-flex;align-items:center;justify-content:center;transition:color var(--t-quick) var(--ease);gap:var(--sp-2);min-height:var(--hit);padding:0 var(--sp-5);border-radius:var(--r-pill);font:700 var(--fs-ui)/1.2 var(--text);cursor:pointer}
+.picker input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
+.picker label:has(:checked){color:var(--on)}
+/* Very large text: the three systems go one under another. */
+#b1{container-type:inline-size}
+@container (max-width:15rem){
+  .picker{display:grid;grid-template-columns:minmax(0,1fr);border-radius:var(--r-lg)}
+  .picker::before{inset:var(--sp-1) var(--sp-1) auto;width:auto;height:calc((100% - 2*var(--sp-1))/3);border-radius:var(--r-md)}
+  .picker:has(label:nth-child(2) :checked)::before{transform:translateY(100%)}
+  .picker:has(label:nth-child(3) :checked)::before{transform:translateY(200%)}
+}
+.picker label:has(:focus-visible){outline:3px solid var(--acc);outline-offset:3px}
+
+.foot{padding-block:var(--sp-8);color:var(--mut);font-size:var(--fs-caption)}
+.foot .wrap{display:flex;flex-wrap:wrap;align-items:center;gap:0 var(--sp-6)}
+.foot a{display:inline-flex;align-items:center;min-height:var(--hit);color:inherit;font-weight:700}

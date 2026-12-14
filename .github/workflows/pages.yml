@@ -1,0 +1,59 @@
+name: pages
+
+# Publishes site/ (the landing page) to GitHub Pages. It runs when the page
+# changes and when a release is published, so the download buttons always point
+# at the latest version: site/release.js is rebuilt here from that release.
+#
+# Setup, once: Settings > Pages > Source "GitHub Actions", and allow tags "v*"
+# in the github-pages environment (a release event runs on its tag).
+on:
+  push:
+    branches: [main]
+    paths:
+      - "site/**"
+      - "scripts/site/**"
+      - ".github/workflows/pages.yml"
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      # Always main, also for a release: the tag may carry an older page.
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Test the release data script
+        run: node --test scripts/site/build_release_data.test.mjs
+      # Fails, and keeps the published page, if the release lacks a file.
+      - name: Write the latest release into the page
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/${{ github.repository }}/releases/latest" > "$RUNNER_TEMP/release.json"
+          node scripts/site/build_release_data.mjs "$RUNNER_TEMP/release.json"
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v4
