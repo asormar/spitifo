@@ -369,6 +369,44 @@ def test_dedupe_tracks_merges_remaster_but_not_live_or_far_durations():
     assert [x.source_id for x in out] == ["a", "c", "d"]
 
 
+def test_dedupe_no_esconde_versiones_con_marca_aunque_digan_remastered():
+    """Una marca de versión dentro del grupo manda sobre la palabra de edición.
+
+    «Song (Instrumental Remastered)» no es la misma grabación que «Song»
+    aunque dure lo mismo: la firma conserva el grupo. La edición pura
+    («Remastered 2009», «Deluxe Anniversary») sí se recorta, en paréntesis
+    y en corchetes; tras un guion la versión tampoco se junta con la base.
+    """
+    from backend.app.sources import dedupe_tracks, song_signature
+
+    base = song_signature("Yesterday", "The Beatles")[0]
+    versiones = [
+        "Yesterday (Instrumental Remastered)",
+        "Yesterday (Live / Remastered)",
+        "Yesterday (Special Remix)",
+        "Yesterday (Anniversary Acoustic)",
+        "Yesterday [Instrumental Remastered]",
+        "Yesterday [Live / Remastered]",
+        "Yesterday [Special Remix]",
+        "Yesterday [Anniversary Acoustic]",
+        "Yesterday - Instrumental Remastered",
+    ]
+    for titulo in versiones:
+        assert song_signature(titulo, "The Beatles")[0] != base, titulo
+        firma_titulo = titulo
+        tracks = [
+            Track(source="itunes", source_id="a", title="Yesterday",
+                  artist="The Beatles", duration_s=125),
+            Track(source="itunes", source_id="b", title=firma_titulo,
+                  artist="The Beatles", duration_s=125),
+        ]
+        assert [t.source_id for t in dedupe_tracks(tracks)] == ["a", "b"], titulo
+    # Sin marca de versión, la edición sí es la misma canción.
+    for titulo in ("Yesterday (Remastered 2009)",
+                   "Yesterday [Deluxe Anniversary Edition]"):
+        assert song_signature(titulo, "The Beatles")[0] == base, titulo
+
+
 def test_dedupe_tracks_keeps_different_sources_by_default():
     from backend.app.sources import dedupe_tracks
 

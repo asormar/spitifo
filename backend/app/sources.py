@@ -274,6 +274,11 @@ def song_signature(title: str, artist: str = "") -> tuple[str, str]:
             break
         if not (set(re.findall(r"[a-z0-9]+", m.group(0))) & _EDITION_WORDS):
             break
+        # Una marca de versión dentro del grupo manda sobre la palabra de
+        # edición: «(Instrumental Remastered)» o «(Live / Remastered)» son
+        # OTRA grabación, no la misma reeditada, y no se recorta.
+        if _markers_in(m.group(0)):
+            break
         t = t[:m.start()]
     return (fold(t).strip(" -"), " ".join(fold(artist).split()))
 
