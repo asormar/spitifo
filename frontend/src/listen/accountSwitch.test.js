@@ -80,7 +80,7 @@ describe("playlists", () => {
     store.create("Rock");
     await vi.advanceTimersByTimeAsync(5_000);
     expect(fetchFn).toHaveBeenCalledTimes(3);
-    expect(errors).toEqual(["No se pudo guardar «Rock». Se deshizo el cambio."]);
+    expect(errors).toEqual(["No se pudo crear la lista «Rock»."]);
   });
 });
 

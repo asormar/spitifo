@@ -157,8 +157,7 @@ export const foldersOf = (lists) => lists.filter((p) => p.is_folder);
 export const looseOf = (lists) => lists.filter((p) => !p.is_folder);
 export const inFolder = (lists, folderId) =>
   folderId ? lists.find((p) => p.id === folderId) : null;
-export const membersOf = (lists, folder) =>
-  folder?.is_folder ? folder.keys.map((id) => lists.find((p) => p.id === id)).filter(Boolean) : [];
+export { membersOf } from "./playlists.js";
 
 /* Una carpeta la abre un cliente viejo como una lista cualquiera: sus keys
    son ids de playlist y no corresponden a ninguna cancion. detail.js lo

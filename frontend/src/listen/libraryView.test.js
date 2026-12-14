@@ -99,13 +99,14 @@ describe("buscar y filtrar dentro de una lista", () => {
 describe("carpetas y portadas", () => {
   const lists = [
     { id: "c1", name: "Viajes", is_folder: true, keys: ["l1", "l2"] },
-    { id: "l1", name: "Tren", keys: ["A/a.mp3"] },
-    { id: "l2", name: "Avión", keys: [] },
+    { id: "l1", name: "Tren", keys: ["A/a.mp3"], folder_id: "c1" },
+    { id: "l2", name: "Avión", keys: [], folder_id: "c1" },
+    { id: "l3", name: "Suelta", keys: [] },
   ];
 
   it("separa carpetas de listas y saca sus miembros", () => {
     expect(foldersOf(lists).map((p) => p.id)).toEqual(["c1"]);
-    expect(looseOf(lists).map((p) => p.id)).toEqual(["l1", "l2"]);
+    expect(looseOf(lists).map((p) => p.id)).toEqual(["l1", "l2", "l3"]);
     expect(membersOf(lists, lists[0]).map((p) => p.id)).toEqual(["l1", "l2"]);
   });
 
