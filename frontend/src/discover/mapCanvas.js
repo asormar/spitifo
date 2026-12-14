@@ -4,6 +4,7 @@ import {
   clampView,
   easeOut,
   flyView,
+  hitLabel,
   hitTest,
   inertiaStep,
   limits,
@@ -449,10 +450,31 @@ export function createMapCanvas({ canvas, host, data, onPick, onAnchor }) {
     };
   }
 
+  /* Las cajas de los nombres dibujados, en pixeles. */
+  const labelBoxes = () =>
+    (labelsOn && layout ? layout.labels : []).map((l) => {
+      const a = anchor(l.i);
+      const x = a.x + l.dx;
+      const w = measure(l.i);
+      return { i: l.i, x0: l.left ? x - w : x, x1: l.left ? x : x + w, y: a.y + l.dy };
+    });
+
+  /* Lo que se toca es lo que se lee: primero el nombre bajo el dedo, aunque
+     tape otro punto; luego el punto mismo; luego el nombre de al lado; y si no,
+     el punto mas visible de los que quedan cerca. */
   function pick(sx, sy, touch) {
     const wx = (sx - cx) / view.k + view.x;
     const wy = (sy - cy) / view.k + view.y;
-    return hitTest(data.grid, data.x, data.y, wx, wy, (touch ? 22 : 12) / view.k);
+    const boxes = labelBoxes();
+    const name = hitLabel(boxes, sx, sy);
+    if (name >= 0) return name;
+    const dot = hitTest(data.grid, data.x, data.y, wx, wy, (touch ? 22 : 12) / view.k, dotR);
+    if (dot >= 0) {
+      const a = anchor(dot);
+      if (Math.hypot(a.x - sx, a.y - sy) <= a.r) return dot;
+    }
+    const near = hitLabel(boxes, sx, sy, touch ? 10 : 2);
+    return near >= 0 ? near : dot;
   }
 
   /* --- Entrada -------------------------------------------------------------- */
@@ -465,10 +487,19 @@ export function createMapCanvas({ canvas, host, data, onPick, onAnchor }) {
     return { x: e.clientX - r.left, y: e.clientY - r.top };
   };
 
+  /* Resaltar un genero recoloca los nombres. Mientras el raton siga en la caja
+     donde lo encontro, manda ese: si no, el nombre se iria de debajo al ir a
+     pulsarlo. */
+  let hot = null;
+  const pickHot = (p) =>
+    hot?.view === view && hitLabel([hot], p.x, p.y) >= 0 ? hot.i : pick(p.x, p.y, false);
+
   function setHover(p) {
-    const hit = pick(p.x, p.y, false);
+    const hit = pickHot(p);
     if (hit === hov) return;
     hov = hit;
+    const at = labelBoxes().find((b) => b.i === hit);
+    hot = at && hitLabel([at], p.x, p.y) >= 0 ? { ...at, view } : null;
     canvas.style.cursor = hit >= 0 ? "pointer" : "";
     schedule();
   }
@@ -481,7 +512,7 @@ export function createMapCanvas({ canvas, host, data, onPick, onAnchor }) {
       return;
     }
     lastTap = { t, x: p.x, y: p.y };
-    onPick(pick(p.x, p.y, touch));
+    onPick(touch ? pick(p.x, p.y, true) : pickHot(p));
   }
 
   function onDown(e) {

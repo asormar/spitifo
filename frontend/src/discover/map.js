@@ -248,8 +248,11 @@ export function inertiaStep(vx, vy, dtMs, tau = 0.325) {
 
 /* --- Tocar un género -------------------------------------------------------- */
 
-/* El más cercano a (wx, wy) dentro de `radius` (unidades de mundo), o -1. */
-export function hitTest(grid, xs, ys, wx, wy, radius) {
+/* El más cercano a (wx, wy) dentro de `radius` (unidades de mundo), o -1.
+   Con `size(i)` (el radio dibujado, en la unidad que sea) la distancia cuenta en
+   radios de cada punto: entre dos vecinos gana el que se ve más grande, y el
+   diminuto solo si el dedo cae encima de él. */
+export function hitTest(grid, xs, ys, wx, wy, radius, size) {
   const { cells, start, items } = grid;
   const at = (v) => Math.min(cells - 1, Math.max(0, Math.floor(v * cells)));
   const x0 = at(wx - radius);
@@ -257,7 +260,7 @@ export function hitTest(grid, xs, ys, wx, wy, radius) {
   const y0 = at(wy - radius);
   const y1 = at(wy + radius);
   let best = -1;
-  let bestD = radius * radius;
+  let bestD = size ? Infinity : radius * radius;
   for (let cy = y0; cy <= y1; cy++) {
     for (let cx = x0; cx <= x1; cx++) {
       const c = cy * cells + cx;
@@ -265,12 +268,31 @@ export function hitTest(grid, xs, ys, wx, wy, radius) {
         const i = items[p];
         const dx = xs[i] - wx;
         const dy = ys[i] - wy;
-        const d = dx * dx + dy * dy;
-        if (d <= bestD) {
+        let d = dx * dx + dy * dy;
+        if (size) d = d > radius * radius ? Infinity : d / size(i) ** 2;
+        if (d < Infinity && d <= bestD) {
           bestD = d;
           best = i;
         }
       }
+    }
+  }
+  return best;
+}
+
+/* La etiqueta bajo (x, y), o -1. `boxes`: [{ i, x0, x1, y }] en píxeles, con `y`
+   en el centro del texto. `pad` agranda cada caja; si el punto cae en el margen
+   de varias, gana la más cercana. */
+export function hitLabel(boxes, x, y, pad = 0, half = 7) {
+  let best = -1;
+  let bestD = pad * pad;
+  for (const b of boxes) {
+    const dx = Math.max(b.x0 - x, 0, x - b.x1);
+    const dy = Math.max(Math.abs(y - b.y) - half, 0);
+    const d = dx * dx + dy * dy;
+    if (d <= bestD) {
+      bestD = d;
+      best = b.i;
     }
   }
   return best;
