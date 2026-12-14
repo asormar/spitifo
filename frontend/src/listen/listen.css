@@ -53,8 +53,8 @@
   display: grid;
   flex: none;
   place-items: center;
-  width: var(--sp-10);
-  height: var(--sp-10);
+  width: var(--hit);
+  height: var(--hit);
   padding: 0;
   border: 0;
   border-radius: var(--r-pill);
