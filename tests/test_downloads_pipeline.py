@@ -1545,6 +1545,40 @@ def test_la_descarga_directa_pasa_por_el_diario(drive, monkeypatch, tmp_path):
     assert _en_otro_dispositivo(drive.fake, tmp_path) == claves
 
 
+def test_descarga_directa_cancelada_al_subir_a_drive_no_deja_nada(
+        drive, monkeypatch, tmp_path):
+    """Hallazgo 2 en Drive: cancelar durante la subida de una directa corta
+    de verdad (papelera para lo nuevo) en vez de publicar y cancelar.
+
+    Antes `download_track` pasaba un `on_bytes` vacío: la subida terminaba,
+    el archivo quedaba en Drive y la comprobación posterior cerraba el
+    item como cancelado, sin enlazar ni indexar para el usuario.
+    """
+    from backend.app import downloader as dl
+
+    cancel = threading.Event()
+
+    async def falso(url, dest, cancel=None, on_progress=None):
+        dest.write_bytes(b"OggS" + b"\x00" * 60)
+        return dest
+
+    monkeypatch.setattr(dl, "_download_to", falso)
+    real_upload = drive.storage._upload
+
+    def subir(key, *args):
+        out = real_upload(key, *args)
+        cancel.set()  # cancela justo cuando la subida ya llegó a Drive
+        return out
+
+    monkeypatch.setattr(drive.storage, "_upload", subir)
+    pista = Track(source="archive", source_id="x", title="Tono",
+                  artist="Prueba", audio_url="https://example.org/tono.ogg")
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(dl.download_track(pista, "original", cancel=cancel))
+    assert list(drive.storage.list()) == []
+    assert drive.storage.journal_stats()["pending"] == 0
+
+
 def test_la_miniatura_de_video_pasa_por_el_diario(drive, monkeypatch, tmp_path):
     from backend.app import ytdlp_source as ys
     cliente = httpx.AsyncClient

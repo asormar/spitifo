@@ -922,10 +922,11 @@ async def _worker(item_id: str, cancel: threading.Event | None = None,
             if item.get("source") in DIRECT_SOURCES:
                 resultado, destino = await _download_archive(
                     item, cancel, _archive_progress_cb(item_id, cancel))
-                # Cancelar justo al terminar no puede resucitar el item como
-                # done: si la senal llego antes de cerrar, queda cancelado.
-                if cancel.is_set():
-                    raise asyncio.CancelledError()
+                # Si esto volvió, el archivo ya está publicado (cancelar a
+                # mitad de la subida aborta dentro de `download_track` y
+                # limpia lo nuevo): cerrar como done y enlazar es la
+                # verdad. Cancelar aquí dejaba la canción en la biblioteca
+                # con el item «cancelled» y sin enlace.
                 campos = {k: resultado[k] for k in _RESULT_FIELDS
                           if isinstance(resultado, dict)
                           and resultado.get(k) is not None}

@@ -271,7 +271,8 @@ async def download_track(t: Track, fmt: str = "original",
     archivo (como en la cola): su registro es el que hay que enlazar, aunque el
     usuario pase a otro almacenamiento a media subida. `on_progress(got,
     total)` y `cancel` son el progreso y la cancelacion de la cola: con
-    `cancel` activado se corta la bajada y no se publica nada.
+    `cancel` activado se corta la bajada y no se publica nada nuevo; si el
+    archivo ya llegó a la biblioteca, la descarga termina bien y enlaza.
 
     Como la cola: no arranca a mitad de un cambio de cuenta y, si uno la corta,
     se repite entera con la cuenta de entonces, hasta
@@ -389,11 +390,16 @@ async def _download_once(t: Track, fmt: str, on_destination=None,
         filename = f"{stem}{target_ext}"
         key = f"{folder}/{filename}"
         destino = get_storage()
+
+        def _huella(st) -> tuple | None:
+            return None if st is None else (st.size, st.mtime, st.etag)
+
         # Dos pistas directas DISTINTAS con el mismo título y artista
         # (mismo stem) no se pisan: si la clave ya la ocupa otra grabación
         # (otro tamaño), esta entra con un sufijo estable de su identidad.
         # La misma pista re-bajada pesa lo mismo y sobrescribe la suya.
         previo = _stat_previo(destino, key)
+        antes = previo
         if (previo is not None and t.source in downloads.DIRECT_SOURCES
                 and previo.size != terminado.stat().st_size):
             identidad = t.source_id or t.audio_url or ""
@@ -401,15 +407,37 @@ async def _download_once(t: Track, fmt: str, on_destination=None,
                 f"{t.source}/{identidad}".encode("utf-8")).hexdigest()[:6]
             filename = f"{stem} [{sufijo}]{target_ext}"
             key = f"{folder}/{filename}"
+            antes = _stat_previo(destino, key)
+        antes_huella = _huella(antes)
         # Por el diario, como la cola: no re-sube el indice entero.
-        # `on_bytes` no informa a nadie: con el, un cambio de cuenta corta el
-        # envio en el bloque siguiente en vez de mandar el archivo entero.
         _raise_if_cancelled(cancel)
         if on_destination is not None:
             on_destination(destino)
-        (stored,) = await run_storage(
-            destino.put_files, [(key, terminado)], journal=True,
-            on_bytes=lambda done, total: None)
+
+        from .cloud.base import UploadCancelled
+
+        def _on_bytes(done, total) -> None:
+            # Cancelar mientras se guarda o se sube corta la publicación:
+            # `put_files` borra lo nuevo que ya llegó (y en Drive lo manda
+            # a la papelera sin indexarlo) y conserva, sin borrar, lo que
+            # ya estaba antes de esta descarga.
+            if cancel is not None and cancel.is_set():
+                raise UploadCancelled()
+
+        try:
+            (stored,) = await run_storage(
+                destino.put_files, [(key, terminado)], journal=True,
+                on_bytes=_on_bytes)
+        except UploadCancelled:
+            # Si el archivo nuevo ya quedó publicado (pisó al anterior o
+            # no se pudo retirar lo subido), la descarga está hecha:
+            # termina bien y enlaza quien la pidió. Si no quedó nada
+            # nuevo, es una cancelación de verdad y no queda archivo.
+            despues = _stat_previo(destino, key)
+            if despues is None or (antes is not None
+                                   and _huella(despues) == antes_huella):
+                raise asyncio.CancelledError()
+            stored = despues
         downloads.compact_when_due()
         size = stored.size
         await record_download(key, size, t)

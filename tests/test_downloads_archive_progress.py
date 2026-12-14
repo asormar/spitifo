@@ -159,6 +159,102 @@ def test_download_track_cancelled_never_publishes_nor_leaves_temp(
     assert not (lib / "Artista").exists()
 
 
+def _preparar_directa(tmp_path, monkeypatch, storage_temporal, contenidos):
+    from backend.app import downloader as dl
+
+    lib, temp = tmp_path / "lib", tmp_path / "temp"
+    temp.mkdir()
+    monkeypatch.setattr(dl, "TEMP_DIR", temp)
+    storage = storage_temporal(lib)
+
+    async def falso(url, dest, cancel=None, on_progress=None):
+        dest.write_bytes(contenidos[url])
+        return dest
+
+    monkeypatch.setattr(dl, "_download_to", falso)
+    return dl, storage, lib
+
+
+def _pista_directa(source_id="1", url="https://example.org/tono.ogg"):
+    return Track(source="archive", source_id=source_id, title="Tema",
+                 artist="Artista", audio_url=url)
+
+
+def test_download_track_cancelled_during_save_leaves_no_file(
+        tmp_path, monkeypatch, storage_temporal):
+    """Cancelar mientras se guarda: se corta la publicación y no queda nada.
+
+    Antes `on_bytes` era un no-op: el archivo se publicaba igual y la
+    comprobación posterior dejaba el item «cancelled» con la canción en
+    la biblioteca.
+    """
+    dl, storage, lib = _preparar_directa(
+        tmp_path, monkeypatch, storage_temporal,
+        {"https://example.org/tono.ogg": b"OggS" + b"a" * 60})
+    cancel = threading.Event()
+    real_put = storage.put_file
+
+    def put_file(key, src):
+        cancel.set()  # el usuario cancela mientras se está guardando
+        return real_put(key, src)
+
+    monkeypatch.setattr(storage, "put_file", put_file)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(dl.download_track(_pista_directa(), "original",
+                                      cancel=cancel))
+    assert list(storage.list()) == []
+    assert list(lib.rglob("*.ogg")) == []
+
+
+def test_download_track_cancel_before_save_keeps_the_existing_file(
+        tmp_path, monkeypatch, storage_temporal):
+    """Lo que ya estaba antes de esta descarga nunca se borra al cancelar."""
+    dl, storage, lib = _preparar_directa(
+        tmp_path, monkeypatch, storage_temporal,
+        {"https://example.org/tono.ogg": b"OggS" + b"n" * 60})
+    previo = lib / "Artista" / "Artista - Tema.ogg"
+    previo.parent.mkdir(parents=True)
+    previo.write_bytes(b"viejo")
+    cancel = threading.Event()
+
+    async def falso(url, dest, cancel=None, on_progress=None):
+        dest.write_bytes(b"OggS" + b"n" * 60)
+        cancel.set()
+        return dest
+
+    monkeypatch.setattr(dl, "_download_to", falso)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(dl.download_track(_pista_directa(), "original",
+                                      cancel=cancel))
+    assert previo.read_bytes() == b"viejo"
+
+
+def test_download_track_cancel_after_overwriting_counts_as_published(
+        tmp_path, monkeypatch, storage_temporal):
+    """Si al cancelar el archivo nuevo ya había pisado al anterior, ya está
+    publicado: la descarga termina bien (y enlaza quien la encola), no
+    «cancelled» con la canción en la biblioteca ni borrando lo que quedó.
+    """
+    dl, storage, lib = _preparar_directa(
+        tmp_path, monkeypatch, storage_temporal,
+        {"https://example.org/tono.ogg": b"OggS" + b"n" * 60})
+    previo = lib / "Artista" / "Artista - Tema.ogg"
+    previo.parent.mkdir(parents=True)
+    previo.write_bytes(b"v" * 64)  # la misma pista, otro contenido
+    cancel = threading.Event()
+    real_put = storage.put_file
+
+    def put_file(key, src):
+        cancel.set()
+        return real_put(key, src)
+
+    monkeypatch.setattr(storage, "put_file", put_file)
+    res = asyncio.run(dl.download_track(_pista_directa(), "original",
+                                        cancel=cancel))
+    assert res["key"] == "Artista/Artista - Tema.ogg"
+    assert previo.read_bytes() == b"OggS" + b"n" * 60
+
+
 # --------------------------------------------------------------------- cola
 def _spec_archive(titulo: str = "Tres") -> dict:
     t = Track(source="archive", source_id=f"item-{titulo}", title=titulo,
@@ -284,9 +380,23 @@ def test_queue_cancel_mid_download_cuts_it_and_second_cancel_conflicts(
         downloads.cancel(it["id"])
 
 
-def test_queue_cancel_just_at_the_end_does_not_resurrect_as_done(monkeypatch):
-    """Cancelar cuando la bajada ya volvio no puede convertirla en done."""
+def test_queue_cancel_after_publish_finishes_done_and_links(monkeypatch):
+    """Cancelar justo al terminar, con el archivo ya publicado: done y enlace.
+
+    Hasta el hallazgo 2 esto cerraba «cancelled» con la canción ya en la
+    biblioteca y sin enlazar: la descarga había publicado y el chequeo de
+    cancelación posterior lo tiraba todo por la borda.
+    """
+    import backend.app.main as main_mod
     from backend.app import downloads
+
+    enlazados: list[str] = []
+
+    def link(track, key, storage=None):
+        enlazados.append(key)
+        return True
+
+    monkeypatch.setattr(main_mod, "link_saved_download", link)
 
     async def fake_download(track, fmt="original", on_destination=None,
                             on_progress=None, cancel=None):
@@ -305,8 +415,54 @@ def test_queue_cancel_just_at_the_end_does_not_resurrect_as_done(monkeypatch):
         return downloads.get_item(item["id"])
 
     it = asyncio.run(correr())
+    assert it["status"] == "done"
+    assert it["result"] is not None
+    assert enlazados == ["Banda/Banda - Tres.mp3"]
+
+
+def test_queue_cancel_during_save_local_leaves_no_file(
+        monkeypatch, tmp_path, storage_temporal):
+    """Cola + almacenamiento local: cancelar al guardar no deja el archivo.
+
+    Es el escenario reproducido del hallazgo 2: estado «cancelled» y el
+    .mp3 en la biblioteca, sin enlace ni refresco.
+    """
+    from backend.app import downloads
+    from backend.app import downloader as dl
+    from backend.app.sources import InternetArchiveSource
+
+    dl_mod, storage, lib = _preparar_directa(
+        tmp_path, monkeypatch, storage_temporal,
+        {"https://archive.org/download/item-Tres/f.ogg": b"OggS" + b"a" * 60})
+    assert dl_mod is dl
+
+    async def fake_resolve(self, track, query=None):
+        track.audio_url = "https://archive.org/download/item-Tres/f.ogg"
+        track.extra["match"] = "ok"
+        track.extra["real_title"] = track.title
+        return track
+
+    monkeypatch.setattr(InternetArchiveSource, "resolve", fake_resolve)
+    monkeypatch.setattr(downloads, "_save", lambda: None)
+    real_put = storage.put_file
+
+    def put_file(key, src):
+        for ev in list(downloads._CANCELS.values()):
+            ev.set()
+        return real_put(key, src)
+
+    monkeypatch.setattr(storage, "put_file", put_file)
+
+    async def correr():
+        (item,) = downloads.enqueue([_spec_archive()])
+        assert await downloads.wait_item(item["id"], timeout=5)
+        return downloads.get_item(item["id"])
+
+    it = asyncio.run(correr())
     assert it["status"] == "cancelled"
     assert it["result"] is None
+    assert list(storage.list()) == []
+    assert list(lib.rglob("*.ogg")) == []
 
 
 def _spec_archive_id(source_id: str, titulo: str = "Tema") -> dict:
