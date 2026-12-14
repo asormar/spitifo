@@ -171,7 +171,7 @@ export default function LibraryHome({ model, ctx }) {
 
   const carpetasHead = () => (
     <div className="shead">
-      <h2>Carpetas</h2>
+      <h2 className="sh2">Carpetas</h2>
       <ViewSwitch view={view} onChange={setView} />
     </div>
   );

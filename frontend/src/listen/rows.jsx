@@ -76,7 +76,7 @@ export const linkProps = (kind, name, go, cls) => {
    arrastre, el boton de quitar, el texto de dos lineas, la caja de la
    portada y la imagen miniatura. Una sola copia de cada una. */
 const Grip = ({ label, handleRef, handleProps }) => (
-  <button type="button" ref={handleRef} className="qrow__grip" data-no-swipe=""
+  <button type="button" ref={handleRef} className="qrow__grip" title="Arrastra para reordenar" data-no-swipe=""
     aria-label={`Mover ${label}. Usa las flechas para subir o bajar`} {...handleProps}>
     <Icon name="DotsSixVertical" size="md" />
   </button>
@@ -515,7 +515,9 @@ export function QueueRow({
   onRemove,
 }) {
   const playing = useEngine((s) => now && s.playing);
-  const qtone = coverTone(track.meta || track.title);
+  /* El color y la portada son los de su fila en la biblioteca. */
+  const [by, on] = (track.meta || track.title || "").split(" · ");
+  const art = track.artwork && !BAD_ART.has(track.artwork) && track.artwork;
 
   return (
     <div
@@ -538,7 +540,17 @@ export function QueueRow({
         }
         onClick={() => (now ? engine.toggle() : engine.playAt(pos))}
       >
-        <ArtBox tone={qtone}>{now ? <Bars on={playing} /> : initial(track.meta || track.title)}</ArtBox>
+        <ArtBox tone={coverTone(by, on)}>
+          {now && !art ? <Bars on={playing} /> : initial(by)}
+          {art && (
+            <RowImg src={art} w="48" h="48" cls="art__img" prio="low"
+              onError={(e) => {
+                addBoundedSet(BAD_ART, art, BAD_ART_CAP);
+                e.currentTarget.hidden = true;
+              }} />
+          )}
+          {now && art && <span className="cv__now"><Bars on={playing} /></span>}
+        </ArtBox>
         <RowTxt title={track.title}><span className="srow__m">{track.meta}</span></RowTxt>
       </button>
       {!now && <RemoveBtn label={`Quitar ${track.title} de la cola`} title="Quitar de la cola" onClick={() => onRemove(pos)} />}

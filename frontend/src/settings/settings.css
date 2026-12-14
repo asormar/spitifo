@@ -160,6 +160,11 @@
 
 .store__opt[aria-disabled="true"] {
   cursor: not-allowed;
+  color: var(--mut);
+}
+
+/* Apagados solo el icono y el aro: el texto dice por que y tiene que leerse. */
+.store__opt[aria-disabled="true"] > :is(.store__icon, .store__radio) {
   opacity: 0.6;
 }
 

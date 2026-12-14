@@ -352,6 +352,16 @@
   width: 28px;
 }
 
+/* Telefono: un titulo largo («Añadido hace poco») baja a otra linea, no se corta. */
+@media (--pc-down) {
+  .phead__h {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    white-space: normal;
+  }
+}
+
 /* --- Escritorio ------------------------------------------------------------------------------------ */
 
 @media (--pc) {
@@ -404,7 +414,7 @@
   /* Reproducir y Aleatorio, a la izquierda y del ancho de la portada, no
      estirados a 480. */
   .dhero .dplay {
-    max-width: 240px;
+    max-width: 300px;
     margin-inline: 0;
   }
 

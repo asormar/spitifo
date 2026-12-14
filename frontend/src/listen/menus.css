@@ -190,6 +190,7 @@
 /* Si el menu no cabe entero, una sombra en el borde dice que hay mas: las dos
    primeras capas se mueven con el contenido y la tapan al llegar al final. */
 .pop .rm {
+  border-radius: var(--r-field);
   background:
     linear-gradient(var(--s1), var(--s1)) top / 100% var(--sp-6) no-repeat local,
     linear-gradient(var(--s1), var(--s1)) bottom / 100% var(--sp-6) no-repeat local,

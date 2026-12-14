@@ -46,11 +46,12 @@ describe("chips de la Mezcla", () => {
     expect(hero(await mezcla(), ...SECTION)).toContain('class="mixes"');
   });
 
-  it("en el teléfono van fuera, después de los atajos", async () => {
+  it("en el teléfono van fuera, justo debajo y antes de los atajos", async () => {
     pc = false;
     const html = await mezcla();
     expect(hero(html, ...SECTION)).not.toContain('class="mixes"');
-    expect(html.indexOf('class="mixes"')).toBeGreaterThan(html.indexOf('class="shortcuts"'));
+    expect(html.indexOf('class="mixes"')).toBeGreaterThan(html.indexOf('class="mezcla'));
+    expect(html.indexOf('class="mixes"')).toBeLessThan(html.indexOf('class="shortcuts"'));
   });
 
   it("el esqueleto de Inicio los coloca igual", async () => {

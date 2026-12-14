@@ -107,9 +107,10 @@ export default function Mezcla({ entries, byKey, ctx, top, recent }) {
           <span className="mz__spin" />
         </div>
         {/* En PC los chips van dentro del bloque azul (home.css los coloca en su
-            esquina); en el telefono, en su propia fila bajo los atajos. */}
+            esquina); en el telefono, justo debajo: lo que cambian se ve al tocarlos. */}
         {pc && chips}
       </section>
+      {!pc && chips}
       {shortcuts.length > 0 && (
         <div className="shortcuts" role="group" aria-label="Atajos de inicio">
           {shortcuts.map((entry) => (
@@ -130,7 +131,6 @@ export default function Mezcla({ entries, byKey, ctx, top, recent }) {
           ))}
         </div>
       )}
-      {!pc && chips}
     </>
   );
 }

@@ -535,6 +535,12 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
   /* Una lista vacia es solo el buscador (nada que filtrar ni ordenar); con
      canciones, el buscador se abre con «Añadir canciones». */
   const adding = addingId === view.id;
+  const addOpen = (
+    <button type="button" className="lbtn ladd__open" onClick={() => setAddingId(view.id)}>
+      <Icon name="Plus" size="sm" />
+      Añadir canciones
+    </button>
+  );
   /* Un solo sitio para el buscador: al entrar la primera cancion la lista deja
      de estar vacia y el buscador sigue montado (con su texto y sus resultados). */
   const tracks = isList && (
@@ -542,14 +548,10 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
       {empty || adding ? (
         <ListAdd pl={pl} index={index} byKey={byKey} savedById={savedById} show={ctx.show}
           onAdded={() => setAddingId(view.id)} onClose={empty ? undefined : () => { closeAdding(view); setAddingId(null); }} />
-      ) : (
-        <button type="button" className="lbtn ladd__open" onClick={() => setAddingId(view.id)}>
-          <Icon name="Plus" size="sm" />
-          Añadir canciones
-        </button>
-      )}
+      ) : !pc && addOpen}
       {!empty && (
         <PlaylistToolbar
+          lead={pc && !adding && addOpen}
           query={query} onQuery={setQuery}
           filters={filters} onFilter={setFilters}
           sort={sort} onSort={onSortMenu}

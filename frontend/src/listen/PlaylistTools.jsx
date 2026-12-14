@@ -123,11 +123,13 @@ export function SelectButton({ disabled }) {
   );
 }
 
-/* Buscador, chips de filtro y selector de orden dentro de una lista. */
-export function PlaylistToolbar({ query, onQuery, filters, onFilter, sort, onSort, canDrag = true }) {
+/* Buscador, chips de filtro y selector de orden dentro de una lista. `lead` va
+   delante: en PC «Añadir canciones» comparte la fila. */
+export function PlaylistToolbar({ lead, query, onQuery, filters, onFilter, sort, onSort, canDrag = true }) {
   const selecting = useSelecting();
   return (
     <div className="ltools">
+      {lead}
       <label className="lsearch">
         <Icon name="MagnifyingGlass" size="sm" />
         <span className="sr-only">Buscar en esta lista</span>

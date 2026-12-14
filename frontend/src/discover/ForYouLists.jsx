@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef } from "react";
 import { cx } from "../shared/ui.jsx";
 import { coverTone, toneVars } from "../shared/cover.js";
+import { useOnline } from "../shared/online.js";
 import { becauseText, initials, percent, percentLabel } from "../shared/format.js";
 import { Icon } from "./icons.jsx";
 import { swipeDecision, swipeOffset, swipeProgress } from "./gestures.js";
@@ -20,6 +21,7 @@ const genreColor = (data, i) => (i >= 0 ? `var(--genre-${data.c[i]})` : "var(--d
 
 /* Lo que se ve cuando no hay filas de artistas (o de generos). */
 export function StateBlock({ kind, status, onRestore, onRetry, onStart, onExplore }) {
+  const online = useOnline();
   if (kind === "warm") {
     const { done, total } = status;
     return (
@@ -59,7 +61,9 @@ export function StateBlock({ kind, status, onRestore, onRetry, onStart, onExplor
     );
   }
   const copy = {
-    offline: "Sin conexión: vuelve a intentarlo cuando tengas red.",
+    offline: online
+      ? "Ahora no podemos cargar las recomendaciones. No es tu conexión."
+      : "Sin conexión: vuelve a intentarlo cuando tengas red.",
     empty: "Todavía no hay recomendaciones. Empieza por aquí.",
     hidden: "Has ocultado todos los artistas.",
     error: "No se pudieron cargar las recomendaciones.",

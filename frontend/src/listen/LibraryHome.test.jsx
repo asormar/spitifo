@@ -114,7 +114,7 @@ describe("vista de lista de Tu biblioteca en escritorio", () => {
     expect(rows()).toEqual(expected);
     /* Las carpetas van como fila en la lista; en la cuadrícula, sobre ella. */
     expect(rows().map((r) => r[0]).filter((name) => name !== "Fiesta")).toEqual(cards);
-    expect(texts("sh2")).toEqual(heads);
+    expect(texts("sh2").filter((t) => t !== "Carpetas")).toEqual(heads);
   });
 
   it("la fila de un artista lleva portada redonda y abre su ficha", async () => {
@@ -154,7 +154,7 @@ describe("estantes de Tu biblioteca en el teléfono", () => {
 
   it("en lista, las tres secciones van en filas", async () => {
     await mount("list");
-    expect(texts("sh2")).toEqual(["Tus listas", "Artistas", "Álbumes"]);
+    expect(texts("sh2")).toEqual(["Carpetas", "Tus listas", "Artistas", "Álbumes"]);
     expect(rows()).toEqual([FOLDER, ...LISTS, ...ARTISTS, ...AZ_ALBUMS]);
     expect(all("shelf")).toHaveLength(0);
   });
@@ -184,7 +184,7 @@ describe("vista de lista sin listas: «Crear tu primera lista»", () => {
 
   it("en «Todo» va bajo el título «Listas», antes de artistas y álbumes", async () => {
     await mount("list", "Todo", without());
-    expect(texts("sh2")).toEqual(["Listas", "Artistas", "Álbumes"]);
+    expect(texts("sh2")).toEqual(["Carpetas", "Listas", "Artistas", "Álbumes"]);
     expect(all("lrow")[0].textContent).toBe("Crear tu primera lista");
   });
 
