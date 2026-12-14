@@ -106,6 +106,11 @@
   overflow: hidden;
 }
 
+/* Un artista largo deja sitio para leer algo del album, no un resto de 10 px. */
+.res .res__s > span:first-child:has(+ span .srow__link) {
+  max-width: calc(100% - 8ch);
+}
+
 /* Corta el propio enlace, para que su caja acabe donde acaba lo que se ve. */
 .res .res__s > span:not(:has(.srow__link)),
 .res .srow__link {

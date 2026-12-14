@@ -426,7 +426,7 @@ export const SongRow = memo(function SongRow({
         /* La eleccion va en el nombre: la fila no es option ni row (lleva
            botones y enlaces dentro), asi que aria-selected no se anunciaria. */
         aria-label={`${
-          selecting ? `Seleccionar ${title}, ${artist}`
+          selecting ? `${selected ? "Deseleccionar" : "Seleccionar"} ${title}, ${artist}`
             : state.blocked ? state.label
             : video
               ? `Abrir el vídeo ${title}`

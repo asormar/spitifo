@@ -620,9 +620,10 @@
   transform: scale(var(--press));
 }
 
-/* Toque invisible de 48 px en .lbtn y .srow__more: sin crecer ni el boton ni
+/* Toque invisible de 48 px en .lbtn, .srow__more y el asa: sin crecer ni el boton ni
    la fila, solo el area que recibe el toque. */
 .lbtn::after,
+.qrow__grip::after,
 .srow__more::after {
   content: "";
   position: absolute;
@@ -668,6 +669,7 @@
 /* --- Cola ------------------------------------------------------------------- */
 
 .qrow__grip {
+  position: relative;
   width: 36px;
   color: var(--dim);
   cursor: grab;

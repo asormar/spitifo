@@ -10,6 +10,11 @@ import { clearRecent, forgetRecent, readRecent, rememberRecent } from "./recentS
    bloqueado: recentSearches.js lo guarda igual para la visita y no tira.
    ------------------------------------------------------------------------- */
 
+/* Sin recientes la seccion se va: el foco vuelve al campo. Con el dedo no, que
+   abriria el teclado. */
+const field = () => window.matchMedia?.("(pointer: coarse)").matches ? null
+  : [...document.querySelectorAll('[data-field="search"]')].find((el) => el.offsetParent);
+
 export default function RecentSearches({ onPick }) {
   const [items, setItems] = useState(() => readRecent());
   const list = useRef(null);
@@ -17,7 +22,7 @@ export default function RecentSearches({ onPick }) {
   /* El foco pasa al vecino: con el boton borrado caeria al <body>. */
   const forget = (text, i) => {
     const all = list.current.querySelectorAll(".rsch__x");
-    (all[i + 1] || all[i - 1])?.focus({ preventScroll: true });
+    (all[i + 1] || all[i - 1] || field())?.focus({ preventScroll: true });
     setItems(forgetRecent(undefined, text));
   };
 
@@ -26,7 +31,10 @@ export default function RecentSearches({ onPick }) {
     onPick(item.text, item.mode);
   };
 
-  const clear = () => setItems(clearRecent(undefined));
+  const clear = () => {
+    field()?.focus({ preventScroll: true });
+    setItems(clearRecent(undefined));
+  };
 
   if (!items.length) return null;
   return (

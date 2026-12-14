@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 import { engine } from "../player/engine.js";
 import { queueNote } from "../player/nowInfo.js";
 import { useEngine } from "../player/useEngine.js";
@@ -42,6 +42,7 @@ export default function QueueList({ active, scroller }) {
   });
 
   const show = useShow();
+  const now = useRef(null);
   /* Quitar una o vaciarla: el mismo aviso con Deshacer que el resto. `undo` es
      lo que devuelve el motor, o false si no quito nada. */
   const removed = (text, undo) => undo && show?.(text, { label: "Deshacer", run: undo });
@@ -53,13 +54,17 @@ export default function QueueList({ active, scroller }) {
   return (
     <>
       <h2 className="llabel">Sonando</h2>
-      <div className="qnow">
+      <div className="qnow" ref={now}>
         <QueueRow track={track} pos={index} now />
       </div>
       <div className="qhead">
         <h2 className="llabel">A continuación</h2>
         {upcoming.length > 0 && (
-          <button type="button" className="ncard__go" onClick={() => removed("Se vació la cola", engine.clearUpcoming())}>
+          <button type="button" className="ncard__go" onClick={() => {
+            /* El boton se va con la cola: el foco pasa a la que suena. */
+            now.current?.querySelector?.("button")?.focus({ preventScroll: true });
+            removed("Se vació la cola", engine.clearUpcoming());
+          }}>
             Vaciar cola
           </button>
         )}

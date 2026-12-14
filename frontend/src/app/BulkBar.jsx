@@ -95,8 +95,8 @@ export default function BulkBar({ view }) {
           >
             <Icon name="Queue" size="sm" /> <span className="selbar__txt">Añadir a cola</span>
           </button>
-          <button type="button" className="selbar__btn" title="Añadir a playlist" disabled={!picked.length} onClick={() => setPicking(true)}>
-            <Icon name="Plus" size="sm" /> <span className="selbar__txt">Añadir a playlist</span>
+          <button type="button" className="selbar__btn" title="Añadir a lista" disabled={!picked.length} onClick={() => setPicking(true)}>
+            <Icon name="Plus" size="sm" /> <span className="selbar__txt">Añadir a lista</span>
           </button>
           {/* Solo de una lista: borrar archivos en bloque no tiene confirmación. */}
           {remove && (

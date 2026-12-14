@@ -303,7 +303,7 @@ describe("la hoja de la selección usa la hoja de PlaylistPicker", () => {
     await act(() => render(<BulkBar view="library" />, dom.root));
     await settle();
 
-    const addToList = dom.root.tags("button").find((b) => b.textContent.includes("Añadir a playlist"));
+    const addToList = dom.root.tags("button").find((b) => b.textContent.includes("Añadir a lista"));
     await act(() => tap(addToList));
     await settle();
 

@@ -180,7 +180,7 @@ describe("Mover a carpeta…", () => {
     await mount();
     await act(() => tap(texted("Seleccionar")));
     const labels = bars()[0].tags("button").map((b) => b.attrs["aria-label"] ?? b.textContent.trim());
-    expect(labels).toEqual(["Añadir a cola", "Añadir a playlist", "Quitar de la lista", "Limpiar selección"]);
+    expect(labels).toEqual(["Añadir a cola", "Añadir a lista", "Quitar de la lista", "Limpiar selección"]);
   });
 
   it("el menú de la lista la ofrece justo antes de «Borrar lista»", () => {
