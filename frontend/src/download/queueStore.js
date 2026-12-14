@@ -273,13 +273,17 @@ export function createQueueStore(fetchImpl = defaultFetch) {
     return { error: e };
   };
 
+  /* Varias esperas pueden colgar del mismo item (la misma pista pedida
+     dos veces devuelve el mismo id): todas terminan, no solo la última. */
   const settleWaiter = (it) => {
-    const w = waiters.get(it.id);
-    if (!w) return;
+    const lista = waiters.get(it.id);
+    if (!lista) return;
     waiters.delete(it.id);
     const out = resultOf(it);
-    if (out.error) w.reject(out.error);
-    else w.resolve(out.value);
+    for (const w of lista) {
+      if (out.error) w.reject(out.error);
+      else w.resolve(out.value);
+    }
   };
 
   /* `grouped`: la fila sigue su estado, pero no tiene tarjeta; avisa el grupo. */
@@ -596,7 +600,9 @@ export function createQueueStore(fetchImpl = defaultFetch) {
         settle(found);
         return;
       }
-      waiters.set(id, { resolve, reject });
+      const lista = waiters.get(id) || [];
+      lista.push({ resolve, reject });
+      waiters.set(id, lista);
     });
 
   const itemFor = (rk, groupId) => {

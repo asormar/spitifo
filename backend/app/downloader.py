@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import os
 import shutil
@@ -91,6 +92,22 @@ async def _download_to(url: str, dest: Path,
 def _raise_if_cancelled(cancel: threading.Event | None) -> None:
     if cancel is not None and cancel.is_set():
         raise asyncio.CancelledError()
+
+
+def _stat_previo(destino, key: str):
+    """El archivo que ya ocupa `key`, o None si no hay (o no se pudo mirar).
+
+    `allow_force=False`: una clave nueva no debe pagar una relectura de
+    red solo por este chequeo. Los dobles sin el argumento caen a la
+    llamada pelada; cualquier otro fallo cuenta como «no estaba».
+    """
+    try:
+        try:
+            return destino.stat(key, allow_force=False)
+        except TypeError:
+            return destino.stat(key)
+    except Exception:
+        return None
 
 
 def _write_tags(path: Path, t: Track) -> None:
@@ -371,10 +388,22 @@ async def _download_once(t: Track, fmt: str, on_destination=None,
 
         filename = f"{stem}{target_ext}"
         key = f"{folder}/{filename}"
+        destino = get_storage()
+        # Dos pistas directas DISTINTAS con el mismo título y artista
+        # (mismo stem) no se pisan: si la clave ya la ocupa otra grabación
+        # (otro tamaño), esta entra con un sufijo estable de su identidad.
+        # La misma pista re-bajada pesa lo mismo y sobrescribe la suya.
+        previo = _stat_previo(destino, key)
+        if (previo is not None and t.source in downloads.DIRECT_SOURCES
+                and previo.size != terminado.stat().st_size):
+            identidad = t.source_id or t.audio_url or ""
+            sufijo = hashlib.sha1(
+                f"{t.source}/{identidad}".encode("utf-8")).hexdigest()[:6]
+            filename = f"{stem} [{sufijo}]{target_ext}"
+            key = f"{folder}/{filename}"
         # Por el diario, como la cola: no re-sube el indice entero.
         # `on_bytes` no informa a nadie: con el, un cambio de cuenta corta el
         # envio en el bloque siguiente en vez de mandar el archivo entero.
-        destino = get_storage()
         _raise_if_cancelled(cancel)
         if on_destination is not None:
             on_destination(destino)

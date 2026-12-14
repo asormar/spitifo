@@ -309,6 +309,115 @@ def test_queue_cancel_just_at_the_end_does_not_resurrect_as_done(monkeypatch):
     assert it["result"] is None
 
 
+def _spec_archive_id(source_id: str, titulo: str = "Tema") -> dict:
+    t = Track(source="archive", source_id=source_id, title=titulo,
+              artist="Banda", extra={"needs_resolve": True})
+    return {"source": "archive", "track": t.to_dict(), "fmt": "original",
+            "media": "audio", "query": titulo,
+            "key_base": f"Banda/Banda - {titulo}", "ident": {}}
+
+
+def test_queue_two_direct_tracks_same_title_and_artist_both_download(monkeypatch):
+    """Dos pistas directas con igual título/artista son dos descargas.
+
+    En un concierto de Archive todas las pistas comparten título (la
+    búsqueda) y artista vacío: la dedupe por clave de salida se las comía
+    y la segunda ni se bajaba. La identidad de una directa es
+    source + source_id.
+    """
+    from backend.app import downloads
+
+    bajadas: list[str] = []
+
+    async def fake_download(track, fmt="original", on_destination=None,
+                            on_progress=None, cancel=None):
+        bajadas.append(track.source_id)
+        return {"key": f"Banda/Banda - {track.source_id}.mp3",
+                "filename": f"Banda - {track.source_id}.mp3",
+                "bytes": 10, "size_mb": 0.01, "format": "MP3"}
+
+    _dobles(monkeypatch, fake_download)
+    monkeypatch.setattr(downloads, "_save", lambda: None)
+
+    async def correr():
+        items = downloads.enqueue([_spec_archive_id("concierto/01.mp3"),
+                                   _spec_archive_id("concierto/02.mp3")])
+        for it in items:
+            assert await downloads.wait_item(it["id"], timeout=5)
+        return items, [downloads.get_item(it["id"]) for it in items]
+
+    items, finales = asyncio.run(correr())
+    assert items[0]["id"] != items[1]["id"]
+    assert sorted(bajadas) == ["concierto/01.mp3", "concierto/02.mp3"]
+    assert [it["status"] for it in finales] == ["done", "done"]
+
+
+def test_queue_same_direct_track_twice_is_not_duplicated(monkeypatch):
+    """La misma pista directa pedida dos veces sigue siendo una sola."""
+    from backend.app import downloads
+
+    bajadas: list[str] = []
+
+    async def fake_download(track, fmt="original", on_destination=None,
+                            on_progress=None, cancel=None):
+        bajadas.append(track.source_id)
+        return {"key": "Banda/Banda - Tema.mp3", "bytes": 10,
+                "size_mb": 0.01, "format": "MP3"}
+
+    _dobles(monkeypatch, fake_download)
+    monkeypatch.setattr(downloads, "_save", lambda: None)
+
+    async def correr():
+        items = downloads.enqueue([_spec_archive_id("concierto/01.mp3"),
+                                   _spec_archive_id("concierto/01.mp3")])
+        assert items[0]["id"] == items[1]["id"]
+        assert await downloads.wait_item(items[0]["id"], timeout=5)
+
+    asyncio.run(correr())
+    assert bajadas == ["concierto/01.mp3"]
+
+
+def test_download_track_distinct_direct_tracks_same_name_do_not_overwrite(
+        tmp_path, monkeypatch, storage_temporal):
+    """Mismo nombre de archivo y distinta pista: no se pisan.
+
+    Si la clave ya la ocupó otra grabación (otro tamaño), la segunda
+    directa entra con un sufijo estable de su source_id y las dos quedan
+    en la biblioteca. Volver a bajar la misma sí sobrescribe la suya.
+    """
+    from backend.app import downloader as dl
+
+    lib, temp = tmp_path / "lib", tmp_path / "temp"
+    temp.mkdir()
+    monkeypatch.setattr(dl, "TEMP_DIR", temp)
+    storage_temporal(lib)
+    contenidos = {"https://example.org/uno.ogg": b"OggS" + b"a" * 60,
+                  "https://example.org/dos.ogg": b"OggS" + b"b" * 120}
+
+    async def falso(url, dest):
+        dest.write_bytes(contenidos[url])
+        return dest
+
+    monkeypatch.setattr(dl, "_download_to", falso)
+
+    def pista(source_id, url):
+        return Track(source="archive", source_id=source_id, title="Tema",
+                     artist="Artista", audio_url=url)
+
+    uno = asyncio.run(dl.download_track(
+        pista("uno", "https://example.org/uno.ogg"), "original"))
+    dos = asyncio.run(dl.download_track(
+        pista("dos", "https://example.org/dos.ogg"), "original"))
+    assert uno["key"] != dos["key"]
+    assert (lib / uno["key"]).read_bytes() == contenidos["https://example.org/uno.ogg"]
+    assert (lib / dos["key"]).read_bytes() == contenidos["https://example.org/dos.ogg"]
+    # La misma pista otra vez sobrescribe la suya, sin crear otra copia.
+    otra_vez = asyncio.run(dl.download_track(
+        pista("uno", "https://example.org/uno.ogg"), "original"))
+    assert otra_vez["key"] == uno["key"]
+    assert len(list((lib / "Artista").iterdir())) == 2
+
+
 def test_queue_two_archive_downloads_run_at_once_with_own_progress(monkeypatch):
     from backend.app import downloads
 

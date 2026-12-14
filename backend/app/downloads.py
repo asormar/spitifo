@@ -570,6 +570,12 @@ def enqueue(specs: list[dict], group: dict | None = None) -> list[dict]:
     Cada `spec` trae: source, track (dict), fmt, media, height, query y
     key_base. Si ya hay un item con la misma clave esperando o corriendo, no se
     crea otro: se devuelve el id existente (dedupe por archivo de salida).
+
+    Las fuentes directas son la excepción: dos pistas distintas pueden
+    compartir título y artista (todas las de un concierto de Archive
+    traen el título de la búsqueda), así que su identidad es
+    source + source_id, no la clave de salida. La misma pista pedida dos
+    veces sigue sin duplicarse.
     """
     now = time.time()
     salida: list[dict] = []
@@ -591,10 +597,22 @@ def enqueue(specs: list[dict], group: dict | None = None) -> list[dict]:
                 _REQUEUED.pop(i, None)
         for spec in specs:
             key = spec.get("key_base") or ""
-            existente = next(
-                (it for it in _QUEUE.values()
-                 if it.get("key_base") == key and it.get("status") in BUSY_STATES),
-                None)
+            fuente = spec.get("source") or ""
+            source_id = str((spec.get("track") or {}).get("source_id") or "")
+            if fuente in DIRECT_SOURCES and source_id:
+                existente = next(
+                    (it for it in _QUEUE.values()
+                     if it.get("status") in BUSY_STATES
+                     and it.get("source") == fuente
+                     and str((it.get("track") or {}).get("source_id") or "")
+                     == source_id),
+                    None)
+            else:
+                existente = next(
+                    (it for it in _QUEUE.values()
+                     if it.get("key_base") == key
+                     and it.get("status") in BUSY_STATES),
+                    None)
             if existente is not None:
                 # Sigue en curso de la tanda anterior del mismo grupo: pasa a la
                 # nueva, o el aviso del grupo (que cuenta la ultima) la perderia.

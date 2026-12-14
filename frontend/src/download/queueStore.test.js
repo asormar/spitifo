@@ -279,6 +279,16 @@ describe("cola: espejo de GET /api/downloads", () => {
     s.dispose();
   });
 
+  it("dos esperas al mismo item terminan las dos", async () => {
+    const s = createQueueStore();
+    const p1 = s.waitForItem("94");
+    const p2 = s.waitForItem("94");
+    s.applyPayload({ items: [item(94, "done", { filename: "y.mp3", size_mb: 3 })] });
+    await expect(p1).resolves.toEqual({ filename: "y.mp3", size_mb: 3, match: undefined, real_title: undefined });
+    await expect(p2).resolves.toEqual({ filename: "y.mp3", size_mb: 3, match: undefined, real_title: undefined });
+    s.dispose();
+  });
+
   it("un item cancelado rechaza con .cancelled", async () => {
     const s = createQueueStore();
     const p = s.waitForItem("9");
