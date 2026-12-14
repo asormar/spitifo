@@ -263,6 +263,24 @@ export function createPlaylists({
     return true;
   };
 
+  /* Deshacer una baja en bloque: cada clave ({ key, at }) vuelve a su sitio
+     en la lista de ahora, sin tocar lo añadido o reordenado entre medias y
+     sin duplicar la que ya volvió por otro camino. */
+  const restoreKeys = (id, stopped) => {
+    const p = find(id);
+    if (!p) return false;
+    const keys = [...p.keys];
+    let changed = false;
+    for (const { key, at } of [...stopped].sort((a, b) => a.at - b.at)) {
+      if (keys.includes(key)) continue;
+      keys.splice(Math.min(Math.max(at, 0), keys.length), 0, key);
+      changed = true;
+    }
+    if (!changed) return false;
+    write({ ...p, keys });
+    return true;
+  };
+
   /* «Quitar de esta lista» (la X de la fila y el item del menu): sale y el
      aviso deja deshacer, que la devuelve a su sitio. */
   const dropKey = (id, key, show) => {
@@ -372,6 +390,7 @@ export function createPlaylists({
     removeKeys,
     replaceKeys,
     restoreKey,
+    restoreKeys,
     move,
     setDescription,
     setCover,

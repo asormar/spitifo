@@ -414,6 +414,19 @@ describe("campos aditivos, bloque y carpetas", () => {
     expect(calls[2].body.keys).toEqual(["z", "w"]);
   });
 
+  it("deshacer una baja en bloque solo devuelve las quitadas, en su sitio", async () => {
+    const { store } = await loaded([P("a", "A", ["x", "y", "z", "w"])]);
+    expect(store.removeKeys("a", ["y", "z"])).toBe(2);
+    /* Entre la baja y el deshacer se añade una y se reordena el resto. */
+    store.addKeys("a", ["n"]);
+    store.replaceKeys("a", ["w", "x", "n"]);
+    expect(store.restoreKeys("a", [{ key: "y", at: 1 }, { key: "z", at: 2 }])).toBe(true);
+    expect(store.getState().list[0].keys).toEqual(["w", "y", "z", "x", "n"]);
+    /* Si una ya volvió por otro camino, no se duplica ni se escribe. */
+    expect(store.restoreKeys("a", [{ key: "y", at: 1 }])).toBe(false);
+    expect(store.getState().list[0].keys).toEqual(["w", "y", "z", "x", "n"]);
+  });
+
   it("una carpeta guarda ids de lista en sus claves", async () => {
     const { store, calls } = await loaded([
       { id: "c1", name: "Viajes", keys: [], is_folder: true, updated_at: 1 },

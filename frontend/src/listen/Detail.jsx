@@ -428,13 +428,18 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
     ? null
     : { key, dir: 1 });
 
-  /* Quitar las elegidas (la barra y Supr): una sola escritura con el keys final. */
+  /* Quitar las elegidas (la barra y Supr): una sola escritura con el keys final.
+     Deshacer solo devuelve las quitadas (con su sitio), sin pisar lo que se
+     haya añadido o reordenado entre medias. */
   const removePicked = () => {
-    const before = pl.keys;
-    const n = playlists.removeKeys(pl.id, selection.get().map((e) => e.key));
+    const picked = selection.get().map((e) => e.key);
+    const stopped = pl.keys
+      .map((key, at) => ({ key, at }))
+      .filter(({ key }) => picked.includes(key));
+    const n = playlists.removeKeys(pl.id, picked);
     selection.clear();
     if (n) ctx.show(`${n} ${n === 1 ? "canción quitada" : "canciones quitadas"} de «${pl.name}»`, {
-      label: "Deshacer", run: () => playlists.replaceKeys(pl.id, before),
+      label: "Deshacer", run: () => playlists.restoreKeys(pl.id, stopped),
     });
   };
   useSelectionScope(active, shownSongs, isList ? removePicked : undefined);

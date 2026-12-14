@@ -126,7 +126,7 @@ describe("Seleccionar", () => {
 
   it("una sola barra, y quitar varias se deshace de una vez", async () => {
     vi.spyOn(playlists, "removeKeys").mockReturnValue(2);
-    const replace = vi.spyOn(playlists, "replaceKeys").mockReturnValue(true);
+    const restore = vi.spyOn(playlists, "restoreKeys").mockReturnValue(true);
     await mount();
     expect(bars()).toHaveLength(1);
     await act(() => selection.all(entries.slice(0, 2)));
@@ -138,7 +138,22 @@ describe("Seleccionar", () => {
     const [msg, undo] = show.mock.calls[0];
     expect(msg).toBe("2 canciones quitadas de «Verano»");
     undo.run();
-    expect(replace).toHaveBeenCalledWith("p1", list.keys);
+    expect(restore).toHaveBeenCalledWith("p1", [
+      { key: entries[0].key, at: 0 },
+      { key: entries[1].key, at: 1 },
+    ]);
+  });
+
+  it("la papelera de la barra usa el scope de ahora, no el capturado al pintar", async () => {
+    const fresh = vi.fn();
+    await mount();
+    await act(() => tap(texted("Seleccionar")));
+    await pick("Saoko");
+    /* La página renueva su scope (p. ej. tras añadir una canción) y la barra
+       no se repinta: el botón tiene que leer el scope al pulsar. */
+    selection.scope = { rows: entries, remove: fresh };
+    await act(() => tap(named("Quitar de la lista")));
+    expect(fresh).toHaveBeenCalledTimes(1);
   });
 
   it("quitar las elegidas apaga el modo", async () => {

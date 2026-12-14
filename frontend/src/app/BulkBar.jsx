@@ -98,10 +98,12 @@ export default function BulkBar({ view }) {
           <button type="button" className="selbar__btn" title="Añadir a lista" disabled={!picked.length} onClick={() => setPicking(true)}>
             <Icon name="Plus" size="sm" /> <span className="selbar__txt">Añadir a lista</span>
           </button>
-          {/* Solo de una lista: borrar archivos en bloque no tiene confirmación. */}
+          {/* Solo de una lista: borrar archivos en bloque no tiene confirmación.
+              El scope se lee al pulsar, no al pintar: la página lo renueva sin
+              que la barra se repinte y el de al pintar dejaría el deshacer viejo. */}
           {remove && (
             <button type="button" className="selbar__btn selbar__btn--icon" aria-label="Quitar de la lista" title="Quitar de la lista"
-              disabled={!picked.length} onClick={remove}>
+              disabled={!picked.length} onClick={() => selection.scope?.remove?.()}>
               <Icon name="Trash" size="sm" />
             </button>
           )}
