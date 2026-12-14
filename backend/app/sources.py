@@ -245,6 +245,9 @@ _EDITION_WORDS = {
 }
 _TAIL_GROUP_RE = re.compile(r"\s*[(\[][^)\]]*[)\]]\s*$")
 
+#: Tope del rescate de la coincidencia exacta: la busqueda no espera mas por el.
+RESCUE_TIMEOUT_S = 2.5
+
 #: Tolerancia de duracion para decir que dos filas son la misma cancion.
 DURATION_TOLERANCE_S = 5
 
@@ -673,7 +676,8 @@ class ITunesSource(Source):
         # esta copia de la llamada, pero compartiendo la cache del resto.
         raws = await self._raw_search(q, limit=limit)
         try:
-            rescatados = await self.exact_rescue_raws(q, raws)
+            rescatados = await asyncio.wait_for(
+                self.exact_rescue_raws(q, raws), RESCUE_TIMEOUT_S)
         except Exception as e:  # el rescate nunca tumba la busqueda
             log.warning("rescate exacto en search fallo (%s): %s", q, e)
             rescatados = []

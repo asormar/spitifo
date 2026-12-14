@@ -524,7 +524,7 @@ def _archive_progress_cb(item_id: str, intento: threading.Event):
         fase[0] = "downloading"
         _update(item_id, save=guardar, del_job=True, intento=intento,
                 status="downloading", phase="downloading",
-                progress=round(got / total * 100, 1) if total else None,
+                progress=min(100.0, round(got / total * 100, 1)) if total else None,
                 downloaded_bytes=got, total_bytes=total, speed=vel,
                 eta=round((total - got) / vel) if total and vel else None)
 

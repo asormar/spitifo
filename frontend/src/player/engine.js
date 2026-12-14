@@ -1033,7 +1033,8 @@ export function createEngine({
     const gone = new Set(was.slice(i, i + count));
     original = order.filter((t) => !gone.has(t));
     emit({
-      queue: was.filter((t) => !gone.has(t)),
+      /* Por posicion: la misma pista puede estar tambien entre lo ya sonado. */
+      queue: was.filter((_, n) => n < i || n >= i + count),
       index: i < state.index ? state.index - 1 : state.index,
     });
     dropRemovedPreload();

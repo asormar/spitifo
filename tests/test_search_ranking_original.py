@@ -291,6 +291,20 @@ def test_no_rescue_search_when_an_exact_match_is_already_there(monkeypatch):
     assert data["results"][0]["source_id"] == "3"
 
 
+def test_a_slow_rescue_does_not_hold_the_search(monkeypatch):
+    import asyncio
+
+    import backend.app.main as main
+
+    async def _lento(self, q, raws):
+        await asyncio.sleep(60)
+
+    monkeypatch.setattr(main, "RESCUE_TIMEOUT_S", 0.01)
+    monkeypatch.setattr("backend.app.sources.ITunesSource.exact_rescue_raws", _lento)
+    data = _matched(monkeypatch, [_raw(1, "DESPECHÁ (Hardstyle)", "HARDSTYLE MAGE & Efekt")])
+    assert [t["source_id"] for t in data["results"]] == ["1"]
+
+
 def test_matched_dedupes_repeated_songs_but_keeps_versions(monkeypatch):
     """M2-9: la misma cancion exacta tres veces seguidas en iTunes.
 

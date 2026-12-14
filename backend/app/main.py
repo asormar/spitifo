@@ -82,8 +82,8 @@ from .playlists import (MAX_NAME_LEN, Playlist, m3u_text, validate_playlist,
 from .saved import (MAX_SONGS, SavedBook, SavedSong, song_id_for_track,
                     validate_saved_payload, validate_song_id)
 from .security import TokenAuthMiddleware
-from .sources import (ALL_SOURCES, BY_NAME, _register_ytdlp, apply_search_rank,
-                      dedupe_tracks, rank_score, relevance, same_song,
+from .sources import (ALL_SOURCES, BY_NAME, RESCUE_TIMEOUT_S, _register_ytdlp,
+                      apply_search_rank, dedupe_tracks, rank_score, relevance, same_song,
                       search_all, song_signature)
 from .storage import (InvalidKey, built_storage, cloud_storage_pending,
                       get_storage, reset_storage, served_backend,
@@ -1999,7 +1999,8 @@ async def _search_songs_eventos(q: str, limit: int, *,
     # el artista la busca en su lookup (la busqueda por termino a veces no
     # la devuelve ni con limit=200; verificado contra la API real).
     try:
-        rescatados = await isrc.exact_rescue_raws(q, it_items)
+        rescatados = await asyncio.wait_for(
+            isrc.exact_rescue_raws(q, it_items), RESCUE_TIMEOUT_S)
     except Exception as e:  # el rescate nunca tumba la busqueda
         log.warning("rescate exacto fallo (%s): %s", q, e)
         rescatados = []

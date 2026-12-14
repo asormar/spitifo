@@ -2207,6 +2207,17 @@ describe("deshacer en la cola", () => {
     expect(keys(engine)).toBe("preview");
   });
 
+  it("quitar una que ya sonó y volvió a la cola no toca lo sonado", () => {
+    const { engine } = setup();
+    engine.play(C, { queue: [A, B, C], index: 2 });
+    engine.enqueue(A);
+    const undo = engine.removeAt(3);
+    expect(keys(engine)).toBe("abc");
+    expect(engine.getState().index).toBe(2);
+    undo();
+    expect(keys(engine)).toBe("abca");
+  });
+
   it("en aleatorio recupera también el orden de usuario", () => {
     const engine = playing({ random: () => 0 });
     engine.setShuffle(true);
