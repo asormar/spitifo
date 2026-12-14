@@ -158,8 +158,11 @@ export default function LeftNav() {
     try {
       const song = JSON.parse(raw);
       if (!song.key) return;
-      /* Una fila elegida trae toda la seleccion (rows.jsx). */
-      const n = playlists.addKeys(p.id, song.keys ?? [song.key]);
+      /* Una fila elegida trae toda la seleccion (rows.jsx), ya sin resultados
+         de Buscar sin guardar; si no queda ninguna clave, no hay nada que añadir. */
+      const keys = song.keys ?? [song.key];
+      if (!keys.length) return;
+      const n = playlists.addKeys(p.id, keys);
       ctx.show?.(!n
         ? `Ya estaba en ${p.name}`
         : n > 1 ? `Añadidas ${n} canciones a ${p.name}` : `Añadido «${song.title}» a ${p.name}`);

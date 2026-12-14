@@ -583,6 +583,22 @@ describe("modo de seleccion", () => {
     expect(drag(3)).toEqual([entries[0].key, entries[3].key]);
     expect(drag(1)).toEqual([entries[1].key]);
   });
+
+  it("arrastrar una selección mixta deja fuera los resultados sin guardar", () => {
+    mount();
+    click(0, { ctrlKey: true });
+    act(() => selection.toggle({ key: "r:itunes1", result: { source_id: "1" }, title: "Resultado" }));
+    const drag = (i) => {
+      const setData = vi.fn();
+      const { type, fn } = rows()[i].listeners.dragstart;
+      fn.call(rows()[i], { type, dataTransfer: { setData } });
+      return JSON.parse(setData.mock.calls[0][1]).keys;
+    };
+    /* Solo la de biblioteca viaja: la `r:` no es una clave de lista. */
+    expect(drag(0)).toEqual([entries[0].key]);
+    /* Una fila sin elegir sigue llevándose solo ella. */
+    expect(drag(2)).toEqual([entries[2].key]);
+  });
 });
 
 /* M4: con pastilla de verificacion, en el telefono «En este dispositivo» es solo

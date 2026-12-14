@@ -397,8 +397,12 @@ export const SongRow = memo(function SongRow({
           "application/x-spitifo-song",
           JSON.stringify({
             key, title, artist, album, sid: entry.sid, song: entry.song || null,
-            /* Una fila elegida se lleva a las demas, en el orden de la lista. */
-            keys: selected ? selection.inOrder(visible ?? list ?? []).map((e) => e.key) : [key],
+            /* Una fila elegida se lleva a las demas, en el orden de la lista.
+               Las de Buscar sin guardar (`result`) no viajan: su clave `r:…`
+               no es de la biblioteca y tumbaría la tanda entera al soltar. */
+            keys: selected
+              ? selection.inOrder(visible ?? list ?? []).filter((e) => !e.result).map((e) => e.key)
+              : entry.result ? [] : [key],
           })
         );
         if (e.dataTransfer) e.dataTransfer.effectAllowed = "copy";

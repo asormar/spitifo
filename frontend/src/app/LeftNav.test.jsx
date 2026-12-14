@@ -185,4 +185,19 @@ describe("carpetas y arrastre en el riel", () => {
     act(() => render(null, root));
     vi.unstubAllGlobals();
   });
+
+  it("soltar un arrastre sin claves de biblioteca no añade ni avisa", async () => {
+    store.addKeys.mockClear();
+    show.mockClear();
+    vi.stubGlobal("document", fakeDocument());
+    const root = new Node(1, "div");
+    await act(() => render(<LeftNav />, root));
+    const button = root.find((n) => hasClass(n, "nlist"))[0];
+    const data = JSON.stringify({ key: "r:itunes1", title: "Resultado", keys: [] });
+    fireOn(button, "drop", { dataTransfer: { getData: () => data } });
+    expect(store.addKeys).not.toHaveBeenCalled();
+    expect(show).not.toHaveBeenCalled();
+    act(() => render(null, root));
+    vi.unstubAllGlobals();
+  });
 });
