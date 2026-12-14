@@ -57,7 +57,8 @@ export function normalizeItem(raw) {
     ...raw,
     rk: rowKey(track),
     title: track.title || "",
-    progress: Number(raw?.progress) || 0,
+    /* null: el origen no dice cuanto pesa. No es un 0 %. */
+    progress: raw?.progress === null ? null : Number(raw?.progress) || 0,
   };
 }
 
@@ -142,7 +143,7 @@ export function jobPatch(it) {
     case "pending":
       return { status: "pending", phase: it.phase || null, progress: 0, title };
     case "downloading":
-      return { status: "downloading", phase: it.phase || "downloading", progress: pct, title };
+      return { status: "downloading", phase: it.phase || "downloading", progress: it.progress === null ? null : pct, title };
     case "processing":
       return { status: "processing", phase: it.phase || "processing", progress: pct, title };
     case "saving":
@@ -378,7 +379,7 @@ export function createQueueStore(fetchImpl = defaultFetch) {
     const queued = Number.isFinite(d?.queued) ? d.queued : incoming.filter((i) => i.status === "queued").length;
     const sig = [
       incoming.map((i) => [
-        i.id, i.status, Math.round(i.progress), i.phase || "", i.resumedFrom ?? "",
+        i.id, i.status, i.progress === null ? i.downloaded_bytes : Math.round(i.progress), i.phase || "", i.resumedFrom ?? "",
         i.error || "", i.error_code || "", i.rk,
       ].join("~")).join("|"),
       groups.map((g) => `${g.id}:${g.items.map((i) => i.id).join(",")}`).join("|"),
@@ -566,6 +567,12 @@ export function createQueueStore(fetchImpl = defaultFetch) {
   const cancel = (id) =>
     request(`${API}/downloads/${encodeURIComponent(id)}/cancel`, { method: "POST" });
 
+  /* Parar desde la fila o su menu: solo conocen la clave del resultado. */
+  const cancelRow = (rk) => {
+    const it = state.items.find((i) => i.rk === rk && BUSY_STATES.has(i.status));
+    return it && cancel(it.id).catch(() => {});
+  };
+
   const cancelGroup = (groupId) =>
     request(`${API}/downloads/cancel`, {
       method: "POST",
@@ -614,6 +621,7 @@ export function createQueueStore(fetchImpl = defaultFetch) {
     applyPayload,
     enqueue,
     cancel,
+    cancelRow,
     cancelGroup,
     retry,
     waitForItem,

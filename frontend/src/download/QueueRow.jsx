@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { fmtSize } from "../shared/format.js";
 import { nudge } from "../shared/nudge.js";
 import { pausedText, resumingText } from "./albumText.js";
 import { noticeFromJob } from "./searchPlan.js";
@@ -19,7 +20,8 @@ function itemText(i, offline) {
   if (i.status === "queued") return "En cola";
   if (i.resumedFrom != null) return resumingText(i.resumedFrom);
   if (offline) return pausedText(i.progress);
-  return `Descargando · ${Math.round(i.progress || 0)} %`;
+  /* Sin tamaño conocido se dice lo bajado, nunca un % inventado. */
+  return `Descargando · ${i.progress === null ? fmtSize(i.downloaded_bytes / 1048576) || "…" : `${Math.round(i.progress || 0)} %`}`;
 }
 
 export default function QueueRow({ item, offline, onRetry, onCancel, onImportCookies }) {

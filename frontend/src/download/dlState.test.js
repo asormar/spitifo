@@ -21,6 +21,12 @@ describe("estado de una fila", () => {
       .toBe("Subiendo…");
   });
 
+  it("sin tamaño conocido dice «Descargando…» sin cifra", () => {
+    const s = dlState({ job: { status: "downloading", phase: "downloading", progress: null } });
+    expect(s).toEqual({ id: "down", pct: null });
+    expect(dlText(s)).toBe("Descargando…");
+  });
+
   it("guardar sigue siendo 100 %", () => {
     expect(dlState({ job: { status: "processing", phase: "saving" } }))
       .toEqual({ id: "save", pct: 100 });
