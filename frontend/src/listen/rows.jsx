@@ -275,8 +275,8 @@ export const SongRow = memo(function SongRow({
     if (e.target.closest(".art")) e.currentTarget.firstChild.dispatchEvent(new MouseEvent("click", e));
   };
   /* Celda de una tabla de PC. */
-  const cell = (kind, name) => (
-    <span {...(onEntity && name ? entityLink(kind, name, "srow__c") : { className: "srow__c" })}>{name}</span>
+  const cell = (kind, name, cls = "srow__c") => (
+    <span {...(onEntity && name ? entityLink(kind, name, cls) : { className: cls })}>{name}</span>
   );
   const videoTag = video && (
     <span className="tag">{entry.hasAudio ? "Vídeo" : "Vídeo sin audio"}</span>
@@ -458,7 +458,7 @@ export const SongRow = memo(function SongRow({
       {linked && body}
       </Box>
       {lib && cell("artista", artist)}
-      {table && table !== "alb" && (wait ? <span className="srow__c">{READING}</span> : cell("álbum", album))}
+      {table && table !== "alb" && (wait ? <span className="srow__c">{READING}</span> : cell("álbum", album, cx("srow__c", lib && "c-alb")))}
       {page && <span className="srow__c c-add">{addedOn(entry.added)}</span>}
       {checked && <span className="srow__v c-ver">{pill && <VerdictPill v={pill} />}</span>}
       {table && <span className="srow__c srow__d">{dur}</span>}

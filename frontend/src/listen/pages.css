@@ -470,6 +470,10 @@
   .dmain {
     container: dtable / inline-size;
   }
+
+  .lpage--lib {
+    container: ltable / inline-size;
+  }
 }
 
 /* Ficha estrecha: portada y titulo mas pequenos. */
@@ -531,6 +535,41 @@
   }
 
   .dmain .c-add {
+    display: none;
+  }
+}
+
+/* Todas tus canciones y «Ver todo»: se va «Verificacion» y despues el album,
+   para que el titulo se lea con el panel abierto. */
+@container ltable (max-width: 759.98px) {
+  .thd.thd--lib,
+  .srow--t.srow--lib {
+    --cols: minmax(0, 2fr) minmax(0, 1.1fr) minmax(0, 1.1fr) 56px 40px;
+  }
+
+  .thd--lib.thd--selecting,
+  .srow--t.srow--lib.srow--selecting {
+    --cols: 40px minmax(0, 2fr) minmax(0, 1.1fr) minmax(0, 1.1fr) 56px 40px;
+  }
+
+  :is(.thd--lib, .srow--lib) .c-ver {
+    display: none;
+  }
+}
+
+@container ltable (max-width: 619.98px) {
+  .thd.thd--lib,
+  .srow--t.srow--lib {
+    --cols: minmax(0, 2fr) minmax(0, 1fr) 56px 40px;
+  }
+
+  .thd--lib.thd--selecting,
+  .srow--t.srow--lib.srow--selecting {
+    --cols: 40px minmax(0, 2fr) minmax(0, 1fr) 56px 40px;
+  }
+
+  .srow--lib .c-alb,
+  .thd--lib .c-alb {
     display: none;
   }
 }

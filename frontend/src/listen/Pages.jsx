@@ -140,7 +140,7 @@ export const AllPage = memo(function AllPage({ view, index, byKey, lists, listsR
 
   const isLists = what === "lists";
   return (
-    <div className="lpage">
+    <div className="lpage lpage--lib">
       <div className="phead">
         <Back bref={backRef} onClick={ctx.back} label={ctx.backLabel?.()} />
         <h1 className="phead__h">{title}</h1>
@@ -246,7 +246,7 @@ export function LibraryPage({ view, index, storage, check, active, ctx }) {
   const shuffle = () => ctx.playGroup(shown, true, "library:");
 
   return (
-    <div className="lpage">
+    <div className="lpage lpage--lib">
       {pc ? (
         <div className="ph1">
           <div>

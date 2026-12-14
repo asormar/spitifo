@@ -70,7 +70,7 @@ const HEAD = {
   trk: PAGE,
   alb: PAGE.filter(([k]) => k !== "album"),
   lst: PAGE,
-  lib: [["title", "Título"], ["artist", "Artista"], ["album", "Álbum"], ...CHECKED],
+  lib: [["title", "Título"], ["artist", "Artista"], ["album", "Álbum", "c-alb"], ...CHECKED],
   top: [["title", "Título"], ["album", "Álbum"], ["duration", "Duración"]],
 };
 

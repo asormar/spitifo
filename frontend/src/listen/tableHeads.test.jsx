@@ -296,4 +296,16 @@ describe("la tabla de la ficha se estrecha sin aplastar el título", () => {
       if (kind === "alb") expect(await visible(<MissingRow num={3} title="Candy" table="alb" />, px)).toBe(cols);
     }
   );
+
+  it("en Todas tus canciones se va Verificación y después el álbum, sin dejar columnas vacías", async () => {
+    await act(() => render(<SortableHead kind="lib" sort={null} onSort={noop} />, dom.root));
+    const cells = dom.root.childNodes[0].childNodes;
+    const left = (gone) => cells.filter((c) => !gone.some((k) => c.has?.(k))).length;
+    const full = css.match(/\.srow--t\.srow--lib\s*\{[^}]*--cols:\s*([^;]+);/)[1];
+    const cols = (px) => container("ltable", px).match(/\.srow--t\.srow--lib\s*\{[^}]*--cols:\s*([^;]+);/)[1];
+    expect(left([])).toBe(tracks(full));
+    expect(left(["c-ver"])).toBe(tracks(cols("759.98")));
+    expect(left(["c-ver", "c-alb"])).toBe(tracks(cols("619.98")));
+    await act(() => render(null, dom.root));
+  });
 });
