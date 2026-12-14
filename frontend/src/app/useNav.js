@@ -11,6 +11,7 @@ import {
   readRoute,
   readView,
   replaceTop,
+  screenTop,
   stackAfterPop,
   stackAt,
   switchTab,
@@ -18,6 +19,7 @@ import {
   withStack,
   writeRoute,
 } from "./navigation.js";
+import { reducedMotion } from "../shared/motion.js";
 import { swapScreens } from "./screenSwap.js";
 
 /* ---------------------------------------------------------------------------
@@ -75,7 +77,7 @@ const LATE_MS = 50;
 
 const settingsPage = (focus = null) => ({ type: "settings", focus });
 const top = (stack) => stack[stack.length - 1];
-const activeIdOf = (nav) => (top(nav.stack)?.type === "settings" ? "settings" : nav.tab);
+const activeIdOf = (nav) => (screenTop(nav.stack)?.type === "settings" ? "settings" : nav.tab);
 const withVisit = (visited, id) => (visited.has(id) ? visited : new Set(visited).add(id));
 /* `visited` monta las pantallas: una pestana que no este en el no se pinta. */
 const visitTab = (state) => ({ ...state, visited: withVisit(state.visited, state.tab) });
@@ -90,7 +92,7 @@ const routeFor = (state) => {
   return (
     writeRoute(window.location.search, {
       tab: state.tab,
-      settings: top(stack)?.type === "settings",
+      settings: screenTop(stack)?.type === "settings",
       page: pageOf(stack),
     }) || window.location.pathname
   );
@@ -288,7 +290,8 @@ export default function useNavController({ leaveNp, warm, onNavigate } = {}) {
 
     /* Tocar la barra: solo cambia la pestana activa en el Map; la pila de la
        que dejas NO se borra. En la pestana en la que ya estas vuelve a su
-       raiz: cierra Ajustes y las paginas. Con `root` (el buscador de PC) la de
+       raiz: cierra Ajustes y las paginas; y si ya estaba en ella, sube al
+       principio. Con `root` (el buscador de PC) la de
        destino se pinta ya en su raiz, en un solo cambio. */
     const goTab = (t, { root = false } = {}) =>
       act(() => {
@@ -298,7 +301,8 @@ export default function useNavController({ leaveNp, warm, onNavigate } = {}) {
         if (hooks.current.leaveNp?.(() => goTab(t, { root }))) return;
         const cur = ref.current;
         if (t === cur.tab) {
-          pop(cur.stack.length);
+          if (cur.stack.length) pop(cur.stack.length);
+          else if (!root) window.scrollTo({ top: 0, behavior: reducedMotion() ? "auto" : "smooth" });
           return;
         }
         remember();
@@ -329,6 +333,9 @@ export default function useNavController({ leaveNp, warm, onNavigate } = {}) {
         window.history.pushState({ [HISTORY_MARK]: next.stack.length }, "", routeFor(next));
         commitScreen(next);
       });
+
+    /* La guia es una hoja: atras o cerrar dejan la pantalla como estaba. */
+    const openGuide = () => open({ type: "guide" });
 
     const toggleSettings = () => {
       if (top(ref.current.stack)?.type === "settings") back();
@@ -408,6 +415,7 @@ export default function useNavController({ leaveNp, warm, onNavigate } = {}) {
       goTab,
       goTo,
       openSettings,
+      openGuide,
       toggleSettings,
       getStack: () => ref.current.stack,
       /* La clave de la vista de ahora (viewKey): donde se abrio el panel. */
@@ -455,7 +463,7 @@ export default function useNavController({ leaveNp, warm, onNavigate } = {}) {
       visited: nav.visited,
       activeId: activeIdOf(nav),
       /* Ajustes abierto, con el destino que se pidio. */
-      settings: top(nav.stack)?.type === "settings" ? top(nav.stack) : null,
+      settings: screenTop(nav.stack)?.type === "settings" ? screenTop(nav.stack) : null,
       pageOf: (id) => pageOf(stackAt(nav, id)),
       stackOf: (id) => stackAt(nav, id),
     };

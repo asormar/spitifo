@@ -1,4 +1,11 @@
-/* Tarjeta de primera ejecucion. Solo entra en la pagina cuando se muestra. */
+/* Tarjeta de primera ejecucion y la guia del «?» (los mismos pasos en una
+   hoja). Solo entra en la pagina cuando se muestra. */
+
+.fr-guide {
+  min-height: 0;
+  padding: var(--sp-2) var(--sp-5) var(--sp-5);
+  overflow-y: auto;
+}
 
 .fr {
   margin: var(--sp-3) var(--gutter) 0;

@@ -10,6 +10,7 @@ import {
   fitScale,
   flyView,
   genreIndex,
+  hitLabel,
   hitTest,
   inertiaStep,
   limits,
@@ -296,6 +297,36 @@ describe("hitTest", () => {
     expect(d.grid.items.length).toBe(d.count);
     expect(d.grid.start[d.grid.start.length - 1]).toBe(d.count);
     expect(new Set(d.grid.items).size).toBe(d.count);
+  });
+});
+
+describe("hitTest con el tamaño dibujado", () => {
+  /* Un punto grande (radio 8) y uno diminuto (radio 2) a 12 px. */
+  const xs = new Float32Array([0.5, 0.512]);
+  const ys = new Float32Array([0.5, 0.5]);
+  const grid = buildGrid(xs, ys);
+  const at = (x) => hitTest(grid, xs, ys, x, 0.5, 0.022, (i) => [8, 2][i]);
+
+  it("entre los dos gana el grande, aunque el diminuto esté más cerca", () => {
+    expect(hitTest(grid, xs, ys, 0.5085, 0.5, 0.022)).toBe(1);
+    expect(at(0.5085)).toBe(0);
+  });
+
+  it("el diminuto gana si el dedo cae encima, y lejos no hay nada", () => {
+    expect(at(0.512)).toBe(1);
+    expect(at(0.56)).toBe(-1);
+  });
+});
+
+describe("hitLabel", () => {
+  const boxes = [{ i: 3, x0: 10, x1: 60, y: 100 }, { i: 4, x0: 10, x1: 60, y: 120 }];
+
+  it("solo acierta dentro de la caja; con margen, la más cercana", () => {
+    expect(hitLabel(boxes, 30, 104)).toBe(3);
+    expect(hitLabel(boxes, 30, 109)).toBe(-1);
+    expect(hitLabel(boxes, 30, 109, 10)).toBe(3);
+    expect(hitLabel(boxes, 30, 112, 10)).toBe(4);
+    expect(hitLabel(boxes, 90, 100, 10)).toBe(-1);
   });
 });
 

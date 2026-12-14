@@ -22,7 +22,7 @@
 .smp-prog{margin-top:var(--sp-2)}
 .smp .smp-q{margin:var(--sp-3) 0 0;padding:var(--sp-1)}
 .smp-q li{--rise:var(--sp-2);flex:none;animation:var(--rise-enter);animation-delay:calc(var(--i)*var(--stagger))}
-.smp-q button{position:relative;width:44px;height:44px;flex:none;padding:0;border:0;border-radius:var(--r-sm);background:var(--s3);overflow:hidden}
+.smp-q button{position:relative;width:var(--hit);height:var(--hit);flex:none;padding:0;border:0;border-radius:var(--r-sm);background:var(--s3);overflow:hidden}
 .smp-q img{display:block;width:100%;height:100%;object-fit:cover}
 .smp.on .smp-q button:not(.cur) img{opacity:.55}
 .smp-q .cur{box-shadow:0 0 0 2px var(--s1),0 0 0 4px var(--sound)}

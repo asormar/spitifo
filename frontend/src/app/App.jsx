@@ -42,6 +42,7 @@ import TopBar from "./TopBar.jsx";
 import { isPc, usePc } from "../shared/viewport.js";
 import { desktopShortcut, isSearchShortcut, isTypingTarget } from "./hotkeys.js";
 import { collapsedSetting, watchPrefs } from "./desktop.js";
+import { loadFirstRunChunk } from "../onboarding/firstRunChunk.js";
 import ShortcutsSheet from "./ShortcutsSheet.jsx";
 import { escapeSelection, selectionKey } from "./selection.js";
 import { playlists } from "../listen/playlists.js";
@@ -149,6 +150,7 @@ const RailMenu = lazy(() => loadOverlays().then((m) => ({ default: m.RailMenu })
    suya; esta sirve en cualquier pestana, como la hoja de Descargas. */
 const ListenAlbumSheet = lazy(() => loadAlbumChunk().then((m) => ({ default: m.AlbumSheet })));
 const ShellExtras = lazy(loadShell);
+const GuideSheet = lazy(() => loadFirstRunChunk().then((m) => ({ default: m.GuideSheet })));
 
 /* Mientras la pantalla esta oculta no se reconcilia su arbol: los cambios de
    pestana y de "Ahora suena" no recorren las cuatro pantallas que no se ven. Lo
@@ -1069,6 +1071,11 @@ export default function App() {
         {railMenu && (
           <Suspense fallback={null}>
             <RailMenu top={railMenu} />
+          </Suspense>
+        )}
+        {topEntry?.type === "guide" && (
+          <Suspense fallback={null}>
+            <GuideSheet path={health?.library} onClose={nav.back} />
           </Suspense>
         )}
         {helpOpen && <ShortcutsSheet onClose={() => setHelpOpen(false)} />}

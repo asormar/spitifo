@@ -135,7 +135,10 @@ export default function ForYou({
       const count = await fetcher(name);
       if (!count) notify(`No hay avances de ${name}.`);
     } catch {
-      notify(`No se pudo buscar el avance de ${name}.`);
+      notify(`No se pudo buscar el avance de ${name}.`, {
+        label: "Reintentar",
+        run: () => play(key, name, fetcher),
+      });
     } finally {
       setBusy(null);
     }

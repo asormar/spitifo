@@ -3,6 +3,7 @@ import {
   CROSSFADE_MAX, QUALITY_OPTIONS, crossfadeLabel, useAutoSaver,
   useCrossfade, useQuality, useSkipSilence,
 } from "./playbackSettings.js";
+import { SwitchRow, radioKeys } from "./controls.jsx";
 import "./playback.css";
 
 /* ---------------------------------------------------------------------------
@@ -22,7 +23,7 @@ export default function PlaybackSettings() {
 
   return (
     <div className="pb">
-      <div className="pb__group" role="radiogroup" aria-label="Calidad de transmisión">
+      <div className="pb__group" role="radiogroup" aria-label="Calidad de transmisión" onKeyDown={radioKeys}>
         <p className="settings__label">Calidad de transmisión</p>
         {QUALITY_OPTIONS.map((option) => {
           const selected = quality === option.id;
@@ -48,25 +49,13 @@ export default function PlaybackSettings() {
         <p className="settings__note">MB estimados para una canción de 3:30 al transmitir. Lo que ya bajaste no cambia.</p>
       </div>
 
-      <div className="pb__row">
-        <span className="pb__ic"><Icon name="WifiSlash" size="md" /></span>
-        <div className="pb__tx">
-          <p className="settings__label">Ahorro de datos automático</p>
-          <p className="settings__note">
-            Usa «Ahorro de datos» en itinerancia o sin Wi-Fi; vuelve a tu nivel al reconectarte.
-          </p>
-        </div>
-        <button
-          type="button"
-          role="switch"
-          aria-checked={automatic}
-          aria-label="Activar ahorro automático"
-          className={`settings__switch ${automatic ? "is-on" : ""}`}
-          onClick={() => setAutomatic(!automatic)}
-        >
-          <span />
-        </button>
-      </div>
+      <SwitchRow
+        icon={<Icon name="WifiSlash" size="md" />}
+        label="Ahorro de datos automático"
+        note="Usa «Ahorro de datos» en itinerancia o sin Wi-Fi; vuelve a tu nivel al reconectarte."
+        checked={automatic}
+        onChange={setAutomatic}
+      />
 
       <div className="pb__group">
         <p className="settings__label">Reproducción</p>
@@ -90,23 +79,13 @@ export default function PlaybackSettings() {
             canciones simplemente empiezan y terminan limpias.
           </p>
         </div>
-        <div className="pb__row">
-          <span className="pb__ic"><Icon name="SkipForward" size="md" weight="fill" /></span>
-          <div className="pb__tx">
-            <p className="settings__label">Saltar silencios</p>
-            <p className="settings__note">Salta el silencio del principio y del final de cada canción. No cambia tus archivos.</p>
-          </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={skipSilence}
-            aria-label="Saltar silencios"
-            className={`settings__switch ${skipSilence ? "is-on" : ""}`}
-            onClick={() => setSkipSilence(!skipSilence)}
-          >
-            <span />
-          </button>
-        </div>
+        <SwitchRow
+          icon={<Icon name="SkipForward" size="md" weight="fill" />}
+          label="Saltar silencios"
+          note="Salta el silencio del principio y del final de cada canción. No cambia tus archivos."
+          checked={skipSilence}
+          onChange={setSkipSilence}
+        />
         <div className="pb__row pb__row--always">
           <span className="pb__ic pb__ic--ok"><Icon name="Check" size="md" /></span>
           <div className="pb__tx">

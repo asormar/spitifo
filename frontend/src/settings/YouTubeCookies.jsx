@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Icon } from "./icons.jsx";
 import { API, errMsg, fetchErr } from "../shared/api.js";
-import { cookieStatus } from "./storageInfo.js";
+import { cookieStatus, patience } from "./storageInfo.js";
 import SettingsSkeleton from "./SettingsSkeleton.jsx";
 import RetryError from "./RetryError.jsx";
 
@@ -36,7 +36,7 @@ export default function YouTubeCookies({ focus }) {
 
   const load = useCallback(async () => {
     try {
-      const r = await fetch(`${API}/youtube/cookies`);
+      const r = await fetch(`${API}/youtube/cookies`, patience());
       const d = await r.json();
       if (!r.ok) throw new Error(String(r.status));
       setInfo(d);
@@ -116,6 +116,8 @@ export default function YouTubeCookies({ focus }) {
         </span>
         <span className="settings__ckstate">{state}</span>
       </div>
+      {/* Sin estado leido, el error es de la carga: se puede reintentar. */}
+      {!info && <RetryError text={err} onRetry={load} />}
       <input
         ref={fileRef}
         type="file"
@@ -168,15 +170,10 @@ export default function YouTubeCookies({ focus }) {
           secundaria.
         </p>
       </details>
-      {/* Sin estado leido, el error es de la carga: se puede reintentar. */}
-      {!info && err ? (
-        <RetryError text={err} onRetry={load} />
-      ) : (
-        err && (
-          <p className="settings__err" role="alert">
-            {err}
-          </p>
-        )
+      {info && err && (
+        <p className="settings__err" role="alert">
+          {err}
+        </p>
       )}
     </div>
   );

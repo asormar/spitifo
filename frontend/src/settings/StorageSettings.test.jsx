@@ -154,6 +154,29 @@ describe("si no se puede leer el almacenamiento", () => {
     expect(button("Google Drive")).toBeDefined();
   });
 
+  it("marca el ultimo sitio conocido y lo dice; sin ninguno, no marca nada", async () => {
+    const data = new Map();
+    vi.stubGlobal("localStorage", { getItem: (k) => data.get(k) ?? null, setItem: (k, v) => data.set(k, v) });
+    const marked = () => dom.root.find((n) => n.attrs.role === "radio" && n.attrs["aria-checked"] === "true");
+    const fail = async () => {
+      calls = [];
+      await act(() => render(null, dom.root));
+      await act(() => render(<StorageSettings active onChanged={onChanged} />, dom.root));
+      await answer(gets()[0], 500, {});
+    };
+    await fail();
+    expect(marked()).toHaveLength(0);
+    expect(alert().textContent).not.toContain("último sitio");
+
+    calls = [];
+    await act(() => render(null, dom.root));
+    await open(info(true, "google"));
+    await fail();
+    expect(marked()).toHaveLength(1);
+    expect(marked()[0].textContent).toContain("Google Drive");
+    expect(alert().textContent).toContain("Se marca el último sitio conocido.");
+  });
+
   it("un error al conectar no lleva «Reintentar»", async () => {
     await open(info(false));
     await act(() => tap(button("Google Drive")));

@@ -43,9 +43,10 @@ export default function ShortcutsSheet({ onClose }) {
   }, [onClose]);
 
   return (
-    <Sheet title="Atajos de teclado" onClose={onClose}>
+    <Sheet sm title="Atajos de teclado" onClose={onClose}>
       <SheetBar title="Atajos de teclado" onClose={onClose} />
-      <div className="kbd">
+      {/* Enfocable: en una ventana baja se desplaza tambien con las flechas. */}
+      <div className="kbd" tabIndex={0} role="group" aria-label="Lista de atajos">
         <p className="kbd__note">Los atajos funcionan con el foco en la ventana. Las teclas multimedia siguen respondiendo aunque esté en segundo plano.</p>
         <div className="kbd__grid">
           {ROWS.map(([label, keys]) => (

@@ -167,7 +167,12 @@ const OVERLAYS = new Set(["menu", "picker", "lmenu", "file", "almenu", "aldel", 
    del artista; "filters" es la hoja «Filtros» de Buscar. Son hojas, no paginas ("album" ya es la pagina de un album de
    la biblioteca): no esconden la pantalla de debajo ni cuentan para el scroll
    recordado. */
-const PAGE_HIDDEN = new Set([SETTINGS, "search", "ficha", "resmenu", "resmore", "downmenu", "albumsheet", "descargas", "discsheet", "filters", ...OVERLAYS]);
+/* "guide" es la guia («?»): se abre sobre cualquier pantalla, tambien Ajustes. */
+const GUIDE = "guide";
+const PAGE_HIDDEN = new Set([GUIDE, SETTINGS, "search", "ficha", "resmenu", "resmore", "downmenu", "albumsheet", "descargas", "discsheet", "filters", ...OVERLAYS]);
+
+/* La entrada que decide la pantalla: la de arriba, o la de debajo de la guia. */
+export const screenTop = (stack) => stack.at(stack.at(-1)?.type === GUIDE ? -2 : -1);
 
 /* Un menu u hoja de la biblioteca (no una pagina). */
 export const isOverlay = (type) => OVERLAYS.has(type);
@@ -222,7 +227,7 @@ export const truncate = (stack, depth) =>
 /* Clave del scroll recordado: la raiz de cada pestana, cada pagina por
    separado y Ajustes. */
 export function viewKey(tab, stack) {
-  if (stack[stack.length - 1]?.type === SETTINGS) return SETTINGS;
+  if (screenTop(stack)?.type === SETTINGS) return SETTINGS;
   const page = pageOf(stack);
   return page ? `${tab}/${page.type}:${page.what ?? page.id ?? ""}` : tab;
 }

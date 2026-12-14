@@ -133,7 +133,7 @@ button.allsongs__main:active {
   height: calc(var(--hit) + var(--sp-2));
   padding: 0 var(--sp-1) 0 var(--sp-4);
   border-radius: var(--r-pill);
-  background: color-mix(in srgb, var(--listen-white) 18%, transparent);
+  background: color-mix(in srgb, var(--listen-white) 14%, transparent);
 }
 
 .mz__txt {
@@ -153,7 +153,6 @@ button.allsongs__main:active {
 .mz__txt small {
   overflow: hidden;
   font: 500 var(--fs-label) / 1.2 var(--font-body);
-  opacity: 0.9;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -252,10 +251,24 @@ button.allsongs__main:active {
   height: var(--s);
 }
 
-.shortcut__t {
+.shortcut__x {
+  min-width: 0;
   max-width: 100%;
+}
+
+.shortcut__t {
+  display: block;
   overflow: hidden;
   font: 500 var(--fs-caption) / 1.2 var(--font-body);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shortcut small {
+  display: block;
+  overflow: hidden;
+  color: var(--mut);
+  font: 500 var(--fs-label) / 1.2 var(--font-body);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -265,7 +278,7 @@ button.allsongs__main:active {
   .shortcuts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .shortcut { flex-direction: row; gap: var(--sp-2); height: var(--row-h-pc); padding: 0 var(--sp-2) 0 0; overflow: hidden; border-radius: var(--r-sm); background: var(--s1); box-shadow: var(--shadow-sm); text-align: left; }
   .shortcut .cv { --s: var(--row-h-pc); border-radius: 0; }
-  .shortcut__t { min-width: 0; font-weight: 700; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .shortcut__t { font-weight: 700; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
   .shortcut .eq { flex: none; margin-left: auto; }
   .shortcut.is-current { background: var(--sound-tint); box-shadow: none; }
 }
@@ -854,7 +867,8 @@ button.allsongs__main {
     max-width: 360px;
   }
 
-  .mixes {
+  /* Solo los de la Mezcla: los avances del primer arranque tambien son .mixes. */
+  .mezcla .mixes {
     position: absolute;
     left: var(--sp-6);
     bottom: var(--sp-6);
@@ -915,7 +929,6 @@ button.allsongs__main {
   }
 
   .shortcut__t {
-    min-width: 0;
     font-weight: 700;
   }
 

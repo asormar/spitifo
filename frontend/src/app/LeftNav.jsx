@@ -239,7 +239,7 @@ export default function LeftNav() {
           className="leftnav__item rail__tip"
           aria-label="Abrir la guía"
           data-tip="Abrir la guía"
-          onClick={() => nav.openSettings("guide")}
+          onClick={nav.openGuide}
         >
           <Icon name="Question" size="lg" />
           <span className="leftnav__label">Guía</span>

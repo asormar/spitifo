@@ -17,7 +17,7 @@ export function GuideButton({ className = "cbtn" }) {
       className={className}
       aria-label="Guía de navegación"
       title="Guía de navegación"
-      onClick={() => nav.openSettings("guide")}
+      onClick={nav.openGuide}
     >
       <Icon name="Question" size="lg" />
     </button>

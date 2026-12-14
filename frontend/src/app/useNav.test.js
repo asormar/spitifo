@@ -166,6 +166,49 @@ function expectResponsive(s) {
   expect(s.nav.stack).toHaveLength(depth - 1);
 }
 
+describe("la guia («?»)", () => {
+  const guide = { type: "guide" };
+
+  it("se abre sobre una pagina y cerrarla la deja igual", () => {
+    const s = start("?view=library");
+    s.run((nav) => nav.open(album));
+    const url = s.web.window.location.search;
+    s.run((nav) => nav.openGuide());
+    expectAligned(s, [album, guide]);
+    expect(s.nav.settings).toBeNull();
+    expect(s.nav.activeId).toBe("library");
+    expect(s.nav.pageOf("library")).toEqual(album);
+    expect(s.web.window.location.search).toBe(url);
+    s.systemBack();
+    expectAligned(s, [album]);
+  });
+
+  it("sobre Ajustes, Ajustes sigue a la vista debajo", () => {
+    const s = start("?view=discover");
+    s.run((nav) => nav.openSettings());
+    const key = s.nav.getKey();
+    s.run((nav) => nav.openGuide());
+    expect(s.nav.activeId).toBe("settings");
+    expect(s.nav.settings).not.toBeNull();
+    expect(s.nav.getKey()).toBe(key);
+    expect(s.web.window.location.search).toBe("?view=settings");
+    s.run((nav) => nav.back());
+    expect(s.nav.activeId).toBe("settings");
+  });
+
+  it("un paso la cierra y va a su sitio: no vuelve con la pestana", () => {
+    const s = start("");
+    s.run((nav) => nav.openGuide());
+    s.run((nav) => {
+      nav.back();
+      nav.goTab("search", { root: true });
+    });
+    expect(s.nav.tab).toBe("search");
+    s.run((nav) => nav.goTab("home"));
+    expectAligned(s, []);
+  });
+});
+
 describe("volver a una pestana con paginas abiertas", () => {
   const leaveAndReturn = (...pages) => {
     const s = start("?view=library");
@@ -412,9 +455,30 @@ describe("tocar la pestana en la que ya estas", () => {
     expectAligned(s, []);
   });
 
-  it("desde Ajustes de Inicio (el boton «Ver como funciona spitifo») los cierra", () => {
+  it("en la raiz sube al principio; el buscador de PC ({ root }) no", () => {
+    const s = start("?view=library");
+    const up = vi.spyOn(s.web.window, "scrollTo");
+    s.run((nav) => nav.goTab("library", { root: true }));
+    expect(up).not.toHaveBeenCalled();
+    s.run((nav) => nav.goTab("library"));
+    expect(up).toHaveBeenCalledWith({ top: 0, behavior: "smooth" });
+    vi.stubGlobal("matchMedia", () => ({ matches: true }));
+    s.run((nav) => nav.goTab("library"));
+    expect(up).toHaveBeenLastCalledWith({ top: 0, behavior: "auto" });
+  });
+
+  it("con una pagina abierta vuelve a la raiz sin tirar de ese scroll", () => {
+    const s = start("?view=library");
+    s.run((nav) => nav.open(album));
+    const up = vi.spyOn(s.web.window, "scrollTo");
+    s.run((nav) => nav.goTab("library"));
+    expect(up).not.toHaveBeenCalledWith(expect.objectContaining({ top: 0 }));
+    expectAligned(s, []);
+  });
+
+  it("desde Ajustes de Inicio los cierra", () => {
     const s = start("");
-    s.run((nav) => nav.openSettings("guide"));
+    s.run((nav) => nav.openSettings());
     s.run((nav) => nav.goTab("home"));
     expect(s.nav.settings).toBeNull();
     expect(s.nav.activeId).toBe("home");

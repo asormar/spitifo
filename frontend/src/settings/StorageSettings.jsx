@@ -1,16 +1,30 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Icon } from "./icons.jsx";
 import { API, fetchErr } from "../shared/api.js";
-import { connectErrorText, driveSub, mergeCounts, plural } from "./storageInfo.js";
+import { connectErrorText, driveSub, mergeCounts, patience, plural } from "./storageInfo.js";
 import { isBackgrounded } from "../shared/screenState.js";
 import QuotaBar from "./QuotaBar.jsx";
 import SettingsSkeleton from "./SettingsSkeleton.jsx";
 import RetryError from "./RetryError.jsx";
+import { radioKeys } from "./controls.jsx";
 
 const IS_ANDROID = /android/i.test(navigator.userAgent);
 const RETRY_TEXT = "No se pudo completar. Vuelve a intentarlo.";
 const WHERE = "Dónde guardas tu música";
 const lead = <p className="settings__lead">¿{WHERE}?</p>;
+
+/* Donde estaba la biblioteca la ultima vez que se pudo leer. Solo para
+   ensenarlo con el servidor caido: nada decide con ello. */
+const LAST = "spitifo-storage";
+const lastKnown = (value) => {
+  try {
+    if (value) localStorage.setItem(LAST, value);
+    return localStorage.getItem(LAST);
+  } catch {
+    return null;
+  }
+};
+
 const wheel = <span className="sp" aria-hidden="true" />;
 
 /* Dos carpetas «Spitifo» en Drive: aviso, confirmacion, avance y resultado.
@@ -148,9 +162,11 @@ export default function StorageSettings({ active, onChanged }) {
 
   const load = useCallback(async () => {
     try {
-      const r = await fetch(`${API}/storage`);
+      const r = await fetch(`${API}/storage`, patience());
       if (!r.ok) throw new Error(String(r.status));
-      setInfo(await r.json());
+      const d = await r.json();
+      setInfo(d);
+      lastKnown(d.active);
       setErr(null);
     } catch (e) {
       setErr(fetchErr(e, "No se pudo leer dónde está tu biblioteca."));
@@ -232,6 +248,7 @@ export default function StorageSettings({ active, onChanged }) {
 
   const google = info?.providers?.find((p) => p.id === "google");
   const activeProvider = info?.active;
+  const shown = info ? activeProvider : lastKnown();
   const locked = Boolean(info?.override);
   /* En Android el sign-in lo hace el shell nativo, no el navegador: el backend
      lo dice (`connect_via`) y el puente lo inyecta MainActivity. Si el puente
@@ -346,11 +363,12 @@ export default function StorageSettings({ active, onChanged }) {
     <div className="store">
       {lead}
 
-      <div className="store__opts" role="radiogroup" aria-label={WHERE}>
+      <div className="store__opts" role="radiogroup" aria-label={WHERE} onKeyDown={(e) => radioKeys(e, false)}>
         <button
           type="button"
           role="radio"
-          aria-checked={activeProvider === "local"}
+          aria-checked={shown === "local"}
+          tabIndex={shown === "google" ? -1 : 0}
           aria-busy={switching === "local" || undefined}
           className="store__opt"
           onClick={pickLocal}
@@ -367,7 +385,8 @@ export default function StorageSettings({ active, onChanged }) {
         <button
           type="button"
           role="radio"
-          aria-checked={activeProvider === "google"}
+          aria-checked={shown === "google"}
+          tabIndex={shown === "google" ? 0 : -1}
           aria-disabled={!google?.configured || undefined}
           aria-busy={switching === "google" || driveWait === "pick" || undefined}
           className="store__opt"
@@ -417,7 +436,7 @@ export default function StorageSettings({ active, onChanged }) {
       )}
       {/* Sin estado leido, el error es de la carga: se puede reintentar. */}
       {!info && err ? (
-        <RetryError text={err} onRetry={load} />
+        <RetryError text={shown ? `${err} Se marca el último sitio conocido.` : err} onRetry={load} />
       ) : (
         (err || connectErr) && (
           <p className="settings__err" role="alert">
