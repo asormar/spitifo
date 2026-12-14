@@ -5,6 +5,7 @@ import {
   getCrossfade,
   getSkipSilence,
   normalizeCrossfade,
+  readVolume,
   setCrossfade,
   subscribeCrossfade,
   subscribeSkipSilence,
@@ -108,5 +109,33 @@ describe("playbackSettings: skip silence", () => {
     skipSilence.set(false);
     expect(seen).toEqual([false, true]);
     skipSilence.set(true);
+  });
+});
+
+describe("volumen guardado", () => {
+  it("lee volumen y silencio, y descarta lo que no vale", () => {
+    expect(readVolume('{"volume":0.25,"muted":true}')).toEqual({ volume: 0.25, muted: true });
+    expect(readVolume('{"volume":0,"muted":"x"}')).toEqual({ volume: 0, muted: false });
+    for (const bad of ['{"volume":7}', '{"volume":-1}', '{"volume":"x"}', '{"volume":null}', "[]", "3", null]) {
+      expect(readVolume(bad), String(bad)).toBeNull();
+    }
+  });
+
+  it.each([
+    ["roto", "basura", {}, null],
+    ["bueno", '{"volume":0.4}', {}, { volume: 0.4, muted: false }],
+  ])("al arrancar con un valor %s", async (_, raw, win, expected) => {
+    vi.stubGlobal("window", win);
+    vi.stubGlobal("localStorage", { getItem: (k) => (k === "spitifo:volume" ? raw : null), setItem() {} });
+    vi.resetModules();
+    expect((await import("./playbackSettings.js")).volumeStore.get()).toEqual(expected);
+    vi.unstubAllGlobals();
+  });
+
+  it("en Android no se guarda: manda el volumen del teléfono", async () => {
+    vi.stubGlobal("window", { SpitifoAndroid: {} });
+    vi.resetModules();
+    expect((await import("./playbackSettings.js")).volumeStore).toBeNull();
+    vi.unstubAllGlobals();
   });
 });

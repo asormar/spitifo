@@ -330,7 +330,7 @@ export default function ListenProvider({ files, nav, leaveNp, locationToken, sto
   /* El menu de una cancion, la hoja de listas o la ficha del archivo, si es lo
      de arriba de la pila (el de una lista lo pinta su pagina). */
   const top = nav.stack.at(-1);
-  const overlay = top && (top.type === "menu" || top.type === "picker" || top.type === "file" || top.type === "art" || top.type === "npmenu") ? top : null;
+  const overlay = top && (top.type === "menu" || top.type === "picker" || top.type === "file" || top.type === "delsong" || top.type === "art" || top.type === "npmenu") ? top : null;
 
   return (
     <NoticeProvider value={show}>

@@ -20,7 +20,7 @@
 import { API, JSON_HEADERS } from "../shared/api.js";
 import { askOnce, setBoundedMap } from "../shared/bounded.js";
 import { pauseVideo } from "./videoStore.js";
-import { effectiveCrossfade, getSkipSilence } from "./playbackSettings.js";
+import { effectiveCrossfade, getSkipSilence, volumeStore } from "./playbackSettings.js";
 
 const DEFAULT_VOLUME = 0.8;
 /* Topes del salto de silencios, por borde: pasado el tope ese borde no se
@@ -55,7 +55,9 @@ export function createEngine({
   fetchFn = (...a) => fetch(...a),
   onPlayStart = () => {},
   random = Math.random,
+  volumeStore = null,
 } = {}) {
+  const heard = volumeStore?.get();
   let state = {
     track: null,
     queue: [],
@@ -68,8 +70,8 @@ export function createEngine({
     stalled: false,
     time: 0,
     duration: 0,
-    volume: DEFAULT_VOLUME,
-    muted: false,
+    volume: heard?.volume ?? DEFAULT_VOLUME,
+    muted: heard?.muted ?? false,
     shuffle: false,
     repeat: "off",
     /* Quien lanzo la cola ("mix:top") y si da la vuelta sin repeat. Solo los
@@ -217,6 +219,10 @@ export function createEngine({
       if (element === audio && err?.name !== "AbortError") onError();
     });
   };
+
+  /* Nada suena ni esta arrancando. Un fallo que llego sonando no es una pausa. */
+  const idle = () =>
+    !state.playing && !state.buffering && !(state.failed && failedPlaying);
 
   /* Adelanta hasta las DOS siguientes pistas de biblioteca, sin esperar
      respuesta: si falla, al final se bajara igual. Antias se hacia solo la
@@ -639,12 +645,26 @@ export function createEngine({
     start();
   };
 
+  /* Deja la pista puesta y en pausa. Sin precarga: un stream no se pide (ni se
+     resuelve en YouTube) hasta que el usuario toca reproducir. */
+  const park = (src, at) => {
+    const a = ensureAudio();
+    a.preload = "none";
+    setSrc(a, src);
+    if (at > 0) a.currentTime = at;
+    a.volume = state.volume;
+    a.muted = state.muted;
+  };
+
   /* Cargar una pista SIEMPRE pasa por aqui (salvo `restore`), asi que la cola y
      el indice no pueden quedar desfasados del audio. */
   const load = (track, queue, index, reason = "change", at = 0, meta = {}) => {
     const q = queue && queue.length ? queue : [track];
     const i = index >= 0 && index < q.length ? index : 0;
     const old = ensureAudio();
+    /* «Siguiente» y «Anterior» respetan la pausa. El final de una pista (`end`)
+       no pasa por aqui: sigue sonando la siguiente (#301). */
+    const hold = (reason === "next" || reason === "prev") && idle();
     endFade();
     clearTrim();
     /* La cola nunca lleva la foto propia: siempre se guarda la de origen. */
@@ -683,7 +703,11 @@ export function createEngine({
     };
     clearStall();
 
-    if (swap) {
+    if (hold) {
+      emit({ ...common, buffering: false, playing: false });
+      if (!preloaded(upcoming())) dropPreload();
+      park(track.src, startSec);
+    } else if (swap) {
       if (fromBack) {
         /* Volver atras: la que sonaba pasa a ser la siguiente (queda como
            precarga) y la que se precargaba ya no esta al lado: se suelta. */
@@ -802,6 +826,12 @@ export function createEngine({
 
   const resume = () => {
     if (!state.track) return;
+    /* Tras un fallo el elemento se queda sin fuente: play() no pide nada. Hace
+       falta una carga nueva, en el punto donde iba. */
+    if (state.failed) {
+      reloadAt(state.time);
+      return;
+    }
     ensureAudio();
     /* Solo si estaba parado: un play() sobre algo que ya suena no vuelve a
        emitir `playing` y el spinner se quedaria encendido. */
@@ -820,7 +850,6 @@ export function createEngine({
     clearTrim();
     dropPreload();
     dropBack();
-    const a = ensureAudio();
     baseArt.set(track.key, track.artwork || null);
     /* `order` (posiciones de la cola en su orden de usuario) solo vale si las
        trae todas una vez; si no, la cola guardada es el unico orden. */
@@ -849,13 +878,8 @@ export function createEngine({
       source: null,
       endless: false,
     });
-    /* Sin precarga: retomar es una oferta, no un play. Un stream no se pide
-       (ni se resuelve en YouTube) hasta que el usuario toca reproducir. */
-    a.preload = "none";
-    setSrc(a, track.src);
-    if (startSec > 0) a.currentTime = startSec;
-    a.volume = state.volume;
-    a.muted = state.muted;
+    /* Retomar es una oferta, no un play. */
+    park(track.src, startSec);
   };
 
   const pause = () => {
@@ -921,14 +945,15 @@ export function createEngine({
   };
 
   /* Saltar a una posicion de la cola tal como esta (la vista Cola). play()
-     no sirve: con shuffle activo volveria a barajar y pisaria `original`. */
-  const playAt = (i) => {
+     no sirve: con shuffle activo volveria a barajar y pisaria `original`.
+     Con `reason` "prev" (deslizar la portada) respeta la pausa. */
+  const playAt = (i, reason = "change") => {
     if (!Number.isInteger(i) || i < 0 || i >= state.queue.length) return false;
     if (i === state.index) {
       resume();
       return true;
     }
-    load(state.queue[i], state.queue, i, "change");
+    load(state.queue[i], state.queue, i, reason);
     return true;
   };
 
@@ -983,21 +1008,52 @@ export function createEngine({
     return true;
   };
 
-  /* Quitar por posicion sin tocar la pista actual: si estaba antes, el indice
-     se corre para que siga apuntando a la misma cancion. */
-  const removeAt = (i) => {
+  /* Devuelve a `now` las pistas `gone`, cada una detras de la que tenia delante
+     en `was` y nunca antes de `min` (lo ya sonado). La que haya vuelto a entrar
+     mientras tanto no se repite. */
+  const putBack = (now, was, gone, min) => {
+    const out = now.slice();
+    let at = min;
+    for (const t of was) {
+      const i = out.findIndex((o, n) => n >= min - 1 && o.key === t.key);
+      if (i >= 0) at = Math.max(min, i + 1);
+      else if (gone.has(t)) out.splice(at++, 0, t);
+    }
+    return out;
+  };
+
+  /* Quitar `count` pistas desde una posicion sin tocar la actual: si estaban
+     antes, el indice se corre para que siga apuntando a la misma cancion.
+     Devuelve como deshacerlo, o false si no habia nada que quitar. */
+  const removeAt = (i, count = 1) => {
     if (!Number.isInteger(i) || i < 0 || i >= state.queue.length) return false;
     if (i === state.index) return false;
-    const queue = state.queue.slice();
-    const [removed] = queue.splice(i, 1);
-    const index = i < state.index ? state.index - 1 : state.index;
-    const at = original.findIndex(
-      (t) => t.key === removed.key && t.key !== state.track.key
-    );
-    if (at >= 0) original = original.slice(0, at).concat(original.slice(at + 1));
-    emit({ queue, index });
+    const was = state.queue;
+    const order = original;
+    const gone = new Set(was.slice(i, i + count));
+    original = order.filter((t) => !gone.has(t));
+    emit({
+      queue: was.filter((t) => !gone.has(t)),
+      index: i < state.index ? state.index - 1 : state.index,
+    });
     dropRemovedPreload();
-    return true;
+    return () => {
+      /* Otra cola (otro album, otra lista): ahi ya no hay sitio al que volver. */
+      if (!state.queue.some((t) => was.includes(t))) return false;
+      original = putBack(original, order, gone, 0);
+      emit({ queue: putBack(state.queue, was, gone, state.index + 1) });
+      return true;
+    };
+  };
+
+  /* «Vaciar cola»: todo lo que falta por sonar. Una Mezcla deja de dar la
+     vuelta; si no, volveria a llenarse sola. */
+  const clearUpcoming = () => {
+    const { endless } = state;
+    const undo = removeAt(state.index + 1, state.queue.length);
+    if (!undo) return false;
+    emit({ endless: false });
+    return () => undo() && emit({ endless });
   };
 
   /* Quitar claves que ya no estan en la biblioteca: salen de la cola y, si la
@@ -1095,6 +1151,7 @@ export function createEngine({
     const a = ensureAudio();
     a.muted = muted;
     emit({ volume, muted });
+    volumeStore?.set({ volume, muted });
     if (!fade) {
       a.volume = volume;
       return;
@@ -1181,6 +1238,7 @@ export function createEngine({
     enqueue,
     move,
     removeAt,
+    clearUpcoming,
     purge,
     setShuffle,
     setRepeat,
@@ -1211,7 +1269,7 @@ export function prefetchKey(key) {
 
 /* Una sola instancia para toda la app. `onPlayStart` conecta el motor con el
    video: cuando empieza a sonar una cancion, el video se pausa. */
-export const engine = createEngine({ onPlayStart: pauseVideo });
+export const engine = createEngine({ onPlayStart: pauseVideo, volumeStore });
 
 /* El aviso de «Reproducir a continuacion» y «Añadir a la cola»: con el motor
    parado las dos arrancan la cancion, y eso es lo que hay que decir. */

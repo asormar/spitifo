@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createDeferred } from "./deferred.js";
-import { albumDeleteCopy, failedNotice, isDrive } from "./deletion.js";
+import { albumDeleteCopy, failedNotice, isDrive, songDeleteCopy } from "./deletion.js";
 import { noticeWait } from "./Notice.jsx";
 
 describe("albumDeleteCopy", () => {
@@ -111,4 +111,13 @@ describe("noticeWait", () => {
     expect(noticeWait({ label: "Deshacer", run() {} })).toBe(5000);
     expect(noticeWait({ label: "Deshacer", run() {}, commit() {} })).toBe(8000);
   });
+});
+
+it("la pregunta de una canción dice su título y dónde se borra el archivo", () => {
+  expect(songDeleteCopy({ title: "Volver", storage: "Google Drive" })).toEqual({
+    title: "¿Quitar «Volver» de tu biblioteca?",
+    body: "Se borra su archivo de tu Drive y sale de tus listas.",
+    confirm: "Quitar y borrar",
+  });
+  expect(songDeleteCopy({ title: "Volver", storage: "C:/Musica" }).body).toContain("de este dispositivo");
 });

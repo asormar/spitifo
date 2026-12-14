@@ -1,3 +1,4 @@
+import { localSetting } from "../shared/localSetting.js";
 import { CROSSFADE_KEY, crossfade, secondsToStep, skipSilence, stepToSeconds } from "../settings/playbackSettings.js";
 
 /* ---------------------------------------------------------------------------
@@ -30,6 +31,23 @@ export const subscribeCrossfade = (fn) => crossfade.subscribe(() => fn(getCrossf
 
 export const getSkipSilence = () => skipSilence.get();
 export const subscribeSkipSilence = (fn) => skipSilence.subscribe(() => fn(getSkipSilence()));
+
+/* Volumen y silencio de la ultima vez, { volume, muted }, o null. En Android
+   manda el volumen del telefono y no hay deslizador con el que volver: ni se
+   lee ni se guarda. */
+const VOLUME_KEY = "spitifo:volume";
+export const readVolume = (raw) => {
+  const v = JSON.parse(raw);
+  return Number.isFinite(v?.volume) && v.volume >= 0 && v.volume <= 1
+    ? { volume: v.volume, muted: v.muted === true }
+    : null;
+};
+export const volumeStore = globalThis.window?.SpitifoAndroid
+  ? null
+  : localSetting(VOLUME_KEY, null, {
+      read: () => readVolume(localStorage.getItem(VOLUME_KEY)),
+      write: JSON.stringify,
+    });
 
 export const prefersReducedMotion = () =>
   typeof window !== "undefined" &&

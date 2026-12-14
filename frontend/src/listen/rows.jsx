@@ -502,6 +502,7 @@ export function QueueRow({
   dragging,
   handleRef,
   handleProps,
+  onRemove,
 }) {
   const playing = useEngine((s) => now && s.playing);
   const qtone = coverTone(track.meta || track.title);
@@ -530,7 +531,7 @@ export function QueueRow({
         <ArtBox tone={qtone}>{now ? <Bars on={playing} /> : initial(track.meta || track.title)}</ArtBox>
         <RowTxt title={track.title}><span className="srow__m">{track.meta}</span></RowTxt>
       </button>
-      {!now && <RemoveBtn label={`Quitar ${track.title} de la cola`} title="Quitar de la cola" onClick={() => engine.removeAt(pos)} />}
+      {!now && <RemoveBtn label={`Quitar ${track.title} de la cola`} title="Quitar de la cola" onClick={() => onRemove(pos)} />}
     </div>
   );
 }

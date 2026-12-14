@@ -408,6 +408,11 @@
   height: 48px;
 }
 
+.mini .pbtn {
+  width: var(--hit);
+  height: var(--hit);
+}
+
 .mini .pbtn:active,
 .dock .pbtn:active {
   transform: scale(0.93);
@@ -499,6 +504,7 @@
   display: flex;
   align-items: center;
   gap: var(--sp-2);
+  container: lcd / inline-size;
   min-width: 0;
   height: 72px;
   padding: 0 var(--sp-3) 0 var(--sp-1);
@@ -559,6 +565,20 @@
 
 .lcd__time--r {
   text-align: right;
+}
+
+/* Sin sitio manda el titulo: primero se va lo que falta; despues, el tiempo (queda
+   la barra) y el veredicto (sigue en Datos). */
+@container lcd (max-width: 24rem) {
+  .lcd__time--r {
+    display: none;
+  }
+}
+
+@container lcd (max-width: 16rem) {
+  .lcd :is(.lcd__time, .lcd__v) {
+    display: none;
+  }
 }
 
 /* La pastilla de veredicto: sobre el Scrub, que cubre la pantallita. Con el

@@ -13,7 +13,7 @@ import { onQueueReady, probeQueue } from "../download/queueBoot.js";
 import { useShow } from "../listen/Notice.jsx";
 import { loadAlbumChunk } from "../download/albumChunk.js";
 import { engine } from "../player/engine.js";
-import { panel, panelMode, usePanel } from "../player/panel.js";
+import { escapePanel, panel, panelMode, underOverlay, usePanel } from "../player/panel.js";
 import PlayerBar from "../player/PlayerBar.jsx";
 import { useEngine } from "../player/useEngine.js";
 import { readSnapshot, writeSnapshot } from "../player/sessionSnapshot.js";
@@ -226,13 +226,13 @@ const typing = () =>
 /* Las teclas de toda la app, UNA vez.
    Escape, de lo mas pequeno a lo mas grande (gana el primero que actua):
    "Ahora suena" (a pantalla completa la cierra; ampliada en escritorio la
-   reduce; la columna no se cierra con Escape), la seleccion multiple si no hay
-   un menu encima, lo de arriba de la pila (un menu, una hoja, la pagina o
-   Ajustes).
+   reduce), la seleccion multiple si no hay un menu encima, un menu o una hoja,
+   la columna de escritorio y la pagina o Ajustes. Desde un campo de texto la
+   columna no se toca.
    "/" y Ctrl/Cmd+K llevan el foco al buscador de la pantalla a la vista o al
    de la barra de arriba. El ultimo no actua mientras se escribe en otro campo;
    desde el propio buscador solo selecciona su texto. */
-function Hotkeys({ nav, escapeNp, npOpen, wide, pc, onHelp, onRail, onPanel }) {
+function Hotkeys({ nav, escapeNp, npOpen, wide, side, pc, onHelp, onRail, onPanel }) {
   useEffect(() => {
     /* El de la pantalla, si se ve (el de Buscar esta oculto en escritorio);
        si no, el de la barra de arriba. */
@@ -246,6 +246,7 @@ function Hotkeys({ nav, escapeNp, npOpen, wide, pc, onHelp, onRail, onPanel }) {
       if (e.key === "Escape") {
         if (escapeNp()) return;
         if (escapeSelection(e, nav.getStack())) return;
+        if (side && escapePanel()) return;
         if (nav.getStack().length) nav.back();
         return;
       }
@@ -287,7 +288,7 @@ function Hotkeys({ nav, escapeNp, npOpen, wide, pc, onHelp, onRail, onPanel }) {
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [nav, escapeNp, npOpen, wide, pc, onHelp, onRail, onPanel]);
+  }, [nav, escapeNp, npOpen, wide, side, pc, onHelp, onRail, onPanel]);
   return null;
 }
 
@@ -750,8 +751,8 @@ export default function App() {
       return true;
     }
     if (handled) return true;
-    /* Escritorio: Escape reduce la ampliada y no cierra nada mas. */
-    if (panel.get().wide) {
+    /* Escritorio: Escape reduce la ampliada; la columna la cierra Hotkeys. */
+    if (panel.get().wide && !underOverlay()) {
       panel.collapse();
       return true;
     }
@@ -1042,6 +1043,7 @@ export default function App() {
             escapeNp={escapeNp}
             npOpen={full}
             wide={wide}
+            side={np && !full}
             pc={pc}
             onHelp={openHelp}
             onRail={toggleRail}

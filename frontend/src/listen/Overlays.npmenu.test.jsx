@@ -119,3 +119,32 @@ describe("T80: acciones nuevas del menú", () => {
     expect(menu.groups.find((g) => g.label === "Quitar").items.map((i) => i.kind)).toEqual(["unlist", "remove"]);
   });
 });
+
+/* G1: «Quitar de tu biblioteca» del menú hace la misma pregunta que el corazón. */
+describe("quitar una canción con archivo", () => {
+  const entry = { key: "B/R.mp3", kind: "audio", title: "Creep", artist: "Radiohead", album: "Pablo Honey", downloaded: true };
+  const view = (type, props) => render(
+    <Overlays
+      top={{ type, key: entry.key, anchor: null }}
+      byKey={new Map([[entry.key, entry]])} entries={[entry]}
+      back={() => {}} replace={() => {}} goTo={() => {}} goToCross={() => {}}
+      show={() => {}} locationToken={() => 1} storage="Google Drive"
+      hideKeys={() => {}} restoreFiles={() => {}} refresh={() => {}}
+      {...props}
+    />
+  );
+
+  it("el menú pasa a la pregunta", () => {
+    const replace = vi.fn();
+    view("menu", { replace });
+    menu.pick("remove");
+    expect(replace).toHaveBeenCalledWith({ type: "delsong", key: entry.key, anchor: null });
+  });
+
+  it("la pregunta lleva título, archivo y los dos botones", () => {
+    const html = view("delsong");
+    for (const text of ["¿Quitar «Creep» de tu biblioteca?", "Se borra su archivo de tu Drive", "Cancelar", "Quitar y borrar"]) {
+      expect(html).toContain(text);
+    }
+  });
+});
