@@ -585,7 +585,7 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
   ) : (
     <>
       {pc && (
-        <SortableHead kind={kindOf} sort={sort} onSort={onSortColumn} sticky />
+        <SortableHead kind={kindOf} rows={shownSongs} sort={sort} onSort={onSortColumn} sticky />
       )}
       <div className={album ? "tcard tcard--album" : "tcard"} aria-busy={loadingTracks || undefined}>
         {tracklistId && (

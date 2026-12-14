@@ -75,10 +75,12 @@ const HEAD = {
 };
 
 /* Cabecera de tabla con botones reales: aria-sort y una flecha que gira. */
-export function SortableHead({ kind = "trk", sort, onSort, sticky }) {
+export function SortableHead({ kind = "trk", rows = [], sort, onSort, sticky }) {
   const bulk = useSelecting();
   useSelection();
-  const rows = selection.scope?.rows ?? [];
+  /* `rows` son las filas visibles de ahora (prop del padre): el scope se
+     renueva en un efecto tras pintar y al quitar un filtro dejaba la casilla
+     marcada contra las filas viejas. */
   const cols = HEAD[kind] || HEAD.trk;
   const head = (key, label, col) => key
     ? (
@@ -97,7 +99,7 @@ export function SortableHead({ kind = "trk", sort, onSort, sticky }) {
         <span className="thd__check">
           <input type="checkbox" aria-label="Seleccionar todas las canciones"
             checked={rows.length > 0 && rows.every((e) => selection.has(e.key))}
-            onChange={(e) => selection.all(e.target.checked ? selection.scope.rows : [])} />
+            onChange={(e) => selection.all(e.target.checked ? rows : [])} />
         </span>
       )}
       {kind !== "lib" && <span className="ra" aria-hidden="true">#</span>}

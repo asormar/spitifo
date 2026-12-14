@@ -165,7 +165,7 @@ export const AllPage = memo(function AllPage({ view, index, byKey, lists, listsR
         <p className="lnote">{emptyFilterNote(download)}</p>
       ) : isSongs ? (
         <>
-          {pc && <SortableHead kind={isTop ? "top" : "lib"} sort={colSort}
+          {pc && <SortableHead kind={isTop ? "top" : "lib"} rows={topList ?? shown} sort={colSort}
             onSort={(key) => setColSort((cur) => cycleSort(cur, key))} sticky />}
           <VirtualList
             active={active}
@@ -305,7 +305,7 @@ export function LibraryPage({ view, index, storage, check, active, ctx }) {
            se montaria de nuevo, ya con el alto nuevo: no podria quedarse en la
            fila de arriba (VirtualList.jsx). */
         <Fragment key="rows">
-          {pc && <SortableHead kind="lib" sort={sort} onSort={(key) => setSort((cur) => nextSort(cur, key))} sticky />}
+          {pc && <SortableHead kind="lib" rows={shown} sort={sort} onSort={(key) => setSort((cur) => nextSort(cur, key))} sticky />}
           <VirtualList
             key={`${sort.key}:${sort.dir}:${download}`}
             ref={listRef}
