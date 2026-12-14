@@ -32,7 +32,7 @@ const COPY = {
   },
 };
 
-function Empty({ state }) {
+function Empty({ state, onRetry }) {
   const copy = COPY[state];
   if (!copy) return null;
   return (
@@ -40,6 +40,9 @@ function Empty({ state }) {
       <Icon name="Quotes" size="xl" />
       <b>{copy.title}</b>
       <span>{copy.body}</span>
+      {state === STATES.UNAVAILABLE && (
+        <button type="button" className="np__back" onClick={onRetry}>Reintentar</button>
+      )}
     </div>
   );
 }
@@ -67,21 +70,21 @@ function credits(track) {
 /** Una sola consulta por pista, compartida por la tarjeta y la vista. La
     respuesta se guarda con su URL: al cambiar de pista, el primer pintado de
     la nueva ya no trae la letra de la anterior, y una respuesta tardia de la
-    anterior no pisa la nueva. */
-export function useLyrics(track) {
+    anterior no pisa la nueva. `tries` sube al reintentar: pide otra vez. */
+export function useLyrics(track, tries = 0) {
   const [got, setGot] = useState(null);
   const url = lyricsUrl(credits(track));
   useEffect(() => {
     if (!url) return undefined;
     const controller = new AbortController();
-    const keep = (data) => controller.signal.aborted || setGot({ url, data });
+    const keep = (data) => controller.signal.aborted || setGot({ url, tries, data });
     fetch(url, { signal: controller.signal })
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
       .then(keep)
       .catch(() => keep({ error: "unavailable" }));
     return () => controller.abort();
-  }, [url]);
-  return got && got.url === url ? got.data : null;
+  }, [url, tries]);
+  return got && got.url === url && got.tries === tries ? got.data : null;
 }
 
 /** La tarjeta de «Ahora suena»: el primer vistazo, sin abrir nada todavía. */
@@ -109,7 +112,8 @@ export function LyricsCard({ track, onOpen }) {
 }
 
 export default function LyricsView({ track, duration, onClose, onSeek, pc = false, data: givenData }) {
-  const fetched = useLyrics(track);
+  const [tries, setTries] = useState(0);
+  const fetched = useLyrics(track, tries);
   const data = givenData === undefined ? fetched : givenData;
   const lineRefs = useRef([]);
   const state = lyricsState(data);
@@ -152,7 +156,7 @@ export default function LyricsView({ track, duration, onClose, onSeek, pc = fals
       {state === STATES.LOADING && <Skeleton />}
 
       {(state === STATES.NONE || state === STATES.INSTRUMENTAL || state === STATES.UNAVAILABLE) && (
-        <Empty state={state} />
+        <Empty state={state} onRetry={() => setTries((n) => n + 1)} />
       )}
 
       {state === STATES.PLAIN && (

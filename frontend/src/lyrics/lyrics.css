@@ -71,7 +71,7 @@
 
 .lyr__switch button.is-on {
   background: var(--s1);
-  color: var(--action);
+  color: var(--acc);
 }
 
 .lyr__who {
@@ -88,7 +88,10 @@
 }
 
 .lyr__who small {
+  overflow: hidden;
   color: var(--mut);
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font: var(--fs-caption) var(--font-body);
 }
 
@@ -219,6 +222,21 @@
   font: var(--fs-caption) var(--font-body);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* En PC la cabecera lleva las pestañas: el título va debajo, no encima de ellas. */
+.np--pane .lyr__head {
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+}
+
+.np--pane .lyr__who {
+  max-width: 100%;
+  text-align: left;
+}
+
+.np--pane .lyr__spacer {
+  display: none;
 }
 
 /* En PC sobra alto: la línea activa usa el paso Display, como el título del
