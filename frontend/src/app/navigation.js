@@ -197,6 +197,14 @@ export function pageOf(stack) {
   return null;
 }
 
+/* Cuantas entradas hay que quitar para cerrar una pagina y todo lo que tenga
+   encima (Ajustes, menus): desde ella hasta la cima. Sin ella en la pila, solo
+   la de arriba. */
+export function popThroughPage(stack, page) {
+  const at = page ? stack.lastIndexOf(page) : -1;
+  return at < 0 ? 1 : stack.length - at;
+}
+
 /* La pila que ve la pestana `id`: la de la activa y ninguna en las demas. */
 export const stackFor = (id, active, stack) => (id === active ? stack : []);
 

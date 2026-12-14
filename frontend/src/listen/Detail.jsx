@@ -10,6 +10,7 @@ import { usePc } from "../shared/viewport.js";
 import "../shared/pinkPlay.css";
 import { useNav } from "../app/useNav.js";
 import { selection, useSelectionScope } from "../app/selection.js";
+import { pageOf, popThroughPage } from "../app/navigation.js";
 import { keyUrl } from "../shared/api.js";
 import { crossGo } from "../app/crossMode.js";
 import { artistView, fetchArtistGenres, relatedArtists } from "./entityLinks.js";
@@ -470,7 +471,9 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
   const top = isList && nav.stack.at(-1);
   const deleteList = () => {
     playlists.drop(pl.id, ctx.show);
-    nav.pop(2);
+    /* El menu y la pagina, y lo que haya entre medias (un Ajustes abierto). */
+    const page = pageOf(nav.stack);
+    nav.pop(popThroughPage(nav.stack, page?.type === "list" && page.id === pl.id ? page : null));
   };
 
   /* Quitar una cancion se deshace: vuelve a su sitio de antes en la lista. */

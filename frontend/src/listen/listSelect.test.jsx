@@ -297,9 +297,51 @@ describe("menú de una lista del riel", () => {
     expect(nav.pop).toHaveBeenLastCalledWith(1);
     expect(drop).toHaveBeenCalledWith("f1", show);
     await act(() => render(null, dom.root));
-    nav.page = { type: "list", id: "p1" };
+    nav.stack = [{ type: "list", id: "p1" }, { type: "rlmenu", key: "p1" }];
     await draw(list, "Borrar lista");
     expect(nav.pop).toHaveBeenLastCalledWith(2);
     expect(nav.goTo).not.toHaveBeenCalled();
+  });
+
+  it("con Ajustes sobre su página, borrar la cierra también a ella", async () => {
+    vi.spyOn(playlists, "drop").mockReturnValue(undefined);
+    nav.stack = [
+      { type: "list", id: "p1" },
+      { type: "settings", focus: null },
+      { type: "rlmenu", key: "p1" },
+    ];
+    await draw(list, "Borrar lista");
+    expect(nav.pop).toHaveBeenLastCalledWith(3);
+  });
+
+  it("con otra lista de debajo, borrar solo cierra el menú", async () => {
+    vi.spyOn(playlists, "drop").mockReturnValue(undefined);
+    nav.stack = [
+      { type: "list", id: "p2" },
+      { type: "settings", focus: null },
+      { type: "rlmenu", key: "p1" },
+    ];
+    await draw(list, "Borrar lista");
+    expect(nav.pop).toHaveBeenLastCalledWith(1);
+  });
+
+  /* En móvil no hay riel: se borra desde el menú de la propia página. */
+  it("desde la página, borrar cierra el menú y la página (con Ajustes entre medias también)", async () => {
+    const drop = vi.spyOn(playlists, "drop").mockReturnValue(undefined);
+    nav.stack = [{ type: "list", id: "p1" }, { type: "lmenu", key: "p1", anchor: null }];
+    await mount();
+    await act(() => tap(button((b) => b.textContent.trim() === "Borrar lista")));
+    expect(drop).toHaveBeenCalledWith("p1", show);
+    expect(nav.pop).toHaveBeenLastCalledWith(2);
+    await act(() => render(null, dom.root));
+    nav.pop.mockClear();
+    nav.stack = [
+      { type: "list", id: "p1" },
+      { type: "settings", focus: null },
+      { type: "lmenu", key: "p1", anchor: null },
+    ];
+    await mount();
+    await act(() => tap(button((b) => b.textContent.trim() === "Borrar lista")));
+    expect(nav.pop).toHaveBeenLastCalledWith(3);
   });
 });

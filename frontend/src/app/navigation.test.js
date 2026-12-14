@@ -17,6 +17,7 @@ import {
   npState,
   pageOf,
   pagesOf,
+  popThroughPage,
   readView,
   replaceTop,
   screenTop,
@@ -360,6 +361,24 @@ describe("truncate", () => {
 
   it("never goes below empty", () => {
     expect(truncate([album], -1)).toEqual([]);
+  });
+});
+
+describe("popThroughPage", () => {
+  const list = { type: "list", id: "p1" };
+  const other = { type: "list", id: "p2" };
+  const rlmenu = { type: "rlmenu", key: "p1" };
+
+  it("cuenta desde la página hasta la cima, haya Ajustes entre medias o no", () => {
+    expect(popThroughPage([list, settings, rlmenu], pageOf([list, settings, rlmenu]))).toBe(3);
+    expect(popThroughPage([list, rlmenu], pageOf([list, rlmenu]))).toBe(2);
+    expect(popThroughPage([album, list, { type: "lmenu", key: "p1" }], pageOf([album, list, { type: "lmenu", key: "p1" }]))).toBe(2);
+  });
+
+  it("sin esa página en la pila solo quita la entrada de arriba", () => {
+    expect(popThroughPage([other, settings, rlmenu], null)).toBe(1);
+    expect(popThroughPage([other, settings, rlmenu], list)).toBe(1);
+    expect(popThroughPage([], null)).toBe(1);
   });
 });
 

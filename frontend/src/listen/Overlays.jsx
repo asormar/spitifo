@@ -25,6 +25,7 @@ import { useSaveTarget } from "./saveSong.js";
 import ArtSheet from "./ArtSheet.jsx";
 import { songTarget } from "./artLogic.js";
 import { useNav } from "../app/useNav.js";
+import { pageOf, popThroughPage } from "../app/navigation.js";
 import { ITEMS } from "../app/Nav.jsx";
 import { closePlayer } from "../player/useDock.js";
 import { MenuBody, MenuSurface } from "../download/ResultMenu.jsx";
@@ -208,8 +209,10 @@ export function RailMenu({ top }) {
   if (!pl) return null;
   const pick = (kind) => {
     if (kind === "delete") {
-      /* Con su pagina abierta, se cierran las dos. */
-      nav.pop(nav.tab === "library" && nav.pageOf("library")?.id === pl.id ? 2 : 1);
+      /* Con su pagina siendo la de debajo, se cierra ella y todo lo que tenga
+         encima (Ajustes, este menu); con otra pagina debajo, solo el menu. */
+      const page = pageOf(nav.stack);
+      nav.pop(popThroughPage(nav.stack, page?.type === "list" && page.id === pl.id ? page : null));
       playlists.drop(pl.id, ctx.show);
       return;
     }
