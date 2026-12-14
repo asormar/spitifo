@@ -7,7 +7,7 @@ import { useSyncExternalStore } from "react";
    usuario no la ha descartado. El estado se guarda en este dispositivo:
      ausente     -> mostrar mientras la biblioteca este vacia
      "dismissed" -> no mostrar nunca mas (Entendido)
-     "show"      -> mostrar aunque la biblioteca tenga canciones (Ajustes)
+     "show"      -> mostrar aunque la biblioteca tenga canciones (lo ponia antes Ajustes)
    La decision pura vive en `shouldShowFirstRun`, sin React ni localStorage.
    ------------------------------------------------------------------------- */
 
@@ -60,7 +60,6 @@ const set = (value) => {
 };
 
 export const dismissFirstRun = () => set("dismissed");
-export const requestFirstRun = () => set("show");
 
 /* Logica pura: `count` es el numero de archivos de la biblioteca y `value` el
    valor guardado (o null si nunca se decidio). */
