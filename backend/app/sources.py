@@ -579,6 +579,11 @@ class ITunesSource(Source):
             ad = _distinctive(a.get("artistName") or "")
             if not a.get("artistId") or not ad or not ad <= qd:
                 continue
+            # El artista cubre TODA la consulta («linkin park»): no queda
+            # palabra de título y ninguna canción puede ser exacta. Salir
+            # antes de pagar el lookup de hasta 200 canciones.
+            if ad == qd:
+                continue
             try:
                 pool = await self.artist_songs(a["artistId"], limit=200)
             except Exception as e:

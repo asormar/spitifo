@@ -280,6 +280,48 @@ def test_matched_rescues_the_original_itunes_search_does_not_return(monkeypatch)
     assert filas.count(("DESPECHÁ", "ROSALÍA")) == 1
 
 
+def test_rescue_skips_artist_songs_when_artist_covers_the_whole_query(monkeypatch):
+    """Buscar solo un artista no paga su lookup de 200 canciones.
+
+    Sin palabras de título, `exact_artist_title` jamás puede dar cierto
+    (el resto queda vacío): si las palabras distintivas del artista ya
+    cubren toda la consulta, el rescate sale antes de pedir canciones.
+    Con «despecha rosalia» el artista no cubre la consulta y el rescate
+    sigue funcionando como siempre.
+    """
+    import asyncio
+
+    from backend.app.sources import ITunesSource
+
+    llamadas: list = []
+
+    async def correr(consulta, nombre_artista, pool):
+        fuente = ITunesSource()
+        llamadas.clear()
+
+        async def _artistas(q, limit=3):
+            return [{"artistId": 7, "artistName": nombre_artista}]
+
+        async def _canciones(artist_id, limit=200):
+            llamadas.append(artist_id)
+            return list(pool)
+
+        fuente.search_artists = _artistas
+        fuente.artist_songs = _canciones
+        return await fuente.exact_rescue_raws(consulta, [])
+
+    for consulta, artista in (("linkin park", "Linkin Park"),
+                              ("pink floyd", "Pink Floyd"),
+                              ("taylor swift", "Taylor Swift")):
+        assert asyncio.run(correr(consulta, artista, [])) == []
+        assert llamadas == [], consulta
+    rescatados = asyncio.run(correr(
+        "despecha rosalia", "ROSALÍA",
+        [_raw(52, "DESPECHÁ", "ROSALÍA")]))
+    assert [r["trackId"] for r in rescatados] == [52]
+    assert llamadas == [7]
+
+
 def test_no_rescue_search_when_an_exact_match_is_already_there(monkeypatch):
     """Si la primera pagina ya trae artista+titulo exactos, no se gasta
     ni una llamada mas en el rescate."""
