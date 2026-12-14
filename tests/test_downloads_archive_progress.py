@@ -380,6 +380,83 @@ def test_queue_cancel_mid_download_cuts_it_and_second_cancel_conflicts(
         downloads.cancel(it["id"])
 
 
+def test_download_track_publishes_converting_and_uploading_phases(
+        tmp_path, monkeypatch, storage_temporal):
+    """Una directa con conversión y subida no se queda en «downloading» 100%.
+
+    Publica las mismas fases que yt-dlp (`converting` al convertir,
+    `uploading` con su porcentaje al guardar), sin textos nuevos.
+    """
+    dl, storage, lib = _preparar_directa(
+        tmp_path, monkeypatch, storage_temporal,
+        {"https://example.org/tono.flac": b"fLaC" + b"\x00" * 60})
+    monkeypatch.setattr(dl, "_ffmpeg_ok", lambda: True)
+
+    def convertir(src, dst):
+        dst.write_bytes(b"ID3\x03\x00\x00\x00" + b"\x00" * 60)
+        return dst
+
+    monkeypatch.setattr(dl, "_ffmpeg_convert", convertir)
+    fases: list[tuple] = []
+    pista = _pista_directa(url="https://example.org/tono.flac")
+    res = asyncio.run(dl.download_track(
+        pista, "mp3", on_phase=lambda f, p=None: fases.append((f, p))))
+    assert res["key"].endswith(".mp3")
+    assert (lib / res["key"]).exists()
+    assert fases[0] == ("converting", 100.0)
+    subidas = [p for f, p in fases if f == "uploading"]
+    assert subidas and subidas[0] == 0.0 and subidas[-1] == 100.0
+
+
+def test_queue_direct_item_publishes_processing_phases(
+        monkeypatch, tmp_path, storage_temporal):
+    """El item en cola pasa por processing/converting y processing/uploading."""
+    from backend.app import downloads
+    from backend.app import downloader as dl
+    from backend.app.sources import InternetArchiveSource
+
+    _preparar_directa(
+        tmp_path, monkeypatch, storage_temporal,
+        {"https://archive.org/download/item-Tres/f.flac": b"fLaC" + b"\x00" * 60})
+
+    async def fake_resolve(self, track, query=None):
+        track.audio_url = "https://archive.org/download/item-Tres/f.flac"
+        track.extra["match"] = "ok"
+        track.extra["real_title"] = track.title
+        return track
+
+    monkeypatch.setattr(InternetArchiveSource, "resolve", fake_resolve)
+    monkeypatch.setattr(dl, "_ffmpeg_ok", lambda: True)
+    monkeypatch.setattr(
+        dl, "_ffmpeg_convert",
+        lambda src, dst: dst.write_bytes(b"ID3\x03\x00\x00\x00" + b"\x00" * 60)
+        or dst)
+    publicados: list[tuple] = []
+    real_update = downloads._update
+
+    def espia(item_id, *args, **kw):
+        if kw.get("phase"):
+            publicados.append((kw.get("status"), kw.get("phase")))
+        return real_update(item_id, *args, **kw)
+
+    monkeypatch.setattr(downloads, "_update", espia)
+    monkeypatch.setattr(downloads, "_save", lambda: None)
+    spec = _spec_archive()
+    spec["fmt"] = "mp3"
+
+    async def correr():
+        (item,) = downloads.enqueue([spec])
+        assert await downloads.wait_item(item["id"], timeout=5)
+        return downloads.get_item(item["id"])
+
+    it = asyncio.run(correr())
+    assert it["status"] == "done"
+    assert ("processing", "converting") in publicados, publicados
+    assert ("processing", "uploading") in publicados, publicados
+    assert publicados.index(("processing", "converting")) < publicados.index(
+        ("processing", "uploading"))
+
+
 def test_queue_cancel_after_publish_finishes_done_and_links(monkeypatch):
     """Cancelar justo al terminar, con el archivo ya publicado: done y enlace.
 

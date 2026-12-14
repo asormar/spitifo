@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import inspect
 import json
 import logging
 import os
@@ -531,6 +532,39 @@ def _archive_progress_cb(item_id: str, intento: threading.Event):
     return cb
 
 
+def _archive_phase_cb(item_id: str, intento: threading.Event):
+    """Fases posteriores a la bajada de una directa, con los nombres de yt-dlp.
+
+    `converting` (la conversión a mp3/m4a) y `uploading` (guardar/subir el
+    archivo, con su propio porcentaje): sin esto la fila se quedaba en
+    «downloading» al 100 % durante la conversión y la subida, que en un
+    FLAC grande con Drive es justo la parte larga. Como el progreso de
+    bajada, a lo sumo un aviso por segundo y el JSON solo al cambiar de
+    fase o cada `PROGRESS_SAVE_S`.
+    """
+    ultimo = [0.0]
+    ultimo_save = [0.0]
+    ultima_fase: list[str | None] = [None]
+
+    def cb(phase: str, progress: float | None = None) -> None:
+        ahora = time.monotonic()
+        cambio = phase != ultima_fase[0]
+        if not cambio and ahora - ultimo[0] < 1.0:
+            return
+        ultimo[0] = ahora
+        ultima_fase[0] = phase
+        guardar = cambio or ahora - ultimo_save[0] >= PROGRESS_SAVE_S
+        if guardar:
+            ultimo_save[0] = ahora
+        _update(item_id, save=guardar, del_job=True, intento=intento,
+                status="processing", phase=phase,
+                progress=(100.0 if progress is None
+                          else min(100.0, max(0.0, progress))),
+                speed=None, eta=None)
+
+    return cb
+
+
 def _to_track(item: dict):
     from .models import Track
     datos = dict(item.get("track") or {})
@@ -824,7 +858,7 @@ def compact_when_due(*, leftover: bool = False, reset: bool = False) -> None:
 
 
 async def _download_archive(item: dict, cancel: threading.Event,
-                            on_progress=None) -> tuple[dict, list]:
+                            on_progress=None, on_phase=None) -> tuple[dict, list]:
     """Descarga una pista de Internet Archive por la ruta directa (resolve +
     descarga a la biblioteca). La cola solo orquesta el turno y el estado."""
     from .downloader import download_track
@@ -848,9 +882,22 @@ async def _download_archive(item: dict, cancel: threading.Event,
         raise ValueError("esta pista no es descargable (solo preview)")
 
     destino: list = []
+    # Los dobles de test con la firma de siempre (sin `on_phase`) siguen
+    # funcionando: la fase solo se pasa si la descarga la acepta.
+    extra: dict = {}
+    if on_phase is not None:
+        try:
+            params = inspect.signature(download_track).parameters
+        except (TypeError, ValueError):
+            params = {}
+        if "on_phase" in params or any(
+                p.kind is inspect.Parameter.VAR_KEYWORD
+                for p in params.values()):
+            extra["on_phase"] = on_phase
     result = await download_track(track, item.get("fmt") or "original",
                                   on_destination=destino.append,
-                                  on_progress=on_progress, cancel=cancel)
+                                  on_progress=on_progress, cancel=cancel,
+                                  **extra)
     result = {
         **(result or {}),
         "match": track.extra.get("match"),
@@ -921,7 +968,8 @@ async def _worker(item_id: str, cancel: threading.Event | None = None,
 
             if item.get("source") in DIRECT_SOURCES:
                 resultado, destino = await _download_archive(
-                    item, cancel, _archive_progress_cb(item_id, cancel))
+                    item, cancel, _archive_progress_cb(item_id, cancel),
+                    _archive_phase_cb(item_id, cancel))
                 # Si esto volvió, el archivo ya está publicado (cancelar a
                 # mitad de la subida aborta dentro de `download_track` y
                 # limpia lo nuevo): cerrar como done y enlazar es la

@@ -264,7 +264,8 @@ async def record_download(key: str, size: int, track: Track, *,
 
 async def download_track(t: Track, fmt: str = "original",
                          on_destination=None, on_progress=None,
-                         cancel: threading.Event | None = None) -> dict:
+                         cancel: threading.Event | None = None,
+                         on_phase=None) -> dict:
     """Descarga la pista a la biblioteca activa. fmt: original|mp3|m4a.
 
     `on_destination` recibe, antes de subir, el storage donde va a quedar el
@@ -273,6 +274,9 @@ async def download_track(t: Track, fmt: str = "original",
     total)` y `cancel` son el progreso y la cancelacion de la cola: con
     `cancel` activado se corta la bajada y no se publica nada nuevo; si el
     archivo ya llegó a la biblioteca, la descarga termina bien y enlaza.
+    `on_phase(fase, progreso)` avisa las fases posteriores a la bajada con
+    los mismos nombres que usa yt-dlp (`converting`, `uploading`), para
+    que la cola no se quede en «downloading» al 100 % convirtiendo o subiendo.
 
     Como la cola: no arranca a mitad de un cambio de cuenta y, si uno la corta,
     se repite entera con la cuenta de entonces, hasta
@@ -287,7 +291,7 @@ async def download_track(t: Track, fmt: str = "original",
         await downloads.wait_account_switch()
         try:
             return await _download_once(t, fmt, on_destination,
-                                        on_progress, cancel)
+                                        on_progress, cancel, on_phase)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -304,7 +308,8 @@ async def download_track(t: Track, fmt: str = "original",
 
 async def _download_once(t: Track, fmt: str, on_destination=None,
                          on_progress=None,
-                         cancel: threading.Event | None = None) -> dict:
+                         cancel: threading.Event | None = None,
+                         on_phase=None) -> dict:
     """Un intento de `download_track`.
 
     "original" guarda el archivo tal cual lo publica la fuente (FLAC, OGG,
@@ -366,6 +371,8 @@ async def _download_once(t: Track, fmt: str, on_destination=None,
 
         if needs_conv:
             tmp_conv = work / f".{uuid.uuid4().hex[:8]}{target_ext}"
+            if on_phase is not None:
+                on_phase("converting", 100.0)
             await run_storage(_ffmpeg_convert, tmp, tmp_conv)
             terminado = tmp_conv
         else:
@@ -423,6 +430,9 @@ async def _download_once(t: Track, fmt: str, on_destination=None,
             # ya estaba antes de esta descarga.
             if cancel is not None and cancel.is_set():
                 raise UploadCancelled()
+            if on_phase is not None:
+                on_phase("uploading",
+                         round(done / total * 100, 1) if total else 0.0)
 
         try:
             (stored,) = await run_storage(
