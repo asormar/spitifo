@@ -2001,6 +2001,14 @@ async def _search_songs_eventos(q: str, limit: int, *,
     try:
         rescatados = await asyncio.wait_for(
             isrc.exact_rescue_raws(q, it_items), RESCUE_TIMEOUT_S)
+    except asyncio.CancelledError:
+        # Abandonaron la busqueda a mitad del rescate: la de YouTube tambien
+        # se corta y la cancelacion pasa, como en el bloque de iTunes. Un
+        # `except Exception` pelado se la tragaria (es subclase) y dejaria
+        # `videos` gastando red sin nadie que la espere.
+        if videos:
+            videos.cancel()
+        raise
     except Exception as e:  # el rescate nunca tumba la busqueda
         log.warning("rescate exacto fallo (%s): %s", q, e)
         rescatados = []
