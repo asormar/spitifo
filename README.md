@@ -4,6 +4,10 @@
 
 **Search a song, download it in full — with the tags already written**
 
+### [Download and install guide → asormar.github.io/spitifo](https://asormar.github.io/spitifo/)
+
+Windows and Android 11 or later
+
 Free-licence catalogues + YouTube as a last resort · Identity verification on every file
 
 ![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)
@@ -106,7 +110,7 @@ own contents.
 | **Wikimedia Commons** | Works, no key | Full downloads. CC and public-domain audio |
 | **iTunes Search** | Works, no key | Huge, clean catalogue — but **30-second previews only** |
 | **Jamendo** | Needs `JAMENDO_CLIENT_ID` | Full MP3s from independent artists (free key) |
-| **yt-dlp** | Off by default | Full-length audio from YouTube — see [Legal](#legal) |
+| **yt-dlp** | On in the installers, off by default from source | Full-length audio from YouTube — see [Legal](#legal) |
 
 The asymmetry in that table *is* the design problem. iTunes has the best metadata and
 the worst audio; YouTube has the audio and the worst metadata. Matched mode exists to
@@ -226,9 +230,10 @@ ListenBrainz, and your listening history stays here.
 
 ## Installation
 
-Don't want to build it yourself? Grab a prebuilt release.
+Don't want to build it yourself? The [landing page](https://asormar.github.io/spitifo/)
+(in Spanish) offers the right file for your device and a step-by-step guide.
 
-Go to the [latest release](https://github.com/asormar/spitifo/releases/latest) and
+Or go to the [latest release](https://github.com/asormar/spitifo/releases/latest) and
 download the file for your device:
 
 | Device | File |
@@ -530,7 +535,8 @@ What is actually covered, beyond the usual:
 > [!WARNING]
 > **The yt-dlp source downloads from YouTube.** That violates YouTube's Terms of
 > Service and is unlawful in most jurisdictions, including Argentina and the European
-> Union. It ships here disabled (`YTDLP_ENABLED=0`).
+> Union. The Windows and Android installers ship with it enabled; running from source, it
+> is disabled unless you set `YTDLP_ENABLED=1`. You are responsible for what you download.
 
 Everything else in Spitifo is built on sources that are meant to be used this way:
 Internet Archive, Wikimedia Commons, iTunes previews and Jamendo. Those work without

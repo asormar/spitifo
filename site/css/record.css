@@ -1,0 +1,123 @@
+/* The sleeve and its record. One record for the whole page: .trip holds it, and
+   record.js moves it from the sleeve to the column and turns it over for side B. */
+
+:root{
+  /* Materials of the record and its card, and the shadows they cast. Not interface colours. */
+  --rim-shine:#8e8ea7; --rim-glint:#66667e; --rim-soft:#585870; --rim-mid:#4a4a66; --rim-low:#3a3a52; --rim-dusk:#34344c; --rim-dark:#232336; --rim-deep:#1b1b29; --rim-black:#11111c;
+  --card:#ff4fa3; --card-light:#ffe0ef; --card-low:#d8438a; --card-worn:#e98abb; --card-deep:#b93a78;
+  --floor-near:rgba(8,8,40,.6); --floor-far:rgba(8,8,40,.22); --floor-disc:rgba(8,8,40,.55); --cast-near:light-dark(rgba(30,30,80,.42),rgba(0,0,0,.6)); --cast-far:light-dark(rgba(30,30,80,.16),rgba(0,0,0,.3));
+}
+
+/* A record: two sides, a stack of rims between them for the thickness, and a
+   light that stays in the room while the record turns. Everything hangs from --d. */
+.vinyl{position:absolute;inset:0;perspective:calc(var(--d)*3.4)}
+.vinyl__entry,.vinyl__turn{position:absolute;inset:0;transform-style:preserve-3d}
+.vinyl__turn{transform:rotateX(4deg) rotateY(-32deg)}
+.vinyl__side{position:absolute;inset:0;border-radius:50%;-webkit-backface-visibility:hidden;backface-visibility:hidden}
+.vinyl__side img{position:absolute;inset:0;width:100%;height:100%}
+.vinyl__side i{position:absolute;inset:0;border-radius:50%;background:conic-gradient(from 24deg,
+  transparent 0 3%,rgba(255,255,255,.05) 6%,rgba(255,255,255,.26) 9.5%,rgba(255,255,255,.34) 10.2%,rgba(255,255,255,.12) 11.6%,rgba(255,255,255,.2) 12.6%,rgba(255,255,255,.04) 16%,transparent 20% 31%,
+  rgba(133,146,255,.2) 35%,transparent 39% 53%,rgba(255,255,255,.04) 56%,rgba(255,255,255,.2) 59.5%,rgba(255,255,255,.28) 60.3%,rgba(255,255,255,.08) 61.8%,rgba(255,255,255,.13) 62.6%,transparent 68% 82%,rgba(133,146,255,.14) 85%,transparent 89%);
+  -webkit-mask:radial-gradient(circle closest-side,transparent 35.5%,black 36% 98%,transparent 98.6%);mask:radial-gradient(circle closest-side,transparent 35.5%,black 36% 98%,transparent 98.6%)}
+/* The edge catches the light, so the record never melts into a dark page. */
+.vinyl__side::after{content:"";position:absolute;inset:0;border-radius:50%;background:conic-gradient(from -64deg,
+  var(--edge) 0,transparent 14% 36%,color-mix(in srgb,var(--edge) 55%,transparent) 50%,transparent 64% 86%,var(--edge));
+  -webkit-mask:radial-gradient(circle closest-side,transparent 98%,black 98.6%);mask:radial-gradient(circle closest-side,transparent 98%,black 98.6%)}
+.vinyl__side--a{transform:translateZ(calc(var(--d)*.0125))}
+.vinyl__side--b{transform:rotateX(180deg) translateZ(calc(var(--d)*.0125))}
+.vinyl__rim{position:absolute;inset:0;border-radius:50%;transform:translateZ(calc(var(--d)*var(--z)*.004));background:conic-gradient(var(--rim-shine),var(--rim-low) 12%,var(--rim-deep) 30%,var(--rim-dusk) 48%,var(--rim-glint) 56%,var(--rim-deep) 72%,var(--rim-mid) 90%,var(--rim-shine))}
+.vinyl__rim:nth-child(odd){background:conic-gradient(var(--rim-soft),var(--rim-dark) 12%,var(--rim-black) 30%,var(--rim-dark) 48%,var(--rim-mid) 56%,var(--rim-black) 72%,var(--rim-dusk) 90%,var(--rim-soft))}
+
+/* The record lying flat, where nothing moves: it only changes side. */
+.still{position:absolute;inset:0}
+.still .vinyl__side{transform:none;transition:opacity var(--t-enter) linear}
+:root:not([data-side=B]) .still .vinyl__side--b,:root[data-side=B] .still .vinyl__side--a{opacity:0}
+.live .still{visibility:hidden}
+
+/* The hero scene: sleeve and record standing on the same floor. */
+.hero{--f:min(clamp(225px,32vw - 50px,430px),58svh);--d:calc(var(--f)*1.04);--at:calc(var(--f)*1.1)}
+.stand{position:absolute;left:calc(50% + 20px);top:calc(50% - var(--f)*.5 + 8px);width:var(--f);height:var(--f);pointer-events:none}
+.jacket{position:absolute;inset:0;z-index:2;pointer-events:none;perspective:calc(var(--f)*4)}
+.jacket__sway,.jacket__turn{position:absolute;inset:0;transform-style:preserve-3d}
+.jacket__turn{transform:rotateX(2deg) rotateY(17deg)}
+.jacket__front,.jacket__edge{position:absolute;inset:0;border-radius:calc(var(--f)*.008)}
+.jacket__front{overflow:hidden;transform:translateZ(calc(var(--f)*.0085));background:var(--card)}
+.jacket__edge{transform:translateZ(calc(var(--f)*var(--z)*.0028));background:linear-gradient(var(--card-light),var(--card-low))}
+.jacket__edge:nth-child(even){background:linear-gradient(var(--card-worn),var(--card-deep))}
+.jacket svg{display:block;width:100%;height:100%}
+/* By its id, because the copies made with <use> only see that. */
+#jacket-art text{font:800 57px/1 var(--display);letter-spacing:-.045em;fill:var(--rim-black)}
+/* Laminated card: light across it, the ring the record leaves and the mouth in shade. */
+.jacket__front::after{content:"";position:absolute;inset:0;background:
+  radial-gradient(circle at 50% 50%,transparent 46.6%,rgba(255,255,255,.15) 47.2% 47.6%,rgba(17,17,28,.1) 48.2%,transparent 49%),
+  linear-gradient(90deg,rgba(255,255,255,.3) 0 .5%,rgba(17,17,28,.16) .9%,transparent 2.6% 95%,rgba(17,17,28,.2) 99.4%,rgba(255,255,255,.35) 99.6%),
+  linear-gradient(118deg,rgba(255,255,255,.2),transparent 26% 47%,rgba(255,255,255,.13) 54% 57%,transparent 65%)}
+/* The shadow the record casts on the card: it leans there, a little in front. */
+.jacket__shade{position:absolute;left:calc(var(--at) - var(--d)*.59);top:calc(var(--f)*.53 - var(--d)*.56);width:calc(var(--d)*1.16);height:calc(var(--d)*1.16);border-radius:50%;background:radial-gradient(closest-side,rgba(17,17,28,.56) 79%,rgba(17,17,28,.3) 88%,rgba(17,17,28,.09) 95%,transparent)}
+.jacket__floor{position:absolute;left:-3%;right:-5%;top:96.5%;height:7%;border-radius:50%;background:radial-gradient(closest-side,var(--floor-near),var(--floor-far) 60%,transparent)}
+.jacket--mirror,.trip__mirror{transform:scaleY(-1);opacity:.28;-webkit-mask:linear-gradient(transparent 72%,black);mask:linear-gradient(transparent 72%,black)}
+.jacket--mirror{top:101.5%;bottom:-101.5%}
+
+/* The end: the same sleeve waits, and the record rolls back into it. It is above .trip, so the
+   record goes in behind. Without the journey, a still record is already half inside. */
+.closing{--f:min(clamp(190px,23vw,300px),42svh);--d:calc(var(--f)*1.04)}
+.shelf{position:relative;flex:none;width:var(--f);height:var(--f);margin-right:calc(var(--f)*.46)}
+.shelf .jacket{z-index:7}
+.shelf__record{position:absolute;left:calc(var(--f)*.45);top:calc(var(--f)*.03);width:calc(var(--f)*.94);height:calc(var(--f)*.94)}
+.spot{position:absolute;left:calc(var(--at) - var(--d)/2);top:calc(var(--f)*.52 - var(--d)/2);width:var(--d);height:var(--d)}
+.trip{position:absolute;inset:0;z-index:3;pointer-events:none}
+.trip__at,.trip__in{position:absolute;inset:0}
+/* The shadow it leaves on the page once it floats beside the text. */
+.trip__cast{position:absolute;inset:0;opacity:0;border-radius:50%;background:radial-gradient(closest-side,var(--cast-near) 74%,var(--cast-far) 88%,transparent)}
+.trip__mirror{position:absolute;inset:0;top:99%;bottom:-99%}
+.trip__floor{position:absolute;left:6%;right:6%;top:93%;height:12%;border-radius:50%;background:radial-gradient(closest-side,var(--floor-disc),transparent)}
+/* Until record.js places it, only the sleeve shows: the record must come out of it. */
+.js:not(.ready) .trip{visibility:hidden}
+.live .trip{position:fixed;overflow:hidden}
+.live .trip__at{inset:auto;left:calc(var(--d)/-2);top:calc(var(--d)/-2);width:var(--d);height:var(--d)}
+
+/* Text and captures stay above the record: it goes behind them. */
+.screens h2,.screens .note,.screen,.sides>div:last-child,.tracklist{position:relative;z-index:4}
+.screens .note{margin-left:auto;width:fit-content}
+.stage{position:relative;width:min(100%,400px,100svh - 72px - var(--list));aspect-ratio:1}
+.tracklist:focus-within{opacity:1!important}
+/* The air between the sides belongs to the record: it turns over there. --turn is where side B's
+   title is, in window heights, when the record shows that side: the track list changes with it. */
+#cara-b{--turn:.2}
+@media (prefers-reduced-motion:no-preference){.js #cara-b{--turn:.76;margin-top:56svh}}
+/* In a tall window A5 takes less of it, and the turn waits until you have read it. */
+@media (prefers-reduced-motion:no-preference) and (min-height:1000px){.js #cara-b{--turn:.68}}
+
+/* Phone: the record rides in a bar like the app's player, which opens the track list. */
+.bar{display:none}
+.tracks-sheet{inset:auto auto calc(88px + env(safe-area-inset-bottom)) 50%;width:min(400px,calc(100vw - 32px));margin:0;padding:var(--sp-2);border:0;border-radius:var(--r-lg);background:var(--s1);color:var(--ink);box-shadow:var(--shadow);transform:translateX(-50%);
+  /* In a short window it scrolls, and half a row shows that there is more. */
+  max-height:calc(100dvh - 96px - env(safe-area-inset-bottom));max-height:calc(round(down,100dvh - 136px - env(safe-area-inset-bottom),var(--hit)) + 32px);overflow-y:auto;overscroll-behavior:contain}
+.tracks-sheet a{min-height:var(--hit)}
+/* The list grows out of the bar and goes back to it. */
+.tracks-sheet{opacity:0;transform-origin:50% 100%;transition:opacity var(--t-quick) var(--ease),transform var(--t-quick) var(--ease),display var(--t-quick),overlay var(--t-quick);transition-behavior:allow-discrete}
+.tracks-sheet:popover-open{opacity:1;transition-duration:var(--t-enter);transition-timing-function:var(--drawer)}
+@starting-style{.tracks-sheet:popover-open{opacity:0}}
+@media (prefers-reduced-motion:no-preference){
+  .tracks-sheet:not(:popover-open){transform:translateX(-50%) translateY(16px) scale(.96)}
+  @starting-style{.tracks-sheet:popover-open{transform:translateX(-50%) translateY(16px) scale(.96)}}
+}
+@media (max-width:860px){
+  .hero{--f:min((100vw - 32px)/1.64,300px)}
+  .stand{left:calc(50% - var(--f)*.82);top:auto;bottom:calc(var(--f)*.2)}
+  .hero__body{padding-bottom:calc(var(--f)*1.2 + 24px)}
+  .trip{z-index:6}
+  .jacket--mirror,.trip__mirror{-webkit-mask:linear-gradient(transparent 86%,black);mask:linear-gradient(transparent 86%,black)}
+  .js #cara-b{--turn:.34;margin-top:calc(var(--sp-12)*2)}
+  @media (min-height:900px){.js #cara-b{--turn:.24}}
+  .bar{position:fixed;z-index:5;left:var(--sp-2);right:var(--sp-2);bottom:calc(var(--sp-2) + env(safe-area-inset-bottom));display:flex;align-items:center;gap:var(--sp-3);height:64px;padding:0 var(--sp-5) 0 var(--sp-2);border:0;border-radius:var(--r-lg);background:var(--s1);color:var(--ink);box-shadow:inset 0 0 0 1.5px var(--s3),var(--shadow);font-weight:700;text-align:left;visibility:hidden}
+  :root[data-side] .bar{visibility:visible}
+  .bar__disc{position:relative;flex:none;width:52px;height:52px;border:2px solid var(--s3);border-radius:50%;background:var(--s3)}
+  .bar__text{display:grid;flex:1;grid-template-columns:auto minmax(0,1fr);align-items:baseline;gap:var(--sp-2);min-width:0}
+  .bar__text b{font:700 var(--fs-label)/1 var(--display);color:var(--mut)}
+  .bar__text span{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2;font-size:var(--fs-ui);line-height:1.25;text-wrap:balance}
+  .bar .i{transform:rotate(180deg);transition:transform var(--t-enter) var(--ease)}
+  body:has(.tracks-sheet:popover-open) .bar .i{transform:none}
+  html.js{scroll-padding-bottom:88px}
+}
+@media (max-width:640px){.screens .note{margin-inline:auto;text-align:center}}

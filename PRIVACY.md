@@ -1,6 +1,6 @@
 # Spitifo privacy policy
 
-Last updated: 2026-10-18
+Last updated: 2026-12-14
 
 Spitifo is an open-source music app that runs entirely on your own device. It
 has no server of its own: the maintainers never receive, store or see your
@@ -18,7 +18,22 @@ data.
 - **Settings and an offline cache** of recently played tracks are stored only on
   your device.
 
-Nothing is sent to the Spitifo maintainers or to any third party.
+Nothing is sent to the Spitifo maintainers.
+
+## Services the app contacts
+
+To do what you ask, the app contacts these services directly from your device,
+and they receive what the request needs (your search, a song or artist name, or
+a track to download) and, like any website, your IP address:
+
+- **Search, previews and downloads:** iTunes Search, YouTube, Internet Archive,
+  Wikimedia Commons and, only with your own key, Jamendo.
+- **Lyrics:** LRCLIB (title, artist, album and length of the song).
+- **Genres and similar artists:** MusicBrainz and ListenBrainz.
+- **Updates:** GitHub, to check for new versions of Spitifo and yt-dlp.
+- **Google Drive:** only if you connect it, as described below.
+
+Each service has its own privacy policy.
 
 ## Google user data
 
@@ -40,8 +55,12 @@ including the Limited Use requirements.
 - Disconnecting a cloud account in Spitifo deletes its tokens from your device.
 - You can also revoke access at any time: for Google at
   <https://myaccount.google.com/permissions>.
-- Uninstalling Spitifo deletes everything it stored on your device. Files in
-  your cloud folder stay in your account until you delete them.
+- Uninstalling Spitifo does not delete your music: it stays in the `Spitifo`
+  folder inside your Music folder until you delete it. Files in your cloud
+  folder stay in your account until you delete them.
+- On Windows, settings, cache and encrypted sign-in tokens can also stay in
+  `%LOCALAPPDATA%\Spitifo` after uninstalling; delete that folder to remove
+  them, and disconnect Google Drive before uninstalling.
 
 ## Contact
 

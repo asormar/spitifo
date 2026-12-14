@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<script>document.documentElement.classList.add("js");try{document.querySelector('meta[name="color-scheme"]').content=localStorage.getItem("spitifo-site-theme")??"light dark"}catch{}</script>
+<title>spitifo · Busca una canción y quédate con el archivo</title>
+<meta name="description" content="App de música gratuita y de código abierto para Windows y Android. Busca una canción, comprueba que es la que pediste y la guarda en tu equipo o en tu Google Drive.">
+<link rel="canonical" href="https://asormar.github.io/spitifo/">
+<meta name="theme-color" content="#3045ff">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="spitifo">
+<meta property="og:locale" content="es_ES">
+<meta property="og:url" content="https://asormar.github.io/spitifo/">
+<meta property="og:title" content="Busca una canción. Quédate con el archivo.">
+<meta property="og:description" content="App de música gratuita y de código abierto para Windows y Android.">
+<meta property="og:image" content="https://asormar.github.io/spitifo/img/share.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="La funda rosa de spitifo con su disco de vinilo delante, sobre fondo azul">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="img/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="img/icon-180.png">
+<link rel="stylesheet" href="css/base.css">
+<link rel="stylesheet" href="css/icons.css">
+<link rel="stylesheet" href="css/page.css">
+<link rel="stylesheet" href="css/record.css">
+<script src="release.js" defer></script>
+<script src="js/main.js" defer></script>
+<script src="js/record.js" defer></script>
+<script src="js/moments.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#content">Saltar al contenido</a>
+<header class="top wrap">
+  <a class="logo" href="./" aria-label="spitifo, inicio"><span aria-hidden="true">spitif</span><svg viewBox="0 0 100 100" aria-hidden="true"><circle class="rec" cx="50" cy="50" r="50"/><circle class="gr" cx="50" cy="50" r="36.8" stroke-width="1.4"/><circle class="gr" cx="50" cy="50" r="49.4" stroke-width="1.2"/><path class="p" d="M50 50V31A19 19 0 0 1 69 50ZM50 50V69A19 19 0 0 1 31 50Z"/><path class="p2" d="M50 50H69A19 19 0 0 1 50 69ZM50 50H31A19 19 0 0 1 50 31Z"/><circle class="hole" cx="50" cy="50" r="4.5"/></svg></a>
+  <nav aria-label="Secciones"><a href="#cara-a">Qué hace</a><a href="#cara-b">Cómo se instala</a><a href="#creditos">Créditos</a></nav>
+  <button class="theme needs-js" type="button"><span class="i i-sun" aria-hidden="true"></span><span class="i i-moon" aria-hidden="true"></span><span class="sr">Cambiar entre tema claro y oscuro</span></button>
+</header>
+
+<main>
+<div class="hero">
+  <div class="stand" aria-hidden="true">
+    <div class="jacket jacket--mirror"><div class="jacket__sway"><div class="jacket__turn"><div class="jacket__front"><svg viewBox="0 0 300 300"><use href="#jacket-art"/></svg></div></div></div></div>
+    <div class="jacket__floor"></div>
+    <div class="jacket"><div class="jacket__sway"><div class="jacket__turn"><i class="jacket__edge" style="--z:-3"></i><i class="jacket__edge" style="--z:-2"></i><i class="jacket__edge" style="--z:-1"></i><i class="jacket__edge" style="--z:0"></i><i class="jacket__edge" style="--z:1"></i><i class="jacket__edge" style="--z:2"></i><div class="jacket__front"><svg viewBox="0 0 300 300"><g id="jacket-art"><path fill="#ff4fa3" d="M0 0h300v300H0z"/><text x="13" y="54">spitifo</text><path fill="#ff4fa3" d="M150 75h75v75h-75z"/><path fill="#ffe0ef" d="M150 75h75a75 75 0 0 1 -75 75z"/><path fill="#ffe0ef" d="M225 75h75v75h-75z"/><circle cx="262.5" cy="112.5" r="37.5" fill="#3045ff"/><circle cx="262.5" cy="112.5" r="13" fill="#ffe0ef"/><path fill="#3045ff" d="M150 150h75v75h-75z"/><path fill="#ffe0ef" d="M225 225h-75a75 75 0 0 1 75 -75z"/><path fill="#11111c" d="M225 150h75v75h-75z"/><path fill="#ff4fa3" d="M225 225v-75a75 75 0 0 1 75 75z"/><path fill="#11111c" d="M0 225h75v75h-75z"/><circle cx="37.5" cy="262.5" r="37.5" fill="#ff4fa3"/><circle cx="37.5" cy="262.5" r="13" fill="#11111c"/><path fill="#ffe0ef" d="M75 225h75v75h-75z"/><path fill="#3045ff" d="M150 300h-75a75 75 0 0 1 75 -75z"/><path fill="#3045ff" d="M150 225h75v75h-75z"/><path fill="#8592ff" d="M150 225h75a75 75 0 0 1 -75 75z"/><path fill="#ff4fa3" d="M225 225h75v75h-75z"/><path fill="#ffe0ef" d="M300 225v75a75 75 0 0 1 -75 -75z"/><circle cx="75" cy="151" r="75" fill="#11111c"/></g></svg><div class="jacket__shade"></div></div></div></div></div>
+    <div class="spot"><div class="trip"><div class="trip__at"><div class="trip__in">
+      <div class="trip__cast"></div><div class="trip__floor"></div><div class="trip__mirror"><div class="vinyl"><div class="vinyl__entry"><div class="vinyl__turn"><span class="vinyl__side vinyl__side--a"><img src="img/record-a.svg" alt="" width="600" height="600"><i></i></span><span class="vinyl__side vinyl__side--b"><img src="img/record-b.svg" alt="" width="600" height="600"><i></i></span></div></div></div></div>
+      <div class="vinyl"><div class="vinyl__entry"><div class="vinyl__turn"><i class="vinyl__rim" style="--z:-3"></i><i class="vinyl__rim" style="--z:-2"></i><i class="vinyl__rim" style="--z:-1"></i><i class="vinyl__rim" style="--z:0"></i><i class="vinyl__rim" style="--z:1"></i><i class="vinyl__rim" style="--z:2"></i><i class="vinyl__rim" style="--z:3"></i><span class="vinyl__side vinyl__side--a"><img src="img/record-a.svg" alt="" width="600" height="600"><i></i></span><span class="vinyl__side vinyl__side--b"><img src="img/record-b.svg" alt="" width="600" height="600"><i></i></span></div></div></div>
+    </div></div></div></div>
+  </div>
+  <div class="wrap hero__body"><div class="hero__text">
+    <h1 id="content" tabindex="-1">Busca una canción. Quédate con el archivo.</h1>
+    <p class="lead">spitifo es una app para buscar música, guardarla y escucharla. Comprueba que cada canción es la que pediste y la deja en tu equipo o en tu Google Drive.</p>
+    <div class="download">
+      <a class="btn btn--main" data-main href="https://github.com/asormar/spitifo/releases/latest"><span class="i i-download-simple" aria-hidden="true"></span><span data-label>Descargar spitifo</span></a>
+      <p class="download__meta">Gratis, para Windows y Android</p>
+      <div class="download__others"></div>
+      <p class="said" role="status">¿Ya la has descargado? <a href="#b1" data-guide>Mira cómo se instala</a></p>
+    </div>
+  </div></div>
+</div>
+
+<section class="screens wrap" aria-labelledby="screens-title">
+  <h2 id="screens-title">Pulsa el botón rosa y suena tu música</h2>
+  <div class="screens__pair">
+    <div class="screen screen--desktop">
+      <img class="only-light" src="img/app-desktop-light.webp" srcset="img/app-desktop-light-small.webp 820w, img/app-desktop-light.webp 1640w" sizes="(max-width: 860px) 92vw, 816px" width="1640" height="1025" alt="spitifo en el ordenador: la pantalla de inicio, con tu biblioteca, las canciones a medias y el reproductor abajo" loading="lazy" decoding="async">
+      <img class="only-dark" src="img/app-desktop-dark.webp" srcset="img/app-desktop-dark-small.webp 820w, img/app-desktop-dark.webp 1640w" sizes="(max-width: 860px) 92vw, 816px" width="1640" height="1025" alt="spitifo en el ordenador: la pantalla de inicio, con tu biblioteca, las canciones a medias y el reproductor abajo" loading="lazy" decoding="async">
+    </div>
+    <div class="screen screen--phone">
+      <img class="only-light" src="img/app-phone-light.webp" width="520" height="1125" alt="spitifo en el móvil: la misma pantalla de inicio, con el reproductor y las cuatro secciones abajo" loading="lazy" decoding="async">
+      <img class="only-dark" src="img/app-phone-dark.webp" width="520" height="1125" alt="spitifo en el móvil: la misma pantalla de inicio, con el reproductor y las cuatro secciones abajo" loading="lazy" decoding="async">
+    </div>
+  </div>
+  <p class="note">La app en el ordenador y en el móvil. Son capturas reales.</p>
+</section>
+
+<div class="wrap sides">
+  <div class="sleeve">
+    <div class="stage" aria-hidden="true"><div class="still"><span class="vinyl__side vinyl__side--a"><img src="img/record-a.svg" alt="" width="600" height="600"><i></i></span><span class="vinyl__side vinyl__side--b"><img src="img/record-b.svg" alt="" width="600" height="600"><i></i></span></div></div>
+    <nav class="tracklist" aria-label="Pistas del disco"><ol role="list">
+      <li><a href="#a1"><b aria-hidden="true">A1</b>Busca en varios sitios a la vez</a></li>
+      <li><a href="#a2"><b aria-hidden="true">A2</b>Comprueba que es la canción que pediste</a></li>
+      <li><a href="#a3"><b aria-hidden="true">A3</b>Tu música se queda contigo</a></li>
+      <li><a href="#a4"><b aria-hidden="true">A4</b>Un mapa con 2.216 géneros</a></li>
+      <li><a href="#a5"><b aria-hidden="true">A5</b>Sin cuenta y sin seguimiento</a></li>
+      <li><a href="#b1"><b aria-hidden="true">B1</b>Guía paso a paso</a></li>
+      <li><a href="#b2"><b aria-hidden="true">B2</b>Dudas al instalar</a></li>
+    </ol></nav>
+  </div>
+  <div>
+    <section class="side" id="cara-a" data-side="A">
+      <h2>Cara A: lo que hace</h2>
+      <p>Una sola app para encontrar música, guardarla y escucharla.</p>
+      <ol class="tracks" role="list">
+        <li class="track" id="a1" data-track><b aria-hidden="true">A1</b><div>
+          <h3>Busca en varios sitios a la vez</h3>
+          <p>Escribe una canción, un artista o un género. spitifo descarga el archivo completo, en mp3, en m4a o en su formato original, con el título, el artista y el álbum ya escritos.</p>
+          <ul class="sources" role="list">
+            <li><span class="ask" aria-hidden="true"><i class="ask__ring"></i><span class="i i-check-circle-fill"></span></span><b>YouTube</b><span>Canciones completas</span></li>
+            <li><span class="ask" aria-hidden="true"><i class="ask__ring"></i><span class="i i-check-circle-fill"></span></span><b>Internet Archive</b><span>Conciertos, discos antiguos y grabaciones compartidas</span></li>
+            <li><span class="ask" aria-hidden="true"><i class="ask__ring"></i><span class="i i-check-circle-fill"></span></span><b>Wikimedia Commons</b><span>Audio libre y de dominio público</span></li>
+          </ul>
+          <p class="notice"><span class="i i-info" aria-hidden="true"></span><span>Descargar de YouTube va contra sus condiciones de uso. Cada persona responde de lo que descarga.</span></p>
+        </div></li>
+        <li class="track" id="a2" data-track><b aria-hidden="true">A2</b><div>
+          <h3>Comprueba que es la canción que pediste</h3>
+          <p>Después de cada descarga abre el archivo, lee su título y su artista y los compara con tu búsqueda. Si no coinciden, te lo dice y lo guarda con su nombre verdadero.</p>
+          <div class="check" role="group" aria-label="Ejemplo: dos descargas al buscar Get Lucky">
+            <div class="song"><img class="cover" src="img/cover-match.webp" alt="" width="48" height="48" loading="lazy"><span><b>Get Lucky</b><small>Daft Punk</small></span><span class="verdict verdict--ok">Coincide</span></div>
+            <div class="song"><img class="cover" src="img/cover-mismatch.webp" alt="" width="48" height="48" loading="lazy"><span><b>Levitating</b><small>Dua Lipa · pediste «Get Lucky»</small></span><span class="verdict verdict--bad">No coincide</span></div>
+          </div>
+        </div></li>
+        <li class="track" id="a3" data-track><b aria-hidden="true">A3</b><div>
+          <h3>Tu música se queda contigo</h3>
+          <p>Los archivos viven en tu equipo o en una carpeta de tu Google Drive. Si conectas Drive, spitifo solo ve los archivos que ha creado: el resto de tu Drive le queda cerrado.</p>
+          <div class="drive" aria-hidden="true"><span class="drive__song"><span class="i i-file-audio"></span></span><span class="drive__song"><span class="i i-file-audio"></span></span><span class="drive__song"><span class="i i-file-audio"></span></span><span class="drive__other"><span class="i i-lock-simple"></span></span><span class="drive__other"><span class="i i-lock-simple"></span></span><span class="drive__other"><span class="i i-lock-simple"></span></span><span class="drive__other"><span class="i i-lock-simple"></span></span><span class="drive__other"><span class="i i-lock-simple"></span></span></div>
+        </div></li>
+        <li class="track" id="a4" data-track><b aria-hidden="true">A4</b><div>
+          <h3>Un mapa con 2.216 géneros</h3>
+          <p>Los géneros que comparten artistas están cerca. En la app, tocas uno, escuchas una muestra y buscas su música para descargarla.</p>
+          <div class="map needs-js" role="img" aria-label="Los 2.216 géneros del mapa, cada uno como un punto de color"></div>
+        </div></li>
+        <li class="track" id="a5" data-track><b aria-hidden="true">A5</b><div>
+          <h3>Sin cuenta y sin seguimiento</h3>
+          <p>No hay registro ni servidor de spitifo, y tu historial de escucha se queda contigo. Para buscar música, letras y artistas parecidos, la app consulta servicios como iTunes, YouTube, Internet Archive, LRCLIB o MusicBrainz. Les llega lo que buscas, o el nombre de la canción o del artista.</p>
+        </div></li>
+      </ol>
+      <!-- Fixed to the window. It sits here so that Tab reaches it from any track of side A, and Shift+Tab from side B. -->
+      <button class="bar needs-js" type="button" popovertarget="tracks-sheet"><span class="bar__disc" aria-hidden="true"><span class="still"><span class="vinyl__side vinyl__side--a"><img src="img/record-a.svg" alt="" width="600" height="600"><i></i></span><span class="vinyl__side vinyl__side--b"><img src="img/record-b.svg" alt="" width="600" height="600"><i></i></span></span></span><span class="bar__text"></span><span class="i i-caret-down" aria-hidden="true"></span><span class="sr">Ver las pistas del disco</span></button>
+      <nav class="tracks-sheet" id="tracks-sheet" popover aria-label="Pistas del disco"></nav>
+    </section>
+
+    <section class="side" id="cara-b" data-side="B">
+      <h2>Cara B: cómo se instala</h2>
+      <p>La primera vez, tu equipo te pedirá confirmación. Aquí tienes lo que vas a ver.</p>
+      <div id="b1" data-track>
+        <fieldset class="needs-js"><legend class="sr">¿Dónde la quieres instalar?</legend><div class="picker">
+          <label><input type="radio" name="system" value="windows" checked><span class="i i-desktop" aria-hidden="true"></span>Windows</label>
+          <label><input type="radio" name="system" value="android"><span class="i i-device-mobile" aria-hidden="true"></span>Android</label>
+          <label><input type="radio" name="system" value="other"><span class="i i-question" aria-hidden="true"></span>Otro</label>
+        </div></fieldset>
+        <div class="guide" role="group" aria-label="Guía de instalación">
+          <section class="system" data-system="windows" aria-label="Instalar en Windows"><h3 class="system__name">En Windows</h3>
+          <ol class="index" role="list"><li><button type="button"><span class="num">1</span>Descargar</button></li><li><button type="button"><span class="num">2</span>Abrir</button></li><li><button type="button"><span class="num">3</span>Aceptar el aviso</button></li><li><button type="button"><span class="num">4</span>Instalar</button></li></ol>
+          <ol class="steps" role="list">
+            <li class="step">
+              <div class="step__text"><h4 tabindex="-1">Descarga el instalador</h4><p>Pulsa el botón. El archivo irá a tu carpeta <b>Descargas</b>.</p><a class="btn btn--main" data-link="windows.url" data-download="windows" href="https://github.com/asormar/spitifo/releases/latest"><span class="i i-download-simple" aria-hidden="true"></span><span>Descargar para Windows</span></a><p class="meta">Gratis · versión <span data-text="version">más reciente</span><span class="needs-js"> · <span data-text="windows.size"></span></span></p><p class="said" role="status"></p></div>
+              <figure class="sketch"><div class="sketch__box"><p class="sketch__title"><span class="i i-folder-open" aria-hidden="true"></span>Descargas</p><p class="file"><img src="img/icon.svg" alt="" width="40" height="40"><span><b data-text="windows.file">El instalador de spitifo</b><small data-text="windows.size"></small></span></p></div><figcaption>Este es el archivo que vas a recibir.</figcaption></figure>
+            </li>
+            <li class="step">
+              <div class="step__text"><h4 tabindex="-1">Ábrelo con doble clic</h4><p>Entra en la carpeta <b>Descargas</b> y haz doble clic en el archivo del disco rosa. También puedes abrirlo desde la lista de descargas del navegador.</p><p>Puede que el navegador avise de que el archivo es poco habitual y tengas que elegir conservarlo. Hazlo solo si lo bajaste desde esta página.</p></div>
+              <figure class="sketch"><div class="sketch__box"><p class="sketch__title"><span class="i i-folder-open" aria-hidden="true"></span>Descargas</p><p class="file file--on"><img src="img/icon.svg" alt="" width="40" height="40"><span><b data-text="windows.file">El instalador de spitifo</b><small>Doble clic aquí</small></span></p></div><figcaption>Busca este icono entre tus descargas.</figcaption></figure>
+            </li>
+            <li class="step">
+              <div class="step__text"><h4 tabindex="-1">Acepta el aviso de Windows</h4><p>Verás una ventana con el título <b>«Windows protegió su PC»</b>. Sale porque el instalador no está firmado y Windows aún no lo conoce. No significa que haya encontrado un virus.</p><p>Verás también el botón <b>«No ejecutar»</b>: no lo pulses. Pulsa <b>«Más información»</b> y después <b>«Ejecutar de todas formas»</b>. Hazlo solo si bajaste el archivo desde esta página.</p></div>
+              <figure class="sketch"><div class="warning"><p class="warning__title">Windows protegió su PC</p><button type="button" class="warning__more" data-more disabled>Más información</button><div class="warning__buttons"><button type="button" class="warning__run" data-run disabled>Ejecutar de todas formas<span class="i i-check-circle-fill" aria-hidden="true"></span></button><button type="button" data-stop disabled>No ejecutar</button></div></div><figcaption role="status">Dibujo: pulsa primero «Más información» y después «Ejecutar de todas formas».</figcaption></figure>
+            </li>
+            <li class="step">
+              <div class="step__text"><h4 tabindex="-1">Sigue el instalador</h4><p>El instalador está en inglés, pero solo usarás tres botones. No te pedirá contraseña de administrador.</p><p>Al terminar, busca <b>Spitifo</b> en el menú Inicio, ábrela y escribe el nombre de una canción.</p></div>
+              <figure class="sketch"><dl class="words"><div><dt lang="en">Next</dt><dd>Siguiente</dd></div><div><dt lang="en">Install</dt><dd>Instalar</dd></div><div><dt lang="en">Finish</dt><dd>Terminar</dd></div></dl><figcaption>Los botones que verás y lo que significan.</figcaption></figure>
+            </li>
+          </ol></section>
+          <section class="system" data-system="android" aria-label="Instalar en Android"><h3 class="system__name">En Android</h3>
+          <ol class="index" role="list"><li><button type="button"><span class="num">1</span>Descargar</button></li><li><button type="button"><span class="num">2</span>Abrir</button></li><li><button type="button"><span class="num">3</span>Dar permiso</button></li><li><button type="button"><span class="num">4</span>Instalar</button></li></ol>
+          <ol class="steps" role="list">
+            <li class="step">
+              <div class="step__text"><h4 tabindex="-1">Descarga la app</h4><p>Necesitas <b>Android 11 o posterior</b>. Lo ves en Ajustes, en «Información del teléfono». Si tu móvil no es compatible, Android no te dejará instalarla.</p><a class="btn btn--main on-phone" data-link="android.url" data-download="android" href="https://github.com/asormar/spitifo/releases/latest"><span class="i i-download-simple" aria-hidden="true"></span><span>Descargar para Android</span></a><p class="meta on-phone">Gratis · versión <span data-text="version">más reciente</span><span class="needs-js"> · <span data-text="android.size"></span></span></p><p class="said on-phone" role="status"></p></div>
+              <figure class="sketch"><div class="sketch__box on-phone"><p class="sketch__title"><span class="i i-folder-open" aria-hidden="true"></span>Descargas</p><p class="file"><img src="img/icon.svg" alt="" width="40" height="40"><span><b data-text="android.file">La app de spitifo</b><small data-text="android.size"></small></span></p></div><figcaption class="on-phone">Este es el archivo que vas a recibir.</figcaption><div class="qr on-computer"><img src="img/qr.svg" alt="Código QR que abre esta página: asormar.github.io/spitifo" width="168" height="168" loading="lazy"><p><b>¿Estás en el ordenador?</b> Apunta al código con la cámara del móvil. Se abrirá esta misma página y podrás descargarla desde allí.</p></div><div class="here on-computer"><p><a data-link="android.url" data-download="android" href="https://github.com/asormar/spitifo/releases/latest">Descargar el archivo en este equipo</a><span class="needs-js"> (<span data-text="android.size"></span>)</span></p><p class="said" role="status"></p></div></figure>
+            </li>
+            <li class="step">
+              <div class="step__text"><h4 tabindex="-1">Abre el archivo</h4><p>Cuando termine la descarga, toca el aviso que aparece. Si ya no está, entra en la app de archivos de tu móvil y búscalo en <b>Descargas</b>.</p></div>
+              <figure class="sketch"><div class="sketch__box"><p class="file file--on"><img src="img/icon.svg" alt="" width="40" height="40"><span><b data-text="android.file">La app de spitifo</b><small>Descarga completada</small></span></p></div><figcaption>Toca el archivo cuando termine de bajar.</figcaption></figure>
+            </li>
+            <li class="step">
+              <div class="step__text"><h4 tabindex="-1">Dale permiso a tu navegador</h4><p>La primera vez, Android pide permiso para instalar apps que no vienen de Google Play. Pulsa <b>Ajustes</b>, activa <b>«Permitir de esta fuente»</b> o parecido, y vuelve atrás. El nombre cambia según el móvil.</p><p>El archivo sí está firmado por el proyecto. Aun así, el navegador o Play Protect también pueden avisarte.</p></div>
+              <figure class="sketch"><div class="sketch__box"><p class="sketch__title">Instalar apps desconocidas</p><label class="switch"><span><b>Permitir de esta fuente</b><small>Tu navegador</small></span><input type="checkbox" role="switch" data-permission checked disabled></label></div><figcaption role="status">Dibujo: el permiso, ya activado. El nombre cambia según el móvil.</figcaption></figure>
+            </li>
+            <li class="step">
+              <div class="step__text"><h4 tabindex="-1">Pulsa Instalar</h4><p>Android te preguntará si quieres instalar spitifo. Pulsa <b>Instalar</b> y después <b>Abrir</b>.</p><p>Ya está. Escribe el nombre de una canción para empezar.</p></div>
+              <figure class="sketch"><div class="sketch__box"><p class="file"><img src="img/icon.svg" alt="" width="40" height="40"><span><b>spitifo</b><small>¿Quieres instalar esta app?</small></span></p><p class="sketch__buttons"><span>Cancelar</span><b>Instalar</b></p></div><figcaption>Dibujo orientativo: el texto cambia según el móvil.</figcaption></figure>
+            </li>
+          </ol></section>
+          <div class="unsupported needs-js">
+            <h3 data-unsupported>No hay versión para otros equipos</h3>
+            <p>spitifo funciona en Windows y en Android 11 o posterior. No hay versión para iPhone, iPad, Mac ni Linux.</p>
+            <p>Si tienes otro equipo a mano, elige arriba Windows o Android y sigue la guía desde allí.</p>
+            <a class="btn" href="https://github.com/asormar/spitifo"><span class="i i-code" aria-hidden="true"></span>Ver el código</a>
+          </div>
+          <div class="controls needs-js"><p role="status" data-count></p><button class="btn btn--soft" type="button" data-back><span class="i i-arrow-left" aria-hidden="true"></span>Atrás</button><button class="btn btn--soft" type="button" data-next>Siguiente<span class="i i-arrow-right" aria-hidden="true"></span></button></div>
+        </div>
+      </div>
+      <div class="faq" id="b2" data-track>
+        <h3>Dudas al instalar</h3>
+        <details><summary>¿Es normal que Windows me avise?<span class="i i-caret-down" aria-hidden="true"></span></summary><div><p>Sí. Windows avisa cuando un programa no está firmado y todavía no lo conoce.</p><p>Si quieres comprobar el archivo, cada versión publica su huella en <a data-link="sums" href="https://github.com/asormar/spitifo/releases/latest">SHA256SUMS.txt</a>, y el <a href="https://github.com/asormar/spitifo">código</a> está a la vista de todos.</p></div></details>
+        <details><summary>El navegador del ordenador también me avisa<span class="i i-caret-down" aria-hidden="true"></span></summary><div><p>Puede pasar con los programas que aún conoce poca gente. Abre la lista de descargas del navegador, busca el archivo de spitifo y mira qué opciones te da: puede que tengas que elegir conservarlo. Los nombres cambian según el navegador.</p><p>Hazlo solo si lo bajaste desde esta página.</p></div></details>
+        <details><summary>No encuentro «Ejecutar de todas formas»<span class="i i-caret-down" aria-hidden="true"></span></summary><div><p>Ese botón está escondido: al principio solo se ve «No ejecutar». Pulsa antes <b>«Más información»</b> y aparecerá.</p><p>Si aun así no sale, borra el archivo, descárgalo otra vez desde esta página y repite los pasos.</p><p>¿Sigue igual? <a href="https://github.com/asormar/spitifo/issues">Cuéntanos en GitHub qué mensaje ves</a>. Para escribir ahí, GitHub pide una cuenta gratuita.</p></div></details>
+        <details><summary>Mi móvil también me avisa<span class="i i-caret-down" aria-hidden="true"></span></summary><div><p>Puede pasar: el navegador o Play Protect avisan a veces con las apps que no vienen de Google Play. Comprueba que bajaste el archivo desde esta página y sigue solo si te fías.</p></div></details>
+        <details><summary>Mi móvil no me deja instalarla<span class="i i-caret-down" aria-hidden="true"></span></summary><div><p>La app necesita Android 11 o posterior y un móvil de 64 bits. La versión está en Ajustes, en «Información del teléfono». Lo de los 64 bits no siempre aparece ahí: si el aviso dice que la app no es compatible con tu móvil, no se puede instalar en él.</p><p>Si el aviso dice otra cosa, borra el archivo, descárgalo otra vez desde esta página y repite los pasos.</p><p>¿Sigue igual? <a href="https://github.com/asormar/spitifo/issues">Cuéntanos en GitHub qué mensaje te sale</a>. Para escribir ahí, GitHub pide una cuenta gratuita.</p></div></details>
+        <details><summary>¿Cómo paso a una versión nueva?<span class="i i-caret-down" aria-hidden="true"></span></summary><div><p>Descárgala en esta página e instálala encima de la que ya tienes, sin desinstalar. Tu música y tus ajustes siguen donde estaban.</p></div></details>
+        <details><summary>¿Y si quiero quitarla?<span class="i i-caret-down" aria-hidden="true"></span></summary><div><p>Desinstálala como cualquier otra app. Tus canciones se quedan en la carpeta <b>Spitifo</b>, dentro de <b>Música</b>, y en tu Google Drive si lo conectaste. Si no las quieres, borra tú esas carpetas.</p></div></details>
+      </div>
+    </section>
+  </div>
+</div>
+
+<section class="credits" id="creditos"><div class="wrap">
+  <h2>Créditos</h2>
+  <dl>
+    <div><dt>Versión</dt><dd data-text="version">La última publicada</dd></div>
+    <div><dt>Precio</dt><dd>Gratis, sin compras dentro</dd></div>
+    <div><dt>Código</dt><dd>Abierto, con licencia MIT. <a href="https://github.com/asormar/spitifo">Está en GitHub</a></dd></div>
+    <div><dt>Privacidad</dt><dd><a href="https://github.com/asormar/spitifo/blob/main/PRIVACY.md">Qué guarda la app y dónde</a></dd></div>
+    <div><dt>Fallos</dt><dd><a href="https://github.com/asormar/spitifo/issues">Cuéntanos qué no funciona</a>. GitHub pide una cuenta gratuita.</dd></div>
+    <div><dt>Comprobación</dt><dd>Para asegurarte de que el archivo llegó entero, compáralo con <a data-link="sums" href="https://github.com/asormar/spitifo/releases/latest">SHA256SUMS.txt</a></dd></div>
+    <div><dt>Mapa de géneros</dt><dd>Datos libres (CC0) de MusicBrainz y Wikidata</dd></div>
+    <div><dt>Portadas</dt><dd>Las portadas y los nombres son de sus autores y sellos. spitifo no tiene relación con ellos.</dd></div>
+  </dl>
+</div></section>
+
+<section class="closing"><div class="wrap">
+  <div class="closing__text"><h2>Tu colección empieza con una canción.</h2>
+  <div class="download">
+      <a class="btn btn--main" data-main href="https://github.com/asormar/spitifo/releases/latest"><span class="i i-download-simple" aria-hidden="true"></span><span data-label>Descargar spitifo</span></a>
+      <p class="download__meta">Gratis, para Windows y Android</p>
+      <div class="download__others"></div>
+      <p class="said" role="status"></p>
+    </div></div>
+  <div class="shelf" aria-hidden="true"><div class="jacket__floor"></div><div class="shelf__record"><div class="still"><span class="vinyl__side"><img src="img/record-b.svg" alt="" width="600" height="600"><i></i></span></div></div>
+    <div class="jacket"><div class="jacket__turn"><i class="jacket__edge" style="--z:-3"></i><i class="jacket__edge" style="--z:-2"></i><i class="jacket__edge" style="--z:-1"></i><i class="jacket__edge" style="--z:0"></i><i class="jacket__edge" style="--z:1"></i><i class="jacket__edge" style="--z:2"></i><div class="jacket__front"><svg viewBox="0 0 300 300"><use href="#jacket-art"/></svg></div></div></div>
+  </div>
+</div></section>
+</main>
+<footer class="foot"><div class="wrap">
+  <a href="https://github.com/asormar/spitifo">Código en GitHub</a>
+  <a href="https://github.com/asormar/spitifo/blob/main/PRIVACY.md">Privacidad</a>
+  <a href="https://github.com/asormar/spitifo/issues">Avisar de un fallo</a>
+  <a href="https://github.com/asormar/spitifo/blob/main/LICENSE">Licencia MIT</a>
+</div></footer>
+</body>
+</html>
