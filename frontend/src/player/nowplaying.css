@@ -31,8 +31,6 @@
   overflow: hidden;
   background: var(--player-dark);
   color: var(--player-on-dark);
-  /* El arrastre de cierre la encoge desde arriba (npGestures.js > dragLook). */
-  transform-origin: 50% 0;
 }
 
 .np :focus-visible {
@@ -80,7 +78,7 @@ body:has(.np__transport) .lnotice {
   bottom: calc(max(var(--sp-6), env(safe-area-inset-bottom)) + var(--hit) * 3);
 }
 
-/* --- Cabecera: barra y pestanas (el arrastre de cierre nace aqui) ------------ */
+/* --- Cabecera: barra y pestanas ------------------------------------------------ */
 
 .np__head {
   flex: none;
@@ -177,8 +175,8 @@ body:has(.np__transport) .lnotice {
 
 /* --- Cuerpo: una sola pestana a la vez ---------------------------------------- */
 
-/* El cuerpo scrollea (en la Cola es el scroller de la lista virtual). El gesto
-   horizontal pasa al JS (cambio de pestana al soltar); el vertical, al navegador. */
+/* El cuerpo scrollea solo en vertical (en la Cola es el scroller de la lista
+   virtual). */
 .np__body {
   flex: 1;
   min-height: 0;
@@ -261,60 +259,6 @@ body:has(.np__transport) .lnotice {
   width: 100%;
   height: 100%;
   object-fit: cover;
-}
-
-/* --- Deslizar la portada para saltar de cancion (telefono) -------------------
-   Tres carteles (anterior, actual, siguiente) uno junto a otro; el JS solo
-   mueve `.np__cover-track` en px, asi que cada cartel se coloca con su propio
-   desplazamiento del 100% en vez de con flex: el anterior pegado a la
-   izquierda, el siguiente a la derecha, inmoviles salvo por ese transform. */
-.np__cover-track {
-  position: absolute;
-  inset: 0;
-  touch-action: pan-y;
-}
-
-.np__cover-item {
-  position: absolute;
-  inset: 0;
-}
-
-.np__cover-item--prev {
-  right: 100%;
-  left: auto;
-}
-
-.np__cover-item--next {
-  left: 100%;
-  right: auto;
-}
-
-/* Ghosts de direccion: el dedo los trae segun hacia donde desliza (JS los
-   pinta con opacity, ver NowPlaying.jsx > onCoverMove). */
-.np__cover-chev {
-  position: absolute;
-  top: 50%;
-  z-index: 1;
-  display: grid;
-  place-items: center;
-  width: var(--player-chev);
-  height: var(--player-chev);
-  margin-top: calc(var(--player-chev) / -2);
-  border: 0;
-  border-radius: var(--r-pill);
-  background: color-mix(in srgb, var(--player-dark) 50%, transparent);
-  color: var(--player-on-dark);
-  opacity: 0;
-  pointer-events: none;
-}
-
-.np__cover-chev--l {
-  left: var(--sp-2);
-}
-
-.np__cover-chev--r {
-  right: var(--sp-2);
-  transform: scaleX(-1);
 }
 
 /* Sin portada: la inicial del artista sobre el color de fondo. */
@@ -564,10 +508,8 @@ body:has(.np__transport) .lnotice {
   padding: var(--sp-2) var(--sp-1) max(var(--sp-2), env(safe-area-inset-bottom));
 }
 
-/* El scrim del arrastre de cierre: fuera de .np (su transform no lo arrastra
-   con la tarjeta), justo detras. Entra con un fundido (si no, aparece de golpe
-   en cuanto se monta, antes de que la tarjeta termine de subir) y el gesto
-   toma el control de su opacidad en cuanto empieza a arrastrar. */
+/* El scrim: justo detras de .np, oscurece la pagina mientras la vista sube.
+   Entra con un fundido (si no, aparece de golpe en cuanto se monta). */
 .np__scrim {
   position: fixed;
   z-index: 54;

@@ -361,7 +361,7 @@ export default function App() {
 
   /* "Ahora suena" abierta. Como Ajustes, abrirla empuja UNA entrada al
      historial para que el atras de Android y del navegador la cierren, y
-     cerrarla (con la X, Escape o un arrastre) pide un retroceso y deja que
+     cerrarla (con la flecha, la X o Escape) pide un retroceso y deja que
      popstate cierre de verdad. La maquina (npHistory.js) lleva npEntry
      (0 cerrada, 1 abierta, 2 cerrandose), la profundidad de la pila al abrir,
      si la salida anima y el `then` pendiente. El estado abierto/cerrado y la

@@ -2136,7 +2136,6 @@ describe("siguiente y anterior en pausa", () => {
   it.each([
     ["next", (engine) => engine.next(), C],
     ["prev", (engine) => engine.prev(), A],
-    ["deslizar a la anterior", (engine) => engine.playAt(0, "prev"), A],
   ])("%s cambia de canción y sigue en pausa", (_, skip, track) => {
     const { engine, audio, started } = paused();
     const plays = started();

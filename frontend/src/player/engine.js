@@ -945,15 +945,14 @@ export function createEngine({
   };
 
   /* Saltar a una posicion de la cola tal como esta (la vista Cola). play()
-     no sirve: con shuffle activo volveria a barajar y pisaria `original`.
-     Con `reason` "prev" (deslizar la portada) respeta la pausa. */
-  const playAt = (i, reason = "change") => {
+     no sirve: con shuffle activo volveria a barajar y pisaria `original`. */
+  const playAt = (i) => {
     if (!Number.isInteger(i) || i < 0 || i >= state.queue.length) return false;
     if (i === state.index) {
       resume();
       return true;
     }
-    load(state.queue[i], state.queue, i, reason);
+    load(state.queue[i], state.queue, i, "change");
     return true;
   };
 

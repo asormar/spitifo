@@ -180,7 +180,7 @@ describe("todo sitio que captura el puntero atiende su perdida", () => {
     .filter(([, code]) => code.includes("setPointerCapture"));
 
   it("encuentra los sitios conocidos", () => {
-    expect(sources.length).toBeGreaterThanOrEqual(9);
+    expect(sources.length).toBeGreaterThanOrEqual(8);
   });
 
   it.each(sources)("%s", (_file, code) => {

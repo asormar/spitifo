@@ -23,7 +23,6 @@ import {
   stackAt,
   stackFor,
   switchTab,
-  swipeTarget,
   truncate,
   viewKey,
   withStack,
@@ -779,47 +778,6 @@ describe("createLocationToken: sigue donde empezo la accion asincrona", () => {
     const start = token();
     s.push({ type: "menu", key: "otro" });
     expect(token()).not.toBe(start);
-  });
-});
-
-describe("swipeTarget", () => {
-  const swipe = (dx, dy, dt) => ({ dx, dy, dt });
-
-  it("goes to the next tab with a left swipe", () => {
-    expect(swipeTarget(swipe(-80, 10, 300), 0, 4)).toBe(1);
-    expect(swipeTarget(swipe(-80, 10, 300), 2, 4)).toBe(3);
-  });
-
-  it("goes to the previous tab with a right swipe", () => {
-    expect(swipeTarget(swipe(80, 10, 300), 1, 4)).toBe(0);
-    expect(swipeTarget(swipe(80, 10, 300), 3, 4)).toBe(2);
-  });
-
-  it("rejects short, vertical and slow gestures", () => {
-    expect(swipeTarget(swipe(-59, 0, 300), 0, 4)).toBeNull();
-    expect(swipeTarget(swipe(-80, 60, 300), 0, 4)).toBeNull();
-    expect(swipeTarget(swipe(-80, 10, 601), 0, 4)).toBeNull();
-  });
-
-  it("rejects swipes past the ends", () => {
-    expect(swipeTarget(swipe(80, 0, 300), 0, 4)).toBeNull();
-    expect(swipeTarget(swipe(-80, 0, 300), 3, 4)).toBeNull();
-  });
-
-  it("moves both ways from the middle of three tabs (Ahora suena)", () => {
-    expect(swipeTarget(swipe(-80, 10, 300), 1, 3)).toBe(2);
-    expect(swipeTarget(swipe(80, 10, 300), 1, 3)).toBe(0);
-    expect(swipeTarget(swipe(-80, 10, 300), 2, 3)).toBeNull();
-  });
-
-  it("accepts the exact thresholds", () => {
-    expect(swipeTarget(swipe(-60, 40, 600), 0, 4)).toBe(1);
-  });
-
-  it("rejects invalid indexes and counts", () => {
-    expect(swipeTarget(swipe(-80, 0, 300), -1, 4)).toBeNull();
-    expect(swipeTarget(swipe(-80, 0, 300), 4, 4)).toBeNull();
-    expect(swipeTarget(swipe(-80, 0, 300), 0, 0)).toBeNull();
   });
 });
 

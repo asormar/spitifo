@@ -258,21 +258,8 @@ export const aboveNp = (stack, npDepth) => stack.length > npDepth;
    que la cierre. */
 export const npCloseDelta = (stackDepth, npDepth) => Math.max(0, stackDepth - npDepth) + 1;
 
-/* Un swipe horizontal de verdad: suficiente recorrido, mas horizontal que
-   vertical y rapido. Devuelve el indice destino o null si no aplica. */
-export function swipeTarget({ dx = 0, dy = 0, dt = Number.POSITIVE_INFINITY } = {}, index, count) {
-  if (!Number.isInteger(count) || count < 1) return null;
-  if (!Number.isInteger(index) || index < 0 || index >= count) return null;
-  if (!Number.isFinite(dx) || !Number.isFinite(dy) || !Number.isFinite(dt)) return null;
-  if (dt > 600) return null;
-  if (Math.abs(dx) < 60) return null;
-  if (Math.abs(dx) < 1.5 * Math.abs(dy)) return null;
-  const next = dx < 0 ? index + 1 : index - 1;
-  return next >= 0 && next < count ? next : null;
-}
-
 /* Zonas que ya usan el gesto horizontal para lo suyo (barra de progreso,
-   carruseles, menus o el video). El swipe no puede nacer ahi. */
+   carruseles, menus o el video). Tirar para recargar no puede nacer ahi. */
 export const NO_SWIPE = Object.freeze([
   "[data-no-swipe]",
   "input",
