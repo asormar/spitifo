@@ -35,7 +35,7 @@ const DONE_MS = 500;
 
 /* Campo de nombre en linea (crear y renombrar). Enter envia y Escape cancela.
    El Escape no sale de aqui: no debe cerrar tambien el detalle ni la vista. */
-export function NameField({ value = "", label, submit, onSubmit, onCancel }) {
+export function NameField({ value = "", label, placeholder = "Nombre de la lista", submit, onSubmit, onCancel }) {
   const [text, setText] = useState(value);
   const name = text.trim();
   /* `autoFocus` solo vale una vez por documento: al reabrir el campo sobre la
@@ -62,7 +62,7 @@ export function NameField({ value = "", label, submit, onSubmit, onCancel }) {
         value={text}
         maxLength={100}
         aria-label={label}
-        placeholder="Nombre de la lista"
+        placeholder={placeholder}
         autoComplete="off"
         onFocus={(e) => e.target.select()}
         onChange={(e) => setText(e.target.value)}
@@ -256,7 +256,7 @@ export default function PlaylistPicker({ songKey, songKeys, results, query = "",
               }}
             />
           )}
-          {list.map((p) => (
+          {list.filter((p) => !p.is_folder).map((p) => (
             <Row key={p.id} p={p} byKey={byKey} wait={wait} onPick={add} />
           ))}
         </div>

@@ -1,4 +1,4 @@
-import { createContext, lazy, memo, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, createContext, lazy, memo, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { isOverlay } from "../app/navigation.js";
 import { backToLabel, crossGo, crossTarget } from "../app/crossMode.js";
 import { requestSearch } from "../download/searchRequest.js";
@@ -34,9 +34,16 @@ export const loadSongRow = () =>
     return m;
   });
 const LazySongRow = lazy(() => loadSongRow().then(() => ({ default: ReadySongRow })));
+/* La espera es de la fila: sin su propio Suspense la recogia el de la pantalla,
+   que la desmonta entera (el buscador perdia el texto y el foco). */
+const WaitingSongRow = (props) => (
+  <Suspense fallback={null}>
+    <LazySongRow {...props} />
+  </Suspense>
+);
 const SongRowSlot = memo(function SongRowSlot(props) {
   /* Se elige al montar y no cambia: cambiar de tipo desmontaria la fila. */
-  const [View] = useState(() => ReadySongRow ?? LazySongRow);
+  const [View] = useState(() => ReadySongRow ?? WaitingSongRow);
   return <View {...props} />;
 });
 

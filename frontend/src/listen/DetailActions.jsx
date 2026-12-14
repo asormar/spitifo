@@ -20,7 +20,8 @@ import { artistId } from "./library.js";
    ------------------------------------------------------------------------- */
 
 /* `back`, `play` y `slot` son botones ya hechos; `title` solo sale al bajar
-   (tus fichas). Sin `onMore` (renombrando una lista) no hay ⋯. */
+   (tus fichas). Sin `onMore` (renombrando una lista) no
+   hay ⋯; sin `onShare` (una carpeta), tampoco Compartir. */
 export function DetailBar({ back, title, play, slot, name, onShare, onMore, moreRef, className }) {
   return (
     <div className={`dtop ${className}`}>
@@ -28,9 +29,11 @@ export function DetailBar({ back, title, play, slot, name, onShare, onMore, more
       <span className="dbar__title">{title}</span>
       {play}
       {slot}
-      <button type="button" className="cbtn" aria-label={`Compartir ${name}`} title="Compartir" onClick={onShare}>
-        <Icon name="Share" size="lg" />
-      </button>
+      {onShare && (
+        <button type="button" className="cbtn" aria-label={`Compartir ${name}`} title="Compartir" onClick={onShare}>
+          <Icon name="Share" size="lg" />
+        </button>
+      )}
       {onMore && (
         <button
           ref={moreRef}

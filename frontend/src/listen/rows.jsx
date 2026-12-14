@@ -16,7 +16,7 @@ import { rowState } from "./offline.js";
 import { useShow } from "./Notice.jsx";
 import { useArtRecord } from "./art.js";
 import { songTarget } from "./artLogic.js";
-import { selection, useSelected } from "../app/selection.js";
+import { selection, useSelected, useSelecting } from "../app/selection.js";
 import { isPc } from "../shared/viewport.js";
 
 /* ---------------------------------------------------------------------------
@@ -223,11 +223,16 @@ export const SongRow = memo(function SongRow({
   table,
   drag,
   from,
-  select,
   visible,
 }) {
   const { key, title, artist, album } = entry;
   const selected = useSelected(key);
+  /* Con «Seleccionar» encendido la fila entera marca: sin enlaces ni, en el
+     telefono, los botones que le quitan sitio al nombre. */
+  const selecting = useSelecting();
+  const pick = () => selection.toggle(entry, from ?? visible ?? list);
+  if (selecting) onEntity = undefined;
+  const lean = selecting && !table;
   const pc = isPc();
   const online = useOnline();
   const show = useShow();
@@ -276,8 +281,9 @@ export const SongRow = memo(function SongRow({
   const videoTag = video && (
     <span className="tag">{entry.hasAudio ? "Vídeo" : "Vídeo sin audio"}</span>
   );
+  /* Con pastilla en el telefono queda el icono: las dos no dejan ver el artista. */
   const here = !video && entry.downloaded && (
-    <span className="here"><Icon name="ArrowCircleDown:fill" size="sm" />En este dispositivo</span>
+    <span className="here"><Icon name="ArrowCircleDown:fill" size="sm" />{(table || !pill) && "En este dispositivo"}</span>
   );
   const metaNode = (
     <>
@@ -380,7 +386,7 @@ export const SongRow = memo(function SongRow({
         drag?.dragging && "is-drag",
         state.blocked && "is-locked",
         enter != null && "is-in",
-        select && "srow--selecting"
+        selecting && "srow--selecting"
       )}
       style={enter != null || drag?.transform ? { "--i": enter, transform: drag?.transform } : undefined}
       data-song-key={key}
@@ -389,24 +395,27 @@ export const SongRow = memo(function SongRow({
       onDragStart={(e) => {
         e.dataTransfer?.setData(
           "application/x-spitifo-song",
-          JSON.stringify({ key, title, artist, album, sid: entry.sid, song: entry.song || null })
+          JSON.stringify({
+            key, title, artist, album, sid: entry.sid, song: entry.song || null,
+            /* Una fila elegida se lleva a las demas, en el orden de la lista. */
+            keys: selected ? selection.inOrder(visible ?? list ?? []).map((e) => e.key) : [key],
+          })
         );
         if (e.dataTransfer) e.dataTransfer.effectAllowed = "copy";
       }}
       onContextMenu={onContext}
       onKeyDown={onRowKey}
+      onClick={selecting ? (e) => e.target.closest("button, input") || pick() : undefined}
       onDoubleClick={(e) => {
         /* Dos clics seguidos con teclas de seleccion no piden reproducir. */
-        if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+        if (selecting || e.ctrlKey || e.metaKey || e.shiftKey) return;
         if (!isCurrent && !state.blocked) onPlay(entry, undefined, list, from);
       }}
     >
-      {drag && <Grip label={title} handleRef={drag.handleRef} handleProps={drag.handleProps} />}
-      {select && (
+      {drag && !lean && <Grip label={title} handleRef={drag.handleRef} handleProps={drag.handleProps} />}
+      {selecting && (
         <span className="srow__sel">
-          <input type="checkbox" checked={Boolean(select.checked)}
-            aria-label={`Seleccionar ${title}`}
-            onChange={(e) => select.onChange(e.target.checked)} />
+          <input type="checkbox" checked={selected} aria-label={`Seleccionar ${title}`} onChange={pick} />
         </span>
       )}
       {table && (rankCell || numCell)}
@@ -417,21 +426,22 @@ export const SongRow = memo(function SongRow({
         /* La eleccion va en el nombre: la fila no es option ni row (lleva
            botones y enlaces dentro), asi que aria-selected no se anunciaria. */
         aria-label={`${
-          state.blocked ? state.label
+          selecting ? `Seleccionar ${title}, ${artist}`
+            : state.blocked ? state.label
             : video
               ? `Abrir el vídeo ${title}`
               : `${playing ? "Pausar" : "Reproducir"} ${title}, ${artist}${entry.downloaded ? ", descargada" : ""}`
         }${selected ? ", seleccionada" : ""}`}
-        aria-disabled={state.blocked ? "true" : undefined}
+        aria-disabled={state.blocked && !selecting ? "true" : undefined}
         onClick={(e) => {
           const mod = e.ctrlKey || e.metaKey;
           if (mod || e.shiftKey) {
             e.preventDefault();
-            const id = from ?? visible ?? list;
-            if (e.shiftKey) selection.range(visible ?? list, key, { id, add: mod });
-            else selection.toggle(entry, id);
+            if (e.shiftKey) selection.range(visible ?? list, key, { id: from ?? visible ?? list, add: mod });
+            else pick();
             return;
           }
+          if (selecting) return pick();
           /* El segundo clic de un doble clic no debe pausar lo que el primero
              acaba de poner a sonar. */
           if (e.detail > 1) return;
@@ -452,10 +462,10 @@ export const SongRow = memo(function SongRow({
       {page && <span className="srow__c c-add">{addedOn(entry.added)}</span>}
       {checked && <span className="srow__v c-ver">{pill && <VerdictPill v={pill} />}</span>}
       {table && <span className="srow__c srow__d">{dur}</span>}
-      {onRemove && (
+      {onRemove && !lean && (
         <RemoveBtn label={`Quitar ${title} de la lista`} title="Quitar de la lista" onClick={() => onRemove(entry)} />
       )}
-      {!video && onMenu ? (
+      {lean ? null : !video && onMenu ? (
         <button
           type="button"
           className="srow__more"

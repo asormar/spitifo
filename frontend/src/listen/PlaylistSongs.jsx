@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import VirtualList from "./VirtualList.jsx";
-import { playlists, visibleToKeyIndex } from "./playlists.js";
+import { selection } from "../app/selection.js";
+import { moveGroup, playlists, visibleToKeyIndex } from "./playlists.js";
 import { useDragSort } from "./useDragSort.js";
 
 /* ---------------------------------------------------------------------------
@@ -14,10 +15,16 @@ import { useDragSort } from "./useDragSort.js";
    asa, el numero y "quitar" (rows.jsx).
    ------------------------------------------------------------------------- */
 
-export default function PlaylistSongs({ playlist, rows, active, ctx, from, table, onRemove, selectFor, draggable = true }) {
+export default function PlaylistSongs({ playlist, rows, active, ctx, from, table, onRemove, draggable = true }) {
   const move = (from, to) => {
     if (to < 0 || to >= rows.length) return false;
     const keys = rows.map((e) => e.key);
+    /* Arrastrar una elegida se lleva a todas las elegidas, juntas. */
+    const group = keys.filter(selection.has);
+    if (group.length > 1 && selection.has(keys[from])) {
+      const next = moveGroup(playlist.keys, keys, new Set(group), from, to);
+      return Boolean(next) && playlists.replaceKeys(playlist.id, next);
+    }
     const [a, b] = visibleToKeyIndex(playlist.keys, keys, from, to);
     return playlists.move(playlist.id, a, b);
   };
@@ -50,7 +57,6 @@ export default function PlaylistSongs({ playlist, rows, active, ctx, from, table
           onRemove,
           onMenu,
           drag: draggable ? sort.dragFor(rows[i].key, i) : undefined,
-          select: selectFor?.(rows[i]),
         })
       }
     />

@@ -1,7 +1,7 @@
 import { render } from "preact";
 import { act } from "preact/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AllPage, LibraryPage } from "./Pages.jsx";
+import { AllPage, CHIP_SORT, LibraryPage, chipOf, nextSort, sortLibrary } from "./Pages.jsx";
 import { SongRow } from "./rows.jsx";
 import { normalizeLibrary } from "./library.js";
 import { buildIndex } from "./home.js";
@@ -268,5 +268,59 @@ describe("Todas tus canciones al cruzar 960 px", () => {
     draw();
     expect(box()).toBe(before);
     expect(before.style.height).toBe(`${50 * (pc ? ROW_H_PHONE : ROW_H_PC)}px`);
+  });
+});
+
+/* M13: chips y cabeceras son el mismo orden; nunca dicen cosas distintas. */
+describe("un solo orden en «Todas tus canciones»", () => {
+  const entries = normalizeLibrary(
+    [["Brisa", "Zoe", 1], ["Aire", "Yuri", 3], ["Calma", "Xavi", 2]].map(([title, artist, added]) => ({
+      key: `${title}.mp3`, kind: "audio", title, artist, album: "D", mtime: added,
+    }))
+  );
+  const titles = (sort) => sortLibrary(entries, sort).map((e) => e.title);
+
+  it("la cabecera de una columna y su chip son el mismo estado", () => {
+    const byArtist = nextSort(CHIP_SORT.recent, "artist");
+    expect(chipOf(byArtist)).toBe("artist");
+    expect(titles(byArtist)).toEqual(["Calma", "Aire", "Brisa"]);
+    const back = nextSort(byArtist, "artist");
+    expect(chipOf(back)).toBeUndefined();
+    expect(titles(back)).toEqual(["Brisa", "Aire", "Calma"]);
+    expect(nextSort(back, "artist")).toBe(CHIP_SORT.recent);
+  });
+
+  it("cambiar de chip quita el orden de la cabecera, y al revés", () => {
+    fake.pc = true;
+    const index = { entries, artists: [], albums: [] };
+    const draw = () => act(() => render(
+      <LibraryPage view={{ type: "library", sort: "recent" }} index={index} storage="" active
+        ctx={{ back() {}, song: () => null, playGroup() {} }} />, root
+    ));
+    const pressed = () => ["A–Z", "Recientes", "Artista"].filter((l) =>
+      root.find((n) => n.localName === "button" && /chip/.test(n.className ?? n.class ?? "") && text(n).trim() === l
+        && String(n.ariaPressed) === "true"));
+    const set = Node.prototype.setAttribute;
+    Node.prototype.setAttribute = function (name, value) {
+      if (name === "aria-pressed") this.ariaPressed = value;
+      if (name === "class") this.class = value;
+      if (name === "aria-sort") this.sort = value;
+    };
+    const sorted = () => {
+      const on = root.find((n) => n.sort && n.sort !== "none");
+      return on ? [text(on).trim(), on.sort] : null;
+    };
+    try {
+      draw();
+      expect([pressed(), sorted()]).toEqual([["Recientes"], null]);
+      click("Título");
+      expect([pressed(), sorted()]).toEqual([["A–Z"], ["Título", "ascending"]]);
+      click("Título");
+      expect([pressed(), sorted()]).toEqual([[], ["Título", "descending"]]);
+      click("Recientes");
+      expect([pressed(), sorted()]).toEqual([["Recientes"], null]);
+    } finally {
+      Node.prototype.setAttribute = set;
+    }
   });
 });

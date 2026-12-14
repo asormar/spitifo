@@ -536,3 +536,69 @@ describe("la barra: lector, comentario y animacion", () => {
     expect(code).not.toContain("confirmacion");
   });
 });
+
+/* M2: con «Seleccionar» encendido, tocar la fila marca; nunca reproduce. */
+describe("modo de seleccion", () => {
+  const onRow = (i, more) => {
+    const { type, fn } = rows()[i].listeners.click;
+    return act(() => fn.call(rows()[i], { type, target: { closest: () => null }, ...more }));
+  };
+
+  it("tocar el nombre o el hueco de la fila alterna y no reproduce", () => {
+    const onPlay = vi.fn();
+    mount(entries, onPlay);
+    act(() => selection.start());
+    click(1);
+    onRow(3);
+    expect(picked()).toEqual(["Brisa", "Duna"]);
+    click(1);
+    expect(picked()).toEqual(["Duna"]);
+    const twice = rows()[0].listeners.dblclick;
+    act(() => twice.fn.call(rows()[0], { type: twice.type }));
+    expect(onPlay).not.toHaveBeenCalled();
+    act(() => selection.clear());
+    click(1);
+    expect(onPlay).toHaveBeenCalledTimes(1);
+  });
+
+  it("la casilla y Ctrl+clic son la misma seleccion", () => {
+    mount();
+    click(2, { ctrlKey: true });
+    act(() => selection.start());
+    const boxes = rows().map((r) => r.all("srow__sel")[0].childNodes[0]);
+    expect(boxes.map((b) => "checked" in b.attrs || Boolean(b.checked))).toEqual([false, false, true, false, false]);
+  });
+
+  /* M3: arrastrar una elegida las lleva a todas, en el orden de la lista. */
+  it("arrastrar una fila elegida lleva todas; una sin elegir, solo ella", () => {
+    mount();
+    click(3, { ctrlKey: true });
+    click(0, { ctrlKey: true });
+    const drag = (i) => {
+      const setData = vi.fn();
+      const { type, fn } = rows()[i].listeners.dragstart;
+      fn.call(rows()[i], { type, dataTransfer: { setData } });
+      return JSON.parse(setData.mock.calls[0][1]).keys;
+    };
+    expect(drag(3)).toEqual([entries[0].key, entries[3].key]);
+    expect(drag(1)).toEqual([entries[1].key]);
+  });
+});
+
+/* M4: con pastilla de verificacion, en el telefono «En este dispositivo» es solo
+   su icono; las dos juntas no dejaban ver el artista. */
+describe("fila con pastilla en el telefono", () => {
+  const file = { key: "Banda/Faro.mp3", kind: "audio", title: "Faro", artist: "Banda", album: "Disco" };
+  const [plain] = normalizeLibrary([file]);
+  const [flaggedEntry] = normalizeLibrary([{ ...file, verdict: "partial", meta_src: "itunes", file_src: "youtube" }]);
+  const html = (props) => renderToString(<SongRow list={[]} onPlay={() => {}} {...props} />);
+  const here = /class="here">.*?<\/span>/;
+
+  it("sin pastilla se lee entero; con ella, solo el icono", () => {
+    expect(html({ entry: plain }).match(here)[0]).toContain("En este dispositivo");
+    const flagged = html({ entry: flaggedEntry });
+    expect(flagged).toMatch(/class="vb vb--/);
+    expect(flagged.match(here)[0]).not.toContain("En este dispositivo");
+    expect(flagged).toContain("Banda");
+  });
+});

@@ -46,7 +46,7 @@ import { isPc, usePc } from "../shared/viewport.js";
 import { desktopShortcut, isSearchShortcut, isTypingTarget } from "./hotkeys.js";
 import { collapsedSetting, watchPrefs } from "./desktop.js";
 import ShortcutsSheet from "./ShortcutsSheet.jsx";
-import { escapeSelection } from "./selection.js";
+import { escapeSelection, selectionKey } from "./selection.js";
 import { playlists } from "../listen/playlists.js";
 import { swapNowPlaying } from "./screenSwap.js";
 import { createPendingDeletes } from "../listen/pending.js";
@@ -149,7 +149,7 @@ const SearchPage = lazy(() => import("../download/SearchPage.jsx"));
    enfocar la pildora o una tarjeta de album. */
 const QueueSheet = lazy(() => loadAlbumChunk().then((m) => ({ default: m.QueueSheet })));
 /* El menu del riel reusa el de listas de la biblioteca (mismo MenuSurface). */
-const RailListMenu = lazy(() => loadOverlays().then((m) => ({ default: m.ListMenu })));
+const RailMenu = lazy(() => loadOverlays().then((m) => ({ default: m.RailMenu })));
 /* La ficha del album que abre una fila que falta en Escuchar. Buscar pinta la
    suya; esta sirve en cualquier pestana, como la hoja de Descargas. */
 const ListenAlbumSheet = lazy(() => loadAlbumChunk().then((m) => ({ default: m.AlbumSheet })));
@@ -269,6 +269,7 @@ function Hotkeys({ nav, escapeNp, npOpen, wide, side, pc, onHelp, onRail, onPane
         else f.focus();
         return;
       }
+      if (!npOpen) selectionKey(e, nav.getStack());
       const act = pc ? desktopShortcut(e) : null;
       if (!act || npOpen) return;
       if (typing()) return;
@@ -1180,17 +1181,7 @@ export default function App() {
         )}
         {railMenu && (
           <Suspense fallback={null}>
-            <RailListMenu
-              name={railMenu.name}
-              anchor={railMenu.anchor}
-              point={railMenu.point}
-              onClose={nav.back}
-              onPick={(kind) => {
-                nav.back();
-                if (kind === "rename") nav.goTo("library", { type: "list", id: railMenu.key, naming: true });
-                else if (kind === "delete") playlists.remove(railMenu.key);
-              }}
-            />
+            <RailMenu top={railMenu} />
           </Suspense>
         )}
         {helpOpen && <ShortcutsSheet onClose={() => setHelpOpen(false)} />}

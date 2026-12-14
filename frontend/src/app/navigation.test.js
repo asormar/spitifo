@@ -147,7 +147,7 @@ describe("espejo de ruta: paginas con direccion", () => {
   });
 
   it("las hojas y los menus no tienen direccion propia", () => {
-    for (const type of ["menu", "picker", "ficha", "settings", "descargas", "npmenu"]) {
+    for (const type of ["menu", "picker", "ficha", "settings", "descargas", "npmenu", "rlmenu"]) {
       expect(pageToken({ type, id: "x" })).toBeNull();
       expect(parsePage(`${type}:x`)).toBeNull();
     }
@@ -855,5 +855,16 @@ describe("inSwipeEdge", () => {
   it("accepts an adjustable edge and ignores a missing rect", () => {
     expect(inSwipeEdge(30, rect, 40)).toBe(true);
     expect(inSwipeEdge(100, null)).toBe(false);
+  });
+});
+
+/* G4: el menu de una lista del riel se abre encima de la pagina, sin cambiarla. */
+describe("clic derecho en el riel", () => {
+  it("su menú no cuenta como página", () => {
+    const page = { type: "album", id: "x" };
+    const menu = { type: "rlmenu", key: "p1" };
+    expect(isOverlay(menu.type)).toBe(true);
+    expect(pageOf([page, menu])).toBe(page);
+    expect(pageOf([menu])).toBeFalsy();
   });
 });

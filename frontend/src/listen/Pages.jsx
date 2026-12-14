@@ -5,7 +5,8 @@ import "../shared/pinkPlay.css";
 import { useHistory } from "./history.js";
 import { Icon } from "./icons.jsx";
 import VirtualList from "./VirtualList.jsx";
-import { SortableHead } from "./PlaylistTools.jsx";
+import { SelectButton, SortableHead } from "./PlaylistTools.jsx";
+import { useSelectionScope } from "../app/selection.js";
 import { cycleSort, sortRows } from "./libraryView.js";
 import { openNewList } from "./newList.js";
 import { AllSongs, Cards, DownloadChips } from "./cards.jsx";
@@ -114,6 +115,7 @@ export const AllPage = memo(function AllPage({ view, index, byKey, lists, listsR
   /* La cola de "top" son las canciones sin su cuenta: una sola lista, no una
      por fila, para que SongRow siga siendo memo. */
   const topList = useMemo(() => (isTop ? shown.map((t) => t.entry) : null), [isTop, shown]);
+  useSelectionScope(active && isSongs, topList ?? shown);
   /* Origen de la cola: la etiqueta de la lista o lo que se busco. */
   const from = isTop
     ? "library:Lo que más escuchas"
@@ -208,16 +210,36 @@ function useReveal(rows, active, listRef) {
   }, [active, rows, listRef]);
 }
 
+/* Un solo orden para los chips y las cabeceras: cada chip es una columna ya
+   ordenada, asi que los dos dicen siempre lo mismo. «Recientes» es el de
+   partida, y al que vuelve el tercer clic de una columna. */
+export const CHIP_SORT = {
+  az: { key: "title", dir: 1 },
+  recent: { key: "added", dir: -1 },
+  artist: { key: "artist", dir: 1 },
+};
+export const chipOf = (sort) =>
+  Object.keys(CHIP_SORT).find((id) => CHIP_SORT[id].key === sort.key && CHIP_SORT[id].dir === sort.dir);
+export const nextSort = (sort, key) => {
+  const next = cycleSort(sort, key);
+  return next.key ? next : CHIP_SORT.recent;
+};
+export const sortLibrary = (entries, sort) => {
+  const chip = chipOf(sort);
+  return chip ? sortEntries(entries, chip) : sortRows(sortEntries(entries, "az"), sort);
+};
+
 export function LibraryPage({ view, index, storage, check, active, ctx }) {
   const pc = usePc();
   const backRef = useRef(null);
   const listRef = useRef(null);
-  const [sort, setSort] = useState(view.sort ?? "recent");
+  const [sort, setSort] = useState(CHIP_SORT[view.sort] ?? CHIP_SORT.recent);
   const [download, setDownload] = useState("all");
-  const [colSort, setColSort] = useState(null);
   useFocusBack(backRef);
-  const rows = useMemo(() => sortEntries(index.entries, sort), [index, sort]);
-  const shown = useMemo(() => sortRows(filterByDownload(rows, download), colSort), [rows, download, colSort]);
+  const rows = useMemo(() => sortLibrary(index.entries, sort), [index, sort]);
+  const shown = useMemo(() => filterByDownload(rows, download), [rows, download]);
+  const chip = chipOf(sort);
+  useSelectionScope(active, shown);
   useReveal(shown, active, listRef);
 
   const play = () => ctx.playGroup(shown, false, "library:");
@@ -235,6 +257,7 @@ export function LibraryPage({ view, index, storage, check, active, ctx }) {
             </p>
           </div>
           <div className="ph1__act">
+            <SelectButton disabled={!shown.length} />
             <button
               type="button"
               className="cbtn cbtn--soft"
@@ -254,6 +277,7 @@ export function LibraryPage({ view, index, storage, check, active, ctx }) {
           <div className="phead">
             <Back bref={backRef} onClick={ctx.back} label={ctx.backLabel?.()} />
             <h1 className="sr-only">Todas tus canciones</h1>
+            <SelectButton disabled={!shown.length} />
           </div>
           <AllSongs n={shown.length} storage={storage} check={check} onPlay={play} onShuffle={shuffle} />
         </>
@@ -266,9 +290,9 @@ export function LibraryPage({ view, index, storage, check, active, ctx }) {
           <button
             key={id}
             type="button"
-            className={cx("chip", sort === id && "is-on")}
-            aria-pressed={sort === id}
-            onClick={() => setSort(id)}
+            className={cx("chip", chip === id && "is-on")}
+            aria-pressed={chip === id}
+            onClick={() => setSort(CHIP_SORT[id])}
           >
             {label}
           </button>
@@ -281,10 +305,9 @@ export function LibraryPage({ view, index, storage, check, active, ctx }) {
            se montaria de nuevo, ya con el alto nuevo: no podria quedarse en la
            fila de arriba (VirtualList.jsx). */
         <Fragment key="rows">
-          {pc && <SortableHead kind="lib" sort={colSort}
-            onSort={(key) => setColSort((cur) => cycleSort(cur, key))} sticky />}
+          {pc && <SortableHead kind="lib" sort={sort} onSort={(key) => setSort((cur) => nextSort(cur, key))} sticky />}
           <VirtualList
-            key={`${sort}:${download}`}
+            key={`${sort.key}:${sort.dir}:${download}`}
             ref={listRef}
             active={active}
             count={shown.length}

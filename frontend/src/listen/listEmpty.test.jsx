@@ -13,7 +13,7 @@ vi.mock("../player/useEngine.js", () => ({
   useEngineTime: () => 0,
 }));
 vi.mock("../app/useNav.js", () => ({
-  useNav: () => ({ stack: [], tab: "library", pageOf: () => null, open: () => {}, back: () => {}, goTab: () => {} }),
+  useNav: () => ({ stack: [], getStack: () => [], tab: "library", pageOf: () => null, open: () => {}, back: () => {}, goTab: () => {} }),
 }));
 vi.mock("../app/crossMode.js", () => ({ backToLabel: () => "Volver", crossGo: () => {}, jumpFromSheet: () => {} }));
 vi.mock("./ListenProvider.jsx", () => ({ useListen: () => ({ model: null, ctx: {}, show: () => {} }) }));
