@@ -1,5 +1,6 @@
-import { beforeEach, describe, expect, it } from "vitest";
-import { panel, panelMode } from "./panel.js";
+import fs from "node:fs";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { escapePanel, panel, panelMode } from "./panel.js";
 
 const reset = () => {
   panel.close();
@@ -118,4 +119,48 @@ describe("panelMode", () => {
   it("is never over off Descubrir", () => {
     expect(panelMode({ ...open, at: "discover" }, ctx)).toBe("docked");
   });
+});
+
+/* D2: Escape cierra la columna antes de navegar. */
+describe("escapePanel", () => {
+  const screen = ({ overlay = null, field = false } = {}) =>
+    vi.stubGlobal("document", { querySelector: () => overlay, activeElement: { matches: () => field } });
+  beforeEach(() => panel.show(1, "home"));
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("cierra el panel y gasta la tecla", () => {
+    screen();
+    expect(escapePanel()).toBe(true);
+    expect(panel.get().open).toBe(false);
+  });
+
+  it.each([
+    ["un menú, una hoja o un diálogo encima", { overlay: {} }],
+    ["el foco en un campo de texto", { field: true }],
+  ])("no lo toca con %s", (_, on) => {
+    screen(on);
+    expect(escapePanel()).toBe(false);
+    expect(panel.get().open).toBe(true);
+  });
+
+  it("App lo prueba tras los menús del reproductor y la selección, y antes de navegar", () => {
+    const src = fs.readFileSync(new URL("../app/App.jsx", import.meta.url), "utf8");
+    const at = ["if (escapeNp()) return;", "if (escapeSelection(", "if (side && escapePanel()) return;", "nav.getStack().length) nav.back();"]
+      .map((line) => src.indexOf(line));
+    expect(at.every((n) => n > 0)).toBe(true);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
+  });
+});
+
+/* G1: el aviso con Deshacer va por encima de «Ahora suena» y de las hojas. */
+it("los avisos quedan sobre el reproductor y las hojas, y bajo el vídeo", () => {
+  const z = (file, sel) => {
+    const css = fs.readFileSync(new URL(file, import.meta.url), "utf8");
+    const body = css.slice(css.search(new RegExp(`^\\${sel} \\{`, "m")));
+    return Number(body.match(/z-index: (\d+)/)[1]);
+  };
+  const toast = z("../listen/listen.css", ".lnotice");
+  expect(toast).toBeGreaterThan(z("./nowplaying.css", ".np"));
+  expect(toast).toBeGreaterThan(z("../shared/sheet.css", ".sh"));
+  expect(toast).toBeLessThan(z("./video.css", ".vhost"));
 });
