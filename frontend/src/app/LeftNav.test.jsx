@@ -3,7 +3,7 @@ import { render } from "preact";
 import { renderToStringAsync } from "preact-render-to-string";
 import { act } from "preact/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Node, byClass, fakeDocument, fireOn } from "../shared/pointerHarness.testkit.js";
+import { Node, byClass, fakeDocument, fireOn, hasClass } from "../shared/pointerHarness.testkit.js";
 import { coverTone, toneVars } from "../shared/cover.js";
 import LeftNav, { RailDivider } from "./LeftNav.jsx";
 import { collapsedSetting, railSetting } from "./desktop.js";
@@ -18,12 +18,15 @@ const lists = [
   { id: "propia", name: "Elegida", keys: ["a", "b", "c", "d"], cover_key: "mia.jpg" },
 ];
 
-vi.mock("../listen/playlists.js", () => ({
-  playlists: {},
+const store = vi.hoisted(() => ({ addKeys: vi.fn(() => 2) }));
+const show = vi.hoisted(() => vi.fn());
+vi.mock("../listen/playlists.js", async (original) => ({
+  ...await original(),
+  playlists: store,
   usePlaylists: (selector) => selector({ ready: true, list: lists }),
 }));
 vi.mock("../listen/ListenProvider.jsx", () => ({
-  useListen: () => ({ ctx: {}, model: { byKey, savedById: new Map() } }),
+  useListen: () => ({ ctx: { show }, model: { byKey, savedById: new Map() } }),
 }));
 vi.mock("./useNav.js", () => ({
   useNav: () => ({ tab: "home", settings: null, pageOf: () => null }),
@@ -148,5 +151,53 @@ describe("divisor del riel · perder la captura a mitad del arrastre", () => {
     const { doc, fire } = await mount();
     await fire("lostpointercapture", { target: new Node(1, "span") });
     expect(doc.body.classList.contains("rail-resizing")).toBe(true);
+  });
+});
+
+describe("carpetas y arrastre en el riel", () => {
+  const folder = { id: "f1", name: "Viajes", is_folder: true, keys: ["vieja", "una"] };
+  afterEach(() => {
+    lists.pop();
+    delete lists[2].folder_id;
+  });
+
+  it("una carpeta cuenta las listas que tiene de verdad", async () => {
+    lists.push(folder);
+    lists[2].folder_id = "f1";
+    expect((await buttons(false)).f1).toContain("<span>1 lista</span>");
+  });
+
+  it("soltar una selección la añade entera; a una carpeta, nada", async () => {
+    lists.push(folder);
+    vi.stubGlobal("document", fakeDocument());
+    const root = new Node(1, "div");
+    await act(() => render(<LeftNav />, root));
+    const drop = (i) => {
+      const button = root.find((n) => hasClass(n, "nlist"))[i];
+      const data = JSON.stringify({ key: "a", title: "Aire", keys: ["a", "b"] });
+      fireOn(button, "drop", { dataTransfer: { getData: () => data } });
+    };
+    drop(0);
+    expect(store.addKeys).toHaveBeenCalledWith("cuatro", ["a", "b"]);
+    expect(show).toHaveBeenCalledWith("Añadidas 2 canciones a Verano");
+    drop(lists.length - 1);
+    expect(store.addKeys).toHaveBeenCalledTimes(1);
+    act(() => render(null, root));
+    vi.unstubAllGlobals();
+  });
+
+  it("soltar un arrastre sin claves de biblioteca no añade ni avisa", async () => {
+    store.addKeys.mockClear();
+    show.mockClear();
+    vi.stubGlobal("document", fakeDocument());
+    const root = new Node(1, "div");
+    await act(() => render(<LeftNav />, root));
+    const button = root.find((n) => hasClass(n, "nlist"))[0];
+    const data = JSON.stringify({ key: "r:itunes1", title: "Resultado", keys: [] });
+    fireOn(button, "drop", { dataTransfer: { getData: () => data } });
+    expect(store.addKeys).not.toHaveBeenCalled();
+    expect(show).not.toHaveBeenCalled();
+    act(() => render(null, root));
+    vi.unstubAllGlobals();
   });
 });

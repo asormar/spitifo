@@ -4,12 +4,10 @@ import { cx } from "../shared/ui.jsx";
 import Sheet, { SheetBar } from "../shared/Sheet.jsx";
 import { Icon } from "./icons.jsx";
 import { Mosaic } from "./cards.jsx";
-import { ListMosaic } from "./PlaylistPicker.jsx";
-import { useListen } from "./ListenProvider.jsx";
-import { playlists } from "./playlists.js";
+import { membersOf, usePlaylists } from "./playlists.js";
+import { selection, useSelecting, useSelection } from "../app/selection.js";
 import { PLAYLIST_FILTERS, ariaSortOf, toggleFilterIn } from "./libraryView.js";
 import { importSummary, matchTracks, parseImport } from "./playlistImport.js";
-import { songs } from "./home.js";
 import "./playlists.css";
 import "./libraryTools.css";
 
@@ -41,6 +39,7 @@ export function ViewSwitch({ view, onChange, label = "Vista" }) {
 
 /* Una fila de carpetas antes de la rejilla; «Nueva carpeta» pide el nombre. */
 export function FolderRow({ folders, onOpen, onNew }) {
+  const lists = usePlaylists((s) => s.list);
   if (!folders.length && !onNew) return null;
   return (
     <div className="folders" role="group" aria-label="Carpetas">
@@ -48,7 +47,7 @@ export function FolderRow({ folders, onOpen, onNew }) {
         <button key={f.id} type="button" className="folder-chip" onClick={() => onOpen(f)}>
           <span className="folder-chip__ic"><Icon name="Folder" weight="fill" size="sm" /></span>
           <span>{f.name}</span>
-          <span className="folder-chip__n">· {f.keys.length}</span>
+          <span className="folder-chip__n">· {membersOf(lists, f).length}</span>
         </button>
       ))}
       {onNew && (
@@ -71,12 +70,17 @@ const HEAD = {
   trk: PAGE,
   alb: PAGE.filter(([k]) => k !== "album"),
   lst: PAGE,
-  lib: [["title", "Título"], ["artist", "Artista"], ["album", "Álbum"], ...CHECKED],
+  lib: [["title", "Título"], ["artist", "Artista"], ["album", "Álbum", "c-alb"], ...CHECKED],
   top: [["title", "Título"], ["album", "Álbum"], ["duration", "Duración"]],
 };
 
 /* Cabecera de tabla con botones reales: aria-sort y una flecha que gira. */
-export function SortableHead({ kind = "trk", sort, onSort, sticky, bulk, onSelectAll, allSelected }) {
+export function SortableHead({ kind = "trk", rows = [], sort, onSort, sticky }) {
+  const bulk = useSelecting();
+  useSelection();
+  /* `rows` son las filas visibles de ahora (prop del padre): el scope se
+     renueva en un efecto tras pintar y al quitar un filtro dejaba la casilla
+     marcada contra las filas viejas. */
   const cols = HEAD[kind] || HEAD.trk;
   const head = (key, label, col) => key
     ? (
@@ -94,7 +98,8 @@ export function SortableHead({ kind = "trk", sort, onSort, sticky, bulk, onSelec
       {bulk && (
         <span className="thd__check">
           <input type="checkbox" aria-label="Seleccionar todas las canciones"
-            checked={Boolean(allSelected)} onChange={(e) => onSelectAll(e.target.checked)} />
+            checked={rows.length > 0 && rows.every((e) => selection.has(e.key))}
+            onChange={(e) => selection.all(e.target.checked ? rows : [])} />
         </span>
       )}
       {kind !== "lib" && <span className="ra" aria-hidden="true">#</span>}
@@ -110,10 +115,23 @@ export const SORT_LABELS = {
   album: "Álbum", duration: "Duración", added: "Recientes",
 };
 
-/* Buscador, chips de filtro y selector de orden dentro de una lista. */
-export function PlaylistToolbar({ query, onQuery, filters, onFilter, sort, onSort, canDrag = true, selecting, onSelecting }) {
+/* Enciende y apaga el modo de seleccion (app/selection.js): las casillas las
+   pintan las filas y la barra, el shell. */
+export function SelectButton({ disabled }) {
+  const on = useSelecting();
+  return (
+    <button type="button" className={cx("chip", on && "is-on")} aria-pressed={on} disabled={disabled && !on}
+      onClick={on ? selection.clear : selection.start}>{on ? "Listo" : "Seleccionar"}</button>
+  );
+}
+
+/* Buscador, chips de filtro y selector de orden dentro de una lista. `lead` va
+   delante: en PC «Añadir canciones» comparte la fila. */
+export function PlaylistToolbar({ lead, query, onQuery, filters, onFilter, sort, onSort, canDrag = true }) {
+  const selecting = useSelecting();
   return (
     <div className="ltools">
+      {lead}
       <label className="lsearch">
         <Icon name="MagnifyingGlass" size="sm" />
         <span className="sr-only">Buscar en esta lista</span>
@@ -146,29 +164,11 @@ export function PlaylistToolbar({ query, onQuery, filters, onFilter, sort, onSor
           ))}
         </select>
       </label>
-      <button type="button" className={cx("chip", selecting && "is-on")} aria-pressed={selecting}
-        onClick={() => onSelecting(!selecting)}>{selecting ? "Listo" : "Seleccionar"}</button>
+      <SelectButton />
       </div>
-      {canDrag && !sort?.key && <p className="lhint">Arrastra el asa para reordenar.</p>}
-    </div>
-  );
-}
-
-/* Barra inferior de selección múltiple. */
-export function BulkBar({ count, shown = count > 0, onAdd, onRemove, onCancel }) {
-  return (
-    <div className={cx("bulkbar", shown && "is-shown")} role="toolbar" aria-label="Selección múltiple">
-      <span className="bulkbar__count">
-        {count === 1 ? "1 seleccionada" : `${count} seleccionadas`}
-      </span>
-      <div className="bulkbar__acts">
-        <button type="button" className="icon-btn" aria-label="Añadir a otra lista"
-          disabled={!count} onClick={onAdd}><Icon name="Plus" size="md" /></button>
-        <button type="button" className="icon-btn" aria-label="Quitar de la lista"
-          disabled={!count} onClick={onRemove}><Icon name="Trash" size="md" /></button>
-        <button type="button" className="icon-btn" aria-label="Cancelar selección"
-          onClick={onCancel}><Icon name="X" size="md" /></button>
-      </div>
+      {canDrag && !sort?.key && (
+        <p className="lhint">{selecting ? "Toca las canciones que quieras elegir." : "Arrastra el asa para reordenar."}</p>
+      )}
     </div>
   );
 }
@@ -208,23 +208,23 @@ export function DuplicateSheet({ name, duplicates, onSkip, onClose }) {
   );
 }
 
-/* Elegir a qué lista van las canciones marcadas (o las importadas). */
-export function PickListSheet({ title, lists, onPick, onClose, onlyFolders = false }) {
-  const byKey = useListen()?.model.byKey;
+/* A qué carpeta va una lista: la de ahora lleva la marca y «Sin carpeta» la saca. */
+export function FolderSheet({ folders, current, onPick, onClose }) {
+  const at = folders.some((f) => f.id === current) ? current : "";
   return (
-    <Sheet title={title} onClose={onClose} sm>
-      <SheetBar title={title} onClose={onClose} />
+    <Sheet title="Mover a una carpeta" onClose={onClose} sm>
+      <SheetBar title="Mover a una carpeta" onClose={onClose} />
       <div className="mlist">
-        {lists.filter((p) => onlyFolders ? p.is_folder : !p.is_folder).map((p) => (
-          <button key={p.id} type="button" className="mi pl" data-autofocus="" onClick={() => onPick(p)}>
-            <ListMosaic p={p} byKey={byKey} />
-            <span className="pl__x">
-              <span className="pl__n">{p.name}</span>
-              <span className="pl__c">{songs(p.keys.length)}</span>
-            </span>
+        {[{ id: "", name: "Sin carpeta" }, ...folders].map((f) => (
+          <button key={f.id} type="button" className="mi" data-autofocus={f.id === at ? "" : undefined}
+            aria-current={f.id === at || undefined} onClick={() => onPick(f)}>
+            <Icon name={f.id ? "Folder" : "X"} size="lg" />
+            <span className="pl__n">{f.name}</span>
+            {f.id === at && <Icon name="Check" size="md" className="pl__end" />}
           </button>
         ))}
       </div>
+      {!folders.length && <p className="lnote">Todavía no tienes carpetas. Créalas en Tu biblioteca.</p>}
     </Sheet>
   );
 }
@@ -341,13 +341,13 @@ export function ImportSheet({ onClose, onImport, entries, onFind }) {
 }
 
 /* Campo de descripción en línea. */
-export function DescriptionField({ value, onSubmit, onCancel }) {
+export function DescriptionField({ value, label, onSubmit, onCancel }) {
   const [text, setValue] = useState(value || "");
   return (
     <form className="ldesc" onSubmit={(e) => { e.preventDefault(); onSubmit(text.trim()); }}>
-      <label className="sr-only" htmlFor="l-desc">Descripción de la lista</label>
+      <label className="sr-only" htmlFor="l-desc">{label}</label>
       <input id="l-desc" autoFocus value={text} maxLength={500}
-        placeholder="Descripción de la lista" autoComplete="off"
+        placeholder={label} autoComplete="off"
         onChange={(e) => setValue(e.target.value)}
         onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onCancel(); } }} />
       <button type="submit" className="lbtn lbtn--go">Guardar</button>

@@ -47,6 +47,18 @@ export const panel = {
   },
 };
 
+/* Hay un menu, una hoja o un dialogo abiertos, esten o no en la pila. */
+export const underOverlay = () => Boolean(document.querySelector(".sh, .pop"));
+
+/* Escape con la columna de escritorio a la vista: la cierra y gasta la tecla, en
+   vez de navegar. Antes van lo que haya encima y el campo en que se escribe. */
+export function escapePanel() {
+  const typing = document.activeElement?.matches?.("input:not([type=range]), textarea, select, [contenteditable]");
+  if (typing || underOverlay()) return false;
+  panel.close();
+  return true;
+}
+
 export function usePanel(select = (s) => s) {
   return useSyncExternalStore(panel.subscribe, () => select(state));
 }

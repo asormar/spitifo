@@ -92,18 +92,23 @@ describe("downloadTrack por la cola del servidor", () => {
 });
 
 describe("downloadTrack de fuente directa", () => {
-  it("sigue bajando en la misma peticion, sin tocar la cola", async () => {
-    fetchMock.mockImplementation(() =>
-      Promise.resolve(response({ filename: "directa.mp3", size_mb: 2, match: "match", real_title: "X" }))
+  it("entra en la cola como las demas, sin pedir antes la URL: asi tiene avance y se cancela", async () => {
+    const done = { filename: "directa.mp3", size_mb: 2, match: "match", real_title: "X" };
+    fetchMock.mockImplementation((url, init) =>
+      Promise.resolve(
+        init?.method === "POST"
+          ? response({ items: [{ id: "job99", key: "out99" }] })
+          : response({ items: [queuedItem("done", done)] })
+      )
     );
     const res = await downloadTrack(
-      { source: "archive", source_id: "a1", title: "Directa", audio_url: "https://archive.org/x.mp3" },
+      { source: "archive", source_id: "a1", title: "Directa", extra: { needs_resolve: true } },
       { query: "q" }
     );
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(String(fetchMock.mock.calls[0][0])).toContain("/api/download?");
-    expect(res).toEqual({ filename: "directa.mp3", size_mb: 2, match: "match", real_title: "X" });
-    expect(verdictStore.setFromDownload).toHaveBeenCalled();
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(String(url)).toContain("/api/downloads");
+    expect(JSON.parse(init.body).items[0].source).toBe("archive");
+    expect(res).toEqual(done);
   });
 });
 
@@ -123,14 +128,6 @@ describe("downloadTrack que falla sin llegar a la cola", () => {
     fetchMock.mockImplementation(() => Promise.reject(new TypeError("Failed to fetch")));
     await expect(downloadTrack(direct, { query: "q" })).rejects.toThrow("Failed to fetch");
     expect(job()).toMatchObject({ status: "error", error_code: "transient" });
-  });
-
-  it("el muro de verificacion conserva su motivo", async () => {
-    fetchMock.mockImplementation(() =>
-      Promise.resolve(response({ detail: "bot", code: "youtube_bot_check" }, false, 502))
-    );
-    await expect(downloadTrack(direct, { query: "q" })).rejects.toMatchObject({ cookies: true });
-    expect(job()).toMatchObject({ status: "error", error_code: "youtube_bot_check" });
   });
 
   it("si falla la resolucion previa, queda en error bajo la clave de la fila", async () => {
@@ -155,11 +152,14 @@ describe("downloadTrack que falla sin llegar a la cola", () => {
     await expect(downloadTrack(direct, { query: "q" })).rejects.toThrow("x");
     expect(job()?.status).toBe("error");
     let finish;
-    fetchMock.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    fetchMock.mockImplementation((url, init) =>
+      init?.method === "POST"
+        ? new Promise((resolve) => { finish = resolve; })
+        : Promise.resolve(response({ items: [queuedItem("done", { filename: "directa.mp3" })] })));
     const retry = downloadTrack(direct, { query: "q" });
     await vi.waitFor(() => expect(finish).toBeDefined());
     expect(job()).toBeUndefined();
-    finish(response({ filename: "directa.mp3", size_mb: 2 }));
+    finish(response({ items: [{ id: "job99", key: "out99" }] }));
     await retry;
     expect(job()).toBeUndefined();
   });

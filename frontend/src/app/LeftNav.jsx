@@ -1,6 +1,6 @@
 import { lazy, Suspense, useRef, useSyncExternalStore } from "react";
-import { songs } from "../listen/home.js";
-import { playlists, usePlaylists } from "../listen/playlists.js";
+import { plural, songs } from "../listen/home.js";
+import { membersOf, playlists, usePlaylists } from "../listen/playlists.js";
 import { useListen } from "../listen/ListenProvider.jsx";
 import BrandLogo from "./BrandLogo.jsx";
 import { ITEMS } from "./Nav.jsx";
@@ -65,7 +65,8 @@ function NavLists({ collapsed, openId, onOpen, onNew, onMenu, onDrop }) {
       onClick={() => onOpen(p.id)}
       onContextMenu={(e) => onMenu(p, e)}
       onDragOver={(e) => {
-        if (e.dataTransfer?.types.includes(DND)) {
+        /* Una carpeta guarda listas: soltarle canciones no hace nada. */
+        if (!p.is_folder && e.dataTransfer?.types.includes(DND)) {
           e.preventDefault();
           e.currentTarget.classList.add("is-over");
         }
@@ -73,7 +74,7 @@ function NavLists({ collapsed, openId, onOpen, onNew, onMenu, onDrop }) {
       onDragLeave={(e) => e.currentTarget.classList.remove("is-over")}
       onDrop={(e) => {
         e.currentTarget.classList.remove("is-over");
-        onDrop(e, p);
+        if (!p.is_folder) onDrop(e, p);
       }}
     >
       {collapsed && (
@@ -84,7 +85,7 @@ function NavLists({ collapsed, openId, onOpen, onNew, onMenu, onDrop }) {
         </span>
       )}
       <b>{p.name}</b>
-      <span>{songs(p.keys.length)}</span>
+      <span>{p.is_folder ? plural(membersOf(list, p).length, "lista", "listas") : songs(p.keys.length)}</span>
     </button>
   ));
 }
@@ -157,8 +158,14 @@ export default function LeftNav() {
     try {
       const song = JSON.parse(raw);
       if (!song.key) return;
-      playlists.addKeys(p.id, [song.key]);
-      ctx.show?.(`Añadido «${song.title}» a ${p.name}`);
+      /* Una fila elegida trae toda la seleccion (rows.jsx), ya sin resultados
+         de Buscar sin guardar; si no queda ninguna clave, no hay nada que añadir. */
+      const keys = song.keys ?? [song.key];
+      if (!keys.length) return;
+      const n = playlists.addKeys(p.id, keys);
+      ctx.show?.(!n
+        ? `Ya estaba en ${p.name}`
+        : n > 1 ? `Añadidas ${n} canciones a ${p.name}` : `Añadido «${song.title}» a ${p.name}`);
     } catch {
       /* Un arrastre de fuera de la app: no es una cancion nuestra. */
     }
@@ -235,7 +242,7 @@ export default function LeftNav() {
           className="leftnav__item rail__tip"
           aria-label="Abrir la guía"
           data-tip="Abrir la guía"
-          onClick={() => nav.openSettings("guide")}
+          onClick={nav.openGuide}
         >
           <Icon name="Question" size="lg" />
           <span className="leftnav__label">Guía</span>

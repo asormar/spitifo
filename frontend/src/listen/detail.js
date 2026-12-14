@@ -1,5 +1,6 @@
 import { savedEntry } from "../player/savedTrack.js";
 import { albumVerdict } from "./fileText.js";
+import { membersOf } from "./playlists.js";
 import { artistId, groupAlbums } from "./library.js";
 import { albumOrder, albumTone, entryTone, minutes, plural, songs, sortEntries, toneOf } from "./home.js";
 
@@ -12,7 +13,7 @@ import { albumOrder, albumTone, entryTone, minutes, plural, songs, sortEntries, 
    solo pinta lo que sale de aqui.
    ------------------------------------------------------------------------- */
 
-/* ok: { kind, name, artist, artistId, rows, albums, mins, tone, pl, gone }.
+/* ok: { kind, name, artist, artistId, rows, albums, mins, tone, pl, members, gone }.
    `rows` son las canciones que siguen en la biblioteca, en el orden de la
    pagina: las de un album por pista, las de un artista de la A a la Z, las de una
    lista en el orden de la lista (las claves que ya no estan se conservan en los
@@ -36,6 +37,7 @@ export function detailOf(view, { index, byKey, savedById, lists, listsReady, lis
       mins: minutes(rows),
       tone: rows.length ? entryTone(rows[0]) : toneOf(pl.name),
       pl,
+      members: membersOf(lists, pl),
       gone: pl.keys.length > 0 && !rows.length,
     };
   }
@@ -67,7 +69,7 @@ export function detailMeta(d, storage, disc) {
   const n = d.rows.length;
   const count = d.mins ? `${songs(n)}, ${d.mins} min` : songs(n);
   if (d.kind === "list") {
-    if (d.pl?.is_folder) return { who: "Carpeta", much: plural(d.pl.keys.length, "lista", "listas") };
+    if (d.pl?.is_folder) return { who: "Carpeta", much: plural(d.members.length, "lista", "listas") };
     return { who: "Tu lista", much: count };
   }
   if (d.kind === "album") {

@@ -249,10 +249,22 @@ describe("la tabla de la ficha se estrecha sin aplastar el título", () => {
     return n;
   };
 
-  it("la ficha y la tabla son contenedores y la portada pasa encima por debajo de 980 px", () => {
+  it("la ficha y la tabla son contenedores y la portada se encoge por debajo de 980 px", () => {
     expect(css).toMatch(/\.dpage\s*\{[^}]*container:\s*dpage \/ inline-size;/);
     expect(css).toMatch(/\.dmain\s*\{[^}]*container:\s*dtable \/ inline-size;/);
-    expect(container("dpage", "979.98")).toMatch(/\.dgrid\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\);/);
+    expect(container("dpage", "979.98")).toMatch(/\.dhero\s*\{[^}]*--hero-h:\s*180px;/);
+  });
+
+  /* G9: en una columna de 240 px un titulo largo se partia a mitad de palabra y
+     empujaba «Reproducir» fuera de la pantalla. */
+  it("en escritorio la portada va encima, con el título al lado y como mucho cuatro líneas", () => {
+    const pc = css.slice(css.indexOf("@media (--pc)"));
+    expect(css).not.toMatch(/grid-template-columns:\s*var\(--hero-h\)/);
+    expect(pc).toMatch(/\.dhero\s*\{[^}]*flex-direction:\s*row;/);
+    expect(pc.match(/\.dhero\s*\{[^}]*\}/)[0]).not.toMatch(/sticky/);
+    const title = css.match(/\.dhero h1\s*\{([^}]*)\}/)[1];
+    expect(title).toMatch(/overflow-wrap:\s*break-word;/);
+    expect(title).toMatch(/-webkit-line-clamp:\s*4;/);
   });
 
   it.each(TRAMOS)("por debajo de %s px se van %j, y el título y el álbum se quedan", (px, gone) => {
@@ -284,4 +296,16 @@ describe("la tabla de la ficha se estrecha sin aplastar el título", () => {
       if (kind === "alb") expect(await visible(<MissingRow num={3} title="Candy" table="alb" />, px)).toBe(cols);
     }
   );
+
+  it("en Todas tus canciones se va Verificación y después el álbum, sin dejar columnas vacías", async () => {
+    await act(() => render(<SortableHead kind="lib" sort={null} onSort={noop} />, dom.root));
+    const cells = dom.root.childNodes[0].childNodes;
+    const left = (gone) => cells.filter((c) => !gone.some((k) => c.has?.(k))).length;
+    const full = css.match(/\.srow--t\.srow--lib\s*\{[^}]*--cols:\s*([^;]+);/)[1];
+    const cols = (px) => container("ltable", px).match(/\.srow--t\.srow--lib\s*\{[^}]*--cols:\s*([^;]+);/)[1];
+    expect(left([])).toBe(tracks(full));
+    expect(left(["c-ver"])).toBe(tracks(cols("759.98")));
+    expect(left(["c-ver", "c-alb"])).toBe(tracks(cols("619.98")));
+    await act(() => render(null, dom.root));
+  });
 });

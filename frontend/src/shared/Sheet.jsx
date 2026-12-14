@@ -266,23 +266,35 @@ export default function Sheet({ title, onClose, anchor, sm, children }) {
 const GAP = 6;
 
 /* Puro: donde cae un popover de `width` junto al rectangulo `anchor` en una
-   ventana de vw x vh, con `natural` de alto sin recortar. */
-export function placePop({ anchor, vw, vh, natural, width = 300 }) {
+   ventana de vw x vh, con `natural` de alto sin recortar. Si no cabe entero ni
+   debajo ni encima pero si en la ventana, va al lado del boton y a su altura; solo
+   se recorta (y entonces desplaza) lo que no cabe en la ventana entera. Al puntero
+   (`point`) le basta con subir lo justo. */
+export function placePop({ anchor, vw, vh, natural, width = 300, point = false }) {
   const w = Math.min(width, vw - 16);
   const below = vh - (anchor.bottom + GAP) - 8;
   const above = anchor.top - GAP - 8;
-  const up = natural > below && above > below;
+  const fits = natural <= below;
+  const up = !point && !fits && natural <= above;
+  const side = !fits && !up;
+  /* Al lado: a la izquierda del boton si cabe, que los ⋯ van al final de su fila. */
+  const beside = anchor.left - GAP - w >= 8 ? anchor.left - GAP - w : anchor.right + GAP;
   return {
-    top: Math.max(8, up ? anchor.top - GAP - Math.min(natural, above) : anchor.bottom + GAP),
-    left: clamp(anchor.right - w, 8, Math.max(8, vw - w - 8)),
+    top: side
+      ? clamp(anchor.top, 8, Math.max(8, vh - 8 - natural))
+      : up ? anchor.top - GAP - natural : anchor.bottom + GAP,
+    left: clamp(side && !point ? beside : anchor.right - w, 8, Math.max(8, vw - w - 8)),
     width: w,
-    maxH: Math.max(140, up ? above : below),
+    maxH: side ? vh - 16 : up ? above : below,
     up,
   };
 }
 
 export function Popover({ anchor, point, onClose, rev, width = 300, children }) {
   const ref = useRef(null);
+  /* El boton que lo abrio puede irse (la fila se vuelve a pintar): vale quien
+     tenia el foco antes de que entrara en el menu. */
+  const opener = useRef(document.activeElement);
   const [pos, setPos] = useState(null);
 
   const place = useCallback(() => {
@@ -305,6 +317,7 @@ export function Popover({ anchor, point, onClose, rev, width = 300, children }) 
         vh: window.innerHeight,
         natural,
         width,
+        point: Boolean(point),
       })
     );
   }, [anchor, point, width]);
@@ -338,9 +351,10 @@ export function Popover({ anchor, point, onClose, rev, width = 300, children }) 
       document.removeEventListener("click", outside, true);
       document.removeEventListener("scroll", scrolled, true);
       /* El foco vuelve al boton, salvo que el toque fuera lo haya llevado a otro
-         control. */
+         control. Aqui el menu puede seguir en el documento, con el foco dentro. */
       const at = document.activeElement;
-      if ((!at || at === document.body) && anchor?.isConnected) anchor.focus({ preventScroll: true });
+      const back = anchor?.isConnected ? anchor : opener.current;
+      if ((!at || at === document.body || box.contains(at)) && back?.isConnected) back.focus({ preventScroll: true });
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

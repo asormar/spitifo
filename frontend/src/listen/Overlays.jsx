@@ -10,18 +10,22 @@ import FileSheet from "./FileSheet.jsx";
 import { albumId, artistId, rowArt } from "./library.js";
 import { artistView } from "./entityLinks.js";
 import { useSaved } from "./saved.js";
-import { deferredDelete } from "./deleteSong.js";
+import { deferredDelete, removeEntry } from "./deleteSong.js";
+import { songDeleteCopy } from "./deletion.js";
 import { PHOTO_ITEM, songMenuGroups } from "./songMenu.js";
 import { isAndroid, share } from "../shared/share.js";
 import { resultOf, savedEntry, tracksFor } from "../player/savedTrack.js";
 import { trackSpec } from "../download/albumText.js";
 import { queueStore } from "../download/queueStore.js";
 import PlaylistPicker from "./PlaylistPicker.jsx";
-import { playlists } from "./playlists.js";
+import { playlists, usePlaylists } from "./playlists.js";
+import { downloadPlaylist } from "./playlistExport.js";
+import { useListen } from "./ListenProvider.jsx";
 import { useSaveTarget } from "./saveSong.js";
 import ArtSheet from "./ArtSheet.jsx";
 import { songTarget } from "./artLogic.js";
 import { useNav } from "../app/useNav.js";
+import { pageOf, popThroughPage } from "../app/navigation.js";
 import { ITEMS } from "../app/Nav.jsx";
 import { closePlayer } from "../player/useDock.js";
 import { MenuBody, MenuSurface } from "../download/ResultMenu.jsx";
@@ -72,17 +76,25 @@ const LIST_ITEMS = [
   ["delete", "Trash", "Borrar lista", "bad"],
 ];
 
+/* Una carpeta no tiene canciones: ni portada, ni importar, ni exportar. */
+const FOLDER_ITEMS = [
+  ...LIST_ITEMS.slice(0, 2),
+  ["delete", "Trash", "Borrar carpeta", "bad", "Sus listas se quedan en tu biblioteca"],
+];
+
 /* El WebView de Android no tiene DownloadListener: esconder la opcion es mas
    honesto que bajar un archivo que nadie va a abrir. */
-export const listMenuItems = () => isAndroid()
-  ? LIST_ITEMS.filter(([kind]) => kind !== "export")
-  : LIST_ITEMS;
+export const listMenuItems = (folder) => folder
+  ? FOLDER_ITEMS
+  : isAndroid()
+    ? LIST_ITEMS.filter(([kind]) => kind !== "export")
+    : LIST_ITEMS;
 
 /* Los menus de album, de artista y de lista son planos: un solo grupo, sin
    etiqueta, con las filas y las teclas de los menus de cancion (MenuBody). */
 function FlatMenu({ items, label, onPick }) {
   const groups = [{
-    items: items.map(([kind, icon, text, tone]) => ({ kind, icon, text, danger: tone === "bad" })),
+    items: items.map(([kind, icon, text, tone, sub]) => ({ kind, icon, text, sub, danger: tone === "bad" })),
   }];
   return <MenuBody groups={groups} title={label} onPick={onPick} icon={Icon} />;
 }
@@ -90,7 +102,7 @@ function FlatMenu({ items, label, onPick }) {
 /* El menu del album lo pinta su pagina, igual que el de una lista. */
 export function AlbumMenu({ name, anchor, onClose, onPick, onPhoto }) {
   return (
-    <Popover anchor={anchor} onClose={onClose} width={232}>
+    <Popover anchor={anchor} onClose={onClose} width={272}>
       <MenuBody
         groups={ALBUM_GROUPS}
         title={name}
@@ -111,7 +123,7 @@ export function ArtistMenu({ name, anchor, onClose, onPhoto }) {
   );
 }
 
-/* Confirmacion de borrado de un album. Hoja de la app (no window.confirm), con
+/* Confirmacion de borrado de un album o de una cancion. Hoja de la app (no window.confirm), con
    el dialogo etiquetado por el titulo y el foco en la accion destructiva. */
 export function DeleteAlbumSheet({ copy, anchor, onClose, onConfirm }) {
   return (
@@ -124,14 +136,16 @@ export function DeleteAlbumSheet({ copy, anchor, onClose, onConfirm }) {
           </button>
         </div>
         <p className="delsh__body">{copy.body}</p>
-        <dl className="dfacts delsh__facts">
-          {copy.facts.map((fact) => (
-            <div key={fact.label}>
-              <dt>{fact.label}</dt>
-              <dd>{fact.value}</dd>
-            </div>
-          ))}
-        </dl>
+        {copy.facts && (
+          <dl className="dfacts delsh__facts">
+            {copy.facts.map((fact) => (
+              <div key={fact.label}>
+                <dt>{fact.label}</dt>
+                <dd>{fact.value}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
         <div className="delsh__acts">
           <button type="button" className="btn btn--ghost" data-autofocus onClick={onClose}>
             Cancelar
@@ -174,11 +188,40 @@ export function TrackMenu({ entry, anchor, point, onClose, onPick, closePlayer =
   );
 }
 
-export function ListMenu({ name, anchor, point, onClose, onPick }) {
+export function ListMenu({ name, folder, anchor, point, onClose, onPick }) {
   return (
-    <Popover anchor={anchor} point={point} onClose={onClose} width={232}>
-      <FlatMenu items={listMenuItems()} label={name} onPick={onPick} />
+    <Popover anchor={anchor} point={point} onClose={onClose} width={folder ? 272 : 232}>
+      <FlatMenu items={listMenuItems(folder)} label={name} onPick={onPick} />
     </Popover>
+  );
+}
+
+/* El menu de una lista del riel (clic derecho): no mueve la pagina de debajo.
+   Borrar y exportar se hacen aqui; lo demas se edita en la pagina de la lista,
+   que se abre con la opcion ya elegida (`act`). */
+export function RailMenu({ top }) {
+  const nav = useNav();
+  const { ctx } = useListen();
+  const pl = usePlaylists((s) => s.list.find((p) => p.id === top.key));
+  useEffect(() => {
+    if (!pl) nav.back();
+  }, [pl]);
+  if (!pl) return null;
+  const pick = (kind) => {
+    if (kind === "delete") {
+      /* Con su pagina siendo la de debajo, se cierra ella y todo lo que tenga
+         encima (Ajustes, este menu); con otra pagina debajo, solo el menu. */
+      const page = pageOf(nav.stack);
+      nav.pop(popThroughPage(nav.stack, page?.type === "list" && page.id === pl.id ? page : null));
+      playlists.drop(pl.id, ctx.show);
+      return;
+    }
+    nav.back();
+    if (kind === "export") downloadPlaylist(pl.id, ctx.show);
+    else nav.goTo("library", { type: "list", id: pl.id, act: kind });
+  };
+  return (
+    <ListMenu name={pl.name} folder={pl.is_folder} anchor={top.anchor} point={top.point} onClose={nav.back} onPick={pick} />
   );
 }
 
@@ -338,6 +381,20 @@ export default function Overlays({ top, byKey, entries, back, replace, goTo, goT
     return <FileSheet entry={entry} storage={storage} anchor={top.anchor} onClose={back} />;
   }
 
+  if (top.type === "delsong") {
+    return (
+      <DeleteAlbumSheet
+        copy={songDeleteCopy({ title: entry.title, storage })}
+        anchor={top.anchor}
+        onClose={back}
+        onConfirm={() => {
+          back();
+          removeEntry(entry, { show, hideKeys, restoreFiles, refreshLibrary: refresh });
+        }}
+      />
+    );
+  }
+
   const pick = (kind) => {
     if (kind === "closePlayer") {
       closePlayer();
@@ -371,6 +428,11 @@ export default function Overlays({ top, byKey, entries, back, replace, goTo, goT
       queueStore.enqueue({ items: [trackSpec(resultOf(entry.song), "")] });
       back();
       show(`Descargando «${entry.title}»`);
+      return;
+    }
+    if (kind === "remove" && entry.downloaded) {
+      /* La misma pregunta que el corazon. */
+      replace({ type: "delsong", key: entry.key, anchor: top.anchor });
       return;
     }
     if (kind === "undownload" || kind === "remove") {

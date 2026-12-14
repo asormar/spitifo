@@ -12,9 +12,9 @@ import {
   QUALITY_OPTIONS, formatForQuality, qualityHint, useDownloadFormat,
   useDownloadMedia, useDownloadQuality, useDownloadRoaming, useDownloadWifiOnly,
 } from "./downloadPrefs.js";
-import { requestFirstRun } from "../onboarding/firstRun.js";
 import { collapsedSetting } from "../app/desktop.js";
 import { installedLabel, newerLabel, useReleaseCheck } from "./releaseCheck.js";
+import { SwitchRow, radioKeys } from "./controls.jsx";
 import StorageSettings from "./StorageSettings.jsx";
 import PlaybackSettings from "./PlaybackSettings.jsx";
 import YouTubeCookies from "./YouTubeCookies.jsx";
@@ -54,35 +54,17 @@ const DATA_SOURCES = [
   ["ListenBrainz", "Los artistas similares que se recomiendan."],
 ];
 
-/* Un grupo de chips que funciona como radio: uno activo, y el tabindex entra
-   solo por el elegido. */
-function SwitchRow({ label, note, checked, onChange }) {
-  return (
-    <div className="settings__row settings__switch-row">
-      <div>
-        <p className="settings__label">{label}</p>
-        <p className="settings__note">{note}</p>
-      </div>
-      <button
-        type="button"
-        role="switch"
-        aria-checked={checked}
-        aria-label={label}
-        className={`settings__switch ${checked ? "is-on" : ""}`}
-        onClick={() => {
-          onChange(!checked);
-          window.dispatchEvent(new Event("spitifo-network"));
-        }}
-      >
-        <span />
-      </button>
-    </div>
-  );
-}
+/* La cola de descargas relee el tipo de red al cambiar uno de estos dos. */
+const onNetwork = (set) => (on) => {
+  set(on);
+  window.dispatchEvent(new Event("spitifo-network"));
+};
 
+/* Un grupo de chips que funciona como radio: uno activo, y el tabindex entra
+   solo por el elegido; dentro, las flechas. */
 function ChipRadio({ label, options, value, onPick }) {
   return (
-    <div className="chips" role="radiogroup" aria-label={label}>
+    <div className="chips" role="radiogroup" aria-label={label} onKeyDown={radioKeys}>
       {options.map((option) => (
         <button
           key={option.id}
@@ -109,8 +91,6 @@ export default function SettingsView({ active, focus, onClose, onChanged }) {
   const storageHeadRef = useRef(null);
   const cookiesRef = useRef(null);
   const cookiesHeadRef = useRef(null);
-  const guideRef = useRef(null);
-  const guideHeadRef = useRef(null);
   const coversHeadRef = useRef(null);
   const [theme, chooseTheme] = useTheme();
   const [hapticsOn, setHaptics] = useHaptics();
@@ -155,9 +135,7 @@ export default function SettingsView({ active, focus, onClose, onChanged }) {
     const target =
       focus === "cookies"
         ? { box: cookiesRef, head: cookiesHeadRef }
-        : focus === "guide"
-          ? { box: guideRef, head: guideHeadRef }
-          : { box: storageRef, head: storageHeadRef };
+        : { box: storageRef, head: storageHeadRef };
     if (!target.box.current) return;
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     target.box.current.scrollIntoView({ block: "start", behavior: reduce ? "auto" : "smooth" });
@@ -228,24 +206,12 @@ export default function SettingsView({ active, focus, onClose, onChanged }) {
           Biblioteca
         </h2>
         <div className="settings__card">
-          <div className="settings__row settings__switch-row">
-            <div>
-              <p className="settings__label">Descargar todo lo que guardo</p>
-              <p className="settings__note">
-                Al guardar una canción también se bajará a este dispositivo. Lo que ya esté descargado no se vuelve a bajar.
-              </p>
-            </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={autoDownload}
-              aria-label="Descargar todo lo que guardo"
-              className={`settings__switch ${autoDownload ? "is-on" : ""}`}
-              onClick={() => setAutoDownload(!autoDownload)}
-            >
-              <span />
-            </button>
-          </div>
+          <SwitchRow
+            label="Descargar todo lo que guardo"
+            note="Al guardar una canción también se bajará a este dispositivo. Lo que ya esté descargado no se vuelve a bajar."
+            checked={autoDownload}
+            onChange={setAutoDownload}
+          />
         </div>
       </section>
 
@@ -293,13 +259,13 @@ export default function SettingsView({ active, focus, onClose, onChanged }) {
             label="Descargar solo con Wi-Fi"
             note="En datos móviles la descarga espera y dice «Esperando Wi-Fi»."
             checked={wifiOnly}
-            onChange={setWifiOnly}
+            onChange={onNetwork(setWifiOnly)}
           />
           <SwitchRow
             label="Permitir descargas en roaming"
             note="Si lo apagas, no se descarga con datos del exterior."
             checked={roaming}
-            onChange={setRoaming}
+            onChange={onNetwork(setRoaming)}
           />
           <p className="settings__note">
             Los cambios del índice se agrupan: una versión antigua puede ver la biblioteca hasta 5 minutos atrasada.
@@ -351,19 +317,12 @@ export default function SettingsView({ active, focus, onClose, onChanged }) {
         </div>
       </section>
 
-      <section className="settings__sec" ref={guideRef} aria-labelledby="settings-guide">
-        <h2 id="settings-guide" ref={guideHeadRef} tabIndex={-1} className="settings__h">
+      <section className="settings__sec" aria-labelledby="settings-guide">
+        <h2 id="settings-guide" className="settings__h">
           Guía
         </h2>
         <div className="settings__card">
-          <button
-            type="button"
-            className="settings__act"
-            onClick={() => {
-              requestFirstRun();
-              nav.goTab("home");
-            }}
-          >
+          <button type="button" className="settings__btn settings__btn--ghost" onClick={nav.openGuide}>
             Ver cómo funciona spitifo
           </button>
         </div>
@@ -389,16 +348,19 @@ export default function SettingsView({ active, focus, onClose, onChanged }) {
         <h2 id="settings-about" className="settings__h">
           Acerca de la app
         </h2>
-        <div className="settings__card">
+        <div className="settings__card" aria-live="polite">
           <div className="settings__about">
             <Icon name="GearSix" size="md" />
             <div className="settings__aboutinfo">
               <p className="settings__label">{installedLabel(APP_VERSION)}</p>
-              {release.state === "current" && (
+              {!release.checking && release.state === "current" && (
                 <p className="settings__aboutok">
                   <Icon name="CheckCircle" size="sm" />
                   Tienes la última versión
                 </p>
+              )}
+              {!release.checking && release.state === "offline" && (
+                <p className="settings__note">No se pudo comprobar si hay una versión nueva.</p>
               )}
             </div>
             <button
@@ -410,7 +372,7 @@ export default function SettingsView({ active, focus, onClose, onChanged }) {
               {release.checking ? "Buscando…" : "Buscar actualizaciones"}
             </button>
           </div>
-          {release.state === "newer" && (
+          {!release.checking && release.state === "newer" && (
             <div className="settings__update">
               <Icon name="ArrowCircleUp" size="md" />
               <div className="settings__updateinfo">

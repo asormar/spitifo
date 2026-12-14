@@ -1,8 +1,9 @@
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 import { engine } from "../player/engine.js";
 import { queueNote } from "../player/nowInfo.js";
 import { useEngine } from "../player/useEngine.js";
 import VirtualList from "./VirtualList.jsx";
+import { useShow } from "./Notice.jsx";
 import { QueueRow } from "./rows.jsx";
 import { useDragSort } from "./useDragSort.js";
 
@@ -40,6 +41,12 @@ export default function QueueList({ active, scroller }) {
     watch: queue,
   });
 
+  const show = useShow();
+  const now = useRef(null);
+  /* Quitar una o vaciarla: el mismo aviso con Deshacer que el resto. `undo` es
+     lo que devuelve el motor, o false si no quito nada. */
+  const removed = (text, undo) => undo && show?.(text, { label: "Deshacer", run: undo });
+
   if (!track) {
     return <p className="lnote">La cola está vacía. Toca una canción para empezar.</p>;
   }
@@ -47,10 +54,21 @@ export default function QueueList({ active, scroller }) {
   return (
     <>
       <h2 className="llabel">Sonando</h2>
-      <div className="qnow">
+      <div className="qnow" ref={now}>
         <QueueRow track={track} pos={index} now />
       </div>
-      <h2 className="llabel">A continuación</h2>
+      <div className="qhead">
+        <h2 className="llabel">A continuación</h2>
+        {upcoming.length > 0 && (
+          <button type="button" className="ncard__go" onClick={() => {
+            /* El boton se va con la cola: el foco pasa a la que suena. */
+            now.current?.querySelector?.("button")?.focus({ preventScroll: true });
+            removed("Se vació la cola", engine.clearUpcoming());
+          }}>
+            Vaciar cola
+          </button>
+        )}
+      </div>
       {upcoming.length ? (
         <VirtualList
           active={active}
@@ -71,6 +89,7 @@ export default function QueueList({ active, scroller }) {
                 dragging={sort.isDragged(pos)}
                 handleRef={sort.handleRef(item.key)}
                 handleProps={sort.handlePropsFor(item.key, pos)}
+                onRemove={(i) => removed(`Se quitó «${item.title}» de la cola`, engine.removeAt(i))}
               />
             );
           }}

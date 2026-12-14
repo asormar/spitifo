@@ -11,7 +11,7 @@ import { albumSource, artistSource, sameSource } from "./library.js";
 import { openNewList } from "./newList.js";
 import { useMore } from "./useMore.js";
 import { libraryView, viewOf, withView, foldersOf, looseOf } from "./libraryView.js";
-import { playlists } from "./playlists.js";
+import { membersOf, playlists, usePlaylists } from "./playlists.js";
 import { useSaved } from "./saved.js";
 import { ListMosaic, NameField } from "./PlaylistPicker.jsx";
 import { FolderRow, ViewSwitch } from "./PlaylistTools.jsx";
@@ -75,8 +75,9 @@ const NewListRow = ({ ctx }) => (
 
 function LibraryRow({ list, byKey, savedById, ctx }) {
   const total = list.keys.filter((k) => byKey.has(k) || savedById.has(k)).length;
+  const members = usePlaylists((s) => membersOf(s.list, list).length);
   const sub = list.is_folder
-    ? `Carpeta · ${plural(list.keys.length, "lista", "listas")}`
+    ? `Carpeta · ${plural(members, "lista", "listas")}`
     : `Lista · ${songs(total)}`;
   return (
     <Row name={list.name} sub={sub} source={list.is_folder ? null : `list:${list.name}`}
@@ -134,7 +135,6 @@ export default function LibraryHome({ model, ctx }) {
   const setView = (next) => setMap(withView(map, tab, next));
   const [naming, setNaming] = useState(false);
   const count = libraryCounts(index, lists);
-  const nLists = listsReady ? count.lists : "–";
   const open = (what) => () => ctx.open({ type: "all", what });
 
   const allSongs = (
@@ -151,11 +151,13 @@ export default function LibraryHome({ model, ctx }) {
   const cards = useMemo(() => libraryGrid(index, looseOf(lists), kind), [index, lists, kind]);
   const artists = useMemo(() => topArtists(index.artists, PHONE_SHELF), [index]);
   const folders = useMemo(() => foldersOf(lists), [lists]);
+  const nLists = listsReady ? count.lists - folders.length : "–";
   const albums = index.albums.slice(0, PHONE_SHELF);
   const newFolder = (name) => {
     const id = playlists.createFolder(name);
-    if (id) ctx.show(`Carpeta «${name}» creada`);
     setNaming(false);
+    /* Si el servidor no la crea, el aviso lo pone el almacen. */
+    if (id) playlists.settled(id).then((ok) => ok && ctx.show(`Carpeta «${name}» creada`));
   };
 
   const folderRow = (
@@ -163,13 +165,13 @@ export default function LibraryHome({ model, ctx }) {
       onNew={() => setNaming(true)} />
   );
   const folderField = naming && (
-    <NameField label="Nombre de la nueva carpeta" submit="Crear"
+    <NameField label="Nombre de la nueva carpeta" placeholder="Nombre de la carpeta" submit="Crear"
       onSubmit={newFolder} onCancel={() => setNaming(false)} />
   );
 
   const carpetasHead = () => (
     <div className="shead">
-      <h2>Carpetas</h2>
+      <h2 className="sh2">Carpetas</h2>
       <ViewSwitch view={view} onChange={setView} />
     </div>
   );
@@ -211,7 +213,7 @@ export default function LibraryHome({ model, ctx }) {
               {label}
               {id !== "all" && (
                 <span className="chip__n">
-                  {{ lists: count.lists - folders.length, artists: count.artists, albums: count.albums }[id]}
+                  {{ lists: nLists, artists: count.artists, albums: count.albums }[id]}
                 </span>
               )}
             </button>

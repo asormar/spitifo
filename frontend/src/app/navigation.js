@@ -156,16 +156,30 @@ export function modeDirection(from, to) {
    archivo de una cancion (no es la "ficha" de un resultado de Buscar).
    "downmenu" es el menu ⋯ de la ficha del album, de sus canciones y del artista.
    "almenu" y "aldel" son el menu del album y su hoja de confirmacion de borrado.
+   "delsong" es la pregunta antes de quitar una cancion que tiene archivo.
    "art" es la hoja "Foto de..." de una cancion, un album o un artista.
+   "rlmenu" es el menu de una lista del riel (clic derecho).
    Todas viven en la pila para que atras, Escape y el atras de Android las
    cierren, pero la pantalla sigue a la vista debajo, sin pagina propia. */
-const OVERLAYS = new Set(["menu", "picker", "lmenu", "file", "almenu", "aldel", "artmenu", "art", "npmenu"]);
+const OVERLAYS = new Set(["menu", "picker", "lmenu", "file", "almenu", "aldel", "delsong", "artmenu", "art", "npmenu", "rlmenu"]);
 /* "albumsheet" es la ficha de un album de Buscar; "descargas" es la hoja de la
    cola que abre la pildora del shell; "discsheet" es la lista de discografia
    del artista; "filters" es la hoja «Filtros» de Buscar. Son hojas, no paginas ("album" ya es la pagina de un album de
    la biblioteca): no esconden la pantalla de debajo ni cuentan para el scroll
    recordado. */
-const PAGE_HIDDEN = new Set([SETTINGS, "search", "ficha", "resmenu", "resmore", "downmenu", "albumsheet", "descargas", "discsheet", "filters", ...OVERLAYS]);
+/* "guide" es la guia («?»): se abre sobre cualquier pantalla, tambien Ajustes. */
+const GUIDE = "guide";
+const PAGE_HIDDEN = new Set([GUIDE, SETTINGS, "search", "ficha", "resmenu", "resmore", "downmenu", "albumsheet", "descargas", "discsheet", "filters", ...OVERLAYS]);
+
+/* La entrada que decide la pantalla: la primera desde arriba que no sea una
+   capa (hoja, menu o la guia, PAGE_HIDDEN salvo Ajustes, que si es pantalla).
+   Asi una capa sobre Ajustes no cambia la pantalla de debajo. */
+export function screenTop(stack) {
+  for (let i = stack.length - 1; i >= 0; i--) {
+    if (stack[i].type === SETTINGS || !PAGE_HIDDEN.has(stack[i].type)) return stack[i];
+  }
+  return undefined;
+}
 
 /* Un menu u hoja de la biblioteca (no una pagina). */
 export const isOverlay = (type) => OVERLAYS.has(type);
@@ -181,6 +195,14 @@ export function pageOf(stack) {
     if (!PAGE_HIDDEN.has(stack[i].type)) return stack[i];
   }
   return null;
+}
+
+/* Cuantas entradas hay que quitar para cerrar una pagina y todo lo que tenga
+   encima (Ajustes, menus): desde ella hasta la cima. Sin ella en la pila, solo
+   la de arriba. */
+export function popThroughPage(stack, page) {
+  const at = page ? stack.lastIndexOf(page) : -1;
+  return at < 0 ? 1 : stack.length - at;
 }
 
 /* La pila que ve la pestana `id`: la de la activa y ninguna en las demas. */
@@ -220,7 +242,7 @@ export const truncate = (stack, depth) =>
 /* Clave del scroll recordado: la raiz de cada pestana, cada pagina por
    separado y Ajustes. */
 export function viewKey(tab, stack) {
-  if (stack[stack.length - 1]?.type === SETTINGS) return SETTINGS;
+  if (screenTop(stack)?.type === SETTINGS) return SETTINGS;
   const page = pageOf(stack);
   return page ? `${tab}/${page.type}:${page.what ?? page.id ?? ""}` : tab;
 }
@@ -251,21 +273,8 @@ export const aboveNp = (stack, npDepth) => stack.length > npDepth;
    que la cierre. */
 export const npCloseDelta = (stackDepth, npDepth) => Math.max(0, stackDepth - npDepth) + 1;
 
-/* Un swipe horizontal de verdad: suficiente recorrido, mas horizontal que
-   vertical y rapido. Devuelve el indice destino o null si no aplica. */
-export function swipeTarget({ dx = 0, dy = 0, dt = Number.POSITIVE_INFINITY } = {}, index, count) {
-  if (!Number.isInteger(count) || count < 1) return null;
-  if (!Number.isInteger(index) || index < 0 || index >= count) return null;
-  if (!Number.isFinite(dx) || !Number.isFinite(dy) || !Number.isFinite(dt)) return null;
-  if (dt > 600) return null;
-  if (Math.abs(dx) < 60) return null;
-  if (Math.abs(dx) < 1.5 * Math.abs(dy)) return null;
-  const next = dx < 0 ? index + 1 : index - 1;
-  return next >= 0 && next < count ? next : null;
-}
-
 /* Zonas que ya usan el gesto horizontal para lo suyo (barra de progreso,
-   carruseles, menus o el video). El swipe no puede nacer ahi. */
+   carruseles, menus o el video). Tirar para recargar no puede nacer ahi. */
 export const NO_SWIPE = Object.freeze([
   "[data-no-swipe]",
   "input",
@@ -283,19 +292,4 @@ const NO_SWIPE_SELECTOR = NO_SWIPE.join(",");
 export function canStartSwipe(target) {
   if (!target || typeof target.closest !== "function") return true;
   return !target.closest(NO_SWIPE_SELECTOR);
-}
-
-/* 20 dp de borde cedidos al gesto de atras de Android (Decision 1). Con
-   viewport a escala 1 un dp CSS equivale a un dp del sistema; el escalado de
-   fuentes ya entra en la medida del rectangulo. El swipe de modos ignora el
-   toque que nace ahi: en ese borde solo manda el atrás del sistema. */
-export const SWIPE_EDGE = 20;
-
-export function inSwipeEdge(x, rect, edge = SWIPE_EDGE) {
-  if (!rect || !Number.isFinite(x)) return false;
-  const left = Number.isFinite(rect.left) ? rect.left : 0;
-  const right = Number.isFinite(rect.right)
-    ? rect.right
-    : left + (globalThis.innerWidth || 0);
-  return x <= left + edge || x >= right - edge;
 }

@@ -9,6 +9,8 @@ import { share } from "../shared/share.js";
 import { usePc } from "../shared/viewport.js";
 import "../shared/pinkPlay.css";
 import { useNav } from "../app/useNav.js";
+import { selection, useSelectionScope } from "../app/selection.js";
+import { pageOf, popThroughPage } from "../app/navigation.js";
 import { keyUrl } from "../shared/api.js";
 import { crossGo } from "../app/crossMode.js";
 import { artistView, fetchArtistGenres, relatedArtists } from "./entityLinks.js";
@@ -28,8 +30,8 @@ import { deferredDelete } from "./deleteSong.js";
 import { Back, useFocusBack } from "./Pages.jsx";
 import { NameField } from "./PlaylistPicker.jsx";
 import { ArtistMenu } from "./Overlays.jsx";
-import { BulkBar, CoverSheet, DescriptionField, DuplicateSheet, ImportSheet, PickListSheet, PlaylistToolbar, SortableHead, coverCandidates } from "./PlaylistTools.jsx";
-import { cycleSort, filterRows, libraryOrder, membersOf, mosaicSources, sortRows, withOrder } from "./libraryView.js";
+import { CoverSheet, DescriptionField, DuplicateSheet, FolderSheet, ImportSheet, PlaylistToolbar, SortableHead, coverCandidates } from "./PlaylistTools.jsx";
+import { cycleSort, filterRows, foldersOf, libraryOrder, mosaicSources, sortRows, withOrder } from "./libraryView.js";
 import { duplicatesIn } from "./playlists.js";
 import PlaylistSongs from "./PlaylistSongs.jsx";
 import ListAdd from "./ListAdd.jsx";
@@ -105,8 +107,8 @@ function Gone({ d, backRef, ctx, nav, pc }) {
             <>
               Esta lista ya no existe.
               <br />
-              <button type="button" className="vf" onClick={() => nav.goTab("home")}>
-                Vuelve a Inicio
+              <button type="button" className="vf" onClick={ctx.back}>
+                Volver
               </button>
             </>
           ) : (
@@ -169,6 +171,9 @@ export function ListDownload({ rows, pl, ctx, disabled }) {
   );
 }
 
+/* Las vistas cuyo `act` ya se abrio. */
+const acted = new WeakSet();
+
 export default memo(function DetailPage({ view, index, byKey, savedById, lists, listsReady, storage, active, ctx }) {
   const nav = useNav();
   const pc = usePc();
@@ -177,7 +182,7 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
   const moreRef = useRef(null);
   const [naming, setNaming] = useState(false);
   /* Herramientas de la ficha: la barra se pega al bajar, la tabla ordena,
-     la lista se busca y se filtra, y se pueden marcar canciones en bloque. */
+     la lista se busca y se filtra. Lo elegido vive en app/selection.js. */
   const [scrolled, setScrolled] = useState(false);
   const [query, setQuery] = useState("");
   const [filters, setFilters] = useState([]);
@@ -185,9 +190,6 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
   const [orders, setOrders] = libraryOrder.use();
   const sort = orders[view.id] ?? null;
   const setSort = (next) => setOrders(withOrder(orders, view.id, next));
-  const [picked, setPicked] = useState([]);
-  /* «Seleccionar»: las casillas salen aunque no haya nada elegido. */
-  const [selecting, setSelecting] = useState(false);
   const [sheet, setSheet] = useState(null);
   const [dup, setDup] = useState(null);
   const [descEdit, setDescEdit] = useState(false);
@@ -198,18 +200,45 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
   useEffect(() => {
     if (wantsAdding(view)) setAddingId(view.id);
   }, [view]);
-  const listRef = useRef(null);
 
   useEffect(() => {
     setQuery("");
     setFilters([]);
-    setPicked([]);
-    setSelecting(false);
     setSheet(null);
     setDup(null);
     setDescEdit(false);
     setScrolled(false);
   }, [view.id]);
+
+  /* Lo que abre cada opcion del menu. Desde el riel la vista llega con ella
+     (`act`), una sola vez: volver a la pagina no la repite. */
+  const runAct = (kind) => {
+    if (kind === "rename") setNaming(true);
+    else if (kind === "description") setDescEdit(true);
+    else setSheet(kind);
+  };
+  useEffect(() => {
+    if (!view.act || acted.has(view)) return;
+    acted.add(view);
+    runAct(view.act);
+  }, [view]);
+
+  /* «Nueva lista» abre la pagina sin esperar al servidor: si este no la crea, se
+     vuelve adonde se estaba (el aviso lo pone el almacen). */
+  useEffect(() => {
+    if (!view.adding) return undefined;
+    let live = true;
+    playlists.settled(view.id).then((ok) => {
+      const stack = nav.getStack();
+      const at = stack.indexOf(view);
+      if (ok || !live || at < 0) return;
+      nav.pop(stack.length - at);
+      if (view.back && view.back !== "library") nav.goTab(view.back);
+    });
+    return () => {
+      live = false;
+    };
+  }, [view]);
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 160);
@@ -367,6 +396,8 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
   const album = kind === "album";
   const artist = kind === "artist";
   const isList = kind === "list";
+  const folder = isList && pl.is_folder;
+  const inFolder = isList && lists.find((p) => p.id === pl.folder_id);
   const albumRows = merged?.rows ?? null;
   const noSongs = !rows.length;
   const empty = album ? !albumRows?.length : !rows.length;
@@ -398,16 +429,21 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
     ? null
     : { key, dir: 1 });
 
-  /* Selección múltiple: una sola escritura con el keys final. */
-  const selectedKeys = picked.filter((k) => pl?.keys.includes(k));
-  const togglePick = (key, on) =>
-    setPicked((cur) => (on ? [...new Set([...cur, key])] : cur.filter((k) => k !== key)));
-  const selectAll = (on) => setPicked(on ? shownRows.map((e) => e.key) : []);
-  const selectMode = selecting || picked.length > 0;
-  const endSelect = () => { setPicked([]); setSelecting(false); };
-  const selectFor = (entry) => selectMode
-    ? { checked: picked.includes(entry.key), onChange: (on) => togglePick(entry.key, on) }
-    : undefined;
+  /* Quitar las elegidas (la barra y Supr): una sola escritura con el keys final.
+     Deshacer solo devuelve las quitadas (con su sitio), sin pisar lo que se
+     haya añadido o reordenado entre medias. */
+  const removePicked = () => {
+    const picked = selection.get().map((e) => e.key);
+    const stopped = pl.keys
+      .map((key, at) => ({ key, at }))
+      .filter(({ key }) => picked.includes(key));
+    const n = playlists.removeKeys(pl.id, picked);
+    selection.clear();
+    if (n) ctx.show(`${n} ${n === 1 ? "canción quitada" : "canciones quitadas"} de «${pl.name}»`, {
+      label: "Deshacer", run: () => playlists.restoreKeys(pl.id, stopped),
+    });
+  };
+  useSelectionScope(active, shownSongs, isList ? removePicked : undefined);
 
   /* Un aviso ANTES de escribir cuando algo ya estaba en la lista de destino. */
   const writeWithDuplicates = (target, keys, apply, message) => {
@@ -434,13 +470,17 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
      id, nombre y canciones); cierra el menu y la pagina de una vez. */
   const top = isList && nav.stack.at(-1);
   const deleteList = () => {
-    playlists.remove(pl.id);
-    nav.pop(2);
-    ctx.show(`Lista «${pl.name}» borrada`, { label: "Deshacer", run: () => playlists.undoRemove(pl) });
+    playlists.drop(pl.id, ctx.show);
+    /* El menu y la pagina, y lo que haya entre medias (un Ajustes abierto). */
+    const page = pageOf(nav.stack);
+    nav.pop(popThroughPage(nav.stack, page?.type === "list" && page.id === pl.id ? page : null));
   };
 
   /* Quitar una cancion se deshace: vuelve a su sitio de antes en la lista. */
-  const removeSong = (entry) => playlists.dropKey(pl.id, entry.key, ctx.show);
+  const removeSong = (entry) => {
+    if (selection.has(entry.key)) selection.toggle(entry);
+    playlists.dropKey(pl.id, entry.key, ctx.show);
+  };
 
   /* En escritorio "Volver" no se ve: el foco vuelve a los puntos. */
   const endNaming = () => {
@@ -475,14 +515,14 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
           <Icon name={onAir ? "Pause" : "Play"} size="md" weight="fill" />
         </button>
       )}
-      slot={isList && <ListDownload rows={rows} pl={pl} ctx={ctx} disabled={noSongs} />}
+      slot={isList && !folder && <ListDownload rows={rows} pl={pl} ctx={ctx} disabled={noSongs} />}
       name={name}
-      onShare={doShare}
+      onShare={folder ? null : doShare}
       onMore={naming ? null : openMore}
       moreRef={moreRef}
     />
   );
-  const acts = <PlayActions playing={onAir} onPlay={play} onShuffle={shuffle} disabled={noSongs} />;
+  const acts = !folder && <PlayActions playing={onAir} onPlay={play} onShuffle={shuffle} disabled={noSongs} />;
   /* El album nombra a su artista (con su foto, si la hay) y el ano del disco. */
   const meta = (
     <MetaLine
@@ -499,11 +539,16 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
 
   const kindOf = isList ? "lst" : album ? "alb" : "trk";
   const tableKind = pc ? kindOf : undefined;
-  const folderMembers = isList && pl.is_folder ? membersOf(lists, pl) : [];
   const searchSongs = () => nav.goTab("search");
   /* Una lista vacia es solo el buscador (nada que filtrar ni ordenar); con
      canciones, el buscador se abre con «Añadir canciones». */
   const adding = addingId === view.id;
+  const addOpen = (
+    <button type="button" className="lbtn ladd__open" onClick={() => setAddingId(view.id)}>
+      <Icon name="Plus" size="sm" />
+      Añadir canciones
+    </button>
+  );
   /* Un solo sitio para el buscador: al entrar la primera cancion la lista deja
      de estar vacia y el buscador sigue montado (con su texto y sus resultados). */
   const tracks = isList && (
@@ -511,31 +556,17 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
       {empty || adding ? (
         <ListAdd pl={pl} index={index} byKey={byKey} savedById={savedById} show={ctx.show}
           onAdded={() => setAddingId(view.id)} onClose={empty ? undefined : () => { closeAdding(view); setAddingId(null); }} />
-      ) : (
-        <button type="button" className="lbtn ladd__open" onClick={() => setAddingId(view.id)}>
-          <Icon name="Plus" size="sm" />
-          Añadir canciones
-        </button>
-      )}
+      ) : !pc && addOpen}
       {!empty && (
         <PlaylistToolbar
+          lead={pc && !adding && addOpen}
           query={query} onQuery={setQuery}
           filters={filters} onFilter={setFilters}
           sort={sort} onSort={onSortMenu}
-          selecting={selecting} onSelecting={(on) => (on ? setSelecting(true) : endSelect())}
         />
       )}
     </>
   );
-  const bulkRemove = () => {
-    const before = [...pl.keys];
-    const n = playlists.removeKeys(pl.id, selectedKeys);
-    endSelect();
-    if (n) ctx.show(`${n} ${n === 1 ? "canción quitada" : "canciones quitadas"}`, {
-      label: "Deshacer", run: () => playlists.replaceKeys(pl.id, before),
-    });
-  };
-
   const body = empty ? (
     isList ? (
       d.gone && <p className="lnote">Ninguna canción de esta lista sigue en tu biblioteca.</p>
@@ -554,9 +585,7 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
   ) : (
     <>
       {pc && (
-        <SortableHead kind={kindOf} sort={sort} onSort={onSortColumn} sticky
-          bulk={isList && selectMode} onSelectAll={isList ? selectAll : undefined}
-          allSelected={picked.length > 0 && picked.length === shownRows.length} />
+        <SortableHead kind={kindOf} rows={shownSongs} sort={sort} onSort={onSortColumn} sticky />
       )}
       <div className={album ? "tcard tcard--album" : "tcard"} aria-busy={loadingTracks || undefined}>
         {tracklistId && (
@@ -573,7 +602,6 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
             from={from}
             table={tableKind}
             onRemove={removeSong}
-            selectFor={selectFor}
             draggable={!sort?.key}
           />
         ) : album ? (
@@ -621,30 +649,20 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
         )}
         {loadingTracks && skeleton(pendingRows)}
       </div>
-      {isList && (
-        <BulkBar count={picked.length} shown={selectMode} onAdd={() => setSheet("add")}
-          onRemove={bulkRemove} onCancel={endSelect} />
-      )}
     </>
   );
 
   const menu = top?.type === "lmenu" && top.key === pl.id && (
     <ListMenu
       name={pl.name}
+      folder={folder}
       anchor={top.anchor}
       onClose={nav.back}
       onPick={(kindPicked) => {
-        if (kindPicked === "rename") { nav.back(); setNaming(true); }
-        else if (kindPicked === "delete") deleteList();
-        else if (kindPicked === "export") {
-          nav.back();
-          downloadPlaylist(pl.id, ctx.show);
-        }
-        else {
-          nav.back();
-          if (kindPicked === "description") setDescEdit(true);
-          else setSheet(kindPicked);
-        }
+        if (kindPicked === "delete") return deleteList();
+        nav.back();
+        if (kindPicked === "export") downloadPlaylist(pl.id, ctx.show);
+        else runAct(kindPicked);
       }}
     />
   );
@@ -745,18 +763,11 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
     writeWithDuplicates(pl, keys, (final) => playlists.addKeys(pl.id, final),
       `Importadas ${keys.length} ${keys.length === 1 ? "canción" : "canciones"}`);
   };
-  const addToTarget = (target) => {
-    setSheet(null);
-    writeWithDuplicates(target, selectedKeys,
-      (keys) => playlists.addKeys(target.id, keys),
-      `Añadidas a «${target.name}»`);
-    endSelect();
-  };
   const moveToFolder = (folder) => {
-    playlists.addToFolder(folder.id, [pl.id]);
-    playlists.edit(pl.id, { folder_id: folder.id });
     setSheet(null);
-    ctx.show(`«${pl.name}» movida a «${folder.name}»`);
+    if (folder.id === (pl.folder_id || "")) return;
+    playlists.moveToFolder(pl.id, folder.id);
+    ctx.show(folder.id ? `«${pl.name}» movida a «${folder.name}»` : `«${pl.name}» ya no está en una carpeta`);
   };
 
   if (artist) {
@@ -768,7 +779,7 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
             round
             tone={tone}
             art={<Cover tone={tone} label={name} src={coverOf(rows)} target={view.id} round />}
-            title={<h1>{name}</h1>}
+            title={<h1 title={name}>{name}</h1>}
             meta={meta}
             acts={acts}
           />
@@ -838,7 +849,7 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
      sin ninguna, el mosaico de tonos de siempre. */
   const covers = distinctCovers(coverSources);
   const art = isList ? (
-    pl.is_folder ? (
+    folder ? (
       <span className="dcv dcv--folder" aria-hidden="true"><Icon name="Folder" weight="fill" size="xl" /></span>
     ) : pl.cover_key ? (
       <span className="dcv dcv--cover"><img src={keyUrl(pl.cover_key)} alt="" /></span>
@@ -855,7 +866,8 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
   const title = naming && isList ? (
     <NameField
       value={pl.name}
-      label="Nuevo nombre de la lista"
+      label={`Nuevo nombre de la ${folder ? "carpeta" : "lista"}`}
+      placeholder={`Nombre de la ${folder ? "carpeta" : "lista"}`}
       submit="Guardar"
       onSubmit={(next) => {
         playlists.rename(pl.id, next);
@@ -864,18 +876,18 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
       onCancel={endNaming}
     />
   ) : (
-    <h1>{name}</h1>
+    <h1 title={name}>{name}</h1>
   );
   const listInfo = isList && (
     <>
-      {pl.folder_id && (
+      {inFolder && (
         <p className="dfolder">
           <Icon name="Folder" size="sm" />
-          {lists.find((p) => p.id === pl.folder_id)?.name || "En una carpeta"}
+          {inFolder.name}
         </p>
       )}
       {descEdit ? (
-        <DescriptionField value={pl.description} onSubmit={(text) => {
+        <DescriptionField value={pl.description} label={`Descripción de la ${folder ? "carpeta" : "lista"}`} onSubmit={(text) => {
           playlists.setDescription(pl.id, text);
           setDescEdit(false);
         }} onCancel={() => setDescEdit(false)} />
@@ -915,11 +927,11 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
           tone={tone}
         />
         <div className="dmain">
-          {isList && pl.is_folder ? (
+          {folder ? (
             <div className="grid">
-              {folderMembers.length ? folderMembers.map((member) => (
+              {d.members.length ? d.members.map((member) => (
                 <ListCard key={member.id} list={member} byKey={byKey} ctx={ctx} />
-              )) : <p className="lnote">Esta carpeta todavía no tiene listas.</p>}
+              )) : <p className="lnote">Esta carpeta todavía no tiene listas. Para meter una, ábrela y elige «Mover a carpeta…» en su menú.</p>}
             </div>
           ) : (
             <>
@@ -945,13 +957,8 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
         <CoverSheet sources={coverCandidates(shownRows)} onClose={() => setSheet(null)}
           onPick={(key) => { playlists.setCover(pl.id, key); setSheet(null); }} />
       )}
-      {isList && sheet === "add" && (
-        <PickListSheet title={`Añadir ${selectedKeys.length} a una lista`} lists={lists}
-          onPick={addToTarget} onClose={() => setSheet(null)} />
-      )}
       {isList && sheet === "folder" && (
-        <PickListSheet title="Mover a una carpeta" lists={lists} onlyFolders
-          onPick={moveToFolder} onClose={() => setSheet(null)} />
+        <FolderSheet folders={foldersOf(lists)} current={pl.folder_id} onPick={moveToFolder} onClose={() => setSheet(null)} />
       )}
       {isList && dup && (
         <DuplicateSheet name={dup.name} duplicates={dup.duplicates}

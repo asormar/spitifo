@@ -59,6 +59,16 @@ export function rememberRecent(storage, text, mode = "matched") {
   return next;
 }
 
+export function forgetRecent(storage, text) {
+  const next = readRecent(storage).filter((r) => r.text !== text);
+  try {
+    store(storage)?.setItem(RECENT_KEY, JSON.stringify(next));
+  } catch {
+    /* Igual que al guardar. */
+  }
+  return next;
+}
+
 export function clearRecent(storage) {
   try {
     store(storage)?.removeItem(RECENT_KEY);

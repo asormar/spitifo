@@ -35,7 +35,7 @@ const DONE_MS = 500;
 
 /* Campo de nombre en linea (crear y renombrar). Enter envia y Escape cancela.
    El Escape no sale de aqui: no debe cerrar tambien el detalle ni la vista. */
-export function NameField({ value = "", label, submit, onSubmit, onCancel }) {
+export function NameField({ value = "", label, placeholder = "Nombre de la lista", submit, onSubmit, onCancel }) {
   const [text, setText] = useState(value);
   const name = text.trim();
   /* `autoFocus` solo vale una vez por documento: al reabrir el campo sobre la
@@ -62,7 +62,7 @@ export function NameField({ value = "", label, submit, onSubmit, onCancel }) {
         value={text}
         maxLength={100}
         aria-label={label}
-        placeholder="Nombre de la lista"
+        placeholder={placeholder}
         autoComplete="off"
         onFocus={(e) => e.target.select()}
         onChange={(e) => setText(e.target.value)}
@@ -135,7 +135,7 @@ export default function PlaylistPicker({ songKey, songKeys, results, query = "",
      «Añadir «titulo» a…» cuando no hay una canción que nombrar. */
   const keys = songKeys ?? (songKey ? [songKey] : []);
   /* Varias canciones: el aviso va en plural («Añadidas a…»). */
-  const many = (results?.length ?? keys.length) > 1;
+  const many = (results ? results.length + (songKeys?.length ?? 0) : keys.length) > 1;
   const label = heading ?? `Añadir «${title}» a…`;
 
   useEffect(() => {
@@ -177,11 +177,13 @@ export default function PlaylistPicker({ songKey, songKeys, results, query = "",
       if (!out?.keys.length) {
         taken.current = false;
         setWait(null);
-        onNotice(`No se pudo guardar «${title}». No se añadió a la lista. Inténtalo de nuevo.`);
+        /* El tercer argumento dice que no se añadió nada: quien avisa no debe
+           dar la selección por guardada (la barra la conserva al cerrar). */
+        onNotice(`No se pudo guardar «${title}». No se añadió a la lista. Inténtalo de nuevo.`, undefined, false);
         return;
       }
     }
-    const [listId, added] = apply(out.keys);
+    const [listId, added] = apply(results ? [...(songKeys ?? []), ...out.keys] : keys);
     const s = many ? "s" : "";
     const note = (added.length
       ? `Añadida${s} a «${name}»${out.fresh.length ? ` y guardada${s} en tu biblioteca` : ""}`
@@ -256,7 +258,7 @@ export default function PlaylistPicker({ songKey, songKeys, results, query = "",
               }}
             />
           )}
-          {list.map((p) => (
+          {list.filter((p) => !p.is_folder).map((p) => (
             <Row key={p.id} p={p} byKey={byKey} wait={wait} onPick={add} />
           ))}
         </div>

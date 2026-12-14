@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNav } from "../app/useNav.js";
 import { crossGo } from "../app/crossMode.js";
+import { selection } from "../app/selection.js";
 import ChromeButtons from "../app/ChromeButtons.jsx";
 import { rowKey } from "../shared/api.js";
 import SearchField from "../shared/SearchField.jsx";
@@ -8,7 +9,7 @@ import { cx } from "../shared/ui.jsx";
 import { listKey } from "../shared/keyNav.js";
 import { useOnline } from "../shared/online.js";
 import { usePc } from "../shared/viewport.js";
-import { PLACEHOLDER } from "./constants.js";
+import { PLACEHOLDER, trackState } from "./constants.js";
 import { useDownloadFormat, useDownloadMedia } from "../settings/downloadPrefs.js";
 import { catalogFallback, entranceOn, noticeFromError, resultsHead, summarize, urlFor } from "./searchPlan.js";
 import useDownloads from "./useDownloads.js";
@@ -21,9 +22,8 @@ import { bestArtwork } from "./artistLogic.js";
 import { pickBest } from "./bestPick.js";
 import { didYouMean } from "./suggestions.js";
 import { entriesFor, TYPE_CHIPS, SOURCE_CHIPS, countKind, countSource, filterEntries } from "./resultTypes.js";
-import { needsProgress, progressOf } from "./searchProgress.js";
-import { OFFLINE, shelfErrorText, typoBody, typoHead } from "./searchNotices.js";
-import { rememberRecent } from "./recentSearches.js";
+import { allSettled, needsProgress, progressOf } from "./searchProgress.js";
+import { OFFLINE, TOO_LONG, shelfErrorText, typoBody, typoHead } from "./searchNotices.js";
 import useLibraryHits from "./useLibraryHits.js";
 import { libraryAfter } from "./searchQueue.js";
 import { playableEntries } from "../listen/offline.js";
@@ -46,6 +46,7 @@ import ResolutionMenu from "./ResolutionMenu.jsx";
 import { npLinks } from "../player/npLinks.js";
 import { useShow } from "../listen/Notice.jsx";
 import { useListen } from "../listen/ListenProvider.jsx";
+import { useDl } from "./DlRing.jsx";
 import { useSaveTarget } from "../listen/saveSong.js";
 import ShowGroup from "./ShowGroup.jsx";
 import Strip from "./Strip.jsx";
@@ -109,6 +110,11 @@ export default function SearchScreen({
     setTypeChip("all");
     setSourceChip("all");
   }, [run.resultsRun]);
+  /* Lo elegido son filas de esta lista: con otra, la barra hablaria de
+     canciones que ya no se ven. */
+  useEffect(() => {
+    if (active) selection.clear();
+  }, [run.resultsRun, typeChip, sourceChip, filter]);
 
   /* Al salir de Buscar el texto buscado deja de arrastrarse en la dirección:
      `q` sale de la URL y el campo conserva su texto en memoria (searchDraft),
@@ -150,6 +156,7 @@ export default function SearchScreen({
   const resmoreT = resmoreAt && results.find((t) => rowKey(t) === resmoreAt.key);
   /* Guardar y «Añadir a una lista» del menu ⋯: el estado y el toggle del corazon. */
   const resmoreSave = useSaveTarget({ t: resmoreT || null, query });
+  const resmoreDl = useDl(resmoreT, dl.busyIds.has(resmoreAt?.key));
   /* La ficha de una pista del album trae su resultado en la entrada: no esta
      entre los resultados de Buscar. */
   const fichaT = fichaAt?.t || (fichaAt && results.find((t) => rowKey(t) === fichaAt.key));
@@ -302,12 +309,6 @@ export default function SearchScreen({
     el.scrollIntoView({ block: "nearest", behavior: reduce ? "auto" : "smooth" });
   }, [notice]);
 
-  /* Antes que onSubmit y runExample: sus dependencias leen `record` durante
-     el render, y leerlo antes de su const rompia Buscar entero. */
-  const record = useCallback((text, m) => {
-    if (text?.trim()) rememberRecent(undefined, text.trim(), m);
-  }, []);
-
   const onSubmit = useCallback(
     (e) => {
       e.preventDefault();
@@ -315,11 +316,10 @@ export default function SearchScreen({
          los resultados, como los ejemplos. En movil no: el input ya se suelta
          y mover el foco volveria a abrir el teclado. */
       focusPending.current = fine();
-      const ok = run.submit();
-      if (ok) record(q, mode);
+      run.submit();
       if (window.matchMedia("(pointer: coarse)").matches) inputRef.current?.blur();
     },
-    [run.submit, record, q, mode]
+    [run.submit]
   );
 
   const runExample = useCallback(
@@ -327,10 +327,9 @@ export default function SearchScreen({
       setQ(text);
       setLinkHint(false);
       focusPending.current = true;
-      run.run(text, m);
-      record(text, m);
+      run.run(text, m, true);
     },
-    [mode, run.run, setQ, record]
+    [mode, run.run, setQ]
   );
 
   /* Elegir una sugerencia busca ya, sin dar Enter: es la misma busqueda de
@@ -404,8 +403,12 @@ export default function SearchScreen({
 
   /* La cola se lee al tocar: una funcion estable deja que memo salte las
      filas que el lote no cambio. */
-  const shownRef = useRef(shown);
-  shownRef.current = shown;
+  const of = (kind) => entriesShown.filter((e) => e.kind === kind).map((e) => e.item);
+  const songs = of("song");
+  const noFull = filterEmpty && typeChip !== "album" && typeChip !== "artist";
+  const artistsShown = of("artist");
+  const shownRef = useRef(songs);
+  shownRef.current = songs;
   const getQueue = useCallback(() => shownRef.current, []);
 
   /* Lo que sigue a una cancion de esta lista: las del mismo artista que ya
@@ -485,13 +488,19 @@ export default function SearchScreen({
     </div>
   );
 
+  /* El recuento de enteras solo se dice cuando ya no va a cambiar solo. */
+  const fullShown = songs.filter((t) => trackState(t) === "full").length;
+  const counted = allSettled(results, streamDone);
+
   /* Mensaje para lectores de pantalla: los resultados cambian sin mover el foco.
      resultsHead ya cuenta los descargables, asi que se reutiliza. */
   const srMsg = loading
     ? "Buscando…"
     : searched && !err
     ? results.length
-      ? resultsHead(results.length, fullCount, streamDone)
+      ? typeChip === "artist" || typeChip === "album"
+        ? `${entriesShown.length} ${TYPE_CHIPS.find((c) => c.id === typeChip).label.toLowerCase()}`
+        : resultsHead(songs.length, fullShown, counted)
       : "Sin resultados"
     : "";
 
@@ -505,7 +514,7 @@ export default function SearchScreen({
   const shelf = shelvesPending && !albums.length ? (
     <AlbumShelfSkeleton />
   ) : (
-    <AlbumShelf albums={albums} stale={shelvesPending} onOpen={onOpenAlbum} />
+    <AlbumShelf albums={of("album")} stale={shelvesPending} onOpen={onOpenAlbum} />
   );
 
   return (
@@ -578,7 +587,7 @@ export default function SearchScreen({
               Importar cookies
             </button>
           ) : (
-            !dl.notice && (
+            !dl.notice && err !== TOO_LONG && (
               <button type="button" className="vf vf--retry" onClick={run.retry}>
                 Reintentar
               </button>
@@ -630,7 +639,8 @@ export default function SearchScreen({
       {/* Hasta el catalogo, los estantes viejos siguen (atenuados, como la
           lista) o, sin ellos, un hueco con su alto: llegar no empuja a las
           canciones. Un estante vacio se va en el mismo pintado que ellas. */}
-      {best ? (
+      {/* Con un tipo elegido sobra: seria otro tipo, o el primero repetido. */}
+      {typeChip !== "all" ? null : best ? (
         <section className={cx("bestsec", shelvesPending && "is-stale")} aria-labelledby="best-h">
           <h2 className="sh2" id="best-h">Mejor resultado</h2>
           <BestResult best={best} results={results} query={query} onOpen={onOpenBest} afterQueue={getAfter} />
@@ -660,24 +670,27 @@ export default function SearchScreen({
         </div>
       )}
 
-      {results.length > 0 && (
+      {results.length > 0 && (songs.length > 0 || noFull) && (
         <section className={cx("rsec", (loading || Boolean(err)) && "is-stale")} aria-labelledby="rs-h">
           <div className="rhead">
             <div>
               <h2 className="sh2" id="rs-h" ref={resultsRef} tabIndex={-1}>
                 Canciones
               </h2>
-              <p className="rhead__s">{resultsHead(results.length, fullCount, streamDone)}</p>
+              <p className="rhead__s">
+                {resultsHead(songs.length, fullShown, counted)}
+              </p>
               {needsProgress(results, streamDone) && (
                 <p className="rhead__progress">{progressOf(results, results.length).text}</p>
               )}
             </div>
           </div>
 
-          {!filterEmpty && (
+          {!noFull && (
             <div className="thead" aria-hidden="true">
               <span>#</span>
               <span>Título</span>
+              <span>Artista y álbum</span>
               <span>Fuente</span>
               <span>Detalles</span>
               <span>Acciones</span>
@@ -691,55 +704,35 @@ export default function SearchScreen({
             inert={loading}
             onKeyDown={(e) => listKey(e, ".res__main")}
           >
-            {entriesShown.map((entry, i) =>
-              entry.kind === "song" ? (
-                entry.item.extra?.is_group && entry.item.extra?.track_count > 1 ? (
-                  <ShowGroup
-                    key={entry.item.source + entry.item.source_id}
-                    t={entry.item}
-                    i={i}
-                    query={query}
-                    onDl={dl.onDownload}
-                    busyIds={dl.busyIds}
-                    downloadedIds={dl.downloadedIds}
-                  />
-                ) : (
-                  <ResultRow
-                    key={entry.item.source + entry.item.source_id}
-                    t={entry.item}
-                    i={i}
-                    query={query}
-                    busy={dl.busyIds.has(rowKey(entry.item))}
-                    downloaded={dl.downloadedIds.has(rowKey(entry.item))}
-                    onDl={onDl}
-                    onMenu={openResultMenu}
-                    queue={getQueue}
-                    afterQueue={getAfter}
-                    source={query ? `search:${query}` : null}
-                  />
-                )
+            {songs.map((t, i) =>
+              t.extra?.is_group && t.extra?.track_count > 1 ? (
+                <ShowGroup
+                  key={t.source + t.source_id}
+                  t={t}
+                  i={i}
+                  query={query}
+                  onDl={dl.onDownload}
+                  busyIds={dl.busyIds}
+                  downloadedIds={dl.downloadedIds}
+                />
               ) : (
-                <li key={`${entry.kind}:${entry.item.id ?? entry.item.title}`} className="typerow">
-                  <button
-                    type="button"
-                    className="typerow__main"
-                    onClick={(e) =>
-                      entry.kind === "album"
-                        ? onOpenAlbum(entry.item, e.currentTarget)
-                        : onOpenBest({ kind: "artist", item: entry.item }, e.currentTarget)
-                    }
-                  >
-                    <span className="typerow__kind">
-                      {entry.kind === "album" ? "Álbum" : "Artista"}
-                    </span>
-                    <b>{entry.item.title || entry.item.name}</b>
-                    <span>{entry.item.artist || entry.item.genre || ""}</span>
-                  </button>
-                </li>
+                <ResultRow
+                  key={t.source + t.source_id}
+                  t={t}
+                  i={i}
+                  query={query}
+                  busy={dl.busyIds.has(rowKey(t))}
+                  downloaded={dl.downloadedIds.has(rowKey(t))}
+                  onDl={onDl}
+                  onMenu={openResultMenu}
+                  queue={getQueue}
+                  afterQueue={getAfter}
+                  source={query ? `search:${query}` : null}
+                />
               )
             )}
           </ul>
-          {filterEmpty && (
+          {noFull && (
             <div className="empty">
               <h3>Ningún resultado con descarga entera</h3>
               <p>
@@ -748,18 +741,51 @@ export default function SearchScreen({
               </p>
             </div>
           )}
-          {!filterEmpty && !entriesShown.length && (
-            <div className="empty">
-              <h3>Nada con estos filtros</h3>
-              <p>Prueba con «Todas» o con otra fuente.</p>
-            </div>
-          )}
         </section>
+      )}
+      {results.length > 0 && !noFull && !entriesShown.length && (
+        <div className="empty">
+          <h3>Nada con estos filtros</h3>
+          <p>Prueba con «Todo» o con otra fuente.</p>
+        </div>
       )}
 
       {typeChip === "all" && shelf}
 
+      {artistsShown.length > 0 && (
+        <section className={cx(shelvesPending && "is-stale")} aria-labelledby="ar-h">
+          <div className="alhead">
+            <h2 className="sh2" id="ar-h">Artistas</h2>
+            <span className="alcount num" aria-hidden="true">{artistsShown.length}</span>
+          </div>
+          <ul className="rlist">
+            {artistsShown.map((a) => (
+              <li key={a.id ?? a.name} className="typerow">
+                <button
+                  type="button"
+                  className="typerow__main"
+                  onClick={(e) => onOpenBest({ kind: "artist", item: a }, e.currentTarget)}
+                >
+                  <b>{a.name}</b>
+                  <span>{a.genre || ""}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       {loading && !results.length && <Skeleton />}
+
+      {/* Sin red y sin nada que enseñar: que pasa y como seguir, en vez de una
+          pantalla vacia. */}
+      {!online && err && !loading && !results.length && (
+        <div className="empty" ref={resultsRef} tabIndex={-1}>
+          <h3>{lib?.songs.length ? "Sin conexión solo ves lo de tu biblioteca" : `No la tienes descargada: «${query}»`}</h3>
+          <p>Buscar canciones nuevas necesita internet. Vuelve a intentarlo cuando tengas red.</p>
+          <button type="button" className="btn btn--acc" onClick={run.retry}>Reintentar</button>
+        </div>
+      )}
 
       {!loading && !results.length && searched && !err && fallback !== "empty" && (
         <div className="empty" ref={resultsRef} tabIndex={-1}>
@@ -812,6 +838,7 @@ export default function SearchScreen({
           key={`r${resmoreAt.key}`}
           groups={resultMenuGroups(resmoreT, {
             fmt,
+            dl: resmoreDl,
             downloaded: dl.downloadedIds.has(resmoreAt.key),
             saved: resmoreSave.filled,
             canSave: resmoreSave.show,

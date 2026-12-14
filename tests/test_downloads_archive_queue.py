@@ -21,7 +21,7 @@ def test_download_archive_resuelve_y_descarga(monkeypatch):
         track.extra["real_title"] = track.title
         return track
 
-    async def fake_download(track, fmt="original", on_destination=None):
+    async def fake_download(track, fmt="original", on_destination=None, **kw):
         calls["track"] = track
         calls["fmt"] = fmt
         if on_destination:

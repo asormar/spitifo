@@ -5,7 +5,8 @@ import { engine } from "../player/engine.js";
 import { useEngine } from "../player/useEngine.js";
 import BestCard from "../download/BestCard.jsx";
 import { AlbumCard, ArtistCard, Mosaic, SectionHead, Shelf, coverOf } from "./cards.jsx";
-import { albumTone, entryTone, toneOf, minutes, mosaicTones, songs } from "./home.js";
+import { albumTone, entryTone, toneOf, minutes, mosaicTones, plural, songs } from "./home.js";
+import { membersOf, usePlaylists } from "./playlists.js";
 
 /* ---------------------------------------------------------------------------
    RESULTADOS AGRUPADOS
@@ -145,7 +146,10 @@ function ListResult({ list, byKey, ctx }) {
   const tones = useMemo(() => mosaicTones(list.keys, byKey), [list.keys, byKey]);
   const entries = useMemo(() => list.keys.map((k) => byKey.get(k)).filter(Boolean), [list.keys, byKey]);
   const mins = minutes(entries);
-  const sub = `${songs(entries.length)}${mins ? ` · ${mins} min` : ""}`;
+  const members = usePlaylists((s) => membersOf(s.list, list).length);
+  const sub = list.is_folder
+    ? plural(members, "lista", "listas")
+    : `${songs(entries.length)}${mins ? ` · ${mins} min` : ""}`;
   return (
     <div className="srow">
       <button

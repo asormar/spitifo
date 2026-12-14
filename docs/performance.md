@@ -323,6 +323,13 @@ open to DevTools); everything else comes from the published files.
   after the UX/UI critique fixes (T89-T92); the branch 585,010 B (+98 B):
   the «Filtros» sheet moves into the navigation stack, so Escape and the
   Android back button close it like every other sheet.
+- **2026-12-14**: JS 586,000 → **596,000 B** and CSS 204,000 → **208,000 B** for
+  the thirty UX findings fixed before 0.13.0 (confirm before deleting a file,
+  multi-select in Search and on phones, undo and clear for the queue, the guide
+  as a sheet, cancellable Internet Archive downloads, narrow-table columns).
+  `main` (7507bc6) was left under both limits; the branch measures 595,894 B of
+  JS and 207,747 B of CSS, each rounded up to the next 1,000 B. The entry chunk
+  keeps its own limits.
 - The speed numbers are medians of several runs (see each section). The PC
   figures were taken with nothing else running: a compile in the background
   made every start-up number about 20% worse.

@@ -49,7 +49,9 @@ export function ProgressBar({ job }) {
   /* El tope de espera se vencio o el job ya no existe: no fallo, pero tampoco
      se puede seguir mirando. No es "descargando" porque ya no lo sabemos. */
   const halted = job.status === "timeout" || job.status === "gone";
-  const shown = done ? 100 : Math.max(pct, 2);
+  /* Sin tamaño conocido, la barra queda vacia y sin cifra: gira el icono. */
+  const blind = !done && job?.progress === null;
+  const shown = done ? 100 : blind ? 0 : Math.max(pct, 2);
   /* La unica superficie autorizada para anunciar que termino: 5 s, una accion.
      El toast global y el aviso de pantalla no repiten lo mismo. */
   const revealInLibrary = () => {
@@ -99,7 +101,7 @@ export function ProgressBar({ job }) {
         aria-label="Progreso de la descarga"
         aria-valuemin={0}
         aria-valuemax={100}
-        aria-valuenow={done ? 100 : pct}
+        aria-valuenow={done ? 100 : blind ? undefined : pct}
       >
         <div className="prog__fill" style={{ transform: `scaleX(${shown / 100})` }} />
       </div>

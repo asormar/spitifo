@@ -5,7 +5,6 @@ import {
   aboveNp,
   canStartSwipe,
   depthOf,
-  inSwipeEdge,
   isNpEntry,
   parsePage,
   pageToken,
@@ -18,13 +17,14 @@ import {
   npState,
   pageOf,
   pagesOf,
+  popThroughPage,
   readView,
   replaceTop,
+  screenTop,
   stackAfterPop,
   stackAt,
   stackFor,
   switchTab,
-  swipeTarget,
   truncate,
   viewKey,
   withStack,
@@ -147,7 +147,7 @@ describe("espejo de ruta: paginas con direccion", () => {
   });
 
   it("las hojas y los menus no tienen direccion propia", () => {
-    for (const type of ["menu", "picker", "ficha", "settings", "descargas", "npmenu"]) {
+    for (const type of ["menu", "picker", "ficha", "settings", "descargas", "npmenu", "rlmenu"]) {
       expect(pageToken({ type, id: "x" })).toBeNull();
       expect(parsePage(`${type}:x`)).toBeNull();
     }
@@ -364,6 +364,24 @@ describe("truncate", () => {
   });
 });
 
+describe("popThroughPage", () => {
+  const list = { type: "list", id: "p1" };
+  const other = { type: "list", id: "p2" };
+  const rlmenu = { type: "rlmenu", key: "p1" };
+
+  it("cuenta desde la página hasta la cima, haya Ajustes entre medias o no", () => {
+    expect(popThroughPage([list, settings, rlmenu], pageOf([list, settings, rlmenu]))).toBe(3);
+    expect(popThroughPage([list, rlmenu], pageOf([list, rlmenu]))).toBe(2);
+    expect(popThroughPage([album, list, { type: "lmenu", key: "p1" }], pageOf([album, list, { type: "lmenu", key: "p1" }]))).toBe(2);
+  });
+
+  it("sin esa página en la pila solo quita la entrada de arriba", () => {
+    expect(popThroughPage([other, settings, rlmenu], null)).toBe(1);
+    expect(popThroughPage([other, settings, rlmenu], list)).toBe(1);
+    expect(popThroughPage([], null)).toBe(1);
+  });
+});
+
 describe("viewKey", () => {
   it("is the tab on a root", () => {
     expect(viewKey("library", [])).toBe("library");
@@ -391,6 +409,22 @@ describe("viewKey", () => {
   it("is settings while Ajustes is on top", () => {
     expect(viewKey("home", [settings])).toBe("settings");
     expect(viewKey("library", [album, settings])).toBe("settings");
+  });
+
+  it("sigue siendo Ajustes con una hoja o un menú por encima, no la pestaña", () => {
+    const delsong = { type: "delsong", key: "k1" };
+    const rlmenu = { type: "rlmenu", key: "p1" };
+    const menu = { type: "menu", key: "k1" };
+    const picker = { type: "picker", key: "k1" };
+    const guide = { type: "guide" };
+    expect(viewKey("home", [settings, delsong])).toBe("settings");
+    expect(viewKey("library", [album, settings, rlmenu])).toBe("settings");
+    expect(viewKey("home", [settings, menu, picker])).toBe("settings");
+    expect(viewKey("home", [settings, guide])).toBe("settings");
+    expect(screenTop([settings, delsong])).toBe(settings);
+    expect(screenTop([album, settings, rlmenu])).toBe(settings);
+    expect(screenTop([album, menu])).toBe(album);
+    expect(screenTop([guide])).toBeUndefined();
   });
 });
 
@@ -783,47 +817,6 @@ describe("createLocationToken: sigue donde empezo la accion asincrona", () => {
   });
 });
 
-describe("swipeTarget", () => {
-  const swipe = (dx, dy, dt) => ({ dx, dy, dt });
-
-  it("goes to the next tab with a left swipe", () => {
-    expect(swipeTarget(swipe(-80, 10, 300), 0, 4)).toBe(1);
-    expect(swipeTarget(swipe(-80, 10, 300), 2, 4)).toBe(3);
-  });
-
-  it("goes to the previous tab with a right swipe", () => {
-    expect(swipeTarget(swipe(80, 10, 300), 1, 4)).toBe(0);
-    expect(swipeTarget(swipe(80, 10, 300), 3, 4)).toBe(2);
-  });
-
-  it("rejects short, vertical and slow gestures", () => {
-    expect(swipeTarget(swipe(-59, 0, 300), 0, 4)).toBeNull();
-    expect(swipeTarget(swipe(-80, 60, 300), 0, 4)).toBeNull();
-    expect(swipeTarget(swipe(-80, 10, 601), 0, 4)).toBeNull();
-  });
-
-  it("rejects swipes past the ends", () => {
-    expect(swipeTarget(swipe(80, 0, 300), 0, 4)).toBeNull();
-    expect(swipeTarget(swipe(-80, 0, 300), 3, 4)).toBeNull();
-  });
-
-  it("moves both ways from the middle of three tabs (Ahora suena)", () => {
-    expect(swipeTarget(swipe(-80, 10, 300), 1, 3)).toBe(2);
-    expect(swipeTarget(swipe(80, 10, 300), 1, 3)).toBe(0);
-    expect(swipeTarget(swipe(-80, 10, 300), 2, 3)).toBeNull();
-  });
-
-  it("accepts the exact thresholds", () => {
-    expect(swipeTarget(swipe(-60, 40, 600), 0, 4)).toBe(1);
-  });
-
-  it("rejects invalid indexes and counts", () => {
-    expect(swipeTarget(swipe(-80, 0, 300), -1, 4)).toBeNull();
-    expect(swipeTarget(swipe(-80, 0, 300), 4, 4)).toBeNull();
-    expect(swipeTarget(swipe(-80, 0, 300), 0, 0)).toBeNull();
-  });
-});
-
 describe("canStartSwipe", () => {
   it("accepts a target without a blocked ancestor", () => {
     const target = { closest: () => null };
@@ -836,24 +829,13 @@ describe("canStartSwipe", () => {
   });
 });
 
-describe("inSwipeEdge", () => {
-  const rect = { left: 0, right: 400 };
-
-  it("yields the 20dp edges to Android back", () => {
-    expect(inSwipeEdge(0, rect)).toBe(true);
-    expect(inSwipeEdge(20, rect)).toBe(true);
-    expect(inSwipeEdge(400, rect)).toBe(true);
-    expect(inSwipeEdge(380, rect)).toBe(true);
-  });
-
-  it("lets the swipe start in the central 90%", () => {
-    expect(inSwipeEdge(21, rect)).toBe(false);
-    expect(inSwipeEdge(200, rect)).toBe(false);
-    expect(inSwipeEdge(379, rect)).toBe(false);
-  });
-
-  it("accepts an adjustable edge and ignores a missing rect", () => {
-    expect(inSwipeEdge(30, rect, 40)).toBe(true);
-    expect(inSwipeEdge(100, null)).toBe(false);
+/* G4: el menu de una lista del riel se abre encima de la pagina, sin cambiarla. */
+describe("clic derecho en el riel", () => {
+  it("su menú no cuenta como página", () => {
+    const page = { type: "album", id: "x" };
+    const menu = { type: "rlmenu", key: "p1" };
+    expect(isOverlay(menu.type)).toBe(true);
+    expect(pageOf([page, menu])).toBe(page);
+    expect(pageOf([menu])).toBeFalsy();
   });
 });

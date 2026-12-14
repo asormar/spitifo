@@ -77,10 +77,16 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
+/* El espejo de la cola publica el job terminado antes de resolver la promesa. */
+const finished = (key, title) => async () => {
+  jobsStore.setJobFor(key, { status: "done", progress: 100, title });
+  return { filename: `${title}.mp3`, size_mb: 2 };
+};
+
 describe("useDownloads: descarga directa y suelta (R33)", () => {
-  it("una descarga directa (sin job) da un solo aviso 'Listo, está en tu biblioteca'", async () => {
+  it("una descarga directa, ya en la cola, da un solo aviso 'Listo, está en tu biblioteca'", async () => {
     const direct = { source: "archive", source_id: "a1", title: "Directa", audio_url: "https://archive.org/x.mp3" };
-    downloadTrackMock.mockResolvedValueOnce({ filename: "directa.mp3", size_mb: 2, match: "match", real_title: "Directa" });
+    downloadTrackMock.mockImplementationOnce(finished("archivea1", "Directa"));
 
     await act(async () => {
       await hook.onDownload(direct);
@@ -113,7 +119,7 @@ describe("useDownloads: descarga directa y suelta (R33)", () => {
   it("volver a bajar una directa antes de los 5 s pone la fila en curso y vuelve a avisar al terminar", async () => {
     vi.useFakeTimers();
     const direct = { source: "archive", source_id: "a2", title: "Directa 2", audio_url: "https://archive.org/y.mp3" };
-    downloadTrackMock.mockResolvedValueOnce({ filename: "y.mp3", size_mb: 2 });
+    downloadTrackMock.mockImplementationOnce(finished("archivea2", "Directa 2"));
 
     await act(async () => {
       await hook.onDownload(direct);
@@ -129,7 +135,7 @@ describe("useDownloads: descarga directa y suelta (R33)", () => {
     expect(dlState({ busy: true, job: jobsStore.getJobs().archivea2 }).id).toBe("direct");
 
     await act(async () => {
-      resolveSecond({ filename: "y.mp3", size_mb: 2 });
+      resolveSecond(await finished("archivea2", "Directa 2")());
       await pending;
     });
     const html = renderToStaticMarkup(<ProgressStack />);
@@ -138,7 +144,7 @@ describe("useDownloads: descarga directa y suelta (R33)", () => {
   });
 
   it("el aviso que nace terminado vibra una vez, como el de la cola al completar", async () => {
-    downloadTrackMock.mockResolvedValueOnce({ filename: "z.mp3" });
+    downloadTrackMock.mockImplementationOnce(finished("archivea3", "Directa 3"));
     await act(async () => {
       await hook.onDownload({ source: "archive", source_id: "a3", title: "Directa 3" });
     });

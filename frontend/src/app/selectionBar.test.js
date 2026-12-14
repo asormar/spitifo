@@ -114,10 +114,10 @@ describe("barra de seleccion en el hueco de las paginas", () => {
     }
   });
 
-  it("en modo iconos los tres botones miden 44px", () => {
+  it("en modo iconos los botones miden 48px", () => {
     const block = desktop.slice(desktop.indexOf("@container selbar"));
     for (const name of ["width", "height"]) {
-      expect(px(decl(block, ".selbar__btn", name), {}, 0)).toBe(44);
+      expect(px(decl(block, ".selbar__btn", name), {}, 0)).toBe(48);
     }
   });
 
@@ -127,7 +127,7 @@ describe("barra de seleccion en el hueco de las paginas", () => {
     expect(text).toMatch(/clip-path:\s*inset\(50%\)/);
     expect(text).not.toMatch(/display:\s*none|visibility:\s*hidden/);
     const code = readFileSync(new URL("./BulkBar.jsx", import.meta.url), "utf8");
-    for (const name of ["Añadir a cola", "Añadir a playlist"]) {
+    for (const name of ["Añadir a cola", "Añadir a lista"]) {
       expect(code).toContain(`title="${name}"`);
       expect(code).toContain(`<span className="selbar__txt">${name}</span>`);
     }
@@ -154,7 +154,7 @@ describe("en modo iconos la barra mide lo que sus iconos", () => {
     expect(code).toContain('import "./selbar.css";');
     const pill = code.slice(code.indexOf('<div className="selbar__pill">'));
     expect(code).toContain('<div className="selbar__pill">');
-    for (const part of ["<b>{note}</b>", "Añadir a cola", "Añadir a playlist", "Limpiar selección"]) {
+    for (const part of ["<b>{note}</b>", "Añadir a cola", "Añadir a lista", "Limpiar selección"]) {
       expect(pill).toContain(part);
     }
   });

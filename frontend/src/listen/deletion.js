@@ -40,5 +40,12 @@ export function albumDeleteCopy({ name, storage, count, sizeMb }) {
   };
 }
 
+/* El corazon (o el menu) de una cancion con archivo: quitarla lo borra. */
+export const songDeleteCopy = ({ title, storage }) => ({
+  title: `¿Quitar «${title}» de tu biblioteca?`,
+  body: `Se borra su archivo ${isDrive(storage) ? "de tu Drive" : "de este dispositivo"} y sale de tus listas.`,
+  confirm: "Quitar y borrar",
+});
+
 /* El aviso de fallo conserva el buen proyecto del texto de exito. */
 export const failedNotice = (name) => `No se pudo borrar «${name}»`;

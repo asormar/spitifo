@@ -16,7 +16,7 @@ import { rowState } from "./offline.js";
 import { useShow } from "./Notice.jsx";
 import { useArtRecord } from "./art.js";
 import { songTarget } from "./artLogic.js";
-import { selection, useSelected } from "../app/selection.js";
+import { selection, useSelected, useSelecting } from "../app/selection.js";
 import { isPc } from "../shared/viewport.js";
 
 /* ---------------------------------------------------------------------------
@@ -76,7 +76,7 @@ export const linkProps = (kind, name, go, cls) => {
    arrastre, el boton de quitar, el texto de dos lineas, la caja de la
    portada y la imagen miniatura. Una sola copia de cada una. */
 const Grip = ({ label, handleRef, handleProps }) => (
-  <button type="button" ref={handleRef} className="qrow__grip" data-no-swipe=""
+  <button type="button" ref={handleRef} className="qrow__grip" title="Arrastra para reordenar" data-no-swipe=""
     aria-label={`Mover ${label}. Usa las flechas para subir o bajar`} {...handleProps}>
     <Icon name="DotsSixVertical" size="md" />
   </button>
@@ -223,11 +223,16 @@ export const SongRow = memo(function SongRow({
   table,
   drag,
   from,
-  select,
   visible,
 }) {
   const { key, title, artist, album } = entry;
   const selected = useSelected(key);
+  /* Con «Seleccionar» encendido la fila entera marca: sin enlaces ni, en el
+     telefono, los botones que le quitan sitio al nombre. */
+  const selecting = useSelecting();
+  const pick = () => selection.toggle(entry, from ?? visible ?? list);
+  if (selecting) onEntity = undefined;
+  const lean = selecting && !table;
   const pc = isPc();
   const online = useOnline();
   const show = useShow();
@@ -270,14 +275,15 @@ export const SongRow = memo(function SongRow({
     if (e.target.closest(".art")) e.currentTarget.firstChild.dispatchEvent(new MouseEvent("click", e));
   };
   /* Celda de una tabla de PC. */
-  const cell = (kind, name) => (
-    <span {...(onEntity && name ? entityLink(kind, name, "srow__c") : { className: "srow__c" })}>{name}</span>
+  const cell = (kind, name, cls = "srow__c") => (
+    <span {...(onEntity && name ? entityLink(kind, name, cls) : { className: cls })}>{name}</span>
   );
   const videoTag = video && (
     <span className="tag">{entry.hasAudio ? "Vídeo" : "Vídeo sin audio"}</span>
   );
+  /* Con pastilla en el telefono queda el icono: las dos no dejan ver el artista. */
   const here = !video && entry.downloaded && (
-    <span className="here"><Icon name="ArrowCircleDown:fill" size="sm" />En este dispositivo</span>
+    <span className="here"><Icon name="ArrowCircleDown:fill" size="sm" />{(table || !pill) && "En este dispositivo"}</span>
   );
   const metaNode = (
     <>
@@ -380,7 +386,7 @@ export const SongRow = memo(function SongRow({
         drag?.dragging && "is-drag",
         state.blocked && "is-locked",
         enter != null && "is-in",
-        select && "srow--selecting"
+        selecting && "srow--selecting"
       )}
       style={enter != null || drag?.transform ? { "--i": enter, transform: drag?.transform } : undefined}
       data-song-key={key}
@@ -389,24 +395,31 @@ export const SongRow = memo(function SongRow({
       onDragStart={(e) => {
         e.dataTransfer?.setData(
           "application/x-spitifo-song",
-          JSON.stringify({ key, title, artist, album, sid: entry.sid, song: entry.song || null })
+          JSON.stringify({
+            key, title, artist, album, sid: entry.sid, song: entry.song || null,
+            /* Una fila elegida se lleva a las demas, en el orden de la lista.
+               Las de Buscar sin guardar (`result`) no viajan: su clave `r:…`
+               no es de la biblioteca y tumbaría la tanda entera al soltar. */
+            keys: selected
+              ? selection.inOrder(visible ?? list ?? []).filter((e) => !e.result).map((e) => e.key)
+              : entry.result ? [] : [key],
+          })
         );
         if (e.dataTransfer) e.dataTransfer.effectAllowed = "copy";
       }}
       onContextMenu={onContext}
       onKeyDown={onRowKey}
+      onClick={selecting ? (e) => e.target.closest("button, input") || pick() : undefined}
       onDoubleClick={(e) => {
         /* Dos clics seguidos con teclas de seleccion no piden reproducir. */
-        if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+        if (selecting || e.ctrlKey || e.metaKey || e.shiftKey) return;
         if (!isCurrent && !state.blocked) onPlay(entry, undefined, list, from);
       }}
     >
-      {drag && <Grip label={title} handleRef={drag.handleRef} handleProps={drag.handleProps} />}
-      {select && (
+      {drag && !lean && <Grip label={title} handleRef={drag.handleRef} handleProps={drag.handleProps} />}
+      {selecting && (
         <span className="srow__sel">
-          <input type="checkbox" checked={Boolean(select.checked)}
-            aria-label={`Seleccionar ${title}`}
-            onChange={(e) => select.onChange(e.target.checked)} />
+          <input type="checkbox" checked={selected} aria-label={`Seleccionar ${title}`} onChange={pick} />
         </span>
       )}
       {table && (rankCell || numCell)}
@@ -417,21 +430,22 @@ export const SongRow = memo(function SongRow({
         /* La eleccion va en el nombre: la fila no es option ni row (lleva
            botones y enlaces dentro), asi que aria-selected no se anunciaria. */
         aria-label={`${
-          state.blocked ? state.label
+          selecting ? `${selected ? "Deseleccionar" : "Seleccionar"} ${title}, ${artist}`
+            : state.blocked ? state.label
             : video
               ? `Abrir el vídeo ${title}`
               : `${playing ? "Pausar" : "Reproducir"} ${title}, ${artist}${entry.downloaded ? ", descargada" : ""}`
         }${selected ? ", seleccionada" : ""}`}
-        aria-disabled={state.blocked ? "true" : undefined}
+        aria-disabled={state.blocked && !selecting ? "true" : undefined}
         onClick={(e) => {
           const mod = e.ctrlKey || e.metaKey;
           if (mod || e.shiftKey) {
             e.preventDefault();
-            const id = from ?? visible ?? list;
-            if (e.shiftKey) selection.range(visible ?? list, key, { id, add: mod });
-            else selection.toggle(entry, id);
+            if (e.shiftKey) selection.range(visible ?? list, key, { id: from ?? visible ?? list, add: mod });
+            else pick();
             return;
           }
+          if (selecting) return pick();
           /* El segundo clic de un doble clic no debe pausar lo que el primero
              acaba de poner a sonar. */
           if (e.detail > 1) return;
@@ -448,14 +462,14 @@ export const SongRow = memo(function SongRow({
       {linked && body}
       </Box>
       {lib && cell("artista", artist)}
-      {table && table !== "alb" && (wait ? <span className="srow__c">{READING}</span> : cell("álbum", album))}
+      {table && table !== "alb" && (wait ? <span className="srow__c">{READING}</span> : cell("álbum", album, cx("srow__c", lib && "c-alb")))}
       {page && <span className="srow__c c-add">{addedOn(entry.added)}</span>}
       {checked && <span className="srow__v c-ver">{pill && <VerdictPill v={pill} />}</span>}
       {table && <span className="srow__c srow__d">{dur}</span>}
-      {onRemove && (
+      {onRemove && !lean && (
         <RemoveBtn label={`Quitar ${title} de la lista`} title="Quitar de la lista" onClick={() => onRemove(entry)} />
       )}
-      {!video && onMenu ? (
+      {lean ? null : !video && onMenu ? (
         <button
           type="button"
           className="srow__more"
@@ -502,9 +516,12 @@ export function QueueRow({
   dragging,
   handleRef,
   handleProps,
+  onRemove,
 }) {
   const playing = useEngine((s) => now && s.playing);
-  const qtone = coverTone(track.meta || track.title);
+  /* El color y la portada son los de su fila en la biblioteca. */
+  const [by, on] = (track.meta || track.title || "").split(" · ");
+  const art = track.artwork && !BAD_ART.has(track.artwork) && track.artwork;
 
   return (
     <div
@@ -527,10 +544,20 @@ export function QueueRow({
         }
         onClick={() => (now ? engine.toggle() : engine.playAt(pos))}
       >
-        <ArtBox tone={qtone}>{now ? <Bars on={playing} /> : initial(track.meta || track.title)}</ArtBox>
+        <ArtBox tone={coverTone(by, on)}>
+          {now && !art ? <Bars on={playing} /> : initial(by)}
+          {art && (
+            <RowImg src={art} w="48" h="48" cls="art__img" prio="low"
+              onError={(e) => {
+                addBoundedSet(BAD_ART, art, BAD_ART_CAP);
+                e.currentTarget.hidden = true;
+              }} />
+          )}
+          {now && art && <span className="cv__now"><Bars on={playing} /></span>}
+        </ArtBox>
         <RowTxt title={track.title}><span className="srow__m">{track.meta}</span></RowTxt>
       </button>
-      {!now && <RemoveBtn label={`Quitar ${track.title} de la cola`} title="Quitar de la cola" onClick={() => engine.removeAt(pos)} />}
+      {!now && <RemoveBtn label={`Quitar ${track.title} de la cola`} title="Quitar de la cola" onClick={() => onRemove(pos)} />}
     </div>
   );
 }

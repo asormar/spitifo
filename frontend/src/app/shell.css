@@ -29,13 +29,6 @@
   --vt-out-y: 0px;
 }
 
-/* Deslizar entre pestanas (App.jsx): sin esto el navegador toma el gesto
-   horizontal para si y lo cancela a los pocos px. Los carruseles de dentro
-   siguen: cada scroller decide sobre su propio eje. */
-.screens {
-  touch-action: pan-y pinch-zoom;
-}
-
 @media (--pc-down) {
   body {
     --nav-h: calc(var(--app-nav-h) + env(safe-area-inset-bottom, 0px));

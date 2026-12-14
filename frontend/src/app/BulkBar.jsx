@@ -1,19 +1,20 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { keyUrl } from "../shared/api.js";
-import { Icon } from "../shared/icons.jsx";
+import { Icon } from "../listen/icons.jsx";
 import { engine } from "../player/engine.js";
 import { tracksFor } from "../player/savedTrack.js";
+import { resultTrackFor } from "../download/resultPlayback.js";
 import PlaylistPicker from "../listen/PlaylistPicker.jsx";
 import { useListen } from "../listen/ListenProvider.jsx";
-import { selection, useSelection } from "./selection.js";
+import { selection, useSelecting, useSelection } from "./selection.js";
 import "./selbar.css";
 
 /* ---------------------------------------------------------------------------
    BARRA DE ACCIONES MASIVA
 
-   Aparece cuando hay filas seleccionadas con Ctrl/Shift+clic. Sus dos acciones
-   son las del menu de una cancion pero sobre toda la seleccion: encolar y meter
-   en una lista. Esta siempre montada (data-state decide si se ve), asi la salida
+   Aparece con «Seleccionar» o con filas elegidas con Ctrl/Shift+clic. Sus
+   acciones son las del menu de una cancion pero sobre toda la seleccion: encolar,
+   meter en una lista y, en la pagina de una lista, quitar de ella. Esta siempre montada (data-state decide si se ve), asi la salida
    se anima y el lector tiene desde el principio donde oir cuantas hay.
    ------------------------------------------------------------------------- */
 
@@ -26,14 +27,15 @@ import "./selbar.css";
    atras borran la seleccion. */
 export default function BulkBar({ view }) {
   const picked = useSelection();
+  const selecting = useSelecting();
   const { ctx, model } = useListen();
   const [picking, setPicking] = useState(false);
   /* Ya guardada la selección en una lista: al cerrar la hoja se limpia. */
   const added = useRef(false);
   /* La cuenta se conserva mientras la barra sale. */
   const count = useRef(0);
-  if (picked.length) count.current = picked.length;
-  const open = picked.length > 0;
+  const open = selecting || picked.length > 0;
+  if (open) count.current = picked.length;
 
   const seen = useRef(view);
   useLayoutEffect(() => {
@@ -57,13 +59,16 @@ export default function BulkBar({ view }) {
     added.current = false;
   }, [open]);
 
-  const keys = picked.map((e) => e.key);
+  /* En Buscar conviven canciones de la biblioteca y resultados que aun no son
+     tuyos: esos se resuelven al encolar y se guardan al ir a una lista. */
+  const results = picked.filter((e) => e.result);
+  const keys = picked.filter((e) => !e.result).map((e) => e.key);
+  const trackOf = (e) => e.result
+    ? resultTrackFor(e.result, { query: e.query, source: `search:${e.query}` }).catch(() => null)
+    : tracksFor([e], model.byKey, model.savedById, keyUrl)[0];
   const n = count.current;
-  const note = n ? `${n} ${n === 1 ? "seleccionada" : "seleccionadas"}` : "";
-  const done = (msg) => {
-    ctx.show?.(msg);
-    selection.clear();
-  };
+  const note = n === 1 ? "1 seleccionada" : `${n} seleccionadas`;
+  const remove = open && selection.scope?.remove;
 
   return (
     <>
@@ -77,20 +82,32 @@ export default function BulkBar({ view }) {
             type="button"
             className="selbar__btn"
             title="Añadir a cola"
-            onClick={() => {
-              const tracks = tracksFor(picked, model.byKey, model.savedById, keyUrl);
+            disabled={!picked.length}
+            onClick={async () => {
+              const list = picked.map(trackOf);
+              /* Fuera ya: resolver tarda y un segundo toque encolaria dos veces. */
+              selection.clear();
+              const tracks = (results.length ? await Promise.all(list) : list).filter(Boolean);
               tracks.forEach((t) => engine.enqueue(t));
-              done(tracks.length ? `Añadidas ${tracks.length} a la cola` : "No se pudo añadir a la cola");
+              const some = tracks.length < list.length ? `${tracks.length} de ${list.length}` : tracks.length;
+              ctx.show?.(tracks.length ? `Añadidas ${some} a la cola` : "No se pudo añadir a la cola");
             }}
           >
             <Icon name="Queue" size="sm" /> <span className="selbar__txt">Añadir a cola</span>
           </button>
-          <button type="button" className="selbar__btn" title="Añadir a playlist" onClick={() => setPicking(true)}>
-            <Icon name="Plus" size="sm" /> <span className="selbar__txt">Añadir a playlist</span>
+          <button type="button" className="selbar__btn" title="Añadir a lista" disabled={!picked.length} onClick={() => setPicking(true)}>
+            <Icon name="Plus" size="sm" /> <span className="selbar__txt">Añadir a lista</span>
           </button>
-          {/* Sin «Quitar»: hideKeys solo oculta hasta reiniciar y no borra.
-              Vuelve cuando use el borrado diferido con confirmación y Deshacer. */}
-          <button type="button" className="selbar__btn selbar__btn--close" aria-label="Limpiar selección" onClick={selection.clear}>
+          {/* Solo de una lista: borrar archivos en bloque no tiene confirmación.
+              El scope se lee al pulsar, no al pintar: la página lo renueva sin
+              que la barra se repinte y el de al pintar dejaría el deshacer viejo. */}
+          {remove && (
+            <button type="button" className="selbar__btn selbar__btn--icon" aria-label="Quitar de la lista" title="Quitar de la lista"
+              disabled={!picked.length} onClick={() => selection.scope?.remove?.()}>
+              <Icon name="Trash" size="sm" />
+            </button>
+          )}
+          <button type="button" className="selbar__btn selbar__btn--icon" aria-label="Limpiar selección" onClick={selection.clear}>
             <Icon name="X" size="sm" />
           </button>
         </div>
@@ -99,10 +116,16 @@ export default function BulkBar({ view }) {
         <PlaylistPicker
           heading="Añadir a una lista"
           songKeys={keys}
+          results={results.length ? results.map((e) => e.result) : undefined}
+          query={results[0]?.query}
+          title="la selección"
+          entries={model.entries}
           byKey={model.byKey}
-          onNotice={(msg) => {
-            added.current = true;
-            ctx.show?.(msg);
+          onNotice={(text, action, ok = true) => {
+            /* Solo un aviso de «se añadió» da la selección por guardada: si
+               guardar falló, al cerrar la hoja se queda para reintentar. */
+            if (ok) added.current = true;
+            ctx.show?.(text, action);
           }}
           onClose={() => {
             setPicking(false);

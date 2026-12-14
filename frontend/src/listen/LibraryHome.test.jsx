@@ -14,14 +14,19 @@ vi.mock("./libraryView.js", async (importOriginal) => ({
   ...await importOriginal(),
   libraryView: { use: () => [{ library: view }, () => {}] },
 }));
-vi.mock("./PlaylistTools.jsx", () => ({ FolderRow: () => null, ViewSwitch: () => null }));
+vi.mock("./PlaylistTools.jsx", () => ({
+  FolderRow: ({ onNew }) => <i role="new-folder" onClick={onNew} />, ViewSwitch: () => null,
+}));
 vi.mock("./PlaylistPicker.jsx", async (importOriginal) => ({
   ...await importOriginal(),
-  NameField: () => null,
+  NameField: ({ placeholder, onSubmit }) => <i role="name" title={placeholder} onClick={() => onSubmit("Viajes")} />,
 }));
 const openNewList = vi.fn();
 vi.mock("./newList.js", () => ({ openNewList: (...args) => openNewList(...args) }));
-vi.mock("./playlists.js", () => ({ playlists: {} }));
+const made = vi.hoisted(() => ({ createFolder: vi.fn(() => "f9"), settled: vi.fn() }));
+vi.mock("./playlists.js", async (original) => ({
+  ...await original(), playlists: made, usePlaylists: (selector) => selector({ list: lists }),
+}));
 vi.mock("./art.js", () => ({ useArtRecord: () => null }));
 const savedState = { byId: new Map() };
 vi.mock("./saved.js", () => ({ useSaved: (selector) => selector(savedState) }));
@@ -44,7 +49,7 @@ const entries = [
 ];
 const lists = [
   { id: "f1", name: "Fiesta", is_folder: true, keys: ["p1"] },
-  { id: "p1", name: "Verano", keys: entries.map((e) => e.key) },
+  { id: "p1", name: "Verano", folder_id: "f1", keys: entries.map((e) => e.key) },
   { id: "p2", name: "Domingo", keys: [entries[0].key] },
 ];
 const model = {
@@ -109,7 +114,7 @@ describe("vista de lista de Tu biblioteca en escritorio", () => {
     expect(rows()).toEqual(expected);
     /* Las carpetas van como fila en la lista; en la cuadrícula, sobre ella. */
     expect(rows().map((r) => r[0]).filter((name) => name !== "Fiesta")).toEqual(cards);
-    expect(texts("sh2")).toEqual(heads);
+    expect(texts("sh2").filter((t) => t !== "Carpetas")).toEqual(heads);
   });
 
   it("la fila de un artista lleva portada redonda y abre su ficha", async () => {
@@ -149,7 +154,7 @@ describe("estantes de Tu biblioteca en el teléfono", () => {
 
   it("en lista, las tres secciones van en filas", async () => {
     await mount("list");
-    expect(texts("sh2")).toEqual(["Tus listas", "Artistas", "Álbumes"]);
+    expect(texts("sh2")).toEqual(["Carpetas", "Tus listas", "Artistas", "Álbumes"]);
     expect(rows()).toEqual([FOLDER, ...LISTS, ...ARTISTS, ...AZ_ALBUMS]);
     expect(all("shelf")).toHaveLength(0);
   });
@@ -179,7 +184,7 @@ describe("vista de lista sin listas: «Crear tu primera lista»", () => {
 
   it("en «Todo» va bajo el título «Listas», antes de artistas y álbumes", async () => {
     await mount("list", "Todo", without());
-    expect(texts("sh2")).toEqual(["Listas", "Artistas", "Álbumes"]);
+    expect(texts("sh2")).toEqual(["Carpetas", "Listas", "Artistas", "Álbumes"]);
     expect(all("lrow")[0].textContent).toBe("Crear tu primera lista");
   });
 
@@ -296,5 +301,28 @@ describe("vista de lista: la portada de una lista es la de la cuadrícula", () =
     const found = await imgs({ cover_key: "elegida.jpg" });
     expect(found).toHaveLength(1);
     expect(found[0]).toContain("elegida.jpg");
+  });
+});
+
+/* M1 y M5: la carpeta se anuncia creada cuando lo está, no antes. */
+describe("nueva carpeta", () => {
+  it.each([[true, 1], [false, 0]])("si el servidor responde %s, %i avisos de creada", async (ok, n) => {
+    ctx.show.mockClear();
+    let done;
+    made.settled.mockReturnValue(new Promise((r) => { done = r; }));
+    await mount("list");
+    const part = (role) => root.find((n) => n.attrs.role === role)[0];
+    await press(part("new-folder"));
+    expect(part("name").attrs.title).toBe("Nombre de la carpeta");
+    await press(part("name"));
+    expect(ctx.show).not.toHaveBeenCalled();
+    await act(async () => done(ok));
+    expect(ctx.show).toHaveBeenCalledTimes(n);
+  });
+
+  it("en el teléfono, la cifra de listas no cuenta las carpetas", async () => {
+    pc = false;
+    await mount("list");
+    expect(all("tile")[0].textContent).toBe("2Listas");
   });
 });

@@ -2,7 +2,6 @@ import { render } from "preact";
 import { act } from "preact/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import PlaylistPicker from "./PlaylistPicker.jsx";
-import { PickListSheet } from "./PlaylistTools.jsx";
 import BulkBar from "../app/BulkBar.jsx";
 import { selection } from "../app/selection.js";
 import { songs } from "./home.js";
@@ -144,7 +143,7 @@ describe("añadir a una lista", () => {
     saving[0].resolve(json(500, {}));
     await settle();
 
-    expect(onNotice).toHaveBeenCalledWith("No se pudo guardar «Tema». No se añadió a la lista. Inténtalo de nuevo.");
+    expect(onNotice).toHaveBeenCalledWith("No se pudo guardar «Tema». No se añadió a la lista. Inténtalo de nuevo.", undefined, false);
     expect(add).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
     expect(spinners(dom.root)).toBe(0);
@@ -292,16 +291,6 @@ describe("mosaicos de portadas reales", () => {
     expect(row("Vacia").find((n) => n.has("mos--empty"))).toHaveLength(1);
   });
 
-  it("en la hoja de la seleccion multiple, lo mismo", async () => {
-    await act(() =>
-      render(<PickListSheet title="Añadir 2 a una lista" lists={LISTS} onPick={() => {}} onClose={() => {}} />, dom.root)
-    );
-    expectImages(row("Cuatro"), ["k1.jpg", "k2.jpg", "k3.jpg", "k4.jpg"]);
-    expectImages(row("Dos"), ["k1.jpg"]);
-    expect(cells(row("Dos"))).toBe(1);
-    expectImages(row("Portada propia"), ["elegida.jpg"]);
-    expect(row("Sin portadas").find((n) => n.has("mos--empty"))).toHaveLength(1);
-  });
 });
 
 /* X36: la selección de PC abre la misma hoja que el menú de una canción. */
@@ -314,7 +303,7 @@ describe("la hoja de la selección usa la hoja de PlaylistPicker", () => {
     await act(() => render(<BulkBar view="library" />, dom.root));
     await settle();
 
-    const addToList = dom.root.tags("button").find((b) => b.textContent.includes("Añadir a playlist"));
+    const addToList = dom.root.tags("button").find((b) => b.textContent.includes("Añadir a lista"));
     await act(() => tap(addToList));
     await settle();
 

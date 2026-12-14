@@ -168,8 +168,8 @@ describe("useDragSort · perder la captura a mitad del arrastre", () => {
   });
 });
 
-/* Los sitios que no se pueden montar en Node (la pastilla de Ahora suena y el
-   cambio de pestana de App) quedan cubiertos por esta regla: quien captura el
+/* Los sitios que no se pueden montar en Node (la pastilla de Ahora suena)
+   quedan cubiertos por esta regla: quien captura el
    puntero tiene que atender su perdida, o el gesto se queda enganchado. */
 describe("todo sitio que captura el puntero atiende su perdida", () => {
   const dir = new URL("..", import.meta.url);
@@ -180,7 +180,7 @@ describe("todo sitio que captura el puntero atiende su perdida", () => {
     .filter(([, code]) => code.includes("setPointerCapture"));
 
   it("encuentra los sitios conocidos", () => {
-    expect(sources.length).toBeGreaterThanOrEqual(10);
+    expect(sources.length).toBeGreaterThanOrEqual(8);
   });
 
   it.each(sources)("%s", (_file, code) => {

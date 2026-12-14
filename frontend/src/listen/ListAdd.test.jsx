@@ -105,7 +105,9 @@ describe("el buscador de la lista", () => {
     await mount({});
     expect(dom.root.tags("input")[0]).toBeTruthy();
     expect(fetch).not.toHaveBeenCalled();
-    expect(dom.root.textContent).toContain("Busca en tu biblioteca y en el catálogo (Intro)");
+    expect(dom.root.textContent).toContain("Escribe para buscar en tu biblioteca");
+    /* En el teléfono no hay tecla Intro que pulsar. */
+    expect(dom.root.textContent).not.toContain("Intro");
   });
 
   it("escribir enseña tu biblioteca sin tocar la red y «Añadir» la pone en ESTA lista", async () => {

@@ -17,10 +17,18 @@ describe("placePop", () => {
     expect(p.maxH).toBe(700 - 6 - 8);
   });
 
-  it("stays below when neither side fits but below has more room", () => {
-    const p = placePop({ anchor: rect(100, 140, 900), vw: 1280, vh: 300, natural: 500, width: 300 });
-    expect(p.up).toBe(false);
-    expect(p.top).toBe(146);
+  /* M7: a media pantalla un menu largo no cabe ni debajo ni encima. */
+  it("goes beside the button, whole, when it fits the window but neither side", () => {
+    const at = (left, right) =>
+      placePop({ anchor: { ...rect(340, 380, right), left }, vw: 1280, vh: 720, natural: 500, width: 300 });
+    expect(at(860, 900)).toMatchObject({ top: 720 - 8 - 500, left: 860 - 6 - 300, maxH: 704, up: false });
+    expect(at(20, 60).left).toBe(66);
+  });
+
+  it("at the pointer it only moves up what it needs", () => {
+    const point = { top: 600, bottom: 600, left: 400, right: 700 };
+    const p = placePop({ anchor: point, vw: 1280, vh: 720, natural: 500, width: 300, point: true });
+    expect(p).toMatchObject({ top: 212, left: 400, maxH: 704 });
   });
 
   it("keeps the box inside the window on the left and on narrow windows", () => {
@@ -30,8 +38,8 @@ describe("placePop", () => {
     expect(narrow.left).toBe(8);
   });
 
-  it("never gives less than 140 px of height", () => {
-    const p = placePop({ anchor: rect(40, 80, 900), vw: 1280, vh: 120, natural: 400, width: 300 });
-    expect(p.maxH).toBe(140);
+  it("taller than the window, it takes all of it and scrolls", () => {
+    const p = placePop({ anchor: { ...rect(40, 80, 900), left: 860 }, vw: 1280, vh: 400, natural: 900, width: 300 });
+    expect(p).toMatchObject({ top: 8, maxH: 384 });
   });
 });

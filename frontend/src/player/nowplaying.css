@@ -21,16 +21,16 @@
   --acc: var(--player-acc);
   --acc-ink: var(--player-ink);
   --hover: color-mix(in srgb, var(--player-on-dark) 8%, transparent);
+  /* La fila que suena: el tinte del tema claro no deja leer el texto blanco. */
+  --sound-tint: color-mix(in srgb, var(--pink) 24%, var(--player-dark));
   position: fixed;
-  /* Por encima de la barra, el mini-reproductor y los avisos (44-50), por
-     debajo del video (60). */
+  /* Por encima de la barra y el mini-reproductor (43-45), por debajo de las
+     hojas (56), los avisos (59) y el video (60). */
   z-index: 55;
   inset: 0;
   overflow: hidden;
   background: var(--player-dark);
   color: var(--player-on-dark);
-  /* El arrastre de cierre la encoge desde arriba (npGestures.js > dragLook). */
-  transform-origin: 50% 0;
 }
 
 .np :focus-visible {
@@ -65,12 +65,20 @@
     max(var(--sp-4), env(safe-area-inset-bottom)) max(var(--sp-4), env(safe-area-inset-left));
 }
 
-/* El aviso de "Ahora suena" no tiene barra ni mini-reproductor debajo. */
-.np .lnotice {
+/* Los avisos sobre "Ahora suena" (telefono): sin barra ni mini-reproductor
+   debajo, pero nunca encima del transporte. Claros en los dos temas: el oscuro
+   del tema claro se perdia sobre el fondo. */
+body:has(.np__close) .lnotice {
+  --ink: var(--player-on-dark);
+  --on: var(--player-ink);
   bottom: max(var(--sp-6), env(safe-area-inset-bottom));
 }
 
-/* --- Cabecera: barra y pestanas (el arrastre de cierre nace aqui) ------------ */
+body:has(.np__transport) .lnotice {
+  bottom: calc(max(var(--sp-6), env(safe-area-inset-bottom)) + var(--hit) * 3);
+}
+
+/* --- Cabecera: barra y pestanas ------------------------------------------------ */
 
 .np__head {
   flex: none;
@@ -79,7 +87,7 @@
 
 .np__top {
   display: grid;
-  grid-template-columns: 44px minmax(0, 1fr) 48px;
+  grid-template-columns: var(--hit) minmax(0, 1fr) var(--hit);
   align-items: center;
   gap: var(--sp-2);
   height: 52px;
@@ -94,8 +102,8 @@
   display: grid;
   flex: none;
   place-items: center;
-  width: 44px;
-  height: 44px;
+  width: var(--hit);
+  height: var(--hit);
   padding: 0;
   border: 0;
   border-radius: var(--r-pill);
@@ -167,8 +175,8 @@
 
 /* --- Cuerpo: una sola pestana a la vez ---------------------------------------- */
 
-/* El cuerpo scrollea (en la Cola es el scroller de la lista virtual). El gesto
-   horizontal pasa al JS (cambio de pestana al soltar); el vertical, al navegador. */
+/* El cuerpo scrollea solo en vertical (en la Cola es el scroller de la lista
+   virtual). */
 .np__body {
   flex: 1;
   min-height: 0;
@@ -251,60 +259,6 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
-}
-
-/* --- Deslizar la portada para saltar de cancion (telefono) -------------------
-   Tres carteles (anterior, actual, siguiente) uno junto a otro; el JS solo
-   mueve `.np__cover-track` en px, asi que cada cartel se coloca con su propio
-   desplazamiento del 100% en vez de con flex: el anterior pegado a la
-   izquierda, el siguiente a la derecha, inmoviles salvo por ese transform. */
-.np__cover-track {
-  position: absolute;
-  inset: 0;
-  touch-action: pan-y;
-}
-
-.np__cover-item {
-  position: absolute;
-  inset: 0;
-}
-
-.np__cover-item--prev {
-  right: 100%;
-  left: auto;
-}
-
-.np__cover-item--next {
-  left: 100%;
-  right: auto;
-}
-
-/* Ghosts de direccion: el dedo los trae segun hacia donde desliza (JS los
-   pinta con opacity, ver NowPlaying.jsx > onCoverMove). */
-.np__cover-chev {
-  position: absolute;
-  top: 50%;
-  z-index: 1;
-  display: grid;
-  place-items: center;
-  width: var(--player-chev);
-  height: var(--player-chev);
-  margin-top: calc(var(--player-chev) / -2);
-  border: 0;
-  border-radius: var(--r-pill);
-  background: color-mix(in srgb, var(--player-dark) 50%, transparent);
-  color: var(--player-on-dark);
-  opacity: 0;
-  pointer-events: none;
-}
-
-.np__cover-chev--l {
-  left: var(--sp-2);
-}
-
-.np__cover-chev--r {
-  right: var(--sp-2);
-  transform: scaleX(-1);
 }
 
 /* Sin portada: la inicial del artista sobre el color de fondo. */
@@ -392,6 +346,16 @@
   color: var(--ok-glow);
 }
 
+/* El fallo de carga, con su reintento. */
+.np .np__state--bad {
+  border: 0;
+  background: color-mix(in srgb, var(--player-bad-dot) 14%, transparent);
+  color: var(--player-bad-dot);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
 .np--pane .np__state {
   background: color-mix(in srgb, var(--player-on-dark) 12%, transparent);
 }
@@ -400,8 +364,8 @@
 .np__more {
   display: grid;
   place-items: center;
-  width: 44px;
-  height: 44px;
+  width: var(--hit);
+  height: var(--hit);
   padding: 0;
   border: 0;
   border-radius: var(--r-pill);
@@ -544,10 +508,8 @@
   padding: var(--sp-2) var(--sp-1) max(var(--sp-2), env(safe-area-inset-bottom));
 }
 
-/* El scrim del arrastre de cierre: fuera de .np (su transform no lo arrastra
-   con la tarjeta), justo detras. Entra con un fundido (si no, aparece de golpe
-   en cuanto se monta, antes de que la tarjeta termine de subir) y el gesto
-   toma el control de su opacidad en cuanto empieza a arrastrar. */
+/* El scrim: justo detras de .np, oscurece la pagina mientras la vista sube.
+   Entra con un fundido (si no, aparece de golpe en cuanto se monta). */
 .np__scrim {
   position: fixed;
   z-index: 54;
@@ -796,6 +758,39 @@
   margin-top: 0;
 }
 
+.qhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: var(--sp-2);
+}
+
+.qhead .ncard__go {
+  margin: 0;
+}
+
+/* Dedo: 48 px de area real sin agrandar lo que se ve. */
+@media (pointer: coarse) {
+  .np :is(.qrow__grip, .srow__more) {
+    width: var(--hit);
+    height: var(--hit);
+  }
+
+  .np :is(.ncard__go, .gchip, .np__state--bad) {
+    position: relative;
+  }
+
+  .np :is(.ncard__go, .gchip, .np__state--bad)::after {
+    content: "";
+    position: absolute;
+    inset: calc((100% - var(--hit)) / 2) 0;
+  }
+
+  .np .np__verdict::after {
+    height: var(--hit);
+  }
+}
+
 /* --- Escritorio: columna al lado de las paginas ------------------------------------ */
 
 .np--pane {
@@ -825,7 +820,9 @@
   display: flex;
   align-items: center;
   gap: var(--sp-1);
-  padding: var(--sp-3) var(--sp-3) var(--sp-2) var(--sp-3);
+  /* Estrecha: los botones suben a su propia fila y la X nunca se sale. */
+  flex-wrap: wrap-reverse;
+  padding: var(--sp-3) var(--sp-2) var(--sp-2) var(--sp-3);
   touch-action: auto;
 }
 

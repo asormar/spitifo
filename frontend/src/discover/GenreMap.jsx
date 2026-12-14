@@ -395,7 +395,8 @@ export default function GenreMap({
         ))}
       </div>
 
-      {guide && (
+      {/* Con la ficha abierta (telefono) la guia espera: van en el mismo sitio. */}
+      {guide && !(narrow && sel >= 0) && (
         <div className="gmap__coach" role="note" aria-label="Guía del mapa">
           <p>
             {"Cada punto es un género; los que están cerca comparten artistas."}

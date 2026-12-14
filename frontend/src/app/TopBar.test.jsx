@@ -302,6 +302,15 @@ describe("cuando cambia de vista", () => {
 });
 
 describe("busquedas recientes desde la barra de PC", () => {
+  /* Solo se guarda la busqueda que encuentra algo. */
+  beforeEach(() => {
+    vi.stubGlobal("fetch", (url) => Promise.resolve({
+      ok: true,
+      headers: { get: () => "application/json" },
+      json: () => Promise.resolve(String(url).includes("/api/search") ? { results: [{ source: "itunes", source_id: "1", title: "x", extra: {} }] } : {}),
+    }));
+  });
+
   it("Enter guarda la busqueda", async () => {
     await mount({ withRun: true });
     await type("despechá");

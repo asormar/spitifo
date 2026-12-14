@@ -85,7 +85,19 @@ def _matched(monkeypatch, q, crudos):
     async def _raw(self, q, limit=20):
         return crudos
 
+    async def _sin_artistas(self, q, limit=3):
+        return []
+
+    async def _sin_canciones(self, artist_id, limit=200):
+        return []
+
     monkeypatch.setattr("backend.app.sources.ITunesSource._raw_search", _raw)
+    # El rescate exacto (pieza D) tambien es iTunes: sin esto, una consulta
+    # sin coincidencia exacta saldria a la red de verdad.
+    monkeypatch.setattr("backend.app.sources.ITunesSource.search_artists",
+                        _sin_artistas)
+    monkeypatch.setattr("backend.app.sources.ITunesSource.artist_songs",
+                        _sin_canciones)
     monkeypatch.setattr("backend.app.matcher.enrich_with_ytdlp", _enrich_vacio)
     return asyncio.run(main._search_matched(q, 10))
 

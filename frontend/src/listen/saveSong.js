@@ -104,9 +104,18 @@ export function useSaveTarget({ t = null, track = null, query = "" } = {}) {
   const realState = heartState({ kind, full, saved: stored, owned: Boolean(entry) });
   const state = optimistic === null ? realState : { ...realState, filled: optimistic };
   const title = track?.title || result?.title || entry?.title || "sin título";
+  /* Quitarla borra su archivo: antes de hacerlo se pregunta (Overlays). */
+  const asks = state.filled && Boolean(entry?.downloaded);
 
-  const toggle = async () => {
+  const toggle = async (anchor) => {
     if (busy) return;
+    if (asks) {
+      /* El menu que llama aqui se cierra en esta misma vuelta: la pregunta
+         espera a que ya no este, o seria ella la que se cerrase. */
+      await null;
+      listen.ctx.openMenu(entry.key, anchor?.isConnected ? anchor : null, "delsong");
+      return;
+    }
     setBusy(true);
     setOptimistic(!realState.filled);
     const deps = {
@@ -135,5 +144,5 @@ export function useSaveTarget({ t = null, track = null, query = "" } = {}) {
     setBusy(false);
   };
 
-  return { ...state, title, toggle };
+  return { ...state, title, asks, toggle };
 }

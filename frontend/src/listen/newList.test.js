@@ -78,9 +78,10 @@ describe("una sola accion para nueva lista", () => {
 
   it("desde el riel, sin ctx, salta a la biblioteca con la lista nueva", async () => {
     await stub([]);
-    const nav = { goTo: vi.fn() };
+    const nav = { tab: "search", goTo: vi.fn() };
     const id = await openNewList(nav, null);
-    expect(nav.goTo).toHaveBeenCalledWith("library", { type: "list", id, adding: true });
+    /* `back`: adonde se vuelve si el servidor no la crea. */
+    expect(nav.goTo).toHaveBeenCalledWith("library", { type: "list", id, adding: true, back: "search" });
     expect(playlists.getState().list.find((p) => p.id === id).name).toBe("Mi lista n.º 1");
   });
 

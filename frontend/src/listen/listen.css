@@ -53,8 +53,8 @@
   display: grid;
   flex: none;
   place-items: center;
-  width: var(--sp-10);
-  height: var(--sp-10);
+  width: var(--hit);
+  height: var(--hit);
   padding: 0;
   border: 0;
   border-radius: var(--r-pill);
@@ -620,9 +620,10 @@
   transform: scale(var(--press));
 }
 
-/* Toque invisible de 48 px en .lbtn y .srow__more: sin crecer ni el boton ni
+/* Toque invisible de 48 px en .lbtn, .srow__more y el asa: sin crecer ni el boton ni
    la fila, solo el area que recibe el toque. */
 .lbtn::after,
+.qrow__grip::after,
 .srow__more::after {
   content: "";
   position: absolute;
@@ -668,6 +669,7 @@
 /* --- Cola ------------------------------------------------------------------- */
 
 .qrow__grip {
+  position: relative;
   width: 36px;
   color: var(--dim);
   cursor: grab;
@@ -720,7 +722,8 @@
    mini-reproductor (body.has-mini). El contenedor no recibe eventos. */
 .lnotice {
   position: fixed;
-  z-index: 50;
+  /* Sobre "Ahora suena" (55) y las hojas (56): el Deshacer siempre se toca. */
+  z-index: 59;
   left: var(--sp-4);
   right: var(--sp-4);
   bottom: calc(max(var(--sp-6), env(safe-area-inset-bottom)) + var(--nav-h) + var(--sp-2));
@@ -793,12 +796,14 @@ body.has-mini .lnotice {
 
 /* El contenedor del aviso no recibe eventos; el boton si. */
 .ltoast__act {
-  margin: 0 calc(var(--sp-2) * -1) 0 var(--sp-3);
-  padding: var(--sp-1) var(--sp-2);
+  min-height: var(--hit);
+  margin: calc(var(--sp-3) * -1) calc(var(--sp-2) * -1) calc(var(--sp-3) * -1) var(--sp-3);
+  padding: 0 var(--sp-2);
   border: 0;
   border-radius: var(--r-pill);
   background: transparent;
-  color: var(--action);
+  color: inherit;
+  text-decoration: underline;
   font: 800 var(--fs-ui) var(--font-body);
   cursor: pointer;
   pointer-events: auto;

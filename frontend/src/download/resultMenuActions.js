@@ -3,6 +3,7 @@ import { share } from "../shared/share.js";
 import { engine, queueNotice } from "../player/engine.js";
 import { canOpenAlbumSheet, npLinks } from "../player/npLinks.js";
 import { resolveArtistLink } from "./artistLink.js";
+import { queueStore } from "./queueStore.js";
 import { resultTrackFor } from "./resultPlayback.js";
 
 /* Un solo importador de resultMenu.js: asi Vite mete sus grupos en este chunk
@@ -51,6 +52,8 @@ export async function pickResultAction(kind, {
   if (closeMenu) nav.back();
   if (kind === "download") {
     return onDownload?.(t, anchor);
+  } else if (kind === "cancel") {
+    return queueStore.cancelRow(rowKey(t));
   } else if (kind === "save" || kind === "remove") {
     /* Guardar y quitar de la biblioteca son el toggle del corazon (useSaveTarget). */
     return onSave?.(t);

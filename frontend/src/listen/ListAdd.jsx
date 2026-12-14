@@ -181,7 +181,9 @@ export default function ListAdd({ pl, index, byKey, savedById, show, onAdded, on
         {onClose && <button type="button" className="lbtn lbtn--go" onClick={onClose}>Listo</button>}
       </form>
       <p className="sr-only" role="status">{said}</p>
-      {!q && <p className="ladd__hint">Busca en tu biblioteca y en el catálogo (Intro).</p>}
+      {!q && (
+        <p className="ladd__hint">Escribe para buscar en tu biblioteca; con «Buscar» miras también en el catálogo.</p>
+      )}
       {mine.length > 0 && (
         <div className="ladd__list" role="group" aria-label="En tu biblioteca">
           <h2 className="sh2">En tu biblioteca</h2>

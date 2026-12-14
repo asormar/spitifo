@@ -90,11 +90,57 @@
   transform: scale(var(--press-row));
 }
 
+/* La segunda linea: lo que no cabe lo pierde antes el album que el artista, y
+   ningun enlace sigue, invisible, por debajo de los botones. La zona de toque
+   baja hasta el borde de la fila (relleno compensado con margen) y por arriba
+   no llega al titulo, que siempre reproduce. */
+.res .res__s {
+  display: flex;
+  white-space: pre;
+}
+
+.res .res__s > span {
+  min-width: 0;
+  margin-bottom: calc(var(--sp-5) * -1);
+  padding-bottom: var(--sp-5);
+  overflow: hidden;
+}
+
+/* Un artista largo deja sitio para leer algo del album, no un resto de 10 px. */
+.res .res__s > span:first-child:has(+ span .srow__link) {
+  max-width: calc(100% - 8ch);
+}
+
+/* Corta el propio enlace, para que su caja acabe donde acaba lo que se ve. */
+.res .res__s > span:not(:has(.srow__link)),
+.res .srow__link {
+  text-overflow: ellipsis;
+}
+
+.res .res__s > span + span {
+  flex-shrink: 1000;
+}
+
+.res .res__s > .res__y {
+  flex: none;
+}
+
 /* En los resultados los enlaces se ven como el resto de la linea. */
 .res .srow__link {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  margin-bottom: calc(var(--sp-5) * -1);
+  vertical-align: top;
+  outline-offset: -2px;
+  padding-bottom: var(--sp-5);
   color: inherit;
   font-weight: inherit;
   text-decoration: none;
+}
+
+.res .srow__link::after {
+  content: none;
 }
 
 /* La fila que suena la reconoce el ecualizador, no el color del titulo: el rosa
@@ -325,7 +371,7 @@
   color: var(--mut);
 }
 
-/* Area de toque de 44 sin mover el diseno. */
+/* Area de toque de 48 sin mover el diseno. */
 .pre::after,
 .res__more::after {
   content: "";
@@ -371,9 +417,13 @@
   }
 }
 
-/* En curso: no se pulsa, pero sigue enfocable. */
-.dlr[aria-disabled] {
+/* En curso: pulsarlo cancela. Hasta que la cola responde no hace nada, pero
+   sigue enfocable. */
+.dlr:has(> .ring) {
   background: var(--s2);
+}
+
+.dlr[aria-disabled] {
   cursor: progress;
 }
 
@@ -430,14 +480,19 @@
   height: 19px;
 }
 
-/* Fuente directa (sin progreso que medir): un arco que gira. */
+/* Sin progreso que medir: un arco que gira. El cuadro de parar no gira con el,
+   y no sale hasta que se puede cancelar. */
 .dlr[data-s="direct"] .ring {
   background: conic-gradient(var(--acc) 28%, var(--s3) 0);
   animation: spin var(--download-ring-spin) var(--ease-linear) infinite;
 }
 
 .dlr[data-s="direct"] .ring i::after {
-  display: none;
+  animation: spin var(--download-ring-spin) var(--ease-linear) infinite reverse;
+}
+
+.dlr[aria-disabled] .ring i::after {
+  opacity: 0;
 }
 
 /* Procesando el archivo: el anillo lleno y el cuadro respira. */
@@ -506,6 +561,10 @@
   color: var(--mut);
   font-size: var(--fs-ui);
   line-height: 1.5;
+}
+
+.empty > .btn {
+  margin-top: var(--sp-4);
 }
 
 /* --- Concierto ------------------------------------------------------------------ */
@@ -868,6 +927,24 @@
   display: inline;
 }
 
+/* Populares en PC: titulo, album debajo y la duracion a la derecha. */
+@media (--pc) {
+  .rlist--pop .res .res__f {
+    display: block;
+    flex: none;
+    margin-inline: var(--sp-4);
+  }
+
+  .rlist--pop .res .res__m > .num {
+    display: none;
+  }
+
+  .rlist--pop .res .res__main,
+  .rlist--pop .res .res__body {
+    padding: 0;
+  }
+}
+
 /* --- Telefono: «artista · sigla · duracion» --------------------------------------- */
 
 /* Solo se recorta el artista. El bloque de datos se disuelve para que la sigla y
@@ -888,6 +965,10 @@
     flex: 1 1 0;
     min-width: 0;
     max-width: max-content;
+  }
+
+  .rsec .res__y {
+    display: none;
   }
 
   .rsec .res .res__m {
@@ -961,7 +1042,7 @@
   .thead,
   .res {
     display: grid;
-    grid-template-columns: 32px minmax(0, 1fr) 140px 150px 100px;
+    grid-template-columns: 32px minmax(0, 1fr) 104px 130px 100px;
     column-gap: var(--sp-3);
     align-items: center;
   }
@@ -982,6 +1063,11 @@
 
   .thead span:first-child {
     text-align: center;
+  }
+
+  /* «Artista y álbum» solo es columna con sitio (abajo). */
+  .thead span:nth-child(3) {
+    display: none;
   }
 
   .res {
@@ -1130,14 +1216,48 @@
     container: rsec / inline-size;
   }
 
-  @container rsec (max-width: 741.98px) {
-    .thead,
-    .res {
-      grid-template-columns: 32px minmax(0, 1fr) 150px 100px;
+  /* Pantalla ancha: artista y album pasan a su columna en vez de dejar media
+     fila vacia. Su ancho sale del contenedor, asi la cabecera y todas las filas
+     la empiezan en el mismo sitio. */
+  @container rsec (min-width: 1200px) {
+    .rsec .thead {
+      grid-template-columns: 32px minmax(0, 1fr) 38cqi 104px 130px 100px;
     }
 
-    .thead span:nth-child(3),
-    .res__src {
+    .thead span:nth-child(3) {
+      display: block;
+    }
+
+    .rsec .res__txt {
+      grid-template-columns: minmax(0, 1fr) 38cqi;
+      column-gap: var(--sp-3);
+    }
+
+    .res .res__t {
+      grid-column: 1;
+    }
+
+    .res .res__m {
+      grid-area: 2 / 1;
+    }
+
+    .res .res__s {
+      grid-area: 1 / 2 / span 2;
+      margin: 0;
+    }
+  }
+
+  /* De los detalles queda la duracion: el resto esta en el nombre accesible y
+     en la ficha, y el sitio es para el titulo. */
+  @container rsec (max-width: 899.98px) {
+    .thead,
+    .res {
+      grid-template-columns: 32px minmax(0, 1fr) 60px 100px;
+    }
+
+    .thead span:nth-child(4),
+    .res__src,
+    .res__fx {
       display: none;
     }
 
@@ -1158,7 +1278,7 @@
       grid-template-columns: 32px minmax(0, 1fr) 100px;
     }
 
-    .thead span:nth-child(4),
+    .thead span:nth-child(5),
     .res__f {
       display: none;
     }

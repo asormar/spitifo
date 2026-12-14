@@ -1,6 +1,7 @@
 import { canOpenAlbumSheet } from "../player/npLinks.js";
 import { autoDownload } from "../settings/autoDownload.js";
 import { FORMATS, trackState } from "./constants.js";
+import { dlText, dlWaiting } from "./dlState.js";
 import { needsResolve } from "./resolveResult.js";
 
 /* ---------------------------------------------------------------------------
@@ -63,10 +64,13 @@ export function menuGroups({ library = [], go = [], file = [], remove = [], clos
 
 /* `saved` y `canSave` salen de useSaveTarget (el mismo estado que el corazon):
    un resultado que solo suena 30 s no se puede guardar ni meter en una lista. */
-export function resultMenuGroups(t, { fmt, downloaded = false, saved = false, canSave = false, closePlayer = false } = {}) {
+export function resultMenuGroups(t, { fmt, downloaded = false, saved = false, canSave = false, closePlayer = false, dl } = {}) {
   const library = canSave ? [LIST_ITEM, ...(saved ? [] : [saveItem()])] : [];
 
-  if (downloaded) {
+  /* `dl` es el estado de la descarga (dlState): en curso se ofrece pararla. */
+  if (dl && dlWaiting(dl)) {
+    library.push(mi("cancel", "X", "Cancelar descarga", { sub: dlText(dl), disabled: dl.id === "direct" }));
+  } else if (downloaded) {
     library.push(mi("downloaded", "Check", "Descargada", { disabled: true }));
   } else if (canDownload(t)) {
     /* El formato llega de la misma preferencia que usa Ajustes y la descarga;

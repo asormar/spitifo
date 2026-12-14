@@ -8,7 +8,7 @@
    no se pierda al sustituir la pila.
    ------------------------------------------------------------------------- */
 
-import { pagesOf } from "./navigation.js";
+import { pagesOf, screenTop } from "./navigation.js";
 
 /* Paginas que PageHost puede pintar en Inicio, Tu biblioteca o Buscar. */
 const LOCAL_TYPES = new Set(["album", "artist", "list", "all", "library"]);
@@ -58,7 +58,7 @@ function placeLabel(tab, pages) {
 export function destinationLabel(state) {
   const stack = state?.stack ?? [];
   const pages = pagesOf(stack);
-  if (stack.at(-1)?.type !== "settings" && !pages.pop()) return null;
+  if (screenTop(stack)?.type !== "settings" && !pages.pop()) return null;
   return placeLabel(state.tab, pages);
 }
 

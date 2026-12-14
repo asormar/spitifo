@@ -22,6 +22,11 @@ import { API, JSON_HEADERS, retrySwitch } from "../shared/api.js";
    El modulo no toca window ni document para poder importarse en Node.
    ------------------------------------------------------------------------- */
 
+/* Las listas de una carpeta: manda `folder_id`, el dato de cada lista. Las `keys`
+   de la carpeta se siguen escribiendo para las versiones que las leen. */
+export const membersOf = (lists, folder) =>
+  folder?.is_folder ? lists.filter((p) => p.folder_id === folder.id) : [];
+
 const collator = new Intl.Collator("es", { sensitivity: "base" });
 const byName = (a, b) => collator.compare(a.name, b.name);
 
@@ -71,6 +76,22 @@ export function visibleToKeyIndex(keys, visibleKeys, from, to) {
   return [keys.indexOf(visibleKeys[from]), keys.indexOf(visibleKeys[to])];
 }
 
+/* Mueve juntas las claves de `group` (en su orden) adonde cae la que se arrastra:
+   `from` y `to` son posiciones de `visible`. Se apoya en la vecina mas cercana que
+   no va en el grupo. Devuelve las claves nuevas, o null si no hay donde. */
+export function moveGroup(keys, visible, group, from, to) {
+  const down = to > from;
+  const step = down ? 1 : -1;
+  const free = (i) => visible[i] !== undefined && !group.has(visible[i]);
+  let at = to;
+  while (at !== from && !free(at)) at -= step;
+  if (at === from) for (at = to; at in visible && !free(at); ) at += step;
+  if (!free(at)) return null;
+  const rest = keys.filter((k) => !group.has(k));
+  rest.splice(rest.indexOf(visible[at]) + (down ? 1 : 0), 0, ...keys.filter((k) => group.has(k)));
+  return rest;
+}
+
 export function createPlaylists({
   fetchFn: raw = (...a) => fetch(...a),
   now = () => Date.now() / 1000,
@@ -107,6 +128,8 @@ export function createPlaylists({
   };
 
   const fail = (id, verb, name, code, undo) => {
+    /* Una lista que no llego a crearse: lo que tenia, por si se reintenta. */
+    const lost = verb === "guardar" && !confirmed.has(id) && find(id);
     if (undo) {
       const cur = find(id);
       if (cur) place(id, undo(cur));
@@ -117,8 +140,11 @@ export function createPlaylists({
     const msg =
       code === "reconnect_required"
         ? "Tu sesión de Google Drive ha caducado."
-        : `No se pudo ${verb} «${name}». Se deshizo el cambio.`;
-    errorListeners.forEach((fn) => fn(msg));
+        : lost
+          ? `No se pudo crear la ${lost.is_folder ? "carpeta" : "lista"} «${name}».`
+          : `No se pudo ${verb} «${name}». Se deshizo el cambio.`;
+    const retry = lost ? { label: "Reintentar", run: () => write(lost) } : undefined;
+    errorListeners.forEach((fn) => fn(msg, retry));
   };
 
   /* Encadena una escritura: PUT con `body`, o DELETE si es null. */
@@ -151,6 +177,13 @@ export function createPlaylists({
     const playlist = { ...next, updated_at: now() };
     place(playlist.id, playlist);
     send(playlist.id, payloadOf(playlist), playlist.name, undo);
+  };
+
+  /* Espera a lo que haya en cola de una lista: false si no existe en el servidor. */
+  const settled = async (id) => {
+    const chain = chains.get(id);
+    await chain?.tail;
+    return !chain || confirmed.has(id);
   };
 
   const load = (force = false) => {
@@ -230,6 +263,24 @@ export function createPlaylists({
     return true;
   };
 
+  /* Deshacer una baja en bloque: cada clave ({ key, at }) vuelve a su sitio
+     en la lista de ahora, sin tocar lo añadido o reordenado entre medias y
+     sin duplicar la que ya volvió por otro camino. */
+  const restoreKeys = (id, stopped) => {
+    const p = find(id);
+    if (!p) return false;
+    const keys = [...p.keys];
+    let changed = false;
+    for (const { key, at } of [...stopped].sort((a, b) => a.at - b.at)) {
+      if (keys.includes(key)) continue;
+      keys.splice(Math.min(Math.max(at, 0), keys.length), 0, key);
+      changed = true;
+    }
+    if (!changed) return false;
+    write({ ...p, keys });
+    return true;
+  };
+
   /* «Quitar de esta lista» (la X de la fila y el item del menu): sale y el
      aviso deja deshacer, que la devuelve a su sitio. */
   const dropKey = (id, key, show) => {
@@ -254,6 +305,19 @@ export function createPlaylists({
     place(id, null);
     send(id, null, p.name);
     return true;
+  };
+
+  /* «Borrar lista» y «Borrar carpeta»: al momento y con deshacer. Las listas de
+     una carpeta no se tocan: sin ella vuelven a estar sueltas. */
+  const drop = (id, show) => {
+    const p = find(id);
+    if (!p) return;
+    const n = membersOf(state.list, p).length;
+    remove(id);
+    const kept = n === 1 ? ". Su lista sigue en tu biblioteca" : `. Sus ${n} listas siguen en tu biblioteca`;
+    show(p.is_folder ? `Carpeta «${p.name}» borrada${n ? kept : ""}` : `Lista «${p.name}» borrada`, {
+      label: "Deshacer", run: () => undoRemove(p),
+    });
   };
 
   /* Borrar deja un tombstone; un PUT con el mismo id lo revive con TODOS sus
@@ -302,11 +366,21 @@ export function createPlaylists({
     return addKeys(folderId, ids);
   };
 
+  /* Cambia una lista de carpeta, o la saca de la suya (sin `folderId`). */
+  const moveToFolder = (id, folderId = "") => {
+    const p = find(id);
+    if (!p || (p.folder_id || "") === folderId) return;
+    removeKeys(p.folder_id, [id]);
+    addToFolder(folderId, [id]);
+    edit(id, { folder_id: folderId });
+  };
+
   return {
     subscribe,
     getState: () => state,
     onError,
     load,
+    settled,
     create,
     createFolder,
     rename,
@@ -316,12 +390,15 @@ export function createPlaylists({
     removeKeys,
     replaceKeys,
     restoreKey,
+    restoreKeys,
     move,
     setDescription,
     setCover,
     edit,
     addToFolder,
+    moveToFolder,
     remove,
+    drop,
     undoRemove,
   };
 }

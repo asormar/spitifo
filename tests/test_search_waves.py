@@ -191,6 +191,53 @@ def test_cerrar_el_generador_cancela_la_busqueda_de_candidatos(monkeypatch):
     assert asyncio.run(correr()) is True
 
 
+def test_cancelar_durante_el_rescate_cancela_tambien_youtube(monkeypatch):
+    """Abandonar la búsqueda a mitad del rescate no deja viva la de YouTube.
+
+    El rescate va envuelto en un `except Exception` que se traga el
+    `CancelledError` y sigue como si nada: la tarea de candidatos queda
+    gastando red sin nadie que la espere. Debe cancelar `videos` y dejar
+    pasar la cancelación, como el bloque de iTunes de encima.
+    """
+    rescate_empezo = asyncio.Event()
+    yt_cancelada = asyncio.Event()
+    yt_empezo = asyncio.Event()
+
+    class _YoutubeLento(_Youtube):
+        async def search_candidates(self, q, limit=40):
+            yt_empezo.set()
+            try:
+                await asyncio.sleep(10)
+            except asyncio.CancelledError:
+                yt_cancelada.set()
+                raise
+            return []
+
+    async def _rescate_lento(self, q, raws):
+        rescate_empezo.set()
+        await asyncio.sleep(10)
+        return []
+
+    _instalar(monkeypatch, [_song(1, "C1")], None, yt=_YoutubeLento())
+    monkeypatch.setattr(
+        "backend.app.sources.ITunesSource.exact_rescue_raws", _rescate_lento)
+
+    async def correr():
+        gen = main._search_songs_eventos("consulta rescate cancelado h9", 10)
+        paso = asyncio.create_task(gen.__anext__())
+        await asyncio.wait_for(rescate_empezo.wait(), 1)
+        await asyncio.wait_for(yt_empezo.wait(), 1)
+        paso.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await paso
+        with contextlib.suppress(RuntimeError):
+            await gen.aclose()
+        await asyncio.wait_for(yt_cancelada.wait(), 1)
+        return yt_cancelada.is_set()
+
+    assert asyncio.run(correr()) is True
+
+
 def test_stream_fallo_de_itunes_devuelve_502_antes_de_abrir(cliente, monkeypatch):
     import httpx
 

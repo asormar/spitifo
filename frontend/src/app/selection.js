@@ -1,9 +1,11 @@
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { pageOf } from "./navigation.js";
 
 /* ---------------------------------------------------------------------------
-   SELECCION MULTIPLE DEL ESCRITORIO
+   SELECCION MULTIPLE
 
+   Una sola para toda la app. «Seleccionar» enciende el modo (`mode`): las filas
+   ensenan su casilla y tocarlas las marca en vez de reproducir. Sin el, en PC,
    Ctrl/Cmd+clic alterna una fila; Shift+clic toma el rango entre la ultima y la
    actual, y con Ctrl/Cmd ademas lo suma a lo ya elegido. Cambiar de vista o
    pulsar Escape la borra. El almacen guarda las entradas completas (no solo
@@ -22,6 +24,7 @@ export const rangeKeys = (keys, from, to) => {
 let entries = new Map();
 /* Inicio del rango: { key, list }; `list` identifica la lista en que se fijo. */
 let anchor = null;
+let mode = false;
 let snapshot = [];
 const watchers = new Set();
 
@@ -39,10 +42,25 @@ export const selection = {
   has: (key) => entries.has(key),
   clear() {
     anchor = null;
-    if (!entries.size) return;
+    if (!entries.size && !mode) return;
+    mode = false;
     entries = new Map();
     emit();
   },
+  selecting: () => mode,
+  start() {
+    mode = true;
+    emit();
+  },
+  /* La lista a la vista, { rows, remove }: lo que marcan Ctrl+A y la casilla de
+     la cabecera y, si la pagina sabe quitarlas, lo que hacen Supr y la barra. */
+  scope: null,
+  all(list) {
+    entries = new Map(list.map((e) => [e.key, e]));
+    emit();
+  },
+  /* Lo elegido en el orden de `list`; lo de otra lista, detras. */
+  inOrder: (list) => [...new Set([...list.filter((e) => entries.has(e.key)), ...snapshot])],
   toggle(entry, id) {
     if (entries.has(entry.key)) entries.delete(entry.key);
     else entries.set(entry.key, entry);
@@ -68,14 +86,42 @@ export const selection = {
 
 /* Escape sobre la seleccion: true si la limpio y la tecla queda gastada. Un menu
    o una hoja encima de la pagina (`stack`) se cierran antes. */
-export function escapeSelection(e, stack) {
+const covered = (stack) => {
   const top = stack.at(-1);
-  const covered = top && top.type !== "search" && pageOf(stack) !== top;
-  if (e.defaultPrevented || covered || !snapshot.length) return false;
+  return top && top.type !== "search" && pageOf(stack) !== top;
+};
+export function escapeSelection(e, stack) {
+  if (e.defaultPrevented || covered(stack) || (!snapshot.length && !mode)) return false;
   selection.clear();
   return true;
 }
 
+/* Ctrl/Cmd+A elige las canciones de la pagina y Supr las quita de ella. Dentro
+   de un campo o de una hoja la tecla sigue siendo suya. */
+export function selectionKey(e, stack) {
+  const { scope } = selection;
+  const at = e.target;
+  if (!scope || e.defaultPrevented || e.altKey || e.shiftKey || covered(stack)) return;
+  if (at?.closest?.('[role="dialog"], input:not([type="checkbox"]), textarea, select, [contenteditable]')) return;
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") selection.all(scope.rows);
+  else if (e.key === "Delete" && snapshot.length && scope.remove) scope.remove();
+  else return;
+  e.preventDefault();
+}
+
+/* La pagina a la vista dice que canciones ensena (y como quitarlas). */
+export function useSelectionScope(active, rows, remove) {
+  useEffect(() => {
+    if (!active) return undefined;
+    const mine = { rows, remove };
+    selection.scope = mine;
+    return () => {
+      if (selection.scope === mine) selection.scope = null;
+    };
+  });
+}
+
+export const useSelecting = () => useSyncExternalStore(selection.subscribe, selection.selecting);
 export const useSelection = () => useSyncExternalStore(selection.subscribe, selection.get);
 /* Un booleano por fila: elegir una no repinta las demas. */
 export const useSelected = (key) => useSyncExternalStore(selection.subscribe, () => selection.has(key));

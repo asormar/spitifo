@@ -1,8 +1,8 @@
 import { render } from "preact";
 import { act } from "preact/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { deferred, fakeDom, json } from "../shared/fakeDom.testkit.js";
-import { useLyrics } from "./LyricsView.jsx";
+import { deferred, fakeDom, json, tap } from "../shared/fakeDom.testkit.js";
+import LyricsView, { useLyrics } from "./LyricsView.jsx";
 
 /* X07: al cambiar de pista, el primer pintado de la nueva no puede traer la
    letra de la anterior (antes se vaciaba en un efecto, un pintado tarde). */
@@ -65,4 +65,21 @@ describe("useLyrics", () => {
     await answer("A", LETRA_A);
     expect(seen.at(-1)).toEqual(["B", { plain: "B" }]);
   });
+});
+
+/* L1: el fallo se puede reintentar sin salir de la letra. */
+it("«Reintentar» vuelve a pedir la letra que falló", async () => {
+  const open = () => act(async () => { render(<LyricsView track={track("A")} onClose={() => {}} onSeek={() => {}} />, root); });
+  await open();
+  await act(async () => {
+    pending.get("A").resolve(json(500, {}));
+    await new Promise((done) => setTimeout(done, 0));
+  });
+  expect(root.textContent).toContain("Letra no disponible ahora");
+  const retry = root.tags("button").find((b) => b.textContent === "Reintentar");
+  await act(async () => { tap(retry); });
+  expect(fetch).toHaveBeenCalledTimes(2);
+  await answer("A", LETRA_A);
+  expect(root.textContent).toContain("la letra de A");
+  expect(root.textContent).not.toContain("Reintentar");
 });

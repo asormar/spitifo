@@ -24,6 +24,11 @@
   margin: var(--sp-1) 0 var(--sp-3);
 }
 
+/* «Seleccionar» va al borde, frente a «Volver». */
+.phead > .chip {
+  margin-left: auto;
+}
+
 .phead__act {
   margin-bottom: var(--sp-3);
 }
@@ -32,8 +37,8 @@
   display: grid;
   flex: none;
   place-items: center;
-  width: 44px;
-  height: 44px;
+  width: var(--hit);
+  height: var(--hit);
   padding: 0;
   border: 0;
   border-radius: 50%;
@@ -123,7 +128,13 @@
   margin: var(--sp-3) 0 0;
   font: 700 var(--hero-title) / 1.1 var(--font-display);
   letter-spacing: -0.03em;
-  overflow-wrap: anywhere;
+  /* Solo parte una palabra que no cabe entera. Un titulo larguisimo se corta en
+     cuatro lineas (entero, en su `title`): «Reproducir» no se va de la vista. */
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: break-word;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
 }
 
 .dhero__top .nfield {
@@ -266,7 +277,9 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--sp-4);
+  /* Con el panel abierto no caben juntos: los botones bajan, no se cortan. */
+  flex-wrap: wrap;
+  gap: var(--sp-2) var(--sp-4);
   margin: var(--sp-1) 0 var(--sp-3);
 }
 
@@ -325,6 +338,11 @@
   --cols: 28px 36px 40px minmax(0, 2fr) minmax(0, 1.1fr) 96px 112px 64px 40px 40px;
 }
 
+.thd--lib.thd--selecting,
+.srow--t.srow--lib.srow--selecting {
+  --cols: 40px minmax(0, 2fr) minmax(0, 1.1fr) minmax(0, 1.1fr) 112px 56px 40px;
+}
+
 /* La columna Verificacion: la pastilla de cada archivo con registro. */
 .srow__v {
   min-width: 0;
@@ -332,6 +350,16 @@
 
 .srow--lst .qrow__grip {
   width: 28px;
+}
+
+/* Telefono: un titulo largo («Añadido hace poco») baja a otra linea, no se corta. */
+@media (--pc-down) {
+  .phead__h {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    white-space: normal;
+  }
 }
 
 /* --- Escritorio ------------------------------------------------------------------------------------ */
@@ -347,26 +375,24 @@
   }
 
   .dgrid {
-    --hero-h: 240px;
-    display: grid;
-    grid-template-columns: var(--hero-h) minmax(0, 1fr);
-    align-items: start;
-    gap: 0 var(--sp-10);
     margin-top: var(--sp-1);
   }
 
-  /* X62: la portada mide lo mismo que su columna (240 px) y el titulo va
-     16 px debajo. Sin esto manda el --hero-h base (280 px), la portada se
-     centra en la columna y desborda 20 px a cada lado del titulo, los
-     botones y el borde del contenido. En ficha estrecha manda la regla
-     @container de abajo (180 px en fila, titulo a la derecha). */
+  /* La portada va encima de la tabla, con el nombre, los datos y los botones a
+     su derecha y alineados abajo: en una columna de 240 px un titulo largo se
+     partia a mitad de palabra y empujaba «Reproducir» fuera de la pantalla. */
   .dhero {
     --hero-h: 240px;
     --hero-title: var(--fs-display-xl);
-    position: sticky;
-    top: calc(var(--top-h) + var(--sp-1));
-    gap: var(--sp-4);
+    flex-direction: row;
+    align-items: flex-end;
+    gap: 0 var(--sp-6);
+    margin-bottom: var(--sp-5);
     padding: 0;
+  }
+
+  .dhero__art {
+    flex: none;
   }
 
   .dhero__art > .cv,
@@ -378,9 +404,18 @@
   }
 
   .dhero__body {
+    flex: 1;
+    align-self: auto;
     align-items: flex-start;
     gap: var(--sp-1);
     text-align: left;
+  }
+
+  /* Reproducir y Aleatorio, a la izquierda y del ancho de la portada, no
+     estirados a 480. */
+  .dhero .dplay {
+    max-width: 300px;
+    margin-inline: 0;
   }
 
   .dhero__top {
@@ -445,41 +480,17 @@
   .dmain {
     container: dtable / inline-size;
   }
+
+  .lpage--lib {
+    container: ltable / inline-size;
+  }
 }
 
-/* Ficha estrecha: la portada no cabe al lado de la tabla sin dejar el titulo
-   de cada cancion en nada. Pasa encima, a 180 px, con el nombre, los datos y
-   los botones a su derecha y alineados abajo. */
+/* Ficha estrecha: portada y titulo mas pequenos. */
 @container dpage (max-width: 979.98px) {
-  .dgrid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
   .dhero {
     --hero-h: 180px;
     --hero-title: var(--fs-page);
-    position: relative;
-    top: auto;
-    flex-direction: row;
-    align-items: flex-end;
-    gap: 0 var(--sp-6);
-    margin-bottom: var(--sp-5);
-  }
-
-  .dhero__art {
-    flex: none;
-  }
-
-  .dhero__body {
-    flex: 1;
-    align-self: auto;
-  }
-
-  /* Reproducir y Aleatorio, a la izquierda y del ancho que tienen al lado de
-     la portada (la columna de 240 px de .dgrid), no estirados a 480. */
-  .dhero .dplay {
-    max-width: 240px;
-    margin-inline: 0;
   }
 }
 
@@ -534,6 +545,41 @@
   }
 
   .dmain .c-add {
+    display: none;
+  }
+}
+
+/* Todas tus canciones y «Ver todo»: se va «Verificacion» y despues el album,
+   para que el titulo se lea con el panel abierto. */
+@container ltable (max-width: 759.98px) {
+  .thd.thd--lib,
+  .srow--t.srow--lib {
+    --cols: minmax(0, 2fr) minmax(0, 1.1fr) minmax(0, 1.1fr) 56px 40px;
+  }
+
+  .thd--lib.thd--selecting,
+  .srow--t.srow--lib.srow--selecting {
+    --cols: 40px minmax(0, 2fr) minmax(0, 1.1fr) minmax(0, 1.1fr) 56px 40px;
+  }
+
+  :is(.thd--lib, .srow--lib) .c-ver {
+    display: none;
+  }
+}
+
+@container ltable (max-width: 619.98px) {
+  .thd.thd--lib,
+  .srow--t.srow--lib {
+    --cols: minmax(0, 2fr) minmax(0, 1fr) 56px 40px;
+  }
+
+  .thd--lib.thd--selecting,
+  .srow--t.srow--lib.srow--selecting {
+    --cols: 40px minmax(0, 2fr) minmax(0, 1fr) 56px 40px;
+  }
+
+  .srow--lib .c-alb,
+  .thd--lib .c-alb {
     display: none;
   }
 }

@@ -130,36 +130,22 @@
   font: 700 var(--fs-caption) var(--font-body);
 }
 .lhint { font: 500 var(--fs-micro) var(--font-body); color: var(--dim); }
+/* PC: todo en una linea que salta si no cabe; lo que dice la pista va en el
+   titulo del asa. La primera cancion se ve sin desplazar. */
+@media (--pc) {
+  .ltools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+  .lsearch { flex: 1 1 180px; }
+  .lsortrow { flex: none; margin-left: auto; }
+  .lhint { display: none; }
+}
 /* El orden y «Seleccionar» comparten fila: el boton, al final. */
 .lsortrow { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
 .lsortrow .chip { margin-left: auto; }
 
 /* --- Selección múltiple ----------------------------------------------------- */
-.bulkbar {
-  position: sticky;
-  /* Por encima de la barra inferior y del mini reproductor, que son fijos. */
-  bottom: calc(var(--nav-h) + var(--sp-2));
-  z-index: 5;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-2);
-  min-height: calc(var(--hit) + var(--sp-3));
-  margin: var(--sp-2);
-  padding: 0 var(--sp-3) 0 var(--sp-4);
-  border-radius: var(--r-card);
-  background: var(--s1);
-  box-shadow: var(--shadow);
-  transform: translateY(130%);
-  opacity: 0;
-  transition: transform var(--t-move) var(--ease), opacity var(--t-quick) var(--ease);
-}
-body.has-mini .bulkbar { bottom: calc(var(--nav-h) + var(--mini-h) + var(--sp-2)); }
-.bulkbar.is-shown { transform: none; opacity: 1; }
-.bulkbar__count { font: 700 var(--fs-ui) var(--font-body); }
-.bulkbar__acts { display: flex; gap: var(--sp-1); }
-.bulkbar__acts .icon-btn { width: var(--hit); height: var(--hit); }
 .srow__sel { width: var(--hit); height: var(--hit); display: grid; place-items: center; flex: none; color: var(--mut); }
+/* En la tabla manda la columna de 40 px: la casilla va bajo la de la cabecera. */
+.srow--t .srow__sel { width: auto; }
 .srow__sel input { width: var(--fs-title); height: var(--fs-title); accent-color: var(--action); }
 
 /* --- Hojas: aviso, importación y portada ------------------------------------ */

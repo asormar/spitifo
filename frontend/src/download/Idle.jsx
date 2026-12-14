@@ -26,8 +26,8 @@ export default function Idle({ files, active, onExample, onOpenLibrary }) {
           ))}
         </ul>
         <p className="fine">
-          Internet Archive y Wikimedia liberan los archivos. iTunes sirve para encontrar la ficha y la
-          portada. De YouTube sale el audio completo del tema.
+          Reconocemos la canción y su portada con iTunes. El audio completo sale de Internet Archive,
+          Wikimedia o YouTube.
         </p>
       </section>
       <GenreTiles active={active} empty={files.length === 0} />

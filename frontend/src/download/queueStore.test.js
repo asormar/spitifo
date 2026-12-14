@@ -72,6 +72,29 @@ describe("cola: fases de red y subida (R2 / P-downloads-pipeline-3)", () => {
   });
 });
 
+describe("cola: descargas directas (M12)", () => {
+  it("sin tamaño conocido el avance es null, no un 0 %, y los bytes nuevos repintan", () => {
+    const s = createQueueStore();
+    s.applyPayload({ items: [item(43, "downloading", { progress: null, downloaded_bytes: 10 })] });
+    expect(jobsStore.getJobs().itunest43).toMatchObject({ status: "downloading", progress: null });
+    const before = s.getState();
+    s.applyPayload({ items: [item(43, "downloading", { progress: null, downloaded_bytes: 900 })] });
+    expect(s.getState()).not.toBe(before);
+  });
+
+  it("cancelRow para la descarga en curso de esa fila, y sin ninguna no pide nada", async () => {
+    const fetcher = vi.fn(async () => ok([]));
+    const s = createQueueStore(fetcher);
+    s.applyPayload({ items: [item(44, "done"), item(45, "downloading")] });
+    fetcher.mockClear();
+    await s.cancelRow("itunest44");
+    expect(fetcher).not.toHaveBeenCalled();
+    await s.cancelRow("itunest45");
+    expect(fetcher.mock.calls[0][0]).toContain("/downloads/45/cancel");
+    expect(fetcher.mock.calls[0][1].method).toBe("POST");
+  });
+});
+
 describe("cola: espejo de GET /api/downloads", () => {
   it("no emite un snapshot nuevo si el sondeo no trajo cambios (P-render-main-thread-6)", () => {
     const s = createQueueStore();
@@ -253,6 +276,16 @@ describe("cola: espejo de GET /api/downloads", () => {
     const p = s.waitForItem("8");
     s.applyPayload({ items: [item(8, "done", { filename: "y.mp3", size_mb: 3, match: "partial" })] });
     await expect(p).resolves.toEqual({ filename: "y.mp3", size_mb: 3, match: "partial", real_title: undefined });
+    s.dispose();
+  });
+
+  it("dos esperas al mismo item terminan las dos", async () => {
+    const s = createQueueStore();
+    const p1 = s.waitForItem("94");
+    const p2 = s.waitForItem("94");
+    s.applyPayload({ items: [item(94, "done", { filename: "y.mp3", size_mb: 3 })] });
+    await expect(p1).resolves.toEqual({ filename: "y.mp3", size_mb: 3, match: undefined, real_title: undefined });
+    await expect(p2).resolves.toEqual({ filename: "y.mp3", size_mb: 3, match: undefined, real_title: undefined });
     s.dispose();
   });
 

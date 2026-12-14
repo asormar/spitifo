@@ -6,6 +6,7 @@ import { resultMenuGroups } from "./resultMenu.js";
 import { MenuSurface } from "./ResultMenu.jsx";
 import { pickResultAction } from "./resultMenuActions.js";
 import { ResultRow, Skeleton } from "./ResultRow.jsx";
+import { useDl } from "./DlRing.jsx";
 import { queueStore } from "./queueStore.js";
 import { trackSpec } from "./albumText.js";
 import { Icon } from "./icons.jsx";
@@ -111,6 +112,7 @@ export default function ArtistPopulares({ name, artistId, results, query = name,
     (one, el, point) => nav.open({ type: "downmenu", kind: "song", t: one, anchor: el, point }),
     [nav.open]
   );
+  const menuDl = useDl(menuAt?.t);
   const menuSave = useSaveTarget({ t: menuAt?.t || null, query });
   const pickSongMenu = (kind) =>
     pickResultAction(kind, {
@@ -130,7 +132,7 @@ export default function ArtistPopulares({ name, artistId, results, query = name,
         <section className="aps appop" aria-labelledby="h-lpop">
           <h2 className="sh2" id="h-lpop">Populares</h2>
           {top.status === LOAD ? (
-            <Skeleton count={5} className="rlist--compact" />
+            <Skeleton count={5} className="rlist--compact rlist--pop" />
           ) : error ? (
             <div ref={cardRef} className="inl" role="alert">
               <Icon name="Warning" size="md" />
@@ -153,7 +155,7 @@ export default function ArtistPopulares({ name, artistId, results, query = name,
               </div>
             </div>
           ) : (
-            <ul ref={listRef} className="rlist rlist--compact" data-in="">
+            <ul ref={listRef} className="rlist rlist--compact rlist--pop" data-in="">
               {songs.map((t, i) => (
                 <ResultRow
                   key={rowKey(t)}
@@ -174,7 +176,7 @@ export default function ArtistPopulares({ name, artistId, results, query = name,
       )}
       {menuAt?.kind === "song" && menuAt.t && (
         <MenuSurface
-          groups={resultMenuGroups(menuAt.t, { fmt, saved: menuSave.filled, canSave: menuSave.show })}
+          groups={resultMenuGroups(menuAt.t, { fmt, dl: menuDl, saved: menuSave.filled, canSave: menuSave.show })}
           title={menuAt.t.title || "sin título"}
           anchor={menuAt.anchor}
           point={menuAt.point}

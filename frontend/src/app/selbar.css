@@ -33,7 +33,7 @@
 }
 
 /* El mismo corte que deja los botones en su icono (desktop.css). */
-@container selbar (max-width: 29.75rem) {
+@container selbar (max-width: 33rem) {
   .selbar__pill {
     width: fit-content;
   }

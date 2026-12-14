@@ -13,7 +13,7 @@ import { onQueueReady, probeQueue } from "../download/queueBoot.js";
 import { useShow } from "../listen/Notice.jsx";
 import { loadAlbumChunk } from "../download/albumChunk.js";
 import { engine } from "../player/engine.js";
-import { panel, panelMode, usePanel } from "../player/panel.js";
+import { escapePanel, panel, panelMode, underOverlay, usePanel } from "../player/panel.js";
 import PlayerBar from "../player/PlayerBar.jsx";
 import { useEngine } from "../player/useEngine.js";
 import { readSnapshot, writeSnapshot } from "../player/sessionSnapshot.js";
@@ -28,10 +28,7 @@ import { artSrc, songTarget } from "../listen/artLogic.js";
 import { loadOverlays, loadPageHost } from "../listen/pageLoader.jsx";
 import { loadRowsChunk } from "../listen/rowsChunk.js";
 import {
-  TABS,
   aboveNp,
-  canStartSwipe,
-  inSwipeEdge,
   nextGuess,
   readView,
   viewKey,
@@ -45,14 +42,13 @@ import TopBar from "./TopBar.jsx";
 import { isPc, usePc } from "../shared/viewport.js";
 import { desktopShortcut, isSearchShortcut, isTypingTarget } from "./hotkeys.js";
 import { collapsedSetting, watchPrefs } from "./desktop.js";
+import { loadFirstRunChunk } from "../onboarding/firstRunChunk.js";
 import ShortcutsSheet from "./ShortcutsSheet.jsx";
-import { escapeSelection } from "./selection.js";
+import { escapeSelection, selectionKey } from "./selection.js";
 import { playlists } from "../listen/playlists.js";
 import { swapNowPlaying } from "./screenSwap.js";
 import { createPendingDeletes } from "../listen/pending.js";
 import { closeDock, registerClosePlayer } from "../player/useDock.js";
-import { SLOP, lostCapture, pushSample, shouldSkip, velocity } from "../shared/gestures.js";
-import { motionAfter } from "../shared/motion.js";
 import { installVisibilityGuard } from "../shared/motionGuard.js";
 import { bindCoverMenu } from "../shared/longPress.js";
 import { usePullRefresh } from "../shared/pullRefresh.js";
@@ -149,11 +145,12 @@ const SearchPage = lazy(() => import("../download/SearchPage.jsx"));
    enfocar la pildora o una tarjeta de album. */
 const QueueSheet = lazy(() => loadAlbumChunk().then((m) => ({ default: m.QueueSheet })));
 /* El menu del riel reusa el de listas de la biblioteca (mismo MenuSurface). */
-const RailListMenu = lazy(() => loadOverlays().then((m) => ({ default: m.ListMenu })));
+const RailMenu = lazy(() => loadOverlays().then((m) => ({ default: m.RailMenu })));
 /* La ficha del album que abre una fila que falta en Escuchar. Buscar pinta la
    suya; esta sirve en cualquier pestana, como la hoja de Descargas. */
 const ListenAlbumSheet = lazy(() => loadAlbumChunk().then((m) => ({ default: m.AlbumSheet })));
 const ShellExtras = lazy(loadShell);
+const GuideSheet = lazy(() => loadFirstRunChunk().then((m) => ({ default: m.GuideSheet })));
 
 /* Mientras la pantalla esta oculta no se reconcilia su arbol: los cambios de
    pestana y de "Ahora suena" no recorren las cuatro pantallas que no se ven. Lo
@@ -226,13 +223,13 @@ const typing = () =>
 /* Las teclas de toda la app, UNA vez.
    Escape, de lo mas pequeno a lo mas grande (gana el primero que actua):
    "Ahora suena" (a pantalla completa la cierra; ampliada en escritorio la
-   reduce; la columna no se cierra con Escape), la seleccion multiple si no hay
-   un menu encima, lo de arriba de la pila (un menu, una hoja, la pagina o
-   Ajustes).
+   reduce), la seleccion multiple si no hay un menu encima, un menu o una hoja,
+   la columna de escritorio y la pagina o Ajustes. Desde un campo de texto la
+   columna no se toca.
    "/" y Ctrl/Cmd+K llevan el foco al buscador de la pantalla a la vista o al
    de la barra de arriba. El ultimo no actua mientras se escribe en otro campo;
    desde el propio buscador solo selecciona su texto. */
-function Hotkeys({ nav, escapeNp, npOpen, wide, pc, onHelp, onRail, onPanel }) {
+function Hotkeys({ nav, escapeNp, npOpen, wide, side, pc, onHelp, onRail, onPanel }) {
   useEffect(() => {
     /* El de la pantalla, si se ve (el de Buscar esta oculto en escritorio);
        si no, el de la barra de arriba. */
@@ -246,6 +243,7 @@ function Hotkeys({ nav, escapeNp, npOpen, wide, pc, onHelp, onRail, onPanel }) {
       if (e.key === "Escape") {
         if (escapeNp()) return;
         if (escapeSelection(e, nav.getStack())) return;
+        if (side && escapePanel()) return;
         if (nav.getStack().length) nav.back();
         return;
       }
@@ -268,6 +266,7 @@ function Hotkeys({ nav, escapeNp, npOpen, wide, pc, onHelp, onRail, onPanel }) {
         else f.focus();
         return;
       }
+      if (!npOpen) selectionKey(e, nav.getStack());
       const act = pc ? desktopShortcut(e) : null;
       if (!act || npOpen) return;
       if (typing()) return;
@@ -287,7 +286,7 @@ function Hotkeys({ nav, escapeNp, npOpen, wide, pc, onHelp, onRail, onPanel }) {
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [nav, escapeNp, npOpen, wide, pc, onHelp, onRail, onPanel]);
+  }, [nav, escapeNp, npOpen, wide, side, pc, onHelp, onRail, onPanel]);
   return null;
 }
 
@@ -362,7 +361,7 @@ export default function App() {
 
   /* "Ahora suena" abierta. Como Ajustes, abrirla empuja UNA entrada al
      historial para que el atras de Android y del navegador la cierren, y
-     cerrarla (con la X, Escape o un arrastre) pide un retroceso y deja que
+     cerrarla (con la flecha, la X o Escape) pide un retroceso y deja que
      popstate cierre de verdad. La maquina (npHistory.js) lleva npEntry
      (0 cerrada, 1 abierta, 2 cerrandose), la profundidad de la pila al abrir,
      si la salida anima y el `then` pendiente. El estado abierto/cerrado y la
@@ -750,8 +749,8 @@ export default function App() {
       return true;
     }
     if (handled) return true;
-    /* Escritorio: Escape reduce la ampliada y no cierra nada mas. */
-    if (panel.get().wide) {
+    /* Escritorio: Escape reduce la ampliada; la columna la cierra Hotkeys. */
+    if (panel.get().wide && !underOverlay()) {
       panel.collapse();
       return true;
     }
@@ -792,114 +791,6 @@ export default function App() {
     wasNp.current = np;
   }, [np]);
 
-  /* Swipe entre pestanas: solo en telefono, como atajo oculto, en la raiz
-     de la pestana (con una pagina abierta el gesto es de la pagina y soltaria
-     la pila) y con Ajustes cerrado. Sigue al dedo con translate3d y decide al
-     soltar con la MISMA aritmetica del reproductor: 35 % del ancho o 0,5 px/ms.
-     Los 20 dp de cada borde se ceden al attras del sistema (Decision 1). */
-  const { tab, goTab } = nav;
-  const canSwipe = !pc && nav.stack.length === 0;
-  useEffect(() => {
-    if (!canSwipe) return undefined;
-    const root = screensRef.current;
-    if (!root) return undefined;
-    const SWIPE_BACK_MS = 220; /* --t-swipe-back: la vuelta sin completar */
-    let g = null;
-    let clean = null;
-
-    const settle = () => {
-      root.style.transition = "";
-      root.style.transform = "";
-      clean = null;
-    };
-
-    const onDown = (e) => {
-      if (isPc() || !e.isPrimary || e.pointerType === "mouse") {
-        g = null;
-        return;
-      }
-      /* El borde es el de la PANTALLA, no el de la columna con su gutter. */
-      const screen = { left: 0, right: window.innerWidth };
-      if (!canStartSwipe(e.target) || inSwipeEdge(e.clientX, screen)) {
-        g = null;
-        return;
-      }
-      clean?.();
-      g = {
-        id: e.pointerId,
-        x: e.clientX,
-        y: e.clientY,
-        samples: [[e.clientX, e.timeStamp]],
-        started: false,
-        width: root.getBoundingClientRect().width || 1,
-        from: TABS.indexOf(tab),
-      };
-    };
-
-    const onMove = (e) => {
-      if (!g || e.pointerId !== g.id) return;
-      const dx = e.clientX - g.x;
-      const dy = e.clientY - g.y;
-      if (!g.started) {
-        if (Math.hypot(dx, dy) < SLOP) return;
-        if (Math.abs(dx) <= Math.abs(dy)) {
-          g = null;
-          return;
-        }
-        g.started = true;
-        try {
-          e.currentTarget.setPointerCapture(e.pointerId);
-        } catch {
-          /* sin captura el gesto sigue por los eventos normales */
-        }
-        root.style.transition = "none";
-      }
-      /* Pasar el primero o el ultimo modo rebota con un tercio del recorrido. */
-      const edge = (g.from === 0 && dx > 0) || (g.from === TABS.length - 1 && dx < 0);
-      root.style.transform = `translate3d(${edge ? dx * 0.3 : dx}px,0,0)`;
-      pushSample(g.samples, e.clientX, e.timeStamp);
-    };
-
-    const onUp = (e) => {
-      if (!g || e.pointerId !== g.id) return;
-      const gesture = g;
-      g = null;
-      if (!gesture.started) return;
-      /* Cancelado (pointercancel o captura perdida): vuelve a su sitio, aunque
-         el dedo fuera deprisa. */
-      const cancelled = e.type !== "pointerup";
-      const dx = cancelled ? 0 : e.clientX - gesture.x;
-      const commit = !cancelled && shouldSkip(dx, Math.abs(velocity(gesture.samples)), gesture.width);
-      const to = gesture.from + (dx < 0 ? 1 : -1);
-      /* La capa vuelve a su sitio ANTES del cambio: la View Transition captura
-         la pestana nueva en posicion, no arrastrada. */
-      root.style.transition = `transform var(--t-swipe-back) var(--ease)`;
-      root.style.transform = "";
-      if (commit && to >= 0 && to < TABS.length) {
-        settle();
-        goTab(TABS[to]);
-      } else {
-        clean = motionAfter(settle, SWIPE_BACK_MS);
-      }
-    };
-
-    root.addEventListener("pointerdown", onDown);
-    root.addEventListener("pointermove", onMove);
-    root.addEventListener("pointerup", onUp);
-    root.addEventListener("pointercancel", onUp);
-    const onLost = lostCapture(onUp);
-    root.addEventListener("lostpointercapture", onLost);
-    return () => {
-      clean?.();
-      settle();
-      root.removeEventListener("pointerdown", onDown);
-      root.removeEventListener("pointermove", onMove);
-      root.removeEventListener("pointerup", onUp);
-      root.removeEventListener("pointercancel", onUp);
-      root.removeEventListener("lostpointercapture", onLost);
-    };
-  }, [canSwipe, tab, goTab]);
-
   /* Los bucles ambientales se apagan con la pestaña oculta. */
   useEffect(() => installVisibilityGuard(), []);
 
@@ -927,7 +818,7 @@ export default function App() {
       loadPageHost();
       loadOverlays();
       loadRowsChunk();
-      MODE_LOADERS[nextGuess(tab)]?.();
+      MODE_LOADERS[nextGuess(nav.tab)]?.();
       loadDiscoverView();
     };
     if (typeof window.requestIdleCallback === "function") {
@@ -936,7 +827,7 @@ export default function App() {
     }
     const id = setTimeout(preload, 1500);
     return () => clearTimeout(id);
-  }, [tab]);
+  }, [nav.tab]);
 
   /* Saltar a una cancion desde "Ahora suena": se abre Todas tus canciones
      (una pagina de Tu biblioteca) con la fila centrada. */
@@ -1042,6 +933,7 @@ export default function App() {
             escapeNp={escapeNp}
             npOpen={full}
             wide={wide}
+            side={np && !full}
             pc={pc}
             onHelp={openHelp}
             onRail={toggleRail}
@@ -1178,17 +1070,12 @@ export default function App() {
         )}
         {railMenu && (
           <Suspense fallback={null}>
-            <RailListMenu
-              name={railMenu.name}
-              anchor={railMenu.anchor}
-              point={railMenu.point}
-              onClose={nav.back}
-              onPick={(kind) => {
-                nav.back();
-                if (kind === "rename") nav.goTo("library", { type: "list", id: railMenu.key, naming: true });
-                else if (kind === "delete") playlists.remove(railMenu.key);
-              }}
-            />
+            <RailMenu top={railMenu} />
+          </Suspense>
+        )}
+        {topEntry?.type === "guide" && (
+          <Suspense fallback={null}>
+            <GuideSheet path={health?.library} onClose={nav.back} />
           </Suspense>
         )}
         {helpOpen && <ShortcutsSheet onClose={() => setHelpOpen(false)} />}

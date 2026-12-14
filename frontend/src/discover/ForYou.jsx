@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { cx } from "../shared/ui.jsx";
+import { useOnline } from "../shared/online.js";
 import { starterGenre } from "../shared/starters.js";
 import { listDrag, panelDecision, pickSnap, resist, sheetGeometry, snapName, tabDecision } from "./gestures.js";
 import { initialSnap, PANEL_ROOM, PANEL_W, rememberSnap, startsCollapsed } from "./frame.js";
@@ -59,6 +60,7 @@ export default function ForYou({
   const rec = useReco();
   const { narrow, box, genreOpen, setObstacle } = ctx;
 
+  const online = useOnline();
   const [tab, setTab] = useState("art");
   const [selName, setSelName] = useState(null);
   const [menu, setMenu] = useState(null);
@@ -135,7 +137,10 @@ export default function ForYou({
       const count = await fetcher(name);
       if (!count) notify(`No hay avances de ${name}.`);
     } catch {
-      notify(`No se pudo buscar el avance de ${name}.`);
+      notify(`No se pudo buscar el avance de ${name}.`, {
+        label: "Reintentar",
+        run: () => play(key, name, fetcher),
+      });
     } finally {
       setBusy(null);
     }
@@ -513,7 +518,7 @@ export default function ForYou({
         ) : (
           <>
             {rec.status.offline && (
-              <p className="fy-note">Sin conexión. Las recomendaciones volverán cuando vuelva la red.</p>
+              <p className="fy-note">{online ? "Ahora no podemos actualizar las recomendaciones. No es tu conexión." : "Sin conexión. Las recomendaciones volverán cuando vuelva la red."}</p>
             )}
             <ul className="fy-list" aria-label="Artistas recomendados">
               {rows.map((row) => (

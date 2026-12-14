@@ -66,9 +66,6 @@ export default function useDownloads({ query, mode, fmt, media, runs, onLibraryC
       }
       try {
         const res = await downloadTrack(t, { query, fmt, media, mode, height });
-        /* Las directas no tienen job: este es su aviso. En las de la cola ya
-           esta terminado y no sale otra tarjeta. */
-        setJobFor(key, { status: "done", progress: 100, title: t.title });
         setNotice(noticeFromSuccess(res, query));
         setDownloadedIds((cur) => new Set(cur).add(key));
         onLibraryChanged();

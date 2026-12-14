@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import {
   createPlaylists,
   duplicatesIn,
+  membersOf,
+  moveGroup,
   moveKey,
   payloadOf,
   visibleToKeyIndex,
@@ -235,7 +237,7 @@ describe("failures", () => {
     calls[1].resolve(Promise.reject(new TypeError("Failed to fetch")));
     await tick();
     expect(store.getState().list).toEqual([]);
-    expect(errors).toHaveLength(1);
+    expect(errors).toEqual(["No se pudo crear la lista «Nueva»."]);
   });
 
   it("explains an expired Drive session", async () => {
@@ -412,6 +414,19 @@ describe("campos aditivos, bloque y carpetas", () => {
     expect(calls[2].body.keys).toEqual(["z", "w"]);
   });
 
+  it("deshacer una baja en bloque solo devuelve las quitadas, en su sitio", async () => {
+    const { store } = await loaded([P("a", "A", ["x", "y", "z", "w"])]);
+    expect(store.removeKeys("a", ["y", "z"])).toBe(2);
+    /* Entre la baja y el deshacer se añade una y se reordena el resto. */
+    store.addKeys("a", ["n"]);
+    store.replaceKeys("a", ["w", "x", "n"]);
+    expect(store.restoreKeys("a", [{ key: "y", at: 1 }, { key: "z", at: 2 }])).toBe(true);
+    expect(store.getState().list[0].keys).toEqual(["w", "y", "z", "x", "n"]);
+    /* Si una ya volvió por otro camino, no se duplica ni se escribe. */
+    expect(store.restoreKeys("a", [{ key: "y", at: 1 }])).toBe(false);
+    expect(store.getState().list[0].keys).toEqual(["w", "y", "z", "x", "n"]);
+  });
+
   it("una carpeta guarda ids de lista en sus claves", async () => {
     const { store, calls } = await loaded([
       { id: "c1", name: "Viajes", keys: [], is_folder: true, updated_at: 1 },
@@ -448,5 +463,88 @@ describe("subscribers", () => {
     off();
     store.addKeys("a", ["j"]);
     expect(fn).toHaveBeenCalledTimes(1);
+  });
+});
+
+/* M1: crear con el servidor caido no deja una lista fantasma. */
+describe("una lista que no llega a crearse", () => {
+  it("settled dice que no, y el aviso trae Reintentar", async () => {
+    const { store, calls } = await loaded([]);
+    const notices = [];
+    store.onError((msg, action) => notices.push([msg, action]));
+    const id = store.createFolder("Viajes");
+    const ok = store.settled(id);
+    await tick();
+    calls[1].resolve(json(500, {}));
+    expect(await ok).toBe(false);
+    expect(store.getState().list).toEqual([]);
+    const [msg, action] = notices[0];
+    expect(msg).toBe("No se pudo crear la carpeta «Viajes».");
+    expect(action.label).toBe("Reintentar");
+    action.run();
+    await tick();
+    calls[2].resolve(saved(calls[2], { id }));
+    expect(await store.settled(id)).toBe(true);
+    expect(store.getState().list.map((p) => p.name)).toEqual(["Viajes"]);
+  });
+
+  it("un cambio que falla en una lista que ya existe no ofrece crearla", async () => {
+    const { store, calls } = await loaded([P("a", "Alfa")]);
+    const actions = [];
+    store.onError((_, action) => actions.push(action));
+    store.rename("a", "Beta");
+    await tick();
+    calls[1].resolve(json(500, {}));
+    await tick();
+    expect(actions).toEqual([undefined]);
+    expect(await store.settled("a")).toBe(true);
+  });
+});
+
+/* M5: la pertenencia la dice la lista, no las claves de la carpeta. */
+describe("listas y carpetas", () => {
+  const F = (id, name, keys = []) => ({ ...P(id, name, keys), is_folder: true });
+  const two = () => loaded([F("f1", "Viajes", ["a"]), F("f2", "Trabajo"), { ...P("a", "Alfa"), folder_id: "f1" }]);
+  const at = (store, id) => membersOf(store.getState().list, store.getState().list.find((p) => p.id === id)).map((p) => p.id);
+
+  it("cambia de carpeta y sale de ella", async () => {
+    const { store } = await two();
+    store.moveToFolder("a", "f2");
+    expect([at(store, "f1"), at(store, "f2")]).toEqual([[], ["a"]]);
+    expect(store.getState().list.find((p) => p.id === "f1").keys).toEqual([]);
+    store.moveToFolder("a");
+    expect([at(store, "f1"), at(store, "f2")]).toEqual([[], []]);
+    expect(store.getState().list.find((p) => p.id === "a").folder_id).toBe("");
+  });
+
+  it("borrar la carpeta dice que sus listas se quedan, y se deshace", async () => {
+    const { store } = await two();
+    const show = vi.fn();
+    store.drop("f1", show);
+    expect(store.getState().list.map((p) => p.id)).toEqual(["a", "f2"]);
+    const [msg, undo] = show.mock.calls[0];
+    expect(msg).toBe("Carpeta «Viajes» borrada. Su lista sigue en tu biblioteca");
+    undo.run();
+    expect(at(store, "f1")).toEqual(["a"]);
+  });
+});
+
+/* M3: arrastrar una fila elegida mueve a todas las elegidas, juntas y en orden. */
+describe("moveGroup", () => {
+  const keys = ["a", "b", "c", "d", "e"];
+  const move = (group, from, to, visible = keys) => moveGroup(keys, visible, new Set(group), from, to)?.join("");
+
+  it("hacia abajo quedan detrás de donde cae; hacia arriba, delante", () => {
+    expect(move(["a", "c"], 0, 3)).toBe("bdace");
+    expect(move(["b", "e"], 4, 0)).toBe("beacd");
+  });
+
+  it("si cae sobre otra elegida, cuenta la vecina que no va en el grupo", () => {
+    expect(move(["a", "b", "c"], 0, 2)).toBe("dabce");
+    expect(move(["a", "b", "c", "d", "e"], 0, 4)).toBeUndefined();
+  });
+
+  it("con la lista filtrada no pierde las canciones que no se ven", () => {
+    expect(move(["a", "c"], 0, 2, ["a", "c", "e"])).toBe("bdeac");
   });
 });

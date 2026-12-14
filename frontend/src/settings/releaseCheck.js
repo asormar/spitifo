@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { API } from "../shared/api.js";
 import { APP_VERSION } from "../shared/appVersion.js";
+import { patience } from "./storageInfo.js";
 
 /* ---------------------------------------------------------------------------
    VERSION Y ACTUALIZACIONES (R2-install-e)
@@ -45,7 +46,7 @@ export function useReleaseCheck() {
   const check = useCallback(async (force = false) => {
     setChecking(true);
     try {
-      const res = await fetch(`${API}/release/latest${force ? "?force=1" : ""}`);
+      const res = await fetch(`${API}/release/latest${force ? "?force=1" : ""}`, patience());
       const data = await res.json();
       setLatest(data?.version ?? null);
       setUrl(data?.url ?? null);
