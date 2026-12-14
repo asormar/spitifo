@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 import uuid
 from dataclasses import replace
@@ -51,26 +52,45 @@ def _ffmpeg_ok() -> bool:
 
 
 async def _download_to(url: str, dest: Path,
-                       progress: "asyncio.Queue | None" = None) -> Path:
+                       progress: "asyncio.Queue | None" = None,
+                       cancel: threading.Event | None = None,
+                       on_progress=None) -> Path:
+    """Baja `url` a `dest` trozo a trozo.
+
+    `on_progress(got, total)` avisa por trozo: `total` es el
+    Content-Length o None si el servidor no lo manda (progreso desconocido,
+    nunca inventado). Si `cancel` se activa, se corta antes de escribir el
+    trozo siguiente y queda solo lo que llego. `progress` es la cola de
+    aviso antigua, solo para quien la pida.
+    """
     import httpx  # perezoso: descargar no es parte del arranque
     timeout = httpx.Timeout(300.0, connect=15.0, read=60.0)
     async with httpx.AsyncClient(timeout=timeout, follow_redirects=True,
                                  headers={"User-Agent": USER_AGENT}) as c:
         async with c.stream("GET", url) as r:
             r.raise_for_status()
-            total = int(r.headers.get("content-length") or 0)
+            total = int(r.headers.get("content-length") or 0) or None
             got = 0
             # `f.write` a un thread: en FUSE (Android) o un disco ocupado,
             # escribir 64 KiB no es gratis, y antes corria directo en el
             # event loop una vez por chunk (cientos de veces en un archivo
             # grande).
             with open(dest, "wb") as f:
+                _raise_if_cancelled(cancel)
                 async for chunk in r.aiter_bytes(65536):
+                    _raise_if_cancelled(cancel)
                     await run_storage(f.write, chunk)
                     got += len(chunk)
                     if progress is not None and total:
                         await progress.put((got, total))
+                    if on_progress is not None:
+                        on_progress(got, total)
     return dest
+
+
+def _raise_if_cancelled(cancel: threading.Event | None) -> None:
+    if cancel is not None and cancel.is_set():
+        raise asyncio.CancelledError()
 
 
 def _write_tags(path: Path, t: Track) -> None:
@@ -226,12 +246,15 @@ async def record_download(key: str, size: int, track: Track, *,
 
 
 async def download_track(t: Track, fmt: str = "original",
-                         on_destination=None) -> dict:
+                         on_destination=None, on_progress=None,
+                         cancel: threading.Event | None = None) -> dict:
     """Descarga la pista a la biblioteca activa. fmt: original|mp3|m4a.
 
     `on_destination` recibe, antes de subir, el storage donde va a quedar el
     archivo (como en la cola): su registro es el que hay que enlazar, aunque el
-    usuario pase a otro almacenamiento a media subida.
+    usuario pase a otro almacenamiento a media subida. `on_progress(got,
+    total)` y `cancel` son el progreso y la cancelacion de la cola: con
+    `cancel` activado se corta la bajada y no se publica nada.
 
     Como la cola: no arranca a mitad de un cambio de cuenta y, si uno la corta,
     se repite entera con la cuenta de entonces, hasta
@@ -241,9 +264,14 @@ async def download_track(t: Track, fmt: str = "original",
 
     repetidas = 0
     while True:
+        if cancel is not None and cancel.is_set():
+            raise asyncio.CancelledError()
         await downloads.wait_account_switch()
         try:
-            return await _download_once(t, fmt, on_destination)
+            return await _download_once(t, fmt, on_destination,
+                                        on_progress, cancel)
+        except asyncio.CancelledError:
+            raise
         except Exception as exc:
             if isinstance(exc, AccountChanged):
                 cortada = True
@@ -256,7 +284,9 @@ async def download_track(t: Track, fmt: str = "original",
             log.info("la cuenta cambio a media descarga, se repite: %s", exc)
 
 
-async def _download_once(t: Track, fmt: str, on_destination=None) -> dict:
+async def _download_once(t: Track, fmt: str, on_destination=None,
+                         on_progress=None,
+                         cancel: threading.Event | None = None) -> dict:
     """Un intento de `download_track`.
 
     "original" guarda el archivo tal cual lo publica la fuente (FLAC, OGG,
@@ -295,7 +325,16 @@ async def _download_once(t: Track, fmt: str, on_destination=None) -> dict:
     tmp_conv: Path | None = None
 
     try:
-        await _download_to(t.audio_url, tmp)
+        _raise_if_cancelled(cancel)
+        # Sin progreso ni cancelacion se llama como siempre (los dobles de
+        # los tests con la firma de tres argumentos siguen funcionando);
+        # la cola pasa ambos y la bajada avisa y corta de verdad.
+        if on_progress is None and cancel is None:
+            await _download_to(t.audio_url, tmp)
+        else:
+            await _download_to(t.audio_url, tmp, cancel=cancel,
+                               on_progress=on_progress)
+        _raise_if_cancelled(cancel)
 
         # "original" no toca el archivo. Antes un FLAC u OGG se pasaba a MP3
         # igual que con fmt=mp3 en cuanto habia ffmpeg: la opcion no hacia nada.
@@ -316,6 +355,7 @@ async def _download_once(t: Track, fmt: str, on_destination=None) -> dict:
         # Los tags tienen que coincidir con el nombre del archivo. Si se uso el
         # titulo/artista REAL, el album, el anio y la licencia describen la pista
         # buscada (otra cosa): se omiten para no meter la cancion en un album ajeno.
+        _raise_if_cancelled(cancel)
         tags_t = (replace(t, title=base_title, artist=base_artist, album=None,
                           year=None, license=None) if swapped else t)
         await run_storage(_write_tags, terminado, tags_t)
@@ -335,6 +375,7 @@ async def _download_once(t: Track, fmt: str, on_destination=None) -> dict:
         # `on_bytes` no informa a nadie: con el, un cambio de cuenta corta el
         # envio en el bloque siguiente en vez de mandar el archivo entero.
         destino = get_storage()
+        _raise_if_cancelled(cancel)
         if on_destination is not None:
             on_destination(destino)
         (stored,) = await run_storage(

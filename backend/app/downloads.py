@@ -75,7 +75,12 @@ BATCH_BACKLOG_FACTOR = 10
 _RESULT_FIELDS = (
     "key", "filename", "size_mb", "format", "kind", "thumb_key", "height",
     "match", "match_label", "real_title", "downloaded_bytes", "speed", "eta",
+    "total_bytes",
 )
+
+#: Fuentes que bajan por la ruta directa (resolve + archivo), sin yt-dlp.
+#: Van por la cola igual que las de yt-dlp: mismo progreso y cancelacion.
+DIRECT_SOURCES = ("archive", "jamendo", "wikimedia")
 
 _LOCK = threading.Lock()
 _QUEUE: dict[str, dict] = {}
@@ -485,6 +490,47 @@ def _progress_cb(item_id: str, intento: threading.Event | None = None):
     return cb
 
 
+def _archive_progress_cb(item_id: str, intento: threading.Event):
+    """Progreso de una descarga directa, con el MISMO formato que yt-dlp.
+
+    Recibe `(got, total)` de `downloader._download_to` y lo publica en el
+    item: `progress` 0..100 si el total se conoce, None si no (desconocido,
+    nunca inventado), mas `downloaded_bytes`, `total_bytes`, `speed`
+    (bytes/s) y `eta` (segundos). Como el de yt-dlp, a lo sumo un aviso
+    por segundo (el trozo final siempre pasa) y el JSON solo se reescribe
+    al cambiar de fase o cada `PROGRESS_SAVE_S`.
+    """
+    ultimo = [0.0]
+    ultimo_save = [0.0]
+    fase: list[str | None] = [None]
+    medida = [0.0, 0]  # (monotonic, bytes) de la muestra anterior aceptada
+    velocidad: list[float | None] = [None]
+
+    def cb(got: int, total: int | None) -> None:
+        ahora = time.monotonic()
+        es_final = total is not None and got >= total
+        if not es_final and fase[0] is not None and ahora - ultimo[0] < 1.0:
+            return
+        ultimo[0] = ahora
+        dt = ahora - medida[0]
+        if medida[1] and dt >= 0.25:
+            velocidad[0] = (got - medida[1]) / dt
+        medida[0], medida[1] = ahora, got
+        vel = velocidad[0]
+        guardar = (fase[0] != "downloading"
+                   or ahora - ultimo_save[0] >= PROGRESS_SAVE_S)
+        if guardar:
+            ultimo_save[0] = ahora
+        fase[0] = "downloading"
+        _update(item_id, save=guardar, del_job=True, intento=intento,
+                status="downloading", phase="downloading",
+                progress=round(got / total * 100, 1) if total else None,
+                downloaded_bytes=got, total_bytes=total, speed=vel,
+                eta=round((total - got) / vel) if total and vel else None)
+
+    return cb
+
+
 def _to_track(item: dict):
     from .models import Track
     datos = dict(item.get("track") or {})
@@ -575,6 +621,10 @@ def enqueue(specs: list[dict], group: dict | None = None) -> list[dict]:
                 "status": QUEUED,
                 "phase": None,
                 "progress": 0.0,
+                "downloaded_bytes": None,
+                "total_bytes": None,
+                "speed": None,
+                "eta": None,
                 "error": None,
                 "error_code": None,
                 "result": None,
@@ -755,7 +805,8 @@ def compact_when_due(*, leftover: bool = False, reset: bool = False) -> None:
             _COMPACT_WAKE.set()
 
 
-async def _download_archive(item: dict, cancel: threading.Event) -> tuple[dict, list]:
+async def _download_archive(item: dict, cancel: threading.Event,
+                            on_progress=None) -> tuple[dict, list]:
     """Descarga una pista de Internet Archive por la ruta directa (resolve +
     descarga a la biblioteca). La cola solo orquesta el turno y el estado."""
     from .downloader import download_track
@@ -780,7 +831,8 @@ async def _download_archive(item: dict, cancel: threading.Event) -> tuple[dict, 
 
     destino: list = []
     result = await download_track(track, item.get("fmt") or "original",
-                                  on_destination=destino.append)
+                                  on_destination=destino.append,
+                                  on_progress=on_progress, cancel=cancel)
     result = {
         **(result or {}),
         "match": track.extra.get("match"),
@@ -849,10 +901,22 @@ async def _worker(item_id: str, cancel: threading.Event | None = None,
             if grupo:
                 tanda = await run_storage(_group_batch_enter, grupo)
 
-            if item.get("source") == "archive":
-                resultado, destino = await _download_archive(item, cancel)
+            if item.get("source") in DIRECT_SOURCES:
+                resultado, destino = await _download_archive(
+                    item, cancel, _archive_progress_cb(item_id, cancel))
+                # Cancelar justo al terminar no puede resucitar el item como
+                # done: si la senal llego antes de cerrar, queda cancelado.
+                if cancel.is_set():
+                    raise asyncio.CancelledError()
+                campos = {k: resultado[k] for k in _RESULT_FIELDS
+                          if isinstance(resultado, dict)
+                          and resultado.get(k) is not None}
                 _update(item_id, result=resultado, status="done", phase=None,
-                        progress=100.0, save=False, intento=cancel)
+                        progress=100.0,
+                        downloaded_bytes=(resultado or {}).get("bytes"),
+                        total_bytes=(resultado or {}).get("bytes"),
+                        speed=None, eta=None,
+                        save=False, intento=cancel, **campos)
             else:
                 async def _download():
                     return await ys.YtDlpSource().download(
@@ -898,7 +962,7 @@ async def _worker(item_id: str, cancel: threading.Event | None = None,
             if vigente:
                 # El job es la verdad del estado final y de los campos de
                 # resultado.
-                if item.get("source") != "archive":
+                if item.get("source") not in DIRECT_SOURCES:
                     _sync_from_job(item_id, ys.get_job(item_id) or {}, save=True,
                                    intento=cancel)
                 else:
@@ -1057,8 +1121,9 @@ def retry(item_id: str) -> dict:
         if it.get("status") not in FINISHED:
             raise AlreadyFinished(item_id)
         it.update(status=QUEUED, phase=None, progress=0.0,
-                  error=None, error_code=None, key=None, filename=None,
-                  result=None, updated_at=time.time())
+                  downloaded_bytes=None, total_bytes=None, speed=None,
+                  eta=None, error=None, error_code=None, key=None,
+                  filename=None, result=None, updated_at=time.time())
         copia = dict(it)
         _CANCELS[item_id] = threading.Event()
         _DONE[item_id] = asyncio.Event()

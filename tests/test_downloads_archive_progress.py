@@ -1,0 +1,344 @@
+"""M12 (pieza D): descargas directas con progreso y cancelacion de verdad.
+
+Antes la cola solo sabia dar progreso de yt-dlp: una pista de Internet
+Archive bajaba por `download_track` sin avisar bytes ni mirar la senal de
+cancelar, asi que el item podia quedarse en «Descargando…» y, si el usuario
+cancelaba, la descarga seguia hasta el final y el item renacia como done.
+
+Todo OFFLINE: el transporte es un MockTransport, la resolucion y la bajada
+de la cola son dobles controlados por eventos.
+"""
+from __future__ import annotations
+
+import asyncio
+import threading
+
+import httpx
+import pytest
+
+from backend.app.models import Track
+
+
+# ------------------------------------------------------------ _download_to
+class _Respuesta:
+    """Respuesta falsa: entrega los trozos tal cual, con gancho tras cada uno.
+
+    No se usa MockTransport porque `aiter_bytes(65536)` acumula hasta
+    llenar 64 KiB antes de entregar nada: con trozos menores el orden
+    cancelar-escribir no se podria probar.
+    """
+
+    def __init__(self, chunks, total=None, al_soltar=None):
+        self.headers = {"content-length": str(total)} if total else {}
+        self._chunks = chunks
+        self._al_soltar = al_soltar
+
+    def raise_for_status(self):
+        pass
+
+    async def aiter_bytes(self, n):
+        for i, c in enumerate(self._chunks):
+            yield c
+            if self._al_soltar is not None:
+                self._al_soltar(i)
+
+
+class _Ctx:
+    def __init__(self, resp):
+        self._resp = resp
+
+    async def __aenter__(self):
+        return self._resp
+
+    async def __aexit__(self, *a):
+        return False
+
+
+class _ClienteFalso:
+    def __init__(self, resp):
+        self._resp = resp
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *a):
+        return False
+
+    def stream(self, method, url):
+        return _Ctx(self._resp)
+
+
+def _cliente(monkeypatch, respuesta) -> None:
+    monkeypatch.setattr(httpx, "AsyncClient",
+                        lambda *a, **kw: _ClienteFalso(respuesta))
+
+
+def test_download_to_reports_progress_with_known_total(tmp_path, monkeypatch):
+    from backend.app import downloader as dl
+
+    trozos = [b"a" * 64, b"b" * 64]
+    respuesta = _Respuesta(trozos, total=128)
+    _cliente(monkeypatch, respuesta)
+    vistos: list[tuple[int, int | None]] = []
+
+    async def correr():
+        await dl._download_to("https://archive.org/download/x/f.mp3",
+                              tmp_path / "f.mp3",
+                              on_progress=lambda g, t: vistos.append((g, t)))
+    asyncio.run(correr())
+    assert (tmp_path / "f.mp3").read_bytes() == b"a" * 64 + b"b" * 64
+    assert vistos[-1] == (128, 128)
+    assert all(t == 128 for _, t in vistos)
+
+
+def test_download_to_unknown_total_never_invents_a_total(tmp_path, monkeypatch):
+    from backend.app import downloader as dl
+
+    respuesta = _Respuesta([b"a" * 10, b"b" * 10])
+    _cliente(monkeypatch, respuesta)
+    vistos: list[tuple[int, int | None]] = []
+
+    async def correr():
+        await dl._download_to("https://archive.org/download/x/f.mp3",
+                              tmp_path / "f.mp3",
+                              on_progress=lambda g, t: vistos.append((g, t)))
+    asyncio.run(correr())
+    assert vistos == [(10, None), (20, None)]
+
+
+def test_download_to_cancel_cuts_the_stream_and_keeps_only_what_arrived(
+        tmp_path, monkeypatch):
+    from backend.app import downloader as dl
+
+    cancel = threading.Event()
+
+    def al_soltar(i):
+        if i == 1:  # llegaron dos trozos: el usuario cancela
+            cancel.set()
+
+    respuesta = _Respuesta([b"a" * 64, b"b" * 64, b"c" * 64], total=192,
+                           al_soltar=al_soltar)
+    _cliente(monkeypatch, respuesta)
+    vistos: list[tuple[int, int | None]] = []
+
+    async def correr():
+        await dl._download_to("https://archive.org/download/x/f.mp3",
+                              tmp_path / "f.mp3", cancel=cancel,
+                              on_progress=lambda g, t: vistos.append((g, t)))
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(correr())
+    assert (tmp_path / "f.mp3").read_bytes() == b"a" * 64 + b"b" * 64
+    assert vistos[-1] == (128, 192)
+
+
+# --------------------------------------------------------- download_track
+def test_download_track_cancelled_never_publishes_nor_leaves_temp(
+        tmp_path, monkeypatch, storage_temporal):
+    """Cancelada a media bajada: ni archivo en la biblioteca ni resto en temp."""
+    from backend.app import downloader as dl
+
+    lib, temp = tmp_path / "lib", tmp_path / "temp"
+    temp.mkdir()
+    monkeypatch.setattr(dl, "TEMP_DIR", temp)
+    storage_temporal(lib)
+    cancel = threading.Event()
+    cancel.set()
+
+    async def falso(url, dest, progress=None, cancel=None, on_progress=None):
+        dest.write_bytes(b"a medias")
+        if cancel is not None and cancel.is_set():
+            raise asyncio.CancelledError()
+        return dest
+
+    monkeypatch.setattr(dl, "_download_to", falso)
+    pista = Track(source="archive", source_id="1", title="Tema", artist="Artista",
+                  audio_url="https://archive.org/download/x/f.mp3")
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(dl.download_track(pista, "original", cancel=cancel))
+    assert list(temp.iterdir()) == []
+    assert not (lib / "Artista").exists()
+
+
+# --------------------------------------------------------------------- cola
+def _spec_archive(titulo: str = "Tres") -> dict:
+    t = Track(source="archive", source_id=f"item-{titulo}", title=titulo,
+              artist="Banda", extra={"needs_resolve": True})
+    return {"source": "archive", "track": t.to_dict(), "fmt": "original",
+            "media": "audio", "query": f"{titulo} Banda",
+            "key_base": f"Banda/Banda - {titulo}", "ident": {}}
+
+
+def _dobles(monkeypatch, fake_download) -> None:
+    from backend.app import downloader as dl
+    from backend.app.sources import InternetArchiveSource
+
+    async def fake_resolve(self, track, query=None):
+        track.audio_url = f"https://archive.org/download/{track.source_id}/f.mp3"
+        track.extra["match"] = "ok"
+        track.extra["real_title"] = track.title
+        return track
+
+    monkeypatch.setattr(InternetArchiveSource, "resolve", fake_resolve)
+    monkeypatch.setattr(dl, "download_track", fake_download)
+
+
+def test_queue_archive_item_publishes_progress_like_ytdlp(monkeypatch):
+    from backend.app import downloads
+
+    async def fake_download(track, fmt="original", on_destination=None,
+                            on_progress=None, cancel=None):
+        assert on_progress is not None and cancel is not None
+        on_progress(40, 100)
+        on_progress(100, 100)
+        if on_destination:
+            on_destination("local")
+        return {"key": "Banda/Banda - Tres.mp3", "filename": "Banda - Tres.mp3",
+                "bytes": 100, "size_mb": 0.01, "format": "MP3"}
+
+    _dobles(monkeypatch, fake_download)
+    monkeypatch.setattr(downloads, "_save", lambda: None)
+
+    async def correr():
+        (item,) = downloads.enqueue([_spec_archive()])
+        assert await downloads.wait_item(item["id"], timeout=5)
+        return downloads.get_item(item["id"])
+
+    it = asyncio.run(correr())
+    assert it["status"] == "done"
+    assert it["progress"] == 100.0
+    assert it["downloaded_bytes"] == 100
+    assert it["total_bytes"] == 100
+    # Los campos de resultado van tambien en la raiz del item, como en yt-dlp.
+    assert it["key"] == "Banda/Banda - Tres.mp3"
+    assert it["filename"] == "Banda - Tres.mp3"
+    vista = downloads.job_view(it)
+    assert vista["total_bytes"] == 100 and vista["downloaded_bytes"] == 100
+
+
+def test_queue_archive_unknown_total_stays_unknown_midway(monkeypatch):
+    from backend.app import downloads
+
+    en_curso = asyncio.Event()
+    seguir = asyncio.Event()
+
+    async def fake_download(track, fmt="original", on_destination=None,
+                            on_progress=None, cancel=None):
+        on_progress(80, None)
+        en_curso.set()
+        await seguir.wait()
+        return {"key": "Banda/Banda - Tres.mp3", "filename": "Banda - Tres.mp3",
+                "bytes": 100, "size_mb": 0.01, "format": "MP3"}
+
+    _dobles(monkeypatch, fake_download)
+    monkeypatch.setattr(downloads, "_save", lambda: None)
+
+    async def correr():
+        (item,) = downloads.enqueue([_spec_archive()])
+        await asyncio.wait_for(en_curso.wait(), 5)
+        medio = downloads.get_item(item["id"])
+        seguir.set()
+        assert await downloads.wait_item(item["id"], timeout=5)
+        return medio, downloads.get_item(item["id"])
+
+    medio, final = asyncio.run(correr())
+    assert medio["status"] == "downloading"
+    assert medio["phase"] == "downloading"
+    assert medio["progress"] is None          # desconocido, nunca inventado
+    assert medio["total_bytes"] is None
+    assert medio["downloaded_bytes"] == 80
+    assert final["status"] == "done" and final["progress"] == 100.0
+
+
+def test_queue_cancel_mid_download_cuts_it_and_second_cancel_conflicts(
+        monkeypatch):
+    from backend.app import downloads
+
+    async def fake_download(track, fmt="original", on_destination=None,
+                            on_progress=None, cancel=None):
+        n = 0
+        while not cancel.is_set():
+            n += 10
+            on_progress(n, None)
+            await asyncio.sleep(0.01)
+        raise asyncio.CancelledError()
+
+    _dobles(monkeypatch, fake_download)
+    monkeypatch.setattr(downloads, "_save", lambda: None)
+
+    async def correr():
+        (item,) = downloads.enqueue([_spec_archive()])
+        for _ in range(200):
+            it = downloads.get_item(item["id"])
+            if it and it["status"] == "downloading" and it.get("downloaded_bytes"):
+                break
+            await asyncio.sleep(0.01)
+        salida = downloads.cancel(item["id"])
+        assert await downloads.wait_item(item["id"], timeout=5)
+        return salida, downloads.get_item(item["id"])
+
+    salida, it = asyncio.run(correr())
+    assert salida["status"] == "cancelled"
+    assert it["status"] == "cancelled"
+    assert it["result"] is None
+    with pytest.raises(downloads.AlreadyFinished):
+        downloads.cancel(it["id"])
+
+
+def test_queue_cancel_just_at_the_end_does_not_resurrect_as_done(monkeypatch):
+    """Cancelar cuando la bajada ya volvio no puede convertirla en done."""
+    from backend.app import downloads
+
+    async def fake_download(track, fmt="original", on_destination=None,
+                            on_progress=None, cancel=None):
+        for iid, it in list(downloads._QUEUE.items()):
+            if (it.get("track") or {}).get("title") == "Tres":
+                downloads._CANCELS[iid].set()
+        return {"key": "Banda/Banda - Tres.mp3", "filename": "Banda - Tres.mp3",
+                "bytes": 100, "size_mb": 0.01, "format": "MP3"}
+
+    _dobles(monkeypatch, fake_download)
+    monkeypatch.setattr(downloads, "_save", lambda: None)
+
+    async def correr():
+        (item,) = downloads.enqueue([_spec_archive()])
+        await downloads.wait_item(item["id"], timeout=5)
+        return downloads.get_item(item["id"])
+
+    it = asyncio.run(correr())
+    assert it["status"] == "cancelled"
+    assert it["result"] is None
+
+
+def test_queue_two_archive_downloads_run_at_once_with_own_progress(monkeypatch):
+    from backend.app import downloads
+
+    simultaneas = [0, 0]
+
+    async def fake_download(track, fmt="original", on_destination=None,
+                            on_progress=None, cancel=None):
+        simultaneas[0] += 1
+        simultaneas[1] = max(simultaneas[1], simultaneas[0])
+        try:
+            total = 100 if track.title == "Una" else 200
+            on_progress(total // 2, total)
+            await asyncio.sleep(0.05)
+            on_progress(total, total)
+            return {"key": f"Banda/Banda - {track.title}.mp3",
+                    "filename": f"Banda - {track.title}.mp3",
+                    "bytes": total, "size_mb": 0.01, "format": "MP3"}
+        finally:
+            simultaneas[0] -= 1
+
+    _dobles(monkeypatch, fake_download)
+    monkeypatch.setattr(downloads, "_save", lambda: None)
+
+    async def correr():
+        items = downloads.enqueue([_spec_archive("Una"), _spec_archive("Dos")])
+        for it in items:
+            assert await downloads.wait_item(it["id"], timeout=5)
+        return [downloads.get_item(it["id"]) for it in items]
+
+    uno, dos = asyncio.run(correr())
+    assert simultaneas[1] == 2
+    assert uno["total_bytes"] == 100 and dos["total_bytes"] == 200
+    assert uno["status"] == dos["status"] == "done"
