@@ -45,6 +45,15 @@ describe("PlaybackSettings: Saltar silencios", () => {
     expect(text.indexOf("Saltar silencios")).toBeLessThan(text.indexOf("Reproducción sin cortes"));
   });
 
+  it("la fila entera es el interruptor: el texto va dentro y no hay otro control", async () => {
+    await act(() => render(<PlaybackSettings />, dom.root));
+    const sw = switchEl();
+    expect(sw.localName).toBe("button");
+    expect(sw.textContent).toContain("Salta el silencio del principio");
+    expect(sw.tags("button")).toHaveLength(1);
+    expect(dom.root.find((n) => n.attrs.role === "switch")).toHaveLength(2);
+  });
+
   it("alternar el interruptor escribe «false»/«true» en la clave", async () => {
     await act(() => render(<PlaybackSettings />, dom.root));
 

@@ -35,6 +35,8 @@ describe("Cookies de YouTube", () => {
     await act(() => render(<YouTubeCookies />, dom.root));
     await answer(calls[0], 500, {});
     expect(alert().textContent).toContain("No se pudo leer el estado de las cookies.");
+    expect(dom.root.textContent).toContain("No se pudo comprobar");
+    expect(dom.root.textContent).not.toContain("Comprobando");
     await act(() => tap(button("Reintentar")));
     expect(calls).toHaveLength(2);
     expect(calls[1].method).toBe("GET");

@@ -78,10 +78,13 @@ export function mergeCounts({ songs, playlists, saved }) {
     .replace(/, ([^,]*)$/, " y $1");
 }
 
-/* El estado de las cookies de YouTube. `fmtDate` entra por parametro para que la
+/* Con esto un servidor que no contesta acaba en error, no en una espera sin fin. */
+export const patience = () => ({ signal: AbortSignal.timeout?.(20000) });
+
+/* El estado de las cookies de YouTube; sin `info`, la lectura fallo. `fmtDate` entra por parametro para que la
    prueba no dependa del reloj ni del locale del que corre. */
 export function cookieStatus(info, fmtDate) {
-  if (!info) return "Comprobando…";
+  if (!info) return "No se pudo comprobar";
   if (!info.configured) return "Sin configurar";
   const fecha = fmtDate(info.imported_at);
   const n = info.count;

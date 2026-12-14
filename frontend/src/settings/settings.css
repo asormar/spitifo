@@ -352,11 +352,32 @@
 
 /* El ajuste de descarga automatica: el estado lo dice el circulo, que es lo
    unico que se mueve. El color cambia a golpe, sin transicion. */
+/* Toda la fila es el boton. Con :where no pisa el aire de .pb__row. */
+:where(.settings__switch-row) {
+  gap: var(--sp-4);
+  padding: 0;
+}
+
 .settings__switch-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-4);
+  width: 100%;
+  min-height: var(--hit);
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.settings__swtx {
+  flex: 1;
+  min-width: 0;
+}
+
+.settings__swtx > span {
+  display: block;
 }
 
 .settings__switch {
@@ -364,18 +385,15 @@
   flex: none;
   width: 48px;
   height: 28px;
-  padding: 0;
-  border: 0;
   border-radius: var(--r-pill);
   background: var(--s3);
-  cursor: pointer;
 }
 
 .settings__switch.is-on {
   background: var(--acc);
 }
 
-.settings__switch span {
+.settings__switch > span {
   position: absolute;
   top: var(--sp-1);
   left: var(--sp-1);
@@ -619,16 +637,20 @@
   font-size: var(--fs-caption);
 }
 
+.settings__err .settings__act {
+  min-height: var(--hit);
+}
+
 /* --- Botones de la pantalla ------------------------------------------------ */
 
-/* Primario (importar cookies) y fantasma (quitar). 44 px de alto. */
+/* Primario (importar cookies) y fantasma (quitar). */
 .settings__btn {
   display: inline-flex;
   flex: none;
   align-items: center;
   justify-content: center;
   gap: var(--sp-2);
-  height: 44px;
+  height: var(--hit);
   padding: 0 var(--sp-5);
   border: 0;
   border-radius: var(--r-pill);
