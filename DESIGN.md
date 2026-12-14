@@ -277,7 +277,7 @@ While music plays, the mini-player shows the cover as a record that turns once e
 
 ### Motion
 - **Tokens:** press 150ms, quick 180ms (hover, colour, every exit), enter 240ms, move 360ms, scene 550ms; the standard curve `cubic-bezier(0.23, 1, 0.32, 1)`, the drawer curve `cubic-bezier(0.32, 0.72, 0, 1)` for sheets and panels, and the spring curve only for completion moments (a download finished, a heart filled).
-- **Gestures:** the player, sheets and the mode swipe follow the finger 1:1 and release with velocity; a release faster than 0.5 px/ms or past 35 % of the distance completes, anything else springs back.
+- **Gestures:** the player and sheets follow the finger 1:1 and release with velocity; a release faster than 0.5 px/ms or past 35 % of the distance completes, anything else springs back.
 - **Entrances:** lists cascade 30ms per row for the first eight rows, once per screen visit.
 - **Exits:** everything that enters with motion also leaves with motion, at the quick duration.
 - **Reduced motion:** CSS and JS both drop to instant; no code waits for an animation that did not run.
