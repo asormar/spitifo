@@ -41,7 +41,8 @@ function tableRules(width) {
     for (const [head, body] of blocks(css)) {
       if (head === "@media (--pc)") walk(body);
       else if (head.startsWith("@container rsec")) {
-        if (width <= Number(head.match(/max-width:\s*([\d.]+)px/)[1])) walk(body);
+        const [, side, px] = head.match(/(min|max)-width:\s*([\d.]+)px/);
+        if (side === "max" ? width <= Number(px) : width >= Number(px)) walk(body);
       } else if (!head.startsWith("@")) out.push([head.split(",").map((s) => s.trim()), body]);
     }
   };
@@ -104,6 +105,15 @@ describe("tabla de resultados en PC", () => {
     const short = [];
     for (let w = 260; w <= 1200; w++) if (titleWidth(w) < 160) short.push(w);
     expect(short).toEqual([]);
+  });
+
+  /* P2-2: con sitio de sobra, artista y album tienen su columna, y la cabecera
+     y las filas la empiezan en el mismo punto. */
+  it("a 1200 de contenido hay columna de artista y álbum", () => {
+    const last = (selector) => tableRules(1200)
+      .filter(([sel]) => sel.includes(selector)).map(([, b]) => b.match(/grid-template-columns:\s*([^;]+);/)?.[1]).filter(Boolean).at(-1);
+    expect(last(".rsec .thead")).toContain(" 38cqi ");
+    expect(last(".rsec .res__txt")).toBe("minmax(0, 1fr) 38cqi");
   });
 
   it("el panel encogido nunca baja de su minimo de 280 px", () => {

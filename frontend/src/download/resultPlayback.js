@@ -89,8 +89,8 @@ export async function resultTrackFor(t, { query = "", source = null } = {}) {
     });
     return ok ? track : null;
   }
-  if (plan === "resolve") {
-    const full = await resolveResult(t, query);
+  if (plan === "resolve" || plan === "eager") {
+    const full = plan === "eager" ? await fetchTrackMatch(t, undefined, true) : await resolveResult(t, query);
     if (canStream(full)) return streamTrack(full, source);
     if (full?.preview_url || t.preview_url) {
       return previewTrack({ ...t, preview_url: full?.preview_url || t.preview_url });

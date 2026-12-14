@@ -1,5 +1,6 @@
 import { Fragment, memo, useState } from "react";
 import { useNav } from "../app/useNav.js";
+import { selection, useSelected } from "../app/selection.js";
 import { useListen } from "../listen/ListenProvider.jsx";
 import { npLinks } from "../player/npLinks.js";
 import { goToArtistWhenCurrent } from "./resultMenuActions.js";
@@ -19,7 +20,7 @@ import { dlWaiting } from "./searchPlan.js";
 import { versionTag } from "./versionTag.js";
 import { rowChip, rowPlayPlan } from "./rowPlayPlan.js";
 import { matchState } from "./searchWaves.js";
-import { useResultPlayback } from "./resultPlayback.js";
+import { queueOf, useResultPlayback } from "./resultPlayback.js";
 
 /* ---------------------------------------------------------------------------
    UN RESULTADO
@@ -70,6 +71,10 @@ function RowLink({ kind, text, to }) {
   return <span {...linkProps(kind, text, go)}>{text}</span>;
 }
 
+/* La seleccion de PC guarda entradas con clave propia; un resultado aun no es
+   de la biblioteca y viaja entero (BulkBar lo encola o lo guarda). */
+const pickOf = (t, query) => ({ key: `r:${rowKey(t)}`, result: t, query });
+
 export const factsOf = (t) =>
   [t.duration_s ? fmtTime(t.duration_s) : null, fmtSize(t.extra?.size_mb), t.extra?.format]
     .filter(Boolean)
@@ -85,6 +90,7 @@ export const ResultRow = memo(function ResultRow({ t, i, query, busy, downloaded
   const provText = prov.split ? `datos de ${prov.ficha}, archivo de ${prov.archivo}` : prov.archivo;
   const mainEl = (e) => e.currentTarget.querySelector(".res__main") || e.currentTarget;
   const facts = factsOf(t);
+  const more = factsOf({ ...t, duration_s: 0 });
   const artist = t.artist || "artista desconocido";
   /* «Remezcla» o «Versión» cuando la búsqueda no pidió esa versión: manda el
      texto (versionTag) y, si el backend ya marcó la pista con
@@ -118,6 +124,18 @@ export const ResultRow = memo(function ResultRow({ t, i, query, busy, downloaded
   const chip = rowChip(t, plan);
   const { play, intent, isCurrent, playing, resolving } = useResultPlayback({ t, query, queue, source, afterQueue });
   const dls = useDl(t, busy, downloaded);
+  /* Las pistas de la hoja de un album no se eligen: la barra quedaria debajo. */
+  const selected = useSelected(`r:${rowKey(t)}`) && !track;
+  const onMain = (e) => {
+    const mod = e.ctrlKey || e.metaKey;
+    if (track || !(mod || e.shiftKey)) {
+      selection.clear();
+      return play();
+    }
+    const list = queueOf(queue).filter((x) => !(x.extra?.is_group && x.extra?.track_count > 1));
+    if (e.shiftKey) selection.range(list.map((x) => pickOf(x, query)), `r:${rowKey(t)}`, { id: source, add: mod });
+    else selection.toggle(pickOf(t, query), source);
+  };
   /* El anillo se queda en pantalla mientras corre Y mientras esta fallido: un
      error no puede volver la fila a su estado de "nunca se intento". */
   const wait = dlWaiting(dls);
@@ -137,6 +155,7 @@ export const ResultRow = memo(function ResultRow({ t, i, query, busy, downloaded
     downloaded ? "descargada" : null,
     provText,
     facts || null,
+    selected && "seleccionada",
   ].filter(Boolean).join(", ");
 
   /* Lo que se ve de la fila: dentro del boton o, con enlaces, a su lado. */
@@ -148,10 +167,12 @@ export const ResultRow = memo(function ResultRow({ t, i, query, busy, downloaded
         {sub.length > 0 && (
           <span className="res__s">
             {sub.map(([text, kind, to], n) => (
-              <Fragment key={n}>
-                {n > 0 && ", "}
+              /* La coma va dentro, para que se corte con lo suyo. */
+              <span key={n} className={kind ? undefined : "res__y"}>
+                {!kind && n > 0 && ", "}
                 {to ? <RowLink kind={kind} text={text} to={to} /> : text}
-              </Fragment>
+                {sub[n + 1]?.[1] && ", "}
+              </span>
             ))}
           </span>
         )}
@@ -213,7 +234,7 @@ export const ResultRow = memo(function ResultRow({ t, i, query, busy, downloaded
   return (
     <li
       ref={visRef}
-      className={cx("res", isCurrent && "is-current", resolving && "is-resolving")}
+      className={cx("res", isCurrent && "is-current", resolving && "is-resolving", selected && "is-selected")}
       style={{ "--i": i }}
       data-k={rowKey(t)}
       data-wave={state}
@@ -241,7 +262,7 @@ export const ResultRow = memo(function ResultRow({ t, i, query, busy, downloaded
           aria-label={aria}
           aria-current={isCurrent ? "true" : undefined}
           aria-busy={resolving || undefined}
-          onClick={play}
+          onClick={onMain}
           {...intent}
         >
           {!linked && body}
@@ -252,7 +273,10 @@ export const ResultRow = memo(function ResultRow({ t, i, query, busy, downloaded
         <b>{prov.ficha}</b>
         {prov.split && <span>audio: {prov.archivo}</span>}
       </span>
-      <span className="res__f num">{facts}</span>
+      <span className="res__f num">
+        {t.duration_s ? fmtTime(t.duration_s) : null}
+        {more && <span className="res__fx">{t.duration_s ? ` · ${more}` : more}</span>}
+      </span>
       <span className="res__acts">
         {dlControl}
         <button
