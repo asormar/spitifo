@@ -21,9 +21,11 @@
   --acc: var(--player-acc);
   --acc-ink: var(--player-ink);
   --hover: color-mix(in srgb, var(--player-on-dark) 8%, transparent);
+  /* La fila que suena: el tinte del tema claro no deja leer el texto blanco. */
+  --sound-tint: color-mix(in srgb, var(--pink) 24%, var(--player-dark));
   position: fixed;
-  /* Por encima de la barra, el mini-reproductor y los avisos (44-50), por
-     debajo del video (60). */
+  /* Por encima de la barra y el mini-reproductor (43-45), por debajo de las
+     hojas (56), los avisos (59) y el video (60). */
   z-index: 55;
   inset: 0;
   overflow: hidden;
@@ -65,9 +67,17 @@
     max(var(--sp-4), env(safe-area-inset-bottom)) max(var(--sp-4), env(safe-area-inset-left));
 }
 
-/* El aviso de "Ahora suena" no tiene barra ni mini-reproductor debajo. */
-.np .lnotice {
+/* Los avisos sobre "Ahora suena" (telefono): sin barra ni mini-reproductor
+   debajo, pero nunca encima del transporte. Claros en los dos temas: el oscuro
+   del tema claro se perdia sobre el fondo. */
+body:has(.np__close) .lnotice {
+  --ink: var(--player-on-dark);
+  --on: var(--player-ink);
   bottom: max(var(--sp-6), env(safe-area-inset-bottom));
+}
+
+body:has(.np__transport) .lnotice {
+  bottom: calc(max(var(--sp-6), env(safe-area-inset-bottom)) + var(--hit) * 3);
 }
 
 /* --- Cabecera: barra y pestanas (el arrastre de cierre nace aqui) ------------ */
@@ -79,7 +89,7 @@
 
 .np__top {
   display: grid;
-  grid-template-columns: 44px minmax(0, 1fr) 48px;
+  grid-template-columns: var(--hit) minmax(0, 1fr) var(--hit);
   align-items: center;
   gap: var(--sp-2);
   height: 52px;
@@ -94,8 +104,8 @@
   display: grid;
   flex: none;
   place-items: center;
-  width: 44px;
-  height: 44px;
+  width: var(--hit);
+  height: var(--hit);
   padding: 0;
   border: 0;
   border-radius: var(--r-pill);
@@ -392,6 +402,16 @@
   color: var(--ok-glow);
 }
 
+/* El fallo de carga, con su reintento. */
+.np .np__state--bad {
+  border: 0;
+  background: color-mix(in srgb, var(--player-bad-dot) 14%, transparent);
+  color: var(--player-bad-dot);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
 .np--pane .np__state {
   background: color-mix(in srgb, var(--player-on-dark) 12%, transparent);
 }
@@ -400,8 +420,8 @@
 .np__more {
   display: grid;
   place-items: center;
-  width: 44px;
-  height: 44px;
+  width: var(--hit);
+  height: var(--hit);
   padding: 0;
   border: 0;
   border-radius: var(--r-pill);
@@ -796,6 +816,39 @@
   margin-top: 0;
 }
 
+.qhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: var(--sp-2);
+}
+
+.qhead .ncard__go {
+  margin: 0;
+}
+
+/* Dedo: 48 px de area real sin agrandar lo que se ve. */
+@media (pointer: coarse) {
+  .np :is(.qrow__grip, .srow__more) {
+    width: var(--hit);
+    height: var(--hit);
+  }
+
+  .np :is(.ncard__go, .gchip, .np__state--bad) {
+    position: relative;
+  }
+
+  .np :is(.ncard__go, .gchip, .np__state--bad)::after {
+    content: "";
+    position: absolute;
+    inset: calc((100% - var(--hit)) / 2) 0;
+  }
+
+  .np .np__verdict::after {
+    height: var(--hit);
+  }
+}
+
 /* --- Escritorio: columna al lado de las paginas ------------------------------------ */
 
 .np--pane {
@@ -825,7 +878,9 @@
   display: flex;
   align-items: center;
   gap: var(--sp-1);
-  padding: var(--sp-3) var(--sp-3) var(--sp-2) var(--sp-3);
+  /* Estrecha: los botones suben a su propia fila y la X nunca se sale. */
+  flex-wrap: wrap-reverse;
+  padding: var(--sp-3) var(--sp-2) var(--sp-2) var(--sp-3);
   touch-action: auto;
 }
 

@@ -128,6 +128,7 @@ export default function NowPlaying({ mode, onClose, onReveal, onWide, onGo }) {
   const [entering, setEntering] = useState(mode === "docked" || mode === "over");
   const track = useEngine((s) => s.track);
   const playing = useEngine((s) => s.playing);
+  const failed = useEngine((s) => s.failed);
   const engineDuration = useEngine((s) => s.duration);
   const source = useEngine((s) => s.source);
   /* Para el carrusel de deslizar la portada (vecinos que asoman) y la insignia
@@ -428,7 +429,7 @@ export default function NowPlaying({ mode, onClose, onReveal, onWide, onGo }) {
       const go = () => {
         coverCommit.current = null;
         const { queue: q, index: i, track: t } = engine.getState();
-        if (dir < 0) engine.playAt(q.lastIndexOf(neighbor, i - 1));
+        if (dir < 0) engine.playAt(q.lastIndexOf(neighbor, i - 1), "prev");
         else if (t?.key === from) engine.next();
         /* La misma cancion (cola de una) no dispara el recentrado de arriba. */
         if (engine.getState().track?.key === from) recenterCover();
@@ -493,7 +494,14 @@ export default function NowPlaying({ mode, onClose, onReveal, onWide, onGo }) {
     </span>
   );
   const pill = trackPill(track, library ? listen.model.byKey.get(track.key) : null);
-  const marker = pill ? (
+  const marker = failed ? (
+    /* El fallo manda sobre el resto: mientras dure, la cancion no suena. */
+    <span role="alert">
+      <button type="button" className="np__state np__state--bad" onClick={() => engine.resume()}>
+        <Icon name="Warning" size="sm" /> No se pudo reproducir. <b>Reintentar</b>
+      </button>
+    </span>
+  ) : pill ? (
     <VerdictChip v={pill} onOpen={() => panel.show(2)} className="np__verdict" />
   ) : (
     stateChip
