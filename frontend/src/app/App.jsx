@@ -28,10 +28,7 @@ import { artSrc, songTarget } from "../listen/artLogic.js";
 import { loadOverlays, loadPageHost } from "../listen/pageLoader.jsx";
 import { loadRowsChunk } from "../listen/rowsChunk.js";
 import {
-  TABS,
   aboveNp,
-  canStartSwipe,
-  inSwipeEdge,
   nextGuess,
   readView,
   viewKey,
@@ -51,8 +48,6 @@ import { playlists } from "../listen/playlists.js";
 import { swapNowPlaying } from "./screenSwap.js";
 import { createPendingDeletes } from "../listen/pending.js";
 import { closeDock, registerClosePlayer } from "../player/useDock.js";
-import { SLOP, lostCapture, pushSample, shouldSkip, velocity } from "../shared/gestures.js";
-import { motionAfter } from "../shared/motion.js";
 import { installVisibilityGuard } from "../shared/motionGuard.js";
 import { bindCoverMenu } from "../shared/longPress.js";
 import { usePullRefresh } from "../shared/pullRefresh.js";
@@ -794,114 +789,6 @@ export default function App() {
     wasNp.current = np;
   }, [np]);
 
-  /* Swipe entre pestanas: solo en telefono, como atajo oculto, en la raiz
-     de la pestana (con una pagina abierta el gesto es de la pagina y soltaria
-     la pila) y con Ajustes cerrado. Sigue al dedo con translate3d y decide al
-     soltar con la MISMA aritmetica del reproductor: 35 % del ancho o 0,5 px/ms.
-     Los 20 dp de cada borde se ceden al attras del sistema (Decision 1). */
-  const { tab, goTab } = nav;
-  const canSwipe = !pc && nav.stack.length === 0;
-  useEffect(() => {
-    if (!canSwipe) return undefined;
-    const root = screensRef.current;
-    if (!root) return undefined;
-    const SWIPE_BACK_MS = 220; /* --t-swipe-back: la vuelta sin completar */
-    let g = null;
-    let clean = null;
-
-    const settle = () => {
-      root.style.transition = "";
-      root.style.transform = "";
-      clean = null;
-    };
-
-    const onDown = (e) => {
-      if (isPc() || !e.isPrimary || e.pointerType === "mouse") {
-        g = null;
-        return;
-      }
-      /* El borde es el de la PANTALLA, no el de la columna con su gutter. */
-      const screen = { left: 0, right: window.innerWidth };
-      if (!canStartSwipe(e.target) || inSwipeEdge(e.clientX, screen)) {
-        g = null;
-        return;
-      }
-      clean?.();
-      g = {
-        id: e.pointerId,
-        x: e.clientX,
-        y: e.clientY,
-        samples: [[e.clientX, e.timeStamp]],
-        started: false,
-        width: root.getBoundingClientRect().width || 1,
-        from: TABS.indexOf(tab),
-      };
-    };
-
-    const onMove = (e) => {
-      if (!g || e.pointerId !== g.id) return;
-      const dx = e.clientX - g.x;
-      const dy = e.clientY - g.y;
-      if (!g.started) {
-        if (Math.hypot(dx, dy) < SLOP) return;
-        if (Math.abs(dx) <= Math.abs(dy)) {
-          g = null;
-          return;
-        }
-        g.started = true;
-        try {
-          e.currentTarget.setPointerCapture(e.pointerId);
-        } catch {
-          /* sin captura el gesto sigue por los eventos normales */
-        }
-        root.style.transition = "none";
-      }
-      /* Pasar el primero o el ultimo modo rebota con un tercio del recorrido. */
-      const edge = (g.from === 0 && dx > 0) || (g.from === TABS.length - 1 && dx < 0);
-      root.style.transform = `translate3d(${edge ? dx * 0.3 : dx}px,0,0)`;
-      pushSample(g.samples, e.clientX, e.timeStamp);
-    };
-
-    const onUp = (e) => {
-      if (!g || e.pointerId !== g.id) return;
-      const gesture = g;
-      g = null;
-      if (!gesture.started) return;
-      /* Cancelado (pointercancel o captura perdida): vuelve a su sitio, aunque
-         el dedo fuera deprisa. */
-      const cancelled = e.type !== "pointerup";
-      const dx = cancelled ? 0 : e.clientX - gesture.x;
-      const commit = !cancelled && shouldSkip(dx, Math.abs(velocity(gesture.samples)), gesture.width);
-      const to = gesture.from + (dx < 0 ? 1 : -1);
-      /* La capa vuelve a su sitio ANTES del cambio: la View Transition captura
-         la pestana nueva en posicion, no arrastrada. */
-      root.style.transition = `transform var(--t-swipe-back) var(--ease)`;
-      root.style.transform = "";
-      if (commit && to >= 0 && to < TABS.length) {
-        settle();
-        goTab(TABS[to]);
-      } else {
-        clean = motionAfter(settle, SWIPE_BACK_MS);
-      }
-    };
-
-    root.addEventListener("pointerdown", onDown);
-    root.addEventListener("pointermove", onMove);
-    root.addEventListener("pointerup", onUp);
-    root.addEventListener("pointercancel", onUp);
-    const onLost = lostCapture(onUp);
-    root.addEventListener("lostpointercapture", onLost);
-    return () => {
-      clean?.();
-      settle();
-      root.removeEventListener("pointerdown", onDown);
-      root.removeEventListener("pointermove", onMove);
-      root.removeEventListener("pointerup", onUp);
-      root.removeEventListener("pointercancel", onUp);
-      root.removeEventListener("lostpointercapture", onLost);
-    };
-  }, [canSwipe, tab, goTab]);
-
   /* Los bucles ambientales se apagan con la pestaña oculta. */
   useEffect(() => installVisibilityGuard(), []);
 
@@ -929,7 +816,7 @@ export default function App() {
       loadPageHost();
       loadOverlays();
       loadRowsChunk();
-      MODE_LOADERS[nextGuess(tab)]?.();
+      MODE_LOADERS[nextGuess(nav.tab)]?.();
       loadDiscoverView();
     };
     if (typeof window.requestIdleCallback === "function") {
@@ -938,7 +825,7 @@ export default function App() {
     }
     const id = setTimeout(preload, 1500);
     return () => clearTimeout(id);
-  }, [tab]);
+  }, [nav.tab]);
 
   /* Saltar a una cancion desde "Ahora suena": se abre Todas tus canciones
      (una pagina de Tu biblioteca) con la fila centrada. */

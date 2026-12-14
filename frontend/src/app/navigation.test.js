@@ -5,7 +5,6 @@ import {
   aboveNp,
   canStartSwipe,
   depthOf,
-  inSwipeEdge,
   isNpEntry,
   parsePage,
   pageToken,
@@ -833,28 +832,6 @@ describe("canStartSwipe", () => {
   it("rejects a target inside a no-swipe zone", () => {
     const target = { closest: () => ({}) };
     expect(canStartSwipe(target)).toBe(false);
-  });
-});
-
-describe("inSwipeEdge", () => {
-  const rect = { left: 0, right: 400 };
-
-  it("yields the 20dp edges to Android back", () => {
-    expect(inSwipeEdge(0, rect)).toBe(true);
-    expect(inSwipeEdge(20, rect)).toBe(true);
-    expect(inSwipeEdge(400, rect)).toBe(true);
-    expect(inSwipeEdge(380, rect)).toBe(true);
-  });
-
-  it("lets the swipe start in the central 90%", () => {
-    expect(inSwipeEdge(21, rect)).toBe(false);
-    expect(inSwipeEdge(200, rect)).toBe(false);
-    expect(inSwipeEdge(379, rect)).toBe(false);
-  });
-
-  it("accepts an adjustable edge and ignores a missing rect", () => {
-    expect(inSwipeEdge(30, rect, 40)).toBe(true);
-    expect(inSwipeEdge(100, null)).toBe(false);
   });
 });
 

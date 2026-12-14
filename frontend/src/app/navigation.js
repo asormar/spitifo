@@ -286,18 +286,3 @@ export function canStartSwipe(target) {
   if (!target || typeof target.closest !== "function") return true;
   return !target.closest(NO_SWIPE_SELECTOR);
 }
-
-/* 20 dp de borde cedidos al gesto de atras de Android (Decision 1). Con
-   viewport a escala 1 un dp CSS equivale a un dp del sistema; el escalado de
-   fuentes ya entra en la medida del rectangulo. El swipe de modos ignora el
-   toque que nace ahi: en ese borde solo manda el atrás del sistema. */
-export const SWIPE_EDGE = 20;
-
-export function inSwipeEdge(x, rect, edge = SWIPE_EDGE) {
-  if (!rect || !Number.isFinite(x)) return false;
-  const left = Number.isFinite(rect.left) ? rect.left : 0;
-  const right = Number.isFinite(rect.right)
-    ? rect.right
-    : left + (globalThis.innerWidth || 0);
-  return x <= left + edge || x >= right - edge;
-}
