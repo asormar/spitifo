@@ -565,7 +565,7 @@ describe("queue edits", () => {
   it("removeAt before the current track keeps it and fixes the index", () => {
     const { engine } = setup();
     engine.play(C, { queue: [A, B, C] });
-    expect(engine.removeAt(1)).toBe(true);
+    expect(engine.removeAt(1)).toBeTruthy();
     expect(engine.getState().track).toBe(C);
     expect(engine.getState().index).toBe(1);
     expect(engine.getState().queue.map((t) => t.key)).toEqual(["a", "c"]);
@@ -1285,7 +1285,7 @@ describe("cambio sin silencio y crossfade (P-time-to-audio-8 / R1)", () => {
 
   it("forgets the one before when it leaves the queue", () => {
     const { engine, audios, first } = setupReadyPlayed([A, B, C]);
-    expect(engine.removeAt(0)).toBe(true);
+    expect(engine.removeAt(0)).toBeTruthy();
     expect(first.loads).toBeGreaterThan(0);
     engine.prev();
     expect(engine.getState().track).toBe(B);
@@ -2099,5 +2099,159 @@ describe("network back", () => {
     expect(audio().srcSets).toBe(before);
     expect(audio().paused).toBe(true);
     expect(engine.getState().playing).toBe(false);
+  });
+});
+
+/* G3: el elemento que fallo no vuelve a pedir nada con play(). */
+describe("reproducir tras un fallo de carga", () => {
+  it.each([
+    ["resume", (engine) => engine.resume()],
+    ["toggle", (engine) => engine.toggle()],
+    ["play de la misma pista", (engine) => engine.play(A)],
+    ["playAt de la actual", (engine) => engine.playAt(0)],
+  ])("%s vuelve a pedir la canción, desde donde iba", (_, again) => {
+    const { engine, audio } = setup();
+    engine.play(A, { queue: [A, B], index: 0 });
+    audio().currentTime = 42;
+    audio().dispatchEvent(new Event("timeupdate"));
+    audio().dispatchEvent(new Event("error"));
+    audio().currentTime = 0;
+    const before = audio().srcSets;
+    again(engine);
+    expect(audio().srcSets).toBe(before + 1);
+    expect(audio().currentTime).toBe(42);
+    expect(engine.getState()).toMatchObject({ failed: false, playing: true, time: 42 });
+  });
+});
+
+/* D3: saltar no es reproducir. */
+describe("siguiente y anterior en pausa", () => {
+  const paused = () => {
+    const t = setup();
+    t.engine.play(B, { queue: [A, B, C], index: 1 });
+    t.engine.pause();
+    return t;
+  };
+
+  it.each([
+    ["next", (engine) => engine.next(), C],
+    ["prev", (engine) => engine.prev(), A],
+    ["deslizar a la anterior", (engine) => engine.playAt(0, "prev"), A],
+  ])("%s cambia de canción y sigue en pausa", (_, skip, track) => {
+    const { engine, audio, started } = paused();
+    const plays = started();
+    skip(engine);
+    expect(engine.getState()).toMatchObject({ track, playing: false, buffering: false });
+    expect(audio().src).toBe(track.src);
+    expect(audio().paused).toBe(true);
+    expect(started()).toBe(plays);
+    engine.resume();
+    expect(engine.getState()).toMatchObject({ track, playing: true });
+  });
+
+  it("elegir una canción concreta sí la reproduce", () => {
+    const { engine } = paused();
+    engine.playAt(2);
+    expect(engine.getState()).toMatchObject({ track: C, playing: true });
+  });
+
+  it("sonando, cargando o tras un fallo que llegó sonando, la siguiente suena", () => {
+    const { engine, audio } = setup();
+    engine.play(A, { queue: [A, B, C], index: 0 });
+    engine.next();
+    expect(engine.getState()).toMatchObject({ track: B, playing: true });
+    audio().dispatchEvent(new Event("error"));
+    engine.next();
+    expect(engine.getState()).toMatchObject({ track: C, playing: true });
+  });
+});
+
+describe("deshacer en la cola", () => {
+  const keys = (engine) => engine.getState().queue.map((t) => t.key).join("");
+  const order = (engine) => engine.getOriginal().map((t) => t.key).join("");
+  const playing = (opts) => {
+    const t = setup(opts);
+    t.engine.play(A, { queue: [A, B, C, D], index: 0 });
+    return t.engine;
+  };
+
+  it("devuelve la canción a su sitio, también con varias quitadas y en cualquier orden", () => {
+    const engine = playing();
+    const undoC = engine.removeAt(2);
+    const undoB = engine.removeAt(1);
+    expect(keys(engine)).toBe("ad");
+    undoC();
+    undoB();
+    expect(keys(engine)).toBe("abcd");
+    expect(order(engine)).toBe("abcd");
+  });
+
+  it("si la reproducción ya pasó de ahí, vuelve como la siguiente", () => {
+    const engine = playing();
+    const undo = engine.removeAt(1);
+    engine.next();
+    undo();
+    expect(keys(engine)).toBe("acbd");
+    expect(engine.getState().index).toBe(1);
+  });
+
+  it("no la repite si ya volvió a la cola, ni la mete en otra cola", () => {
+    const engine = playing();
+    const undo = engine.removeAt(1);
+    engine.enqueue(B);
+    undo();
+    expect(keys(engine)).toBe("acdb");
+    const late = engine.removeAt(1);
+    engine.play(PREVIEW);
+    late();
+    expect(keys(engine)).toBe("preview");
+  });
+
+  it("en aleatorio recupera también el orden de usuario", () => {
+    const engine = playing({ random: () => 0 });
+    engine.setShuffle(true);
+    const before = keys(engine);
+    const undo = engine.removeAt(2);
+    undo();
+    expect(keys(engine)).toBe(before);
+    engine.setShuffle(false);
+    expect(keys(engine)).toBe("abcd");
+  });
+
+  it("vaciar deja sonando la actual y deshacer lo devuelve todo", () => {
+    const { engine } = setup();
+    engine.play(B, { queue: [A, B, C, D], index: 1, endless: true });
+    const undo = engine.clearUpcoming();
+    expect(keys(engine)).toBe("ab");
+    expect(engine.getState()).toMatchObject({ track: B, index: 1, playing: true, endless: false });
+    expect(engine.clearUpcoming()).toBe(false);
+    undo();
+    expect(keys(engine)).toBe("abcd");
+    expect(engine.getState().endless).toBe(true);
+  });
+});
+
+/* M6 */
+describe("volumen recordado", () => {
+  const withStore = (saved) => {
+    const volumeStore = { get: () => saved, set: vi.fn() };
+    const audio = new FakeAudio();
+    return { engine: createEngine({ createAudio: () => audio, fetchFn: () => Promise.resolve(), volumeStore }), audio, volumeStore };
+  };
+
+  it("arranca con lo guardado y lo aplica al audio", () => {
+    const { engine, audio } = withStore({ volume: 0.25, muted: true });
+    expect(engine.getState()).toMatchObject({ volume: 0.25, muted: true });
+    engine.play(A);
+    expect(audio).toMatchObject({ volume: 0.25, muted: true });
+  });
+
+  it("sin nada guardado, 0.8; y cada cambio se guarda", () => {
+    const { engine, volumeStore } = withStore(null);
+    expect(engine.getState()).toMatchObject({ volume: 0.8, muted: false });
+    engine.setVolume(0.3);
+    expect(volumeStore.set).toHaveBeenLastCalledWith({ volume: 0.3, muted: false });
+    engine.toggleMute();
+    expect(volumeStore.set).toHaveBeenLastCalledWith({ volume: 0.3, muted: true });
   });
 });
