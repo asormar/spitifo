@@ -177,7 +177,9 @@ export default function PlaylistPicker({ songKey, songKeys, results, query = "",
       if (!out?.keys.length) {
         taken.current = false;
         setWait(null);
-        onNotice(`No se pudo guardar «${title}». No se añadió a la lista. Inténtalo de nuevo.`);
+        /* El tercer argumento dice que no se añadió nada: quien avisa no debe
+           dar la selección por guardada (la barra la conserva al cerrar). */
+        onNotice(`No se pudo guardar «${title}». No se añadió a la lista. Inténtalo de nuevo.`, undefined, false);
         return;
       }
     }

@@ -143,7 +143,7 @@ describe("añadir a una lista", () => {
     saving[0].resolve(json(500, {}));
     await settle();
 
-    expect(onNotice).toHaveBeenCalledWith("No se pudo guardar «Tema». No se añadió a la lista. Inténtalo de nuevo.");
+    expect(onNotice).toHaveBeenCalledWith("No se pudo guardar «Tema». No se añadió a la lista. Inténtalo de nuevo.", undefined, false);
     expect(add).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
     expect(spinners(dom.root)).toBe(0);

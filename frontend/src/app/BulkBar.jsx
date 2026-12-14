@@ -121,9 +121,11 @@ export default function BulkBar({ view }) {
           title="la selección"
           entries={model.entries}
           byKey={model.byKey}
-          onNotice={(...note) => {
-            added.current = true;
-            ctx.show?.(...note);
+          onNotice={(text, action, ok = true) => {
+            /* Solo un aviso de «se añadió» da la selección por guardada: si
+               guardar falló, al cerrar la hoja se queda para reintentar. */
+            if (ok) added.current = true;
+            ctx.show?.(text, action);
           }}
           onClose={() => {
             setPicking(false);
