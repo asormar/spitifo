@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { needsProgress, progressOf } from "./searchProgress.js";
+import { needsProgress, progressOf, allSettled } from "./searchProgress.js";
 
 const row = (state) => ({ source: "itunes", source_id: state, extra: { match_state: state } });
 
@@ -12,6 +12,15 @@ describe("progressOf", () => {
 
   it("acepta un total distinto (el catalogo puede traer mas filas que el estado)", () => {
     expect(progressOf([row("full")], 12)).toMatchObject({ resolved: 1, total: 12, pending: 11 });
+  });
+});
+
+describe("allSettled", () => {
+  it("el recuento de enteras espera tambien a las filas lazy", () => {
+    expect(allSettled([row("full"), row("lazy")], true)).toBe(false);
+    expect(allSettled([row("full"), row("pending")], true)).toBe(false);
+    expect(allSettled([row("full"), row("none")], false)).toBe(false);
+    expect(allSettled([row("full"), row("none")], true)).toBe(true);
   });
 });
 

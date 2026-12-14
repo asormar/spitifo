@@ -8,6 +8,8 @@ import { searchBusy, searchDraft, searchSuggestions } from "./searchDraft.js";
 import { requestSearch, takeSearch } from "./searchRequest.js";
 import { pastedLink } from "./pasteLink.js";
 import { DOWN, OFFLINE, SEARCH_FAIL, SHELF_FAIL } from "./searchNotices.js";
+import { readRecent } from "./recentSearches.js";
+import { TOO_LONG } from "./searchNotices.js";
 import { netFail } from "../shared/online.js";
 
 const view = vi.hoisted(() => ({ pc: false, downloads: null }));
@@ -19,7 +21,9 @@ vi.mock("../app/ChromeButtons.jsx", () => ({ default: () => null }));
 vi.mock("./useDownloads.js", () => ({ default: () => view.downloads }));
 vi.mock("./useLibraryHits.js", () => ({ default: () => null }));
 vi.mock("./useSuggestions.js", () => ({ default: () => ({ suggestions: [] }) }));
-vi.mock("./AlbumShelf.jsx", () => ({ default: () => null, AlbumShelfSkeleton: () => null }));
+vi.mock("./AlbumShelf.jsx", () => ({
+  default: ({ albums }) => albums.map((a) => <i key={a.id} data-album={a.title}>{a.title}</i>),
+  AlbumShelfSkeleton: () => null }));
 vi.mock("./BestResult.jsx", () => ({ default: () => null, BestResultSkeleton: () => null }));
 vi.mock("./Ficha.jsx", () => ({ default: () => null }));
 vi.mock("./Idle.jsx", () => ({ default: () => null }));
@@ -236,7 +240,7 @@ describe("un solo «Reintentar» en cada estado de error", () => {
     expect(buttons("Reintentar")).toHaveLength(0);
   });
 
-  it("sin red: una sola franja, sin segundo error ni boton de reintento", async () => {
+  it("sin red: la franja, que no se tiene la cancion y un «Reintentar» que repite la busqueda", async () => {
     navigator.onLine = false;
     api["/search"] = down;
     await mount();
@@ -244,7 +248,52 @@ describe("un solo «Reintentar» en cada estado de error", () => {
     expect(shows(OFFLINE)).toBe(1);
     expect(shows("Sin conexión")).toBe(1);
     expect(shows(DOWN)).toBe(0);
-    expect(buttons("Reintentar")).toHaveLength(0);
+    expect(shows("No la tienes descargada: «creep»")).toBe(1);
+    navigator.onLine = true;
+    api["/search"] = found;
+    await fire(buttons("Reintentar")[0], "click");
+    await flush();
+    expect(root.find((n) => n.attrs["data-row"] !== undefined)).toHaveLength(1);
+    expect(shows("No la tienes descargada")).toBe(0);
+  });
+
+  it("sin red no deja en pantalla los resultados de la busqueda anterior", async () => {
+    api["/search"] = found;
+    await mount();
+    await search("creep");
+    navigator.onLine = false;
+    api["/search"] = down;
+    await search("otra cosa");
+    expect(root.find((n) => n.attrs["data-row"] !== undefined)).toHaveLength(0);
+    expect(shows("No la tienes descargada: «otra cosa»")).toBe(1);
+  });
+
+  it.each([
+    ["422: el texto es demasiado largo, y repetirlo no sirve", 422, TOO_LONG, 0],
+    ["500: el fallo no es de tu conexion", 500, SEARCH_FAIL, 1],
+  ])("%s", async (_, status, message, retries) => {
+    api["/search"] = () => Promise.resolve({
+      ok: false, status, headers: { get: () => "application/json" }, json: () => Promise.resolve({ detail: "x" }),
+    });
+    await mount();
+    await search("creep");
+    expect(shows(message)).toBe(1);
+    expect(message).not.toMatch(/comprueba la conexión/i);
+    expect(buttons("Reintentar")).toHaveLength(retries);
+  });
+
+  it("solo va a recientes la busqueda que encuentra algo", async () => {
+    const kept = new Map();
+    vi.stubGlobal("localStorage", {
+      getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v), removeItem: (k) => kept.delete(k),
+    });
+    await mount();
+    await search("zzzz");
+    api["/search"] = down;
+    await search("sin servidor");
+    api["/search"] = found;
+    await search("creep");
+    expect(readRecent().map((r) => r.text)).toEqual(["creep"]);
   });
 
   /* X60: en Windows con adaptadores virtuales navigator.onLine sigue en true
@@ -265,7 +314,7 @@ describe("un solo «Reintentar» en cada estado de error", () => {
     expect(shows(OFFLINE)).toBe(1);
     expect(shows(SEARCH_FAIL)).toBe(0);
     expect(shows(DOWN)).toBe(0);
-    expect(buttons("Reintentar")).toHaveLength(0);
+    expect(buttons("Reintentar")).toHaveLength(1);
 
     /* Vuelve la red: el store se limpia (y no se arrastra a otras pruebas). */
     api["/net"] = () => json({ online: true });
@@ -406,6 +455,25 @@ describe("filtros de resultados", () => {
     expect(buttons("Filtros")).toHaveLength(1);
     expect(chips("Filtrar por tipo").map((n) => n.text))
       .toEqual(["Todo2", "Canciones2", "Álbumes0", "Artistas0"]);
+  });
+
+  it("el titulo y el recuento siguen al filtro, y cada album sale una vez", async () => {
+    api["/artists/search"] = () => json({ results: [{ id: 1, name: "Radiohead" }, { id: 2, name: "Creep" }] });
+    api["/albums/search"] = () => json({ albums: [{ id: 9, title: "Pablo Honey", artist: "Radiohead" }] });
+    await search("creep");
+    const heads = () => root.find((n) => n.localName === "h2").map((n) => n.text);
+    const byType = (text) => chips("Filtrar por tipo").find((n) => n.text.startsWith(text));
+    expect(heads()).toEqual(expect.arrayContaining(["Canciones", "Artistas"]));
+    await fire(byType("Artistas"), "click");
+    expect(heads()).not.toContain("Canciones");
+    expect(root.find((n) => n.attrs["aria-labelledby"] === "ar-h")[0].text).toContain("Artistas2");
+    expect(shows("resultados")).toBe(0);
+    await fire(byType("Álbumes"), "click");
+    expect(heads()).not.toContain("Canciones");
+    expect(heads()).not.toContain("Artistas");
+    expect(root.find((n) => n.attrs["data-album"] === "Pablo Honey")).toHaveLength(1);
+    expect(shows("Pablo Honey")).toBe(1);
+    expect(heads()).not.toContain("Mejor resultado");
   });
 
   it("«Quitar filtros» restablece la fuente y «Ver resultados» cierra la hoja", async () => {
