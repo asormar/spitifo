@@ -5,10 +5,11 @@ import { toneClass, toneVars } from "../shared/cover.js";
 import { Icon } from "./icons.jsx";
 import { Bars, initial } from "./rows.jsx";
 import { openNewList } from "./newList.js";
-import { albumTone, mosaicTones, songs, toneOf } from "./home.js";
+import { albumTone, mosaicTones, plural, songs, toneOf } from "./home.js";
 import { DOWNLOAD_FILTERS, albumSource, artistSource, rowArt, sameSource } from "./library.js";
 import { useMore } from "./useMore.js";
 import { useSaved } from "./saved.js";
+import { membersOf, usePlaylists } from "./playlists.js";
 import { useArtRecord } from "./art.js";
 import { artSrc } from "./artLogic.js";
 import { useEngine } from "../player/useEngine.js";
@@ -196,8 +197,9 @@ export function ListCard({ list, byKey, ctx, sub }) {
     () => list.keys.filter((k) => byKey.has(k) || savedById.has(k)).length,
     [list.keys, byKey, savedById]
   );
+  const members = usePlaylists((s) => membersOf(s.list, list).length);
   const text = list.is_folder
-    ? `${list.keys.length} ${list.keys.length === 1 ? "lista" : "listas"}`
+    ? plural(members, "lista", "listas")
     : songs(count);
   /* X37: una sola portada (`Cover`) hasta tener cuatro distintas. */
   const covers = distinctCovers(srcs);
