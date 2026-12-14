@@ -112,6 +112,10 @@ def relevance(query: str, title: str, artist: str = "") -> float:
 _VERSION_MARKERS = (
     "kidz bop", "karaoke", "remix", "cover", "tribute", "live",
     "sped up", "instrumental", "version", "rmx", "slowed",
+    # Las que de verdad encabezan «rosalia despecha» en iTunes: la de
+    # hardstyle, las de Tabata (entrenamiento) y las de cuna bebés.
+    "hardstyle", "tabata", "cuna", "lullaby", "acoustic", "acustico",
+    "en directo",
 )
 # Alias que se normalizan al marcador canonico (pedir "speed up" es pedir
 # la version acelerada, igual que "sped up").
@@ -159,7 +163,13 @@ def is_version_track(query: str, title: str, artist: str = "") -> bool:
     marcadores = _markers_in(f"{title} {artist}")
     if not marcadores:
         return False
-    return bool(marcadores - _markers_in(query))
+    pedidos = _markers_in(query)
+    sobrantes = marcadores - pedidos
+    # «(Karaoke Version)» cuando se pidio el karaoke: la palabra «version»
+    # suelta no puede penalizar sola a la pista que la consulta pidio.
+    if sobrantes == {"version"} and (marcadores & pedidos):
+        return False
+    return bool(sobrantes)
 
 
 def rank_score(query: str, title: str, artist: str = "",
@@ -203,6 +213,100 @@ def apply_search_rank(track: Track, query: str,
         track.extra["version"] = True
     else:
         track.extra.pop("version", None)
+
+
+def exact_artist_title(query: str, title: str, artist: str = "") -> bool:
+    """True si la consulta nombra al artista Y el resto casa con el titulo.
+
+    Plegado (sin acentos ni mayusculas) y en cualquier orden: «despecha
+    rosalia» y «rosalia despecha» son la misma busqueda. El artista tiene
+    que estar ENTERO en la consulta («ROSALÍA & Rauw Alejandro» no vale
+    para «rosalia despecha») y el resto de palabras distintivas tienen que
+    estar en el titulo. Una version que la consulta no pidio no es exacta.
+    """
+    qd = _distinctive(query) or set(_words(query))
+    ad = _distinctive(artist)
+    if not qd or not ad or not ad <= qd:
+        return False
+    resto = qd - ad
+    if not resto or not resto <= _distinctive(title):
+        return False
+    return not is_version_track(query, title, artist)
+
+
+# Palabras de EDICION en un calificador final entre parentesis/corchetes:
+# la misma grabacion reeditada («Remastered 2009», «Deluxe») es la misma
+# cancion a efectos de repetidos. Ojo: «version» NO entra: «Piano Version»
+# es otra grabacion y no se junta con la original.
+_EDITION_WORDS = {
+    "remaster", "remastered", "deluxe", "edition", "edicion", "reissue",
+    "reedicion", "expanded", "anniversary", "aniversario", "bonus",
+    "limited", "special", "especial",
+}
+_TAIL_GROUP_RE = re.compile(r"\s*[(\[][^)\]]*[)\]]\s*$")
+
+#: Tolerancia de duracion para decir que dos filas son la misma cancion.
+DURATION_TOLERANCE_S = 5
+
+
+def _fold_keep_signs(s: str) -> str:
+    """Como `fold`, pero conservando parentesis y corchetes.
+
+    Hace falta para recortar el calificador final ANTES de que el plegado
+    convierta la puntuacion en espacios y ya no se sepa donde empezaba.
+    """
+    import unicodedata
+    s = unicodedata.normalize("NFKD", str(s or "").lower())
+    s = "".join(c for c in s if not unicodedata.combining(c))
+    s = unicodedata.normalize("NFKC", s)
+    return " ".join(s.split())
+
+
+def song_signature(title: str, artist: str = "") -> tuple[str, str]:
+    """(titulo, artista) plegados, sin calificadores finales de edicion."""
+    t = _fold_keep_signs(title)
+    while True:
+        m = _TAIL_GROUP_RE.search(t)
+        if not m:
+            break
+        if not (set(re.findall(r"[a-z0-9]+", m.group(0))) & _EDITION_WORDS):
+            break
+        t = t[:m.start()]
+    return (fold(t).strip(" -"), " ".join(fold(artist).split()))
+
+
+def same_song(sig_a: tuple[str, str], sig_b: tuple[str, str],
+              dur_a: int | None, dur_b: int | None) -> bool:
+    """Misma firma y duracion parecida (<=5 s, ambas conocidas).
+
+    Sin duracion conocida no se juntan dos filas: en Archive las pistas
+    de un concierto comparten titulo/artista hasta resolver, y juntarlas
+    borraria temas distintos.
+    """
+    return (sig_a == sig_b and dur_a is not None and dur_b is not None
+            and abs(dur_a - dur_b) <= DURATION_TOLERANCE_S)
+
+
+def dedupe_tracks(tracks: list[Track], *,
+                  same_source_only: bool = True) -> list[Track]:
+    """Una fila por cancion, conservando la primera (la mejor ordenada).
+
+    Los directos, remixes y versiones distintas no se juntan porque su
+    titulo lleva otro calificador («(Live)», «(Remix)»). Por defecto solo
+    se juntan filas de la misma fuente: en «Todas las fuentes» la misma
+    cancion en Archive y en YouTube son alternativas legitimas.
+    """
+    out: list[Track] = []
+    vistos: dict[tuple, list[Track]] = {}
+    for t in tracks:
+        sig = song_signature(t.title, t.artist)
+        clave = ((t.source,) if same_source_only else ()) + sig
+        reps = vistos.setdefault(clave, [])
+        if any(same_song(sig, sig, r.duration_s, t.duration_s) for r in reps):
+            continue
+        reps.append(t)
+        out.append(t)
+    return out
 
 
 def _loose(q: str) -> str | None:
@@ -419,6 +523,70 @@ class ITunesSource(Source):
                 if t.get("kind") == "song" or t.get("wrapperType") == "artist"]
 
     @_cached
+    async def artist_songs(self, artist_id: str | int,
+                           limit: int = 200) -> list[dict]:
+        """Todas las canciones que iTunes conoce de un artista, crudas.
+
+        Es el lookup con entity=song que ya usa `artist_top_songs`, pero
+        con el limite entero y cacheado: el rescate de abajo lo necesita
+        porque la busqueda por termino a veces ni con limit=200 devuelve
+        la cancion buscada del artista (verificado contra la API real).
+        """
+        r = await self.client.get(
+            "https://itunes.apple.com/lookup",
+            params={"id": artist_id, "entity": "song", "limit": limit})
+        r.raise_for_status()
+        return [t for t in r.json().get("results", [])
+                if t.get("kind") == "song"]
+
+    async def exact_rescue_raws(self, q: str,
+                                raws: list[dict]) -> list[dict]:
+        """Dicts crudos exactos artista+titulo que la busqueda no trajo.
+
+        Si `raws` ya trae una coincidencia exacta para la consulta no se
+        gasta ni una llamada. Si no, se buscan los artistas que la consulta
+        nombra enteros (maximo 2) y se mira su lookup de canciones: ahi la
+        original de ROSALÍA salia tercera cuando la busqueda por termino
+        no la daba ni entre 200. Best effort: cualquier fallo devuelve []
+        y la busqueda sigue con lo que tenia. Todo cacheado como el resto
+        de iTunes (`search_artists`/`artist_songs` llevan `@_cached`).
+        """
+        def _exacta(r: dict) -> bool:
+            return exact_artist_title(q, r.get("trackName", ""),
+                                      r.get("artistName", ""))
+
+        if any(_exacta(r) for r in raws):
+            return []
+        qd = _distinctive(q) or set(_words(q))
+        if len(qd) < 2:
+            return []
+        try:
+            artistas = await self.search_artists(q, limit=3)
+        except Exception as e:
+            log.warning("rescate exacto: artistas fallo (%s): %s", q, e)
+            return []
+        vistos = {str(r.get("trackId")) for r in raws}
+        rescatados: list[dict] = []
+        for a in artistas[:2]:
+            ad = _distinctive(a.get("artistName") or "")
+            if not a.get("artistId") or not ad or not ad <= qd:
+                continue
+            try:
+                pool = await self.artist_songs(a["artistId"], limit=200)
+            except Exception as e:
+                log.warning("rescate exacto: canciones de %s fallo: %s",
+                            a.get("artistName"), e)
+                continue
+            for raw in pool:
+                tid = str(raw.get("trackId") or "")
+                if tid and tid not in vistos and _exacta(raw):
+                    rescatados.append(raw)
+                    vistos.add(tid)
+            if rescatados:
+                break
+        return rescatados[:5]
+
+    @_cached
     async def lookup(self, album_id: str | int
                      ) -> tuple[dict | None, list[dict]]:
         """(coleccion, canciones) de un album, en dicts crudos.
@@ -501,14 +669,20 @@ class ITunesSource(Source):
         return aliases
 
     async def search(self, q: str, limit: int = 20) -> list[Track]:
-        r = await self.client.get(
-            "https://itunes.apple.com/search",
-            params={"term": q, "media": "music", "limit": limit})
-        r.raise_for_status()
+        # Por `_raw_search` (cacheado): es el mismo endpoint que usaba
+        # esta copia de la llamada, pero compartiendo la cache del resto.
+        raws = await self._raw_search(q, limit=limit)
+        try:
+            rescatados = await self.exact_rescue_raws(q, raws)
+        except Exception as e:  # el rescate nunca tumba la busqueda
+            log.warning("rescate exacto en search fallo (%s): %s", q, e)
+            rescatados = []
+        if rescatados:
+            ids = {str(r.get("trackId")) for r in rescatados}
+            raws = list(rescatados) + [r for r in raws
+                                        if str(r.get("trackId")) not in ids]
         out = []
-        for t in r.json().get("results", []):
-            if t.get("kind") != "song":
-                continue
+        for t in raws:
             title = t.get("trackName", "")
             artist = t.get("artistName", "")
             # iTunes devuelve tambien hablados/intros de podcast en media=music

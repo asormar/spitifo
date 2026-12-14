@@ -148,6 +148,46 @@ async def _enrich_vacio(tracks, query, ysrc, limit=40):
     return {}
 
 
+def test_karaoke_asked_does_not_penalise_karaoke_version():
+    """«bohemian rhapsody karaoke» pide la versión karaoke: va primera.
+
+    El título real trae «(Karaoke Version)»: pedir karaoke no puede dejar
+    el castigo de la palabra «version» suelta sobre esa pista.
+    """
+    src = InternetArchiveSource()
+    tracks = [
+        _track("queen", "Bohemian Rhapsody", "Queen"),
+        _track("karaoke", "Bohemian Rhapsody (Karaoke Version)", "Zoom Karaoke"),
+    ]
+    out = src._rank("bohemian rhapsody karaoke", tracks)
+    assert out[0].source_id == "karaoke"
+    assert out[0].extra.get("version") is not True
+
+
+@pytest.mark.parametrize("titulo,artista", [
+    ("DESPECHÁ (Hardstyle)", "HARDSTYLE MAGE"),
+    ("DESPECHÁ", "Tabata Songs"),
+    ("DESPECHÁ (Versión Cuna)", "Duérmete Niño"),
+    ("DESPECHÁ (Lullaby)", "Sweet Little Band"),
+], ids=["hardstyle", "tabata", "cuna", "lullaby"])
+def test_brief_version_markers_rank_below_the_original(titulo, artista):
+    """Los marcadores del brief (hardstyle, tabata, cuna...) bajan solos."""
+    src = InternetArchiveSource()
+    out = src._rank("rosalia despecha", [
+        _track("version", titulo, artista),
+        _track("original", "DESPECHÁ", "ROSALÍA"),
+    ])
+    assert _ids(out) == ["original", "version"]
+    assert out[-1].extra.get("version") is True
+
+
+def test_reversed_query_still_puts_artist_and_title_first():
+    """«despecha rosalia» (orden inverso) tambien sube a la original."""
+    src = InternetArchiveSource()
+    out = src._rank("despecha rosalia", _despecha_tracks())
+    assert out[0].source_id == "original"
+
+
 def test_matched_catalogue_puts_the_original_first(monkeypatch):
     """El camino del catalogo (matched) tambien sube a la original.
 
@@ -180,3 +220,147 @@ def test_matched_catalogue_puts_the_original_first(monkeypatch):
     assert por_id["3"]["extra"]["relevance"] == 1.0
     assert por_id["2"]["extra"].get("version") is True
     assert por_id["1"]["extra"].get("version") is True
+
+
+# ------------------------------------------------- rescate y repetidos (pieza D)
+def _matched(monkeypatch, crudos, *, artistas=None, pool=None, prohibir_artistas=False):
+    """Corre `_search_matched` con el catalogo, los artistas y el pool dados."""
+    import asyncio
+
+    import backend.app.main as main
+
+    async def _raw_search(self, q, limit=20):
+        return list(crudos)
+
+    async def _search_artists(self, q, limit=3):
+        if prohibir_artistas:
+            raise AssertionError("no debio buscar artistas: ya hay exacta")
+        return list(artistas or [])
+
+    async def _artist_songs(self, artist_id, limit=200):
+        return list(pool or [])
+
+    monkeypatch.setattr("backend.app.sources.ITunesSource._raw_search", _raw_search)
+    monkeypatch.setattr("backend.app.sources.ITunesSource.search_artists", _search_artists)
+    monkeypatch.setattr("backend.app.sources.ITunesSource.artist_songs", _artist_songs)
+    monkeypatch.setattr("backend.app.matcher.enrich_with_ytdlp", _enrich_vacio)
+    return asyncio.run(main._search_matched("rosalia despecha", 30))
+
+
+def test_matched_rescues_the_original_itunes_search_does_not_return(monkeypatch):
+    """G10: la busqueda de iTunes no trae a ROSALÍA ni con limit=200.
+
+    Probado contra la API real (2026-12-14): ni term directo, ni al reves,
+    ni con acentos, ni country=es, ni attribute. La original si sale del
+    lookup del artista (entity=song): ahi va tercera. El rescate usa esa
+    via, sin casos a medida, y la pone primera y una sola vez.
+    """
+    crudos = [
+        _raw(1, "DESPECHÁ (Jersey Club Remix3000)", "nusar3000"),
+        _raw(2, "DESPECHÁ (Hardstyle)", "HARDSTYLE MAGE & Efekt"),
+        _raw(3, "DESPECHA", "Un Titico & Gatillo"),
+        _raw(4, "DESPECHÁ", "Twinkle Twinkle Little Rock Star"),
+        _raw(5, "BESO", "ROSALÍA & Rauw Alejandro"),
+    ]
+    pool = [
+        _raw(50, "BESO", "ROSALÍA & Rauw Alejandro"),
+        _raw(51, "LA FAMA", "ROSALÍA & The Weeknd"),
+        _raw(52, "DESPECHÁ", "ROSALÍA"),           # el single, posicion 3 real
+        _raw(53, "DESPECHÁ", "ROSALÍA"),           # la misma en Motomami+
+        _raw(54, "DESPECHÁ RMX", "ROSALÍA & Cardi B"),
+    ]
+    data = _matched(monkeypatch, crudos,
+                    artistas=[{"artistId": 313845115, "artistName": "ROSALÍA"}],
+                    pool=pool)
+    filas = [(t["title"], t["artist"]) for t in data["results"]]
+    assert filas[0] == ("DESPECHÁ", "ROSALÍA")
+    assert filas[0][0] == data["results"][0]["title"]
+    assert data["results"][0]["source_id"] == "52"
+    # La misma cancion en single y en album: una sola fila.
+    assert filas.count(("DESPECHÁ", "ROSALÍA")) == 1
+
+
+def test_no_rescue_search_when_an_exact_match_is_already_there(monkeypatch):
+    """Si la primera pagina ya trae artista+titulo exactos, no se gasta
+    ni una llamada mas en el rescate."""
+    crudos = [
+        _raw(1, "DESPECHÁ (Hardstyle)", "HARDSTYLE MAGE & Efekt"),
+        _raw(3, "DESPECHÁ", "ROSALÍA"),
+    ]
+    data = _matched(monkeypatch, crudos, prohibir_artistas=True)
+    assert data["results"][0]["source_id"] == "3"
+
+
+def test_matched_dedupes_repeated_songs_but_keeps_versions(monkeypatch):
+    """M2-9: la misma cancion exacta tres veces seguidas en iTunes.
+
+    «jorge drexler miedo» traia tres filas identicas de Pablo Alborán
+    (distinto trackId, misma duracion). Una sola fila por cancion; el
+    directo, el de estudio y el remix NO se juntan.
+    """
+    import asyncio
+
+    import backend.app.main as main
+
+    directo = "Cuando te alejas (feat. Jorge Drexler) [En directo]"
+    crudos = [
+        _raw(1, directo, "Pablo Alborán"),
+        _raw(2, "Ley de Gravedad (feat. Jorge Drexler)", "Ojos de Brujo"),
+        _raw(3, directo, "Pablo Alborán"),
+        _raw(4, "Cuando te alejas (feat. Jorge Drexler)", "Pablo Alborán"),
+        _raw(5, directo, "Pablo Alborán"),
+        _raw(6, "Ley de Gravedad (feat. Jorge Drexler)", "Ojos de Brujo"),
+        _raw(7, directo.replace("[En directo]", "(Remix)"), "Pablo Alborán"),
+    ]
+    for r in crudos:
+        r["trackTimeMillis"] = 199_000
+
+    async def _raw_search(self, q, limit=20):
+        return list(crudos)
+
+    async def _sin_artistas(self, q, limit=3):
+        return []
+
+    async def _sin_canciones(self, artist_id, limit=200):
+        return []
+
+    monkeypatch.setattr("backend.app.sources.ITunesSource._raw_search", _raw_search)
+    monkeypatch.setattr("backend.app.sources.ITunesSource.search_artists",
+                        _sin_artistas)
+    monkeypatch.setattr("backend.app.sources.ITunesSource.artist_songs",
+                        _sin_canciones)
+    monkeypatch.setattr("backend.app.matcher.enrich_with_ytdlp", _enrich_vacio)
+    data = asyncio.run(main._search_matched("jorge drexler miedo", 30))
+    filas = [(t["title"], t["artist"]) for t in data["results"]]
+    assert filas.count((directo, "Pablo Alborán")) == 1
+    assert filas.count(("Ley de Gravedad (feat. Jorge Drexler)", "Ojos de Brujo")) == 1
+    assert ("Cuando te alejas (feat. Jorge Drexler)", "Pablo Alborán") in filas
+    assert (directo.replace("[En directo]", "(Remix)"), "Pablo Alborán") in filas
+
+
+# ------------------------------------------------------------- dedupe unitario
+def test_dedupe_tracks_merges_remaster_but_not_live_or_far_durations():
+    from backend.app.sources import dedupe_tracks
+
+    def t(i, titulo, dur):
+        return Track(source="itunes", source_id=i, title=titulo,
+                     artist="The Beatles", duration_s=dur)
+
+    out = dedupe_tracks([
+        t("a", "Yesterday", 125),
+        t("b", "Yesterday (Remastered 2009)", 125),   # misma grabacion
+        t("c", "Yesterday (Live)", 130),               # otro directo: queda
+        t("d", "Yesterday", 200),                      # otra duracion: queda
+    ])
+    assert [x.source_id for x in out] == ["a", "c", "d"]
+
+
+def test_dedupe_tracks_keeps_different_sources_by_default():
+    from backend.app.sources import dedupe_tracks
+
+    a = Track(source="archive", source_id="1", title="Tema", artist="Artista",
+              duration_s=100)
+    b = Track(source="youtube", source_id="2", title="Tema", artist="Artista",
+              duration_s=100)
+    assert len(dedupe_tracks([a, b])) == 2
+    assert len(dedupe_tracks([a, b], same_source_only=False)) == 1

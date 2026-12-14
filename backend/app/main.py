@@ -83,7 +83,8 @@ from .saved import (MAX_SONGS, SavedBook, SavedSong, song_id_for_track,
                     validate_saved_payload, validate_song_id)
 from .security import TokenAuthMiddleware
 from .sources import (ALL_SOURCES, BY_NAME, _register_ytdlp, apply_search_rank,
-                      rank_score, relevance, search_all)
+                      dedupe_tracks, rank_score, relevance, same_song,
+                      search_all, song_signature)
 from .storage import (InvalidKey, built_storage, cloud_storage_pending,
                       get_storage, reset_storage, served_backend,
                       validate_key)
@@ -980,6 +981,10 @@ async def search(request: Request):
     for t in tracks:
         t.extra["needs_resolve"] = (
             t.source in ("archive", "ytdlp") and not t.audio_url)
+    # Una fila por cancion dentro de cada fuente (la misma grabacion en
+    # varias colecciones de iTunes salia repetida); entre fuentes son
+    # alternativas legitimas de «Todas las fuentes» y se conservan.
+    tracks = dedupe_tracks(tracks)
     tracks = _group_shows(tracks)
     # El boost del artista escrito va EN la clave de orden, no solo en el
     # orden de entrada: este sort (descargable primero) es estable, pero
@@ -1205,6 +1210,27 @@ def _rank_itunes_items(q: str, items: list[dict]) -> list[dict]:
         return (-rank_score(q, titulo, artista, base=base), -base)
 
     return sorted(items, key=clave)
+
+
+def _dedupe_itunes_items(items: list[dict]) -> list[dict]:
+    """Una fila por cancion entre los dicts crudos de iTunes (M2-9).
+
+    iTunes repite la misma grabacion en varias colecciones (album,
+    directo, recopilatorio) con distinto trackId: «jorge drexler miedo»
+    traia tres filas identicas. Se conserva la primera del orden ya
+    rankeado; directos/remixes/versiones distintas no se juntan.
+    """
+    out: list[dict] = []
+    vistos: dict[tuple[str, str], list[int | None]] = {}
+    for raw in items:
+        sig = song_signature(raw.get("trackName", ""), raw.get("artistName", ""))
+        dur = (raw.get("trackTimeMillis") or 0) // 1000 or None
+        reps = vistos.setdefault(sig, [])
+        if any(same_song(sig, sig, d0, dur) for d0 in reps):
+            continue
+        reps.append(dur)
+        out.append(raw)
+    return out
 
 
 def _album_dict(raw: dict) -> dict:
@@ -1969,10 +1995,24 @@ async def _search_songs_eventos(q: str, limit: int, *,
         if videos:
             videos.cancel()
         raise
+    # Sin coincidencia exacta artista+titulo en la pagina, el rescate por
+    # el artista la busca en su lookup (la busqueda por termino a veces no
+    # la devuelve ni con limit=200; verificado contra la API real).
+    try:
+        rescatados = await isrc.exact_rescue_raws(q, it_items)
+    except Exception as e:  # el rescate nunca tumba la busqueda
+        log.warning("rescate exacto fallo (%s): %s", q, e)
+        rescatados = []
+    if rescatados:
+        ids_rescate = {str(r.get("trackId")) for r in rescatados}
+        it_items = list(rescatados) + [
+            r for r in it_items if str(r.get("trackId")) not in ids_rescate]
     # El orden del catalogo sale ordenado para ESTA consulta antes de
     # emitirlo: asi el boost del artista escrito sobrevive al sort
     # full-first del final (estable: dentro de cada grupo se conserva).
-    it_items = _rank_itunes_items(q, it_items)
+    # Y una sola fila por cancion: iTunes repite la misma grabacion en
+    # varias colecciones con distinto trackId.
+    it_items = _dedupe_itunes_items(_rank_itunes_items(q, it_items))
     catalog = catalog_status(q, it_items)
     if not it_items:
         if videos:
