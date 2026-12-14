@@ -277,7 +277,12 @@ def song_signature(title: str, artist: str = "") -> tuple[str, str]:
         # Una marca de versión dentro del grupo manda sobre la palabra de
         # edición: «(Instrumental Remastered)» o «(Live / Remastered)» son
         # OTRA grabación, no la misma reeditada, y no se recorta.
-        if _markers_in(m.group(0)):
+        # «version» sola no la es («2015 Remastered Version»), salvo con otra
+        # palabra que la califique («Remastered Piano Version»).
+        marcas = _markers_in(m.group(0))
+        otras = {w for w in re.findall(r"[a-z0-9]+", m.group(0))
+                 if not w.isdigit()} - _EDITION_WORDS - {"version"}
+        if marcas - {"version"} or (marcas and otras):
             break
         t = t[:m.start()]
     return (fold(t).strip(" -"), " ".join(fold(artist).split()))

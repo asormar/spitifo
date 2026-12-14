@@ -458,3 +458,14 @@ def test_dedupe_tracks_keeps_different_sources_by_default():
               duration_s=100)
     assert len(dedupe_tracks([a, b])) == 2
     assert len(dedupe_tracks([a, b], same_source_only=False)) == 1
+
+
+@pytest.mark.parametrize("cola, misma", [
+    ("(2015 Remastered Version)", True), ("(Deluxe Version)", True),
+    ("[Remastered Version]", True), ("(Remastered Piano Version)", False),
+    ("(Live Version / Remastered)", False), ("(Acoustic Version) [Remastered]", False),
+])
+def test_signature_version_word_next_to_an_edition(cola, misma):
+    from backend.app.sources import song_signature
+    base = song_signature("Take On Me", "a-ha")
+    assert (song_signature(f"Take On Me {cola}", "a-ha") == base) is misma

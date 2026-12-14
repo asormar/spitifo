@@ -712,3 +712,30 @@ def test_two_direct_tracks_same_name_at_once_do_not_overwrite(
     assert uno["key"] != dos["key"]
     assert (lib / uno["key"]).stat().st_size == 64
     assert (lib / dos["key"]).stat().st_size == 124
+
+
+def test_queue_saved_tracks_of_one_record_both_download(monkeypatch):
+    """Dos guardadas del mismo disco llegan con el mismo `source_id` (el archivo
+    va en `extra.filename`): las distingue el título, y se bajan las dos."""
+    from backend.app import downloads
+
+    bajadas: list[str] = []
+
+    async def fake_download(track, fmt="original", on_destination=None,
+                            on_progress=None, cancel=None, on_phase=None):
+        bajadas.append(track.title)
+        return {"key": f"Banda/Banda - {track.title}.mp3", "bytes": 10,
+                "size_mb": 0.01, "format": "MP3"}
+
+    _dobles(monkeypatch, fake_download)
+    monkeypatch.setattr(downloads, "_save", lambda: None)
+
+    async def correr():
+        items = downloads.enqueue([_spec_archive_id("gd1977", "Song A"),
+                                   _spec_archive_id("gd1977", "Song B")])
+        assert items[0]["id"] != items[1]["id"]
+        for it in items:
+            assert await downloads.wait_item(it["id"], timeout=5)
+
+    asyncio.run(correr())
+    assert sorted(bajadas) == ["Song A", "Song B"]

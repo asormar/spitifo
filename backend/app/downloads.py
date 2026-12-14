@@ -606,8 +606,8 @@ def enqueue(specs: list[dict], group: dict | None = None) -> list[dict]:
 
     Las fuentes directas son la excepción: dos pistas distintas pueden
     compartir título y artista (todas las de un concierto de Archive
-    traen el título de la búsqueda), así que su identidad es
-    source + source_id, no la clave de salida. La misma pista pedida dos
+    traen el título de la búsqueda), y las guardadas de un mismo disco, el
+    source_id: su identidad son las dos cosas, source_id y clave. La misma pista pedida dos
     veces sigue sin duplicarse.
     """
     now = time.time()
@@ -637,6 +637,7 @@ def enqueue(specs: list[dict], group: dict | None = None) -> list[dict]:
                     (it for it in _QUEUE.values()
                      if it.get("status") in BUSY_STATES
                      and it.get("source") == fuente
+                     and it.get("key_base") == key
                      and str((it.get("track") or {}).get("source_id") or "")
                      == source_id),
                     None)
