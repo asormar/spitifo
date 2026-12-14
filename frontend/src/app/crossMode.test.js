@@ -74,6 +74,13 @@ describe("los botones de Volver dicen adonde van", () => {
     expect(destinationLabel({ tab: "home", stack: [list, { type: "settings" }] })).toBe("Mezcla del viernes");
   });
 
+  it("una hoja sobre Ajustes tampoco cambia el destino", () => {
+    const list = { type: "list", id: "l", name: "Mezcla del viernes" };
+    expect(destinationLabel({ tab: "home", stack: [list, { type: "settings" }, { type: "delsong", key: "k" }] })).toBe("Mezcla del viernes");
+    expect(destinationLabel({ tab: "home", stack: [list, { type: "settings" }, { type: "rlmenu", key: "l" }] })).toBe("Mezcla del viernes");
+    expect(destinationLabel({ tab: "home", stack: [list, { type: "settings" }, { type: "guide" }] })).toBe("Mezcla del viernes");
+  });
+
   it("una hoja encima no cambia el destino de la pagina", () => {
     const list = { type: "list", id: "l", name: "Verano" };
     const album = { type: "album", id: "1" };

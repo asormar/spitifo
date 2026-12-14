@@ -19,6 +19,7 @@ import {
   pagesOf,
   readView,
   replaceTop,
+  screenTop,
   stackAfterPop,
   stackAt,
   stackFor,
@@ -389,6 +390,22 @@ describe("viewKey", () => {
   it("is settings while Ajustes is on top", () => {
     expect(viewKey("home", [settings])).toBe("settings");
     expect(viewKey("library", [album, settings])).toBe("settings");
+  });
+
+  it("sigue siendo Ajustes con una hoja o un menú por encima, no la pestaña", () => {
+    const delsong = { type: "delsong", key: "k1" };
+    const rlmenu = { type: "rlmenu", key: "p1" };
+    const menu = { type: "menu", key: "k1" };
+    const picker = { type: "picker", key: "k1" };
+    const guide = { type: "guide" };
+    expect(viewKey("home", [settings, delsong])).toBe("settings");
+    expect(viewKey("library", [album, settings, rlmenu])).toBe("settings");
+    expect(viewKey("home", [settings, menu, picker])).toBe("settings");
+    expect(viewKey("home", [settings, guide])).toBe("settings");
+    expect(screenTop([settings, delsong])).toBe(settings);
+    expect(screenTop([album, settings, rlmenu])).toBe(settings);
+    expect(screenTop([album, menu])).toBe(album);
+    expect(screenTop([guide])).toBeUndefined();
   });
 });
 

@@ -171,8 +171,15 @@ const OVERLAYS = new Set(["menu", "picker", "lmenu", "file", "almenu", "aldel", 
 const GUIDE = "guide";
 const PAGE_HIDDEN = new Set([GUIDE, SETTINGS, "search", "ficha", "resmenu", "resmore", "downmenu", "albumsheet", "descargas", "discsheet", "filters", ...OVERLAYS]);
 
-/* La entrada que decide la pantalla: la de arriba, o la de debajo de la guia. */
-export const screenTop = (stack) => stack.at(stack.at(-1)?.type === GUIDE ? -2 : -1);
+/* La entrada que decide la pantalla: la primera desde arriba que no sea una
+   capa (hoja, menu o la guia, PAGE_HIDDEN salvo Ajustes, que si es pantalla).
+   Asi una capa sobre Ajustes no cambia la pantalla de debajo. */
+export function screenTop(stack) {
+  for (let i = stack.length - 1; i >= 0; i--) {
+    if (stack[i].type === SETTINGS || !PAGE_HIDDEN.has(stack[i].type)) return stack[i];
+  }
+  return undefined;
+}
 
 /* Un menu u hoja de la biblioteca (no una pagina). */
 export const isOverlay = (type) => OVERLAYS.has(type);
