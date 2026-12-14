@@ -2003,9 +2003,7 @@ async def _search_songs_eventos(q: str, limit: int, *,
             isrc.exact_rescue_raws(q, it_items), RESCUE_TIMEOUT_S)
     except asyncio.CancelledError:
         # Abandonaron la busqueda a mitad del rescate: la de YouTube tambien
-        # se corta y la cancelacion pasa, como en el bloque de iTunes. Un
-        # `except Exception` pelado se la tragaria (es subclase) y dejaria
-        # `videos` gastando red sin nadie que la espere.
+        # se corta y la cancelacion pasa, como en el bloque de iTunes.
         if videos:
             videos.cancel()
         raise

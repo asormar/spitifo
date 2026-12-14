@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
-import inspect
 import json
 import logging
 import os
@@ -882,22 +881,10 @@ async def _download_archive(item: dict, cancel: threading.Event,
         raise ValueError("esta pista no es descargable (solo preview)")
 
     destino: list = []
-    # Los dobles de test con la firma de siempre (sin `on_phase`) siguen
-    # funcionando: la fase solo se pasa si la descarga la acepta.
-    extra: dict = {}
-    if on_phase is not None:
-        try:
-            params = inspect.signature(download_track).parameters
-        except (TypeError, ValueError):
-            params = {}
-        if "on_phase" in params or any(
-                p.kind is inspect.Parameter.VAR_KEYWORD
-                for p in params.values()):
-            extra["on_phase"] = on_phase
     result = await download_track(track, item.get("fmt") or "original",
                                   on_destination=destino.append,
                                   on_progress=on_progress, cancel=cancel,
-                                  **extra)
+                                  on_phase=on_phase)
     result = {
         **(result or {}),
         "match": track.extra.get("match"),

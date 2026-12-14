@@ -94,6 +94,12 @@ def _raise_if_cancelled(cancel: threading.Event | None) -> None:
         raise asyncio.CancelledError()
 
 
+#: Claves que una descarga directa esta publicando ahora mismo. La cola baja dos
+#: a la vez: sin esto, dos pistas de igual nombre verian las dos la clave libre y
+#: la segunda pisaria a la primera. Solo se toca desde el event loop.
+_PUBLICANDO: set[str] = set()
+
+
 def _stat_previo(destino, key: str):
     """El archivo que ya ocupa `key`, o None si no hay (o no se pudo mirar).
 
@@ -407,8 +413,10 @@ async def _download_once(t: Track, fmt: str, on_destination=None,
         # La misma pista re-bajada pesa lo mismo y sobrescribe la suya.
         previo = _stat_previo(destino, key)
         antes = previo
-        if (previo is not None and t.source in downloads.DIRECT_SOURCES
-                and previo.size != terminado.stat().st_size):
+        if t.source in downloads.DIRECT_SOURCES and (
+                key in _PUBLICANDO
+                or (previo is not None
+                    and previo.size != terminado.stat().st_size)):
             identidad = t.source_id or t.audio_url or ""
             sufijo = hashlib.sha1(
                 f"{t.source}/{identidad}".encode("utf-8")).hexdigest()[:6]
@@ -434,6 +442,7 @@ async def _download_once(t: Track, fmt: str, on_destination=None,
                 on_phase("uploading",
                          round(done / total * 100, 1) if total else 0.0)
 
+        _PUBLICANDO.add(key)
         try:
             (stored,) = await run_storage(
                 destino.put_files, [(key, terminado)], journal=True,
@@ -448,6 +457,8 @@ async def _download_once(t: Track, fmt: str, on_destination=None,
                                    and _huella(despues) == antes_huella):
                 raise asyncio.CancelledError()
             stored = despues
+        finally:
+            _PUBLICANDO.discard(key)
         downloads.compact_when_due()
         size = stored.size
         await record_download(key, size, t)

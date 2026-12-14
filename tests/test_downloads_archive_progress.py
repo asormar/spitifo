@@ -282,7 +282,7 @@ def test_queue_archive_item_publishes_progress_like_ytdlp(monkeypatch):
     from backend.app import downloads
 
     async def fake_download(track, fmt="original", on_destination=None,
-                            on_progress=None, cancel=None):
+                            on_progress=None, cancel=None, on_phase=None):
         assert on_progress is not None and cancel is not None
         on_progress(40, 100)
         on_progress(100, 100)
@@ -318,7 +318,7 @@ def test_queue_archive_unknown_total_stays_unknown_midway(monkeypatch):
     seguir = asyncio.Event()
 
     async def fake_download(track, fmt="original", on_destination=None,
-                            on_progress=None, cancel=None):
+                            on_progress=None, cancel=None, on_phase=None):
         on_progress(80, None)
         en_curso.set()
         await seguir.wait()
@@ -350,7 +350,7 @@ def test_queue_cancel_mid_download_cuts_it_and_second_cancel_conflicts(
     from backend.app import downloads
 
     async def fake_download(track, fmt="original", on_destination=None,
-                            on_progress=None, cancel=None):
+                            on_progress=None, cancel=None, on_phase=None):
         n = 0
         while not cancel.is_set():
             n += 10
@@ -476,7 +476,7 @@ def test_queue_cancel_after_publish_finishes_done_and_links(monkeypatch):
     monkeypatch.setattr(main_mod, "link_saved_download", link)
 
     async def fake_download(track, fmt="original", on_destination=None,
-                            on_progress=None, cancel=None):
+                            on_progress=None, cancel=None, on_phase=None):
         for iid, it in list(downloads._QUEUE.items()):
             if (it.get("track") or {}).get("title") == "Tres":
                 downloads._CANCELS[iid].set()
@@ -563,7 +563,7 @@ def test_queue_two_direct_tracks_same_title_and_artist_both_download(monkeypatch
     bajadas: list[str] = []
 
     async def fake_download(track, fmt="original", on_destination=None,
-                            on_progress=None, cancel=None):
+                            on_progress=None, cancel=None, on_phase=None):
         bajadas.append(track.source_id)
         return {"key": f"Banda/Banda - {track.source_id}.mp3",
                 "filename": f"Banda - {track.source_id}.mp3",
@@ -592,7 +592,7 @@ def test_queue_same_direct_track_twice_is_not_duplicated(monkeypatch):
     bajadas: list[str] = []
 
     async def fake_download(track, fmt="original", on_destination=None,
-                            on_progress=None, cancel=None):
+                            on_progress=None, cancel=None, on_phase=None):
         bajadas.append(track.source_id)
         return {"key": "Banda/Banda - Tema.mp3", "bytes": 10,
                 "size_mb": 0.01, "format": "MP3"}
@@ -657,7 +657,7 @@ def test_queue_two_archive_downloads_run_at_once_with_own_progress(monkeypatch):
     simultaneas = [0, 0]
 
     async def fake_download(track, fmt="original", on_destination=None,
-                            on_progress=None, cancel=None):
+                            on_progress=None, cancel=None, on_phase=None):
         simultaneas[0] += 1
         simultaneas[1] = max(simultaneas[1], simultaneas[0])
         try:
@@ -684,3 +684,31 @@ def test_queue_two_archive_downloads_run_at_once_with_own_progress(monkeypatch):
     assert simultaneas[1] == 2
     assert uno["total_bytes"] == 100 and dos["total_bytes"] == 200
     assert uno["status"] == dos["status"] == "done"
+
+
+def test_two_direct_tracks_same_name_at_once_do_not_overwrite(
+        tmp_path, monkeypatch, storage_temporal):
+    """La cola baja dos a la vez: con la primera aun guardandose, la segunda
+    no ve su archivo y, sin reservar la clave, la pisaba."""
+    dl, storage, lib = _preparar_directa(
+        tmp_path, monkeypatch, storage_temporal,
+        {"https://example.org/uno.ogg": b"OggS" + b"a" * 60,
+         "https://example.org/dos.ogg": b"OggS" + b"b" * 120})
+    real_put = storage.put_file
+    juntas = threading.Barrier(2, timeout=5)
+
+    def put_file(key, src):
+        juntas.wait()  # las dos han elegido nombre antes de que una termine
+        return real_put(key, src)
+
+    monkeypatch.setattr(storage, "put_file", put_file)
+
+    async def correr():
+        return await asyncio.gather(*(
+            dl.download_track(_pista_directa(n, f"https://example.org/{n}.ogg"))
+            for n in ("uno", "dos")))
+
+    uno, dos = asyncio.run(correr())
+    assert uno["key"] != dos["key"]
+    assert (lib / uno["key"]).stat().st_size == 64
+    assert (lib / dos["key"]).stat().st_size == 124
