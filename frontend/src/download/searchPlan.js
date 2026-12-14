@@ -103,14 +103,18 @@ export function summarize(results, filter) {
   };
 }
 
-/* «12 resultados · 5 enteras». `full` cuenta los resultados con cancion
-   entera disponible (lo que antes se llamaba "descargable"); el marco es de
-   escucha, no de descarga. Mientras las filas siguen buscando (`done` falso)
-   el recuento no es definitivo y no se dice. */
+/* «12 resultados · 5 enteras y 7 avances de 30 s». `full` cuenta los resultados
+   con cancion entera disponible (lo que antes se llamaba "descargable"); el
+   marco es de escucha, no de descarga. Mientras quede una fila sin resolver
+   (`done` falso) el recuento no es definitivo y no se dice. */
 export function resultsHead(total, full, done = true) {
   const n = (k, one, many) => `${k} ${k === 1 ? one : many}`;
   const head = n(total, "resultado", "resultados");
-  return done ? `${head} · ${n(full, "entera", "enteras")}` : head;
+  if (!done) return head;
+  const cut = total - full;
+  const short = n(cut, "avance de 30 s", "avances de 30 s");
+  if (!full) return `${head} · solo ${short}`;
+  return `${head} · ${cut ? `${n(full, "entera", "enteras")} y ${short}` : total === 1 ? "entera" : "todas enteras"}`;
 }
 
 /* El estado y el aviso del job viven aparte (los usa el shell en el chunk de

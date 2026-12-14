@@ -1,6 +1,6 @@
 /* --- La descarga de una fila ---------------------------------------------------
-   `job` es el del jobsStore (solo yt-dlp tiene); `busy` vale desde que se pulsa
-   hasta que termina, tambien en las fuentes directas (sin job). Un job en error
+   `job` es el del jobsStore; `busy` vale desde que se pulsa hasta que termina,
+   tambien antes de que la cola tenga el job. Un job en error
    se ve como reposo: el aviso ya dice que fallo.
 
    Vive aparte de searchPlan.js: el shell (progress.jsx) lo necesita en el chunk
@@ -32,6 +32,8 @@ export function dlState({ busy = false, job, downloaded = false }) {
      cierre del registro. */
   if (s === "downloading") {
     if (job.phase === "preparing") return { id: "prep", pct: 0 };
+    /* Sin tamaño conocido no hay porcentaje que enseñar. */
+    if (job.progress === null) return { id: "down", pct: null };
     return { id: "down", pct: Math.min(100, Math.max(0, Math.round(job.progress || 0))) };
   }
   if (s === "processing") {
@@ -82,7 +84,7 @@ export function dlText({ id, pct, reason }) {
     waitroam: "Esperando sin roaming",
     waitnet: "Esperando red",
     prep: "Preparando…",
-    down: `Descargando, ${pct} %`,
+    down: pct === null ? "Descargando…" : `Descargando, ${pct} %`,
     /* El avance llega al acabar cada archivo: hasta entonces no hay cifra. */
     upload: pct ? `Subiendo, ${pct} %` : "Subiendo…",
     proc: "Procesando el archivo…",

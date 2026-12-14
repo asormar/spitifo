@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { API, errMsg, fetchErr, rowKey } from "../shared/api.js";
+import { API, errMsg, rowKey } from "../shared/api.js";
 import { isOnline, netFail } from "../shared/online.js";
 import { buildSearchParams, prepareTopStreams, warmTopResults } from "./api.js";
 import { mergeMatchedTracks, searchAlbums } from "./albumApi.js";
@@ -9,7 +9,7 @@ import { searchBusy, searchDraft, useSearchDraft } from "./searchDraft.js";
 import { parseUrl, planSubmit, searchSig, shouldResync, uniqueResults, urlFor } from "./searchPlan.js";
 import { subscribeSearch, takeSearch } from "./searchRequest.js";
 import { consumeWaves, createWaveQueue, fetchTrackMatch, matchState } from "./searchWaves.js";
-import { DOWN, SEARCH_FAIL } from "./searchNotices.js";
+import { DOWN, SEARCH_FAIL, SEARCH_OFFLINE, TOO_LONG } from "./searchNotices.js";
 import { rememberRecent } from "./recentSearches.js";
 
 /* Los adelantos dedupean por URL: llamarlos por lote no cuesta red de mas. */
@@ -70,6 +70,10 @@ export default function useSearchRun({ onRequest } = {}) {
   /* El texto de la ultima busqueda lanzada: es lo que repite «Reintentar». */
   const lastText = useRef("");
   const lastMode = useRef("");
+  /* El usuario escribio o eligio ese texto: va a recientes si encuentra algo. */
+  const lastKeep = useRef(false);
+  /* Lo que hay pintado, para saber si un fallo lo deja sin sentido. */
+  const shownSig = useRef("");
   const searchSeq = useRef(0);
   const searchAbort = useRef(null);
   const albumAbort = useRef(null);
@@ -100,7 +104,7 @@ export default function useSearchRun({ onRequest } = {}) {
      PARAMETRO. Asi Enter, los ejemplos, el resync automatico y los pedidos
      comparten exactamente el mismo camino, y no importa que el setState de mode
      todavia no haya pegado cuando se la llama. */
-  const run = useCallback(async (text, m = modeRef.current) => {
+  const run = useCallback(async (text, m = modeRef.current, keep = false) => {
     const t = text.trim();
     if (!t) return;
     /* Cada busqueda toma un numero. Dos que se solapan (o el resync) vuelven
@@ -112,6 +116,7 @@ export default function useSearchRun({ onRequest } = {}) {
     lastSig.current = searchSig(m, t);
     lastText.current = t;
     lastMode.current = m;
+    lastKeep.current = keep;
     pastedLink.set("");
     setLoading(true);
     setStreamDone(false);
@@ -187,7 +192,9 @@ export default function useSearchRun({ onRequest } = {}) {
            navigator.onLine en true (X60) se pregunta si hay red; si no la hay,
            SearchScreen cambia el error por la franja de «Sin conexión». */
         if (r.status > 501) netFail();
-        throw new Error(errMsg(await r.json().catch(() => ({})), "error de búsqueda"));
+        const e = new Error(errMsg(await r.json().catch(() => ({})), "error de búsqueda"));
+        e.status = r.status;
+        throw e;
       }
       /* Catalogo de la ola y JSON de siempre pintan igual: el stream solo
          adelanta ese instante y deja que los lotes reemplacen filas. */
@@ -199,6 +206,8 @@ export default function useSearchRun({ onRequest } = {}) {
         setResultsRun(seq);
         setCatalog(ev.catalog || "");
         setQuery(t);
+        shownSig.current = lastSig.current;
+        if (keep && list.length) rememberRecent(undefined, t, m);
         paint(list);
       };
       const streamed = await consumeWaves(r, {
@@ -239,21 +248,18 @@ export default function useSearchRun({ onRequest } = {}) {
       show(uniqueResults(d.results), d);
     } catch (e) {
       if (e.name === "AbortError" || seq !== searchSeq.current) return;
-      /* Una caida de red deja ver lo que ya habia (atenuado): un fetch roto no
-         puede borrar resultados que el usuario ya estaba mirando. Un error de
-         verdad del servidor (4xx/5xx con mensaje propio) si limpia, como antes. */
-      if (/failed to fetch|networkerror|load failed/i.test(e.message || "")) {
-        /* Sin red ya esta la franja de Buscar: el error queda guardado (para
-           atenuar y no decir «sin resultados») pero SearchScreen no lo pinta
-           hasta que vuelva la red. */
-        setErr(isOnline() ? DOWN : SEARCH_FAIL);
-      } else {
-        /* fetchErr traduce el ingles crudo del fetch; el resto del mensaje del
-           servidor se respeta. */
-        setErr(fetchErr(e, SEARCH_FAIL));
+      /* Una caida de red deja ver (atenuados) los resultados de esta misma
+         busqueda; los de otra no responden a lo que se acaba de pedir. Un error
+         de verdad del servidor (4xx/5xx con mensaje propio) limpia siempre. */
+      const net = /failed to fetch|networkerror|load failed/i.test(e.message || "");
+      /* Sin red ya esta la franja de Buscar: el error queda guardado pero
+         SearchScreen no lo pinta hasta que vuelva la red. */
+      setErr(net ? (isOnline() ? DOWN : SEARCH_OFFLINE) : e.status === 422 ? TOO_LONG : SEARCH_FAIL);
+      if (!net || shownSig.current !== lastSig.current) {
         setResults([]);
         setCatalog("");
         setShelves({});
+        setQuery(t);
       }
     } finally {
       if (seq === searchSeq.current) {
@@ -281,7 +287,7 @@ export default function useSearchRun({ onRequest } = {}) {
     const plan = planSubmit({ q: text, mode: modeRef.current });
     if (!plan) return false;
     if (plan.mode !== modeRef.current) setMode(plan.mode);
-    run(plan.text, plan.mode);
+    run(plan.text, plan.mode, true);
     return true;
   }, [run]);
 
@@ -290,7 +296,7 @@ export default function useSearchRun({ onRequest } = {}) {
   const retry = useCallback(() => {
     const m = lastMode.current || modeRef.current;
     if (m !== modeRef.current) setMode(m);
-    run(lastText.current, m);
+    run(lastText.current, m, lastKeep.current);
   }, [run]);
 
   /* Vuelve a la pantalla de reposo: cancela lo que vuele, borra resultados y
@@ -367,8 +373,7 @@ export default function useSearchRun({ onRequest } = {}) {
       setQ(text);
       const plan = planSubmit({ q: text, mode: modeRef.current });
       if (plan.mode !== modeRef.current) setMode(plan.mode);
-      run(plan.text, plan.mode);
-      if (remember) rememberRecent(undefined, plan.text, plan.mode);
+      run(plan.text, plan.mode, remember);
     };
     take();
     return subscribeSearch(take);

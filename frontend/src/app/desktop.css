@@ -332,6 +332,7 @@ body.np-resizing .np-divider__grip {
    clases y atributos (is-selected va repetida a proposito) ganan a los :hover de
    listen.css y home.css sin depender del orden en que carguen. El texto
    terciario sube a secundario: sobre el tinte, --dim no llega a 4.5:1. */
+.res.is-selected.is-selected[data-k],
 .srow.is-selected.is-selected[data-song-key] {
   --dim: var(--mut);
   background: color-mix(in srgb, var(--action) 14%, transparent);

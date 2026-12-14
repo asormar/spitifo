@@ -24,6 +24,10 @@ export function progressOf(results = [], total = results.length) {
   };
 }
 
+/* Ninguna fila por resolver, tampoco las «lazy» que aun no se han visto: solo
+   entonces el recuento de enteras deja de cambiar. */
+export const allSettled = (results = [], streamDone = true) => streamDone && results.every(settled);
+
 /* Solo se muestra mientras la respuesta no termino o queda algo buscandose.
    Las «lazy» no cuentan: esperan a que la fila se vea. */
 export function needsProgress(results = [], streamDone = true) {

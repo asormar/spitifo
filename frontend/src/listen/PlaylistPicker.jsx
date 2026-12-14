@@ -135,7 +135,7 @@ export default function PlaylistPicker({ songKey, songKeys, results, query = "",
      «Añadir «titulo» a…» cuando no hay una canción que nombrar. */
   const keys = songKeys ?? (songKey ? [songKey] : []);
   /* Varias canciones: el aviso va en plural («Añadidas a…»). */
-  const many = (results?.length ?? keys.length) > 1;
+  const many = (results ? results.length + (songKeys?.length ?? 0) : keys.length) > 1;
   const label = heading ?? `Añadir «${title}» a…`;
 
   useEffect(() => {
@@ -181,7 +181,7 @@ export default function PlaylistPicker({ songKey, songKeys, results, query = "",
         return;
       }
     }
-    const [listId, added] = apply(out.keys);
+    const [listId, added] = apply(results ? [...(songKeys ?? []), ...out.keys] : keys);
     const s = many ? "s" : "";
     const note = (added.length
       ? `Añadida${s} a «${name}»${out.fresh.length ? ` y guardada${s} en tu biblioteca` : ""}`

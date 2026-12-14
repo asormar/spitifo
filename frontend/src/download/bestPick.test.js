@@ -34,6 +34,42 @@ describe("pickBest", () => {
     });
   });
 
+  /* G10: casos reales del catalogo. */
+  it("«rosalia despecha»: titulo y artista juntos nombran la cancion", () => {
+    expect(pickBest({
+      query: "rosalia despecha",
+      results: [song("DESPECHÁ"), song("rosalia despecha type beat", "x")],
+      artists: [artist("ROSALÍA")],
+    })).toMatchObject({ kind: "song", title: "DESPECHÁ", sub: "ROSALÍA" });
+  });
+
+  it("«mozart» y «camaron»: el artista, no una cancion que se llama parecido", () => {
+    expect(pickBest({
+      query: "mozart",
+      results: [song("Mozart", "BabySleepDreams")],
+      artists: [{ name: "Wolfgang Amadeus Mozart", genre: "Classical" }],
+    })).toMatchObject({ kind: "artist", title: "Wolfgang Amadeus Mozart" });
+    expect(pickBest({
+      query: "camaron",
+      results: [song("Camarón Caramelo", "Colectivo"), song("Camarón", "La Corredera")],
+      artists: [artist("Camarón de la Isla")],
+    })).toMatchObject({ kind: "artist", title: "Camarón de la Isla" });
+  });
+
+  it("un titulo famoso gana al artista sin obra que se llama igual", () => {
+    expect(pickBest({
+      query: "creep",
+      results: [song("Creep (Remastered)", "Radiohead"), song("Creep", "TLC")],
+      artists: [artist("Creep")],
+    })).toMatchObject({ kind: "song" });
+    expect(pickBest({
+      query: "queen",
+      results: [song("Queen", "Loren Gray")],
+      artists: [artist("Queen")],
+      albums: [{ title: "Greatest Hits", artist: "Queen" }, { title: "Jazz", artist: "Queen" }],
+    })).toMatchObject({ kind: "artist", title: "Queen" });
+  });
+
   it("no inventa tarjeta sin texto o sin coincidencia", () => {
     expect(pickBest({ query: "  ", results: [song("Despechá")] })).toBeNull();
     expect(pickBest({ query: "zzzz", results: [song("Despechá")] })).toBeNull();

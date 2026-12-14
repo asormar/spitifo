@@ -11,6 +11,9 @@
 /* Una sola fila de chips por tipo, sin salto en el teléfono. */
 .chips.sscr__types {
   flex-wrap: nowrap;
+  /* El desplazamiento recorta: el relleno deja sitio al toque de 48 px. */
+  margin-block: calc(var(--sp-1) * -1);
+  padding-block: var(--sp-1);
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -441,21 +444,44 @@
   list-style: none;
 }
 
-.rsch__chip {
+.rsch__list li {
+  display: flex;
+  border-radius: var(--r-pill);
+  background: var(--s1);
+  box-shadow: var(--shadow-sm);
+}
+
+.rsch__chip,
+.rsch__x {
   display: inline-flex;
   align-items: center;
   gap: var(--sp-2);
   max-width: 220px;
   min-height: 36px;
-  padding: 0 var(--sp-4);
+  padding: 0 0 0 var(--sp-4);
   border: 0;
   border-radius: var(--r-pill);
-  background: var(--s1);
-  box-shadow: var(--shadow-sm);
+  background: none;
   color: var(--ink);
   font: 700 var(--fs-caption) var(--font-body);
   cursor: pointer;
   transition: var(--tr-press);
+}
+
+.rsch__x {
+  padding: 0 var(--sp-3);
+  color: var(--mut);
+}
+
+@media (pointer: coarse) {
+  .rsch__chip,
+  .rsch__x,
+  .rsch__clear,
+  .recent__all,
+  .lhits__all {
+    min-width: var(--hit);
+    min-height: var(--hit);
+  }
 }
 
 .rsch__chip span {
@@ -574,13 +600,6 @@
 
 .typerow__main:active {
   transform: scale(var(--press-row));
-}
-
-.typerow__kind {
-  flex: none;
-  color: var(--action);
-  font: 700 var(--fs-micro) var(--font-body);
-  text-transform: uppercase;
 }
 
 .typerow__main b {

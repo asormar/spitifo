@@ -3,6 +3,7 @@ import { keyUrl } from "../shared/api.js";
 import { Icon } from "../listen/icons.jsx";
 import { engine } from "../player/engine.js";
 import { tracksFor } from "../player/savedTrack.js";
+import { resultTrackFor } from "../download/resultPlayback.js";
 import PlaylistPicker from "../listen/PlaylistPicker.jsx";
 import { useListen } from "../listen/ListenProvider.jsx";
 import { selection, useSelecting, useSelection } from "./selection.js";
@@ -58,14 +59,16 @@ export default function BulkBar({ view }) {
     added.current = false;
   }, [open]);
 
-  const keys = picked.map((e) => e.key);
+  /* En Buscar conviven canciones de la biblioteca y resultados que aun no son
+     tuyos: esos se resuelven al encolar y se guardan al ir a una lista. */
+  const results = picked.filter((e) => e.result);
+  const keys = picked.filter((e) => !e.result).map((e) => e.key);
+  const trackOf = (e) => e.result
+    ? resultTrackFor(e.result, { query: e.query, source: `search:${e.query}` }).catch(() => null)
+    : tracksFor([e], model.byKey, model.savedById, keyUrl)[0];
   const n = count.current;
   const note = n === 1 ? "1 seleccionada" : `${n} seleccionadas`;
   const remove = open && selection.scope?.remove;
-  const done = (msg) => {
-    ctx.show?.(msg);
-    selection.clear();
-  };
 
   return (
     <>
@@ -80,10 +83,14 @@ export default function BulkBar({ view }) {
             className="selbar__btn"
             title="Añadir a cola"
             disabled={!picked.length}
-            onClick={() => {
-              const tracks = tracksFor(picked, model.byKey, model.savedById, keyUrl);
+            onClick={async () => {
+              const list = picked.map(trackOf);
+              /* Fuera ya: resolver tarda y un segundo toque encolaria dos veces. */
+              selection.clear();
+              const tracks = (results.length ? await Promise.all(list) : list).filter(Boolean);
               tracks.forEach((t) => engine.enqueue(t));
-              done(tracks.length ? `Añadidas ${tracks.length} a la cola` : "No se pudo añadir a la cola");
+              const some = tracks.length < list.length ? `${tracks.length} de ${list.length}` : tracks.length;
+              ctx.show?.(tracks.length ? `Añadidas ${some} a la cola` : "No se pudo añadir a la cola");
             }}
           >
             <Icon name="Queue" size="sm" /> <span className="selbar__txt">Añadir a cola</span>
@@ -107,10 +114,14 @@ export default function BulkBar({ view }) {
         <PlaylistPicker
           heading="Añadir a una lista"
           songKeys={keys}
+          results={results.length ? results.map((e) => e.result) : undefined}
+          query={results[0]?.query}
+          title="la selección"
+          entries={model.entries}
           byKey={model.byKey}
-          onNotice={(msg) => {
+          onNotice={(...note) => {
             added.current = true;
-            ctx.show?.(msg);
+            ctx.show?.(...note);
           }}
           onClose={() => {
             setPicking(false);

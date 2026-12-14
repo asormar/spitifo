@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "./icons.jsx";
 import { isComposing } from "./ime.js";
+import { QUERY_MAX } from "../download/searchNotices.js";
 import { cx } from "./ui.jsx";
 import "./sfield.css";
 
@@ -151,6 +152,7 @@ export default function SearchField({
           autoComplete="off"
           spellCheck={false}
           value={value}
+          maxLength={QUERY_MAX}
           placeholder={placeholder}
           aria-label={label}
           role={combobox ? "combobox" : undefined}

@@ -31,6 +31,7 @@ import { maybeAutoDownloadMany, useSaveTarget } from "../listen/saveSong.js";
 import { albumSaveSelection, saveNotice } from "../listen/saveLogic.js";
 import { missingSentence, OFFLINE_BANNER, ownedEntries, ownedSlots, trackSlot, trackSpec } from "./albumText.js";
 import { BUSY_STATES, groupSummary as serverSummary, queueStore, useQueueState } from "./queueStore.js";
+import { useDl } from "./DlRing.jsx";
 import QueueRow from "./QueueRow.jsx";
 import { YT_OFF_SHEET } from "./searchNotices.js";
 import "./album.css";
@@ -81,6 +82,7 @@ export function AlbumSheet({ album, query, anchor, onClose }) {
   const nav = useNav();
   const [fmt] = useDownloadFormat();
   const menuAt = nav.stack.at(-1)?.type === "downmenu" ? nav.stack.at(-1) : null;
+  const menuDl = useDl(menuAt?.t);
   const songSave = useSaveTarget({ t: menuAt?.kind === "song" ? menuAt.t : null, query: ask });
   /* Un solo PUT con las pistas completas que todavia no estan guardadas: el
      match del disco ya les dio id a las que se pueden guardar. */
@@ -263,6 +265,7 @@ export function AlbumSheet({ album, query, anchor, onClose }) {
     return resultMenuGroups(t, {
       fmt,
       downloaded: isOwned(t) || item?.status === "done",
+      dl: menuDl,
       saved: songSave.filled,
       canSave: songSave.show,
     });
@@ -512,7 +515,8 @@ export function QueueSheet({ anchor, onClose }) {
                     />
                   ))}
                 </ol>
-                {!s.ended && (
+                {/* Una suelta ya se cancela en su fila. */}
+                {!s.ended && !g.single && (
                   <button
                     type="button"
                     className="ql__cancel"

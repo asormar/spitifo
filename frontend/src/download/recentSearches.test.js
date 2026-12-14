@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { RECENT_MAX, clearRecent, parseRecent, readRecent, rememberRecent } from "./recentSearches.js";
+import { RECENT_MAX, clearRecent, forgetRecent, parseRecent, readRecent, rememberRecent } from "./recentSearches.js";
 
 function fakeStorage(initial = "[]") {
   const data = new Map([["spitifo.search.recent", initial]]);
@@ -45,6 +45,13 @@ describe("recentSearches", () => {
       { text: "una busqueda", mode: "matched" },
     ]);
     expect(clearRecent(broken)).toEqual([]);
+  });
+
+  it("borra una sola y deja las demas", () => {
+    const s = fakeStorage();
+    ["uno", "dos", "tres"].forEach((t) => rememberRecent(s, t));
+    expect(forgetRecent(s, "dos").map((r) => r.text)).toEqual(["tres", "uno"]);
+    expect(readRecent(s).map((r) => r.text)).toEqual(["tres", "uno"]);
   });
 
   it("borra el historial y lo deja vacio en el almacen", () => {

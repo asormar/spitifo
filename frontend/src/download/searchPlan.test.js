@@ -268,20 +268,21 @@ describe("avisos de la descarga", () => {
 
 describe("resultsHead", () => {
   it("cuenta resultados y enteras, con singular", () => {
-    expect(resultsHead(12, 5)).toBe("12 resultados · 5 enteras");
-    expect(resultsHead(1, 1)).toBe("1 resultado · 1 entera");
-    expect(resultsHead(3, 0)).toBe("3 resultados · 0 enteras");
+    expect(resultsHead(12, 5)).toBe("12 resultados · 5 enteras y 7 avances de 30 s");
+    expect(resultsHead(1, 1)).toBe("1 resultado · entera");
+    expect(resultsHead(3, 3)).toBe("3 resultados · todas enteras");
+    expect(resultsHead(3, 0)).toBe("3 resultados · solo 3 avances de 30 s");
   });
 
   it("mientras la busqueda sigue no cuenta las enteras", () => {
     expect(resultsHead(30, 0, false)).toBe("30 resultados");
     expect(resultsHead(1, 0, false)).toBe("1 resultado");
-    expect(resultsHead(30, 4, true)).toBe("30 resultados · 4 enteras");
+    expect(resultsHead(30, 4, true)).toBe("30 resultados · 4 enteras y 26 avances de 30 s");
   });
 
   it("sirve de resumen para lectores de pantalla: incluye las enteras", () => {
-    expect(resultsHead(14, 3)).toBe("14 resultados · 3 enteras");
-    expect(resultsHead(1, 0)).toBe("1 resultado · 0 enteras");
+    expect(resultsHead(14, 3)).toBe("14 resultados · 3 enteras y 11 avances de 30 s");
+    expect(resultsHead(1, 0)).toBe("1 resultado · solo 1 avance de 30 s");
   });
 });
 

@@ -39,6 +39,7 @@ body.has-mini .qpike {
   bottom: calc(max(var(--sp-6), env(safe-area-inset-bottom)) + var(--nav-h) + var(--mini-h) + var(--sp-5));
 }
 
+body.has-queue .progstack,
 body.has-queue .lnotice {
   bottom: calc(max(var(--sp-6), env(safe-area-inset-bottom)) + var(--nav-h) + var(--queue-h) + var(--sp-2));
 }

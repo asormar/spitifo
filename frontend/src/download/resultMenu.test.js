@@ -40,6 +40,16 @@ describe("resultMenuGroups", () => {
     ]);
   });
 
+  it("mientras baja ofrece «Cancelar descarga» con el avance, y no «Descargar»", () => {
+    const own = (dl) => resultMenuGroups(full, { dl })[1].items;
+    expect(own({ id: "down", pct: 40 })[0]).toMatchObject({
+      kind: "cancel", text: "Cancelar descarga", sub: "Descargando, 40 %", disabled: false,
+    });
+    expect(own({ id: "down", pct: null })[0].sub).toBe("Descargando…");
+    expect(own({ id: "down", pct: 40 }).map((i) => i.kind)).not.toContain("download");
+    expect(own({ id: "idle", pct: 0 })[0].kind).toBe("download");
+  });
+
   it("un resultado que se puede guardar ofrece «Añadir a una lista…» y «Guardar en tu biblioteca»", () => {
     const groups = resultMenuGroups(full, { canSave: true });
     expect(groups[1].items.map((i) => [i.kind, i.text])).toEqual([
