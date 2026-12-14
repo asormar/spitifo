@@ -187,6 +187,16 @@
   border-bottom: 1px solid var(--line);
 }
 
+/* Si el menu no cabe entero, una sombra en el borde dice que hay mas: las dos
+   primeras capas se mueven con el contenido y la tapan al llegar al final. */
+.pop .rm {
+  background:
+    linear-gradient(var(--s1), var(--s1)) top / 100% var(--sp-6) no-repeat local,
+    linear-gradient(var(--s1), var(--s1)) bottom / 100% var(--sp-6) no-repeat local,
+    linear-gradient(color-mix(in srgb, var(--dim) 45%, transparent), transparent) top / 100% var(--sp-3) no-repeat scroll,
+    linear-gradient(transparent, color-mix(in srgb, var(--dim) 45%, transparent)) bottom / 100% var(--sp-3) no-repeat scroll;
+}
+
 .pop .mi {
   gap: var(--sp-3);
   width: calc(100% - var(--sp-3));
@@ -199,6 +209,7 @@
 }
 
 .pop .mi > svg {
+  flex: none;
   width: var(--icon-md);
   height: var(--icon-md);
 }
