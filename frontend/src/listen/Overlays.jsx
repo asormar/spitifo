@@ -10,7 +10,8 @@ import FileSheet from "./FileSheet.jsx";
 import { albumId, artistId, rowArt } from "./library.js";
 import { artistView } from "./entityLinks.js";
 import { useSaved } from "./saved.js";
-import { deferredDelete } from "./deleteSong.js";
+import { deferredDelete, removeEntry } from "./deleteSong.js";
+import { songDeleteCopy } from "./deletion.js";
 import { PHOTO_ITEM, songMenuGroups } from "./songMenu.js";
 import { isAndroid, share } from "../shared/share.js";
 import { resultOf, savedEntry, tracksFor } from "../player/savedTrack.js";
@@ -111,7 +112,7 @@ export function ArtistMenu({ name, anchor, onClose, onPhoto }) {
   );
 }
 
-/* Confirmacion de borrado de un album. Hoja de la app (no window.confirm), con
+/* Confirmacion de borrado de un album o de una cancion. Hoja de la app (no window.confirm), con
    el dialogo etiquetado por el titulo y el foco en la accion destructiva. */
 export function DeleteAlbumSheet({ copy, anchor, onClose, onConfirm }) {
   return (
@@ -124,14 +125,16 @@ export function DeleteAlbumSheet({ copy, anchor, onClose, onConfirm }) {
           </button>
         </div>
         <p className="delsh__body">{copy.body}</p>
-        <dl className="dfacts delsh__facts">
-          {copy.facts.map((fact) => (
-            <div key={fact.label}>
-              <dt>{fact.label}</dt>
-              <dd>{fact.value}</dd>
-            </div>
-          ))}
-        </dl>
+        {copy.facts && (
+          <dl className="dfacts delsh__facts">
+            {copy.facts.map((fact) => (
+              <div key={fact.label}>
+                <dt>{fact.label}</dt>
+                <dd>{fact.value}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
         <div className="delsh__acts">
           <button type="button" className="btn btn--ghost" data-autofocus onClick={onClose}>
             Cancelar
@@ -338,6 +341,20 @@ export default function Overlays({ top, byKey, entries, back, replace, goTo, goT
     return <FileSheet entry={entry} storage={storage} anchor={top.anchor} onClose={back} />;
   }
 
+  if (top.type === "delsong") {
+    return (
+      <DeleteAlbumSheet
+        copy={songDeleteCopy({ title: entry.title, storage })}
+        anchor={top.anchor}
+        onClose={back}
+        onConfirm={() => {
+          back();
+          removeEntry(entry, { show, hideKeys, restoreFiles, refreshLibrary: refresh });
+        }}
+      />
+    );
+  }
+
   const pick = (kind) => {
     if (kind === "closePlayer") {
       closePlayer();
@@ -371,6 +388,11 @@ export default function Overlays({ top, byKey, entries, back, replace, goTo, goT
       queueStore.enqueue({ items: [trackSpec(resultOf(entry.song), "")] });
       back();
       show(`Descargando «${entry.title}»`);
+      return;
+    }
+    if (kind === "remove" && entry.downloaded) {
+      /* La misma pregunta que el corazon. */
+      replace({ type: "delsong", key: entry.key, anchor: top.anchor });
       return;
     }
     if (kind === "undownload" || kind === "remove") {
