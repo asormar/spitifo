@@ -133,7 +133,7 @@ describe("driveSub", () => {
 describe("cookieStatus", () => {
   const fmt = (iso) => (iso ? "3 de noviembre de 2026" : null);
 
-  it("mientras no hay datos esta comprobando", () => {
+  it("sin datos, la lectura fallo", () => {
     expect(cookieStatus(null, fmt)).toBe("No se pudo comprobar");
   });
 

@@ -115,7 +115,8 @@ describe("el atajo que suena", () => {
 });
 
 describe("elegir una mezcla", () => {
-  const [, [other, label]] = MIXES;
+  /* «Sin escuchar todavía» tiene canciones: antes, tocar el chip ya la ponía a sonar. */
+  const [other, label] = MIXES.at(-1);
   let dom, ctx;
   const paint = () =>
     act(() => render(<Mezcla entries={entries} byKey={byKey} ctx={ctx} top={entries} recent={entries} />, dom.root));
