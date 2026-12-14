@@ -115,6 +115,15 @@ export default function DiscoverView({ active = true, onOpenDownload }) {
     return tracks.length;
   };
   const playSample = useCallback(async (name) => playTracks(await fetchSamples(name)), []);
+  /* En la ficha del mapa el boton pasa a «Reintentar avance»; el aviso dice por que. */
+  const playFromMap = useCallback(
+    (name) =>
+      playSample(name).catch((e) => {
+        notify(`No se pudo buscar el avance de ${name}.`);
+        throw e;
+      }),
+    [playSample, notify]
+  );
   const playArtist = useCallback(async (name) => playTracks(await fetchArtistSamples(name)), []);
 
   /* Los generos del usuario sobre el mapa: nombre del servidor -> indice. */
@@ -181,7 +190,7 @@ export default function DiscoverView({ active = true, onOpenDownload }) {
           want={active ? want : null}
           onWanted={wanted}
           onSearchGenre={searchGenre}
-          onPlaySample={playSample}
+          onPlaySample={playFromMap}
           panel={panel}
           initialObstacle={startingObstacle}
         />
