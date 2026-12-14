@@ -114,10 +114,10 @@ describe("barra de seleccion en el hueco de las paginas", () => {
     }
   });
 
-  it("en modo iconos los tres botones miden 44px", () => {
+  it("en modo iconos los botones miden 48px", () => {
     const block = desktop.slice(desktop.indexOf("@container selbar"));
     for (const name of ["width", "height"]) {
-      expect(px(decl(block, ".selbar__btn", name), {}, 0)).toBe(44);
+      expect(px(decl(block, ".selbar__btn", name), {}, 0)).toBe(48);
     }
   });
 

@@ -41,6 +41,10 @@ describe("list selection columns", () => {
     expect(s620).toBe(n620 + 1);
   });
 
+  it("adds it to «Todas tus canciones» too", () => {
+    expect(colCount(css, ".srow--lib.srow--selecting")).toBe(colCount(css, ".srow--t.srow--lib") + 1);
+  });
+
   it("marks the row and header when selection mode is on", () => {
     expect(row).toMatch(/select.*srow--selecting|srow--selecting.*select/s);
     expect(head).toMatch(/bulk.*thd--selecting|thd--selecting.*bulk/s);

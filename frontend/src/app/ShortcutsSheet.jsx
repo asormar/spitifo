@@ -20,6 +20,8 @@ const ROWS = [
   ["Buscar", ["/", "Ctrl K"]],
   ["Seleccionar filas", ["Ctrl", "clic"]],
   ["Elegir un rango", ["Shift", "clic"]],
+  ["Elegir todas las canciones", ["Ctrl", "A"]],
+  ["Quitar las elegidas de la lista", ["Supr"]],
   ["Cerrar / volver", ["Esc"]],
   ["Esta hoja", ["?"]],
 ];

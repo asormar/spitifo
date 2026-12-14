@@ -32,7 +32,8 @@ export const wantsAdding = (view) => Boolean(view?.adding) && !closed.has(view);
 export const closeAdding = (view) => closed.add(view);
 
 /* Con `ctx` (una pantalla de la biblioteca) la lista se abre en la pila; desde
-   el riel, que no tiene ctx, se salta a su pestana. Sin listas cargadas el
+   el riel, que no tiene ctx, se salta a su pestana (`back` es de donde se sale,
+   para volver si el servidor no la crea: Detail.jsx). Sin listas cargadas el
    nombre podria repetirse: se esperan, y si no llegan se avisa. */
 export async function openNewList(nav, ctx) {
   await playlists.load();
@@ -44,6 +45,6 @@ export async function openNewList(nav, ctx) {
   const id = playlists.create(nextListName(list.map((p) => p.name)));
   const view = { type: "list", id, adding: true };
   if (ctx?.open) ctx.open(view);
-  else nav.goTo("library", view);
+  else nav.goTo("library", { ...view, back: nav.tab });
   return id;
 }
