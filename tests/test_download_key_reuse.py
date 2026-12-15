@@ -215,3 +215,129 @@ def test_sufijo_antiguo_de_otro_tamano_sin_registro_no_se_pisa(
     assert env.leer(vieja) == b"v" * 100
     assert env.leer(BASE) == b"v" * 124
     assert env.claves_audio() == sorted([BASE, vieja, res["key"]])
+
+
+# ---------------------------------------------------------------- hallazgo 5
+@pytest.mark.parametrize("kind", ["local", "drive"])
+def test_base_libre_y_la_pista_ya_vive_en_un_sufijo_la_reutiliza(
+        kind, tmp_path, monkeypatch, storage_temporal):
+    """La base quedo libre pero esta pista ya vive en su clave con sufijo,
+    con su registro de identidad: se reutiliza esa clave en vez de escribir
+    otra copia en la base.
+    """
+    nuevo = b"OggS" + b"n" * 60
+    env = _preparar(kind, tmp_path, monkeypatch, storage_temporal,
+                    {"https://example.org/x.ogg": nuevo})
+    identidad = ("jamendo", "x", "x.ogg")
+    sufijada = _con_sufijo(_sufijo_nuevo(identidad))
+    env.sembrar(sufijada, b"v" * 100)
+    _registro(env.storage, sufijada, 100, src_id="x", src_file="x.ogg")
+
+    res = asyncio.run(env.dl.download_track(
+        _pista("x", "https://example.org/x.ogg"), "original"))
+
+    assert res["key"] == sufijada
+    assert env.leer(sufijada) == nuevo
+    assert env.claves_audio() == [sufijada]
+
+
+@pytest.mark.parametrize("kind", ["local", "drive"])
+def test_sufijo_antiguo_con_base_libre_tampoco_duplica(
+        kind, tmp_path, monkeypatch, storage_temporal):
+    """Con la base libre, la copia del sufijo antiguo (sin registro, mismo
+    tamano) tampoco se duplica en la base."""
+    nuevo = b"OggS" + b"n" * 60
+    env = _preparar(kind, tmp_path, monkeypatch, storage_temporal,
+                    {"https://example.org/x.ogg": nuevo})
+    vieja = _con_sufijo(_sufijo_antiguo("jamendo/x"))
+    env.sembrar(vieja, b"v" * len(nuevo))
+
+    res = asyncio.run(env.dl.download_track(
+        _pista("x", "https://example.org/x.ogg"), "original"))
+
+    assert res["key"] == vieja
+    assert env.leer(vieja) == nuevo
+    assert env.claves_audio() == [vieja]
+
+
+@pytest.mark.parametrize("kind", ["local", "drive"])
+def test_sufijo_de_otra_identidad_con_base_libre_no_se_toca(
+        kind, tmp_path, monkeypatch, storage_temporal):
+    """El sufijo con registro de OTRA identidad no se reutiliza ni se pisa:
+    la descarga entra por la base libre y el archivo ajeno queda intacto."""
+    nuevo = b"OggS" + b"n" * 60
+    env = _preparar(kind, tmp_path, monkeypatch, storage_temporal,
+                    {"https://example.org/x.ogg": nuevo})
+    ajena = _con_sufijo(_sufijo_nuevo(("jamendo", "x", "x.ogg")))
+    env.sembrar(ajena, b"v" * 100)
+    _registro(env.storage, ajena, 100, src_id="otra",
+              src_file="otra.ogg")
+
+    res = asyncio.run(env.dl.download_track(
+        _pista("x", "https://example.org/x.ogg"), "original"))
+
+    assert res["key"] == BASE
+    assert env.leer(BASE) == nuevo
+    assert env.leer(ajena) == b"v" * 100
+    assert env.claves_audio() == sorted([BASE, ajena])
+
+
+def test_sufijo_con_registro_rancio_no_se_pisa(
+        tmp_path, monkeypatch, storage_temporal):
+    """Un registro de esta identidad cuyo tamano ya no es el del archivo
+    describe otro contenido (se reemplazo bajo esa clave): no se pisa."""
+    nuevo = b"OggS" + b"n" * 60
+    env = _preparar("local", tmp_path, monkeypatch, storage_temporal,
+                    {"https://example.org/x.ogg": nuevo})
+    sufijada = _con_sufijo(_sufijo_nuevo(("jamendo", "x", "x.ogg")))
+    env.sembrar(sufijada, b"v" * 100)
+    _registro(env.storage, sufijada, 999, src_id="x", src_file="x.ogg")
+
+    res = asyncio.run(env.dl.download_track(
+        _pista("x", "https://example.org/x.ogg"), "original"))
+
+    assert res["key"] == BASE
+    assert env.leer(sufijada) == b"v" * 100
+    assert env.claves_audio() == sorted([BASE, sufijada])
+
+
+def test_en_drive_la_busqueda_en_fileinfo_no_lista_la_carpeta(
+        tmp_path, monkeypatch, storage_temporal):
+    """Reutilizar el sufijo lee el fileinfo, no toda la carpeta de Drive."""
+    env = _preparar("drive", tmp_path, monkeypatch, storage_temporal, {})
+    identidad = ("jamendo", "x", "x.ogg")
+    sufijada = _con_sufijo(_sufijo_nuevo(identidad))
+    env.sembrar(sufijada, b"v" * 100)
+    _registro(env.storage, sufijada, 100, src_id="x", src_file="x.ogg")
+
+    def prohibido(*args, **kwargs):
+        raise AssertionError("la eleccion de clave listo el storage")
+
+    monkeypatch.setattr(env.storage, "list", prohibido)
+    key, previo = asyncio.run(env.dl._elegir_clave_publicacion(
+        env.storage, "Artista", "Artista - Tema", ".ogg", identidad, 64))
+    env.dl._liberar_publicando(key, identidad)
+
+    assert key == sufijada
+    assert previo is not None and previo.size == 100
+
+
+def test_la_reutilizacion_tambien_aplica_a_la_identidad_de_youtube(
+        tmp_path, monkeypatch, storage_temporal):
+    """La ruta de yt-dlp elige clave con la misma funcion: una identidad
+    `youtube` que ya vive en un sufijo se reutiliza con la base libre."""
+    env = _preparar("local", tmp_path, monkeypatch, storage_temporal, {})
+    identidad = ("youtube", "abc", "Numb.mp3")
+    sufijada = ("Linkin Park/Linkin Park - Numb "
+                f"[{_sufijo_nuevo(identidad)}].mp3")
+    env.sembrar(sufijada, b"v" * 100)
+    _registro(env.storage, sufijada, 100, file="youtube",
+              src_id="abc", src_file="Numb.mp3")
+
+    key, previo = asyncio.run(env.dl._elegir_clave_publicacion(
+        env.storage, "Linkin Park", "Linkin Park - Numb", ".mp3",
+        identidad, 64, sin_registro="pisar"))
+    env.dl._liberar_publicando(key, identidad)
+
+    assert key == sufijada
+    assert previo is not None and previo.size == 100

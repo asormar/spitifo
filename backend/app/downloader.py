@@ -156,6 +156,42 @@ def _clave_con_sufijo(folder: str, stem: str, ext: str, sufijo: str) -> str:
     return f"{folder}/{stem} [{sufijo}]{ext}"
 
 
+def _token_sufijo(key: str, folder: str, stem: str, ext: str) -> str | None:
+    """El `<sufijo>` de una clave formada por `_clave_con_sufijo`, o None.
+
+    Es la misma forma que genera `_clave_con_sufijo` (con la marca «sin
+    audio» antes del sufijo): otra cosa con corchetes no es una clave con
+    sufijo de este stem.
+    """
+    marca = " (sin audio)"
+    base = stem[: -len(marca)] if stem.endswith(marca) else stem
+    prefijo = f"{folder}/{base} ["
+    cola = f"]{marca}{ext}" if stem.endswith(marca) else f"]{ext}"
+    if not key.startswith(prefijo) or not key.endswith(cola) \
+            or len(key) <= len(prefijo) + len(cola):
+        return None
+    sufijo = key[len(prefijo): len(key) - len(cola)]
+    if not sufijo or any(c in sufijo for c in "[]/"):
+        return None
+    return sufijo
+
+
+async def _registros_fileinfo(destino) -> dict:
+    """Los registros de fileinfo de `destino`, o {} si no se pueden leer.
+
+    Leerlos es trabajo de storage (en Drive puede esperar la relectura de
+    los fragmentos), asi que va a `run_storage` y nunca bloquea el loop.
+    """
+    cargar = getattr(destino, "load_fileinfo", None)
+    if cargar is None:
+        return {}
+    try:
+        registros = await run_storage(cargar)
+    except Exception:
+        return {}
+    return registros if isinstance(registros, dict) else {}
+
+
 async def _registro_previo(destino, key: str, previo) -> dict | None:
     """El registro guardado de lo que hoy ocupa `key`, o None.
 
@@ -164,16 +200,7 @@ async def _registro_previo(destino, key: str, previo) -> dict | None:
     trabajo de storage: en Drive puede esperar la relectura del indice, asi
     que va a `run_storage` y nunca bloquea el event loop.
     """
-    cargar = getattr(destino, "load_fileinfo", None)
-    if cargar is None:
-        return None
-    try:
-        registros = await run_storage(cargar)
-    except Exception:
-        return None
-    if not isinstance(registros, dict):
-        return None
-    record = registros.get(key)
+    record = (await _registros_fileinfo(destino)).get(key)
     if not record or record.get("bytes") != getattr(previo, "size", None):
         return None
     return record
@@ -213,6 +240,14 @@ async def _elegir_clave_publicacion(destino, folder: str, stem: str,
     el mismo criterio que la base: misma identidad si hay registro util y,
     sin el, el tamano. Sin archivo ahi no hay nada que reutilizar.
 
+    Y antes de quedarse con una base LIBRE se busca en el fileinfo (sin
+    listar la carpeta) si esta misma identidad ya vive en una clave con
+    sufijo de este stem: si vive ahi, se reutiliza esa clave en vez de
+    escribir otra copia en la base. Solo manda un registro con esta
+    identidad y del tamano de hoy: un registro rancio describe otro
+    contenido y esa clave no se pisa. Si la antigua tampoco vale, la base
+    libre queda como respaldo, tras las candidatas ya formadas.
+
     Si la clave la esta publicando OTRA pista, se pasa al sufijo sin
     esperar; si es la misma identidad, se espera a que se libere y se vuelve
     a mirar.
@@ -222,23 +257,52 @@ async def _elegir_clave_publicacion(destino, folder: str, stem: str,
     """
     digest = _digest_identidad(identidad)
     clave_base = f"{folder}/{stem}{ext}"
-    # Claves ya formadas que van antes que los sufijos nuevos (hoy, el sufijo
-    # antiguo); `modo` es el criterio para aceptarlas: "antigua" reaprovecha
-    # solo con la misma identidad o con el mismo tamano, nunca pisando a
-    # ciegas como la base de yt-dlp.
+    # Claves ya formadas que van antes que los sufijos nuevos: primero las
+    # que el fileinfo atribuye a ESTA identidad en un sufijo ("reutilizada",
+    # solo con esa identidad y del tamano de hoy) y despues la del sufijo
+    # antiguo ("antigua", misma identidad o mismo tamano, nunca pisando a
+    # ciegas como la base de yt-dlp).
     en_cola: list[tuple[str, str]] = []
-    antiguas_en_cola = False
+    previas_en_cola = False
+    claves_antiguas = [
+        _clave_con_sufijo(folder, stem, ext, sufijo)
+        for sufijo in _digests_antiguos(identidad, identidad_antigua)
+        if sufijo != digest[:6]]  # ese ya es el sufijo nuevo corto
 
-    def encolar_antiguas() -> None:
-        nonlocal antiguas_en_cola
-        if antiguas_en_cola:
+    def _prioridad_previa(key: str) -> tuple[int, int, str]:
+        token = _token_sufijo(key, folder, stem, ext) or ""
+        if token == digest[:6]:
+            return (0, 0, key)
+        if key in claves_antiguas:
+            return (1, 0, key)
+        if token == digest:
+            return (2, 0, key)
+        if token.startswith(f"{digest[:6]}-") \
+                and token[len(digest[:6]) + 1:].isdigit():
+            return (3, int(token[len(digest[:6]) + 1:]), key)
+        return (4, 0, key)
+
+    async def encolar_previas() -> None:
+        nonlocal previas_en_cola
+        if previas_en_cola:
             return
-        antiguas_en_cola = True
-        for sufijo in _digests_antiguos(identidad, identidad_antigua):
-            if sufijo == digest[:6]:
-                continue  # ya es la primera candidata con sufijo nuevo
-            en_cola.append((_clave_con_sufijo(folder, stem, ext, sufijo),
-                            "antigua"))
+        previas_en_cola = True
+        registros = await _registros_fileinfo(destino)
+        reutilizadas = [
+            key for key, record in registros.items()
+            if key != clave_base
+            and _token_sufijo(key, folder, stem, ext) is not None
+            and fileinfo.record_identity(record) == identidad]
+        reutilizadas.sort(key=_prioridad_previa)
+        vistas = {key for key, _modo in en_cola}
+        for key in reutilizadas:
+            if key not in vistas:
+                en_cola.append((key, "reutilizada"))
+                vistas.add(key)
+        for key in claves_antiguas:
+            if key not in vistas:
+                en_cola.append((key, "antigua"))
+                vistas.add(key)
 
     indice = 0
     while True:
@@ -266,23 +330,37 @@ async def _elegir_clave_publicacion(destino, folder: str, stem: str,
             dueno = _PUBLICANDO.get(key)
         if dueno is not None:
             # otra pista la publica ahora: a la siguiente candidata, sin
-            # esperar; si era la base, primero la copia con el sufijo viejo
-            if key == clave_base and modo == "normal":
-                encolar_antiguas()
+            # esperar; si era la base, primero las copias ya formadas
+            if key == clave_base and modo == "normal" \
+                    and not previas_en_cola:
+                await encolar_previas()
             continue
         _PUBLICANDO[key] = identidad
         try:
             _raise_if_cancelled(cancel)
             previo = await run_storage(_stat_previo, destino, key)
             if previo is None:
-                if modo == "antigua":
-                    # no hay archivo viejo que reutilizar: a la siguiente
+                if modo in ("antigua", "reutilizada"):
+                    # no hay archivo que reutilizar ahi: a la siguiente
                     _liberar_publicando(key, identidad)
                     continue
+                if key == clave_base and modo == "normal" \
+                        and not previas_en_cola:
+                    # base libre: antes de quedarsela, las copias ya
+                    # formadas de esta pista; si no valen, ella misma queda
+                    # de respaldo detras de ellas.
+                    await encolar_previas()
+                    if en_cola:
+                        en_cola.append((clave_base, "normal"))
+                        _liberar_publicando(key, identidad)
+                        continue
                 return key, previo
             registro = await _registro_previo(destino, key, previo)
             existente = fileinfo.record_identity(registro)
-            if existente is not None:
+            if modo == "reutilizada":
+                if existente == identidad:
+                    return key, previo
+            elif existente is not None:
                 if existente == identidad:
                     return key, previo
             elif (registro is not None and identidad
@@ -295,8 +373,9 @@ async def _elegir_clave_publicacion(destino, folder: str, stem: str,
             elif sin_registro == "pisar" or (
                     sin_registro == "tamano" and previo.size == tamano):
                 return key, previo
-            if key == clave_base and modo == "normal":
-                encolar_antiguas()
+            if key == clave_base and modo == "normal" \
+                    and not previas_en_cola:
+                await encolar_previas()
             _liberar_publicando(key, identidad)
             continue
         except BaseException:
