@@ -358,8 +358,8 @@
 
 /* Telefono (F6): «Añadir canciones» y «Buscar y ordenar» en una fila (dos si
    no caben); el resto se despliega debajo. */
-.lrow { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-block: var(--sp-2); }
-.lrow .lbtn { flex: 1 1 auto; justify-content: center; min-height: var(--hit); margin: 0; }
+.lacts { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-block: var(--sp-2); }
+.lacts .lbtn { flex: 1 1 auto; justify-content: center; min-height: var(--hit); margin: 0; }
 .ltoggle[aria-expanded="true"] { border-color: var(--action); color: var(--action); }
 .ltoggle__n {
   min-width: var(--sp-5);

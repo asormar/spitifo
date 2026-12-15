@@ -565,7 +565,7 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
         <ListAdd pl={pl} index={index} byKey={byKey} savedById={savedById} show={ctx.show}
           onAdded={() => setAddingId(view.id)} onClose={empty ? undefined : () => { closeAdding(view); setAddingId(null); }} />
       ) : !pc && (
-        <div className="lrow">
+        <div className="lacts">
           {addOpen}
           <ToolsToggle open={toolsShown} count={toolsCount} controls={toolsDom}
             onToggle={() => setToolsId(toolsId === view.id ? null : view.id)} />
