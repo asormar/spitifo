@@ -198,7 +198,7 @@ export default function PlaylistPicker({ songKey, songKeys, results, query = "",
         run: async () => {
           playlists.removeKeys(listId, added);
           if (id === "new" && !playlists.getState().list.find((p) => p.id === listId)?.keys.length) playlists.remove(listId);
-          if (!(await saved.remove(out.fresh))) onNotice(`No se pudo quitar «${title}» de tu biblioteca`);
+          if (!(await saved.remove(out.fresh))) onNotice(`No se pudo quitar «${title}» de tu biblioteca`, undefined, false);
         },
       });
     }

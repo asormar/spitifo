@@ -227,6 +227,16 @@ describe("añadir un resultado sin guardar: guarda y añade, y deshacer revierte
     expect(puts("/saved/remove")).toBe(1);
   });
 
+  it("si Deshacer no puede quitarlo de la biblioteca, el aviso dice que no se hizo", async () => {
+    await open({ results: [result] });
+    await finish();
+    const [, undo] = onNotice.mock.calls[0];
+    vi.spyOn(saved, "remove").mockResolvedValue(false);
+    await act(() => undo.run());
+    await settle();
+    expect(onNotice).toHaveBeenLastCalledWith("No se pudo quitar «Tema» de tu biblioteca", undefined, false);
+  });
+
   it("si ya estaba guardado no lo vuelve a guardar y el aviso no ofrece deshacer", async () => {
     saved.upsert({ id: SID, title: "Tema" });
     await open({ results: [result] });

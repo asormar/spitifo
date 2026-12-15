@@ -80,6 +80,7 @@ body:has(.np__transport) .lnotice {
 
 /* --- Cabecera: barra y pestanas ------------------------------------------------ */
 
+/* `none`: arrastrar la cabecera no desplaza la pagina de debajo. */
 .np__head {
   flex: none;
   touch-action: none;

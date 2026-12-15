@@ -64,7 +64,7 @@ export function createNpHistory({ history, closePanel } = {}) {
       if (entry === 1) history.push(npState(depth));
     },
 
-    /* La X, Escape sin menu y el arrastre. Con entrada, pide el retroceso y
+    /* La flecha, la X y Escape sin menu. Con entrada, pide el retroceso y
        deja que el popstate cierre; sin entrada (escritorio) cierra ya. */
     close,
 
