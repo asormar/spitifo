@@ -601,20 +601,27 @@ describe("modo de seleccion", () => {
   });
 });
 
-/* M4: con pastilla de verificacion, en el telefono «En este dispositivo» es solo
-   su icono; las dos juntas no dejaban ver el artista. */
-describe("fila con pastilla en el telefono", () => {
+/* F7: en el telefono «En este dispositivo» es solo su icono, con o sin
+   pastilla; el texto queda para los lectores de pantalla. */
+describe("fila descargada en el telefono", () => {
   const file = { key: "Banda/Faro.mp3", kind: "audio", title: "Faro", artist: "Banda", album: "Disco" };
   const [plain] = normalizeLibrary([file]);
   const [flaggedEntry] = normalizeLibrary([{ ...file, verdict: "partial", meta_src: "itunes", file_src: "youtube" }]);
   const html = (props) => renderToString(<SongRow list={[]} onPlay={() => {}} {...props} />);
-  const here = /class="here">.*?<\/span>/;
 
-  it("sin pastilla se lee entero; con ella, solo el icono", () => {
-    expect(html({ entry: plain }).match(here)[0]).toContain("En este dispositivo");
-    const flagged = html({ entry: flaggedEntry });
-    expect(flagged).toMatch(/class="vb vb--/);
-    expect(flagged.match(here)[0]).not.toContain("En este dispositivo");
-    expect(flagged).toContain("Banda");
+  it("con y sin pastilla, el texto va solo para lectores de pantalla", () => {
+    for (const entry of [plain, flaggedEntry]) {
+      const out = html({ entry });
+      expect(out).toContain('<span class="sr-only">En este dispositivo</span>');
+      expect(out.replace('<span class="sr-only">En este dispositivo</span>', "")).not.toContain("En este dispositivo");
+      expect(out).toContain("Banda");
+    }
+    expect(html({ entry: flaggedEntry })).toMatch(/class="vb vb--/);
+  });
+
+  it("en la tabla de PC se lee entero", () => {
+    const out = html({ entry: plain, table: "alb", num: 1, sub: "" });
+    expect(out).toContain("En este dispositivo");
+    expect(out).not.toContain('<span class="sr-only">En este dispositivo</span>');
   });
 });

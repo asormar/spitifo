@@ -537,6 +537,14 @@
   height: 25.5px;
 }
 
+/* F7: artista y album en gris, como en las tablas de PC. El subrayado tenue
+   dice que se pueden tocar (en el telefono no hay hover). */
+.srow .srow__link {
+  color: var(--mut);
+  font-weight: 600;
+  text-decoration-color: color-mix(in srgb, var(--mut) 35%, transparent);
+}
+
 /* La caja del enlace sube 1 px sobre su linea: el hueco evita que pise el
    titulo (el toque redondea a pixel entero). */
 /* «En este dispositivo» va en la linea del artista: separada y a su altura
@@ -566,7 +574,7 @@
   text-decoration: none;
 }
 
-.srow__c.srow__link:hover,
+.srow .srow__link:hover,
 .res .srow__link:hover {
   color: var(--ink);
   text-decoration: underline;
