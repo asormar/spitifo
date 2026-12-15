@@ -111,3 +111,30 @@ file, so the pinned hashes are the only reference).
 `android/app/build.gradle.kts` (`versionCode = major*10000 + minor*100 + patch`).
 Run it before a local build if you want the local artifacts to carry the tag's
 version; CI does it for you.
+
+## Windows uninstall
+
+`desktop/src-tauri/windows/hooks.nsh` (`NSIS_HOOK_POSTUNINSTALL`) removes what
+the app wrote when the user uninstalls it: `%LOCALAPPDATA%\Spitifo` (settings,
+audio cache, Drive snapshots, encrypted tokens, yt-dlp), the WebView2 profile
+and log under `%LOCALAPPDATA%\dev.spitifo.desktop`, the registry keys of the
+install and `%TEMP%\spitifo`. Tauri's own "Delete the application data" box
+does not know the backend's folder, so the hook does not depend on it.
+
+- **Music is never touched.** The library is `Music\Spitifo`
+  (`SPITIFO_LIBRARY`, set by the shell). The data folder is cleaned from a
+  whitelist of names, never recursively as a whole, and a folder that still
+  holds anything else is left in place. A chosen install folder is removed only
+  if empty.
+- **Nothing is deleted on an update.** `/UPDATE` skips it, and so does the
+  uninstaller that the installer runs in place (`_?=`) for "Uninstall before
+  installing".
+- A new file in the backend's data folder needs its name in
+  `SPITIFO_WIPE_DATA`; `tests/test_nsis_uninstall_hook.py` checks the names the
+  backend declares.
+
+To test it on a PC that holds real data, close the app, copy
+`%LOCALAPPDATA%\Spitifo` and `%LOCALAPPDATA%\dev.spitifo.desktop` aside with a
+hash manifest, run the new installer (`desktop\build.ps1`), uninstall
+(`uninstall.exe /S`), check what is left, then restore the copies and compare
+the hashes.
