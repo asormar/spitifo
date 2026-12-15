@@ -125,9 +125,13 @@ def _digests_antiguos(identidad: tuple, identidad_antigua: str | None) -> list[s
     pasa explicito quien llama, que es el unico que conoce la URL entera.
     """
     digests: list[str] = []
+    # En Archive, «archive/<item>» lo comparten todas las pistas del item: con
+    # el archivo conocido, esa clave podria ser de otra y no se mira.
+    de_item = bool(identidad and identidad[0] == "archive"
+                   and len(identidad) >= 3 and identidad[2])
 
     def agregar(texto) -> None:
-        if texto is None:
+        if texto is None or (de_item and str(texto).count("/") < 2):
             return
         digest = hashlib.sha1(str(texto).encode("utf-8")).hexdigest()[:6]
         if digest not in digests:

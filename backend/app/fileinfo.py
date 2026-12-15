@@ -130,8 +130,11 @@ def direct_identity(track) -> tuple[str, str, str]:
                 # una subcarpeta del item («disc1/01.mp3») y esa ruta es la
                 # que trae extra.filename, asi que se conserva entera.
                 segmentos = ruta.split("/")
-                if "download" in segmentos:
-                    inicio = segmentos.index("download") + 2
+                # (o `/items/<item>/<archivo>`, la que forma la app)
+                marca = next((m for m in ("download", "items")
+                              if m in segmentos), None)
+                if marca:
+                    inicio = segmentos.index(marca) + 2
                     if inicio < len(segmentos):
                         resto = "/".join(segmentos[inicio:]).lstrip("/")
                         if resto:

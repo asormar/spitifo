@@ -472,3 +472,8 @@ def test_en_drive_un_proceso_nuevo_reusa_la_copia_local_por_sello(tmp_path):
     descargas = [p for m, p in fake.calls
                  if m == "GET" and p.startswith("/drive/v3/files/")]
     assert descargas == [], "nada cambio: no se vuelve a bajar ningun fragmento"
+
+def test_la_identidad_de_archive_desde_la_url_de_items_conserva_la_subcarpeta():
+    t = Track(source="archive", source_id="item", title="T", artist="A",
+              audio_url="https://archive.org/items/item/disc1/01.ogg")
+    assert fileinfo.direct_identity(t) == ("archive", "item", "disc1/01.ogg")

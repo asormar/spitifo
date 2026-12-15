@@ -369,3 +369,24 @@ def test_la_reutilizacion_tambien_aplica_a_la_identidad_de_youtube(
 
     assert key == sufijada
     assert previo is not None and previo.size == 100
+
+
+@pytest.mark.parametrize("kind", ["local", "drive"])
+def test_sufijo_antiguo_del_item_de_archive_no_pisa_otra_pista_del_item(
+        kind, tmp_path, monkeypatch, storage_temporal):
+    """«archive/<item>» lo compartian todas las pistas del item: la copia
+    antigua de otra pista, con el mismo tamano, no se pisa."""
+    nuevo = b"OggS" + b"n" * 60
+    url = "https://archive.org/download/concierto/02.ogg"
+    env = _preparar(kind, tmp_path, monkeypatch, storage_temporal, {url: nuevo})
+    de_la_01 = _con_sufijo(_sufijo_antiguo("archive/concierto"))
+    env.sembrar(BASE, b"v" * 124)
+    env.sembrar(de_la_01, b"u" * len(nuevo))  # la 01, guardada con el sufijo del item
+
+    res = asyncio.run(env.dl.download_track(
+        _pista("concierto", url, source="archive",
+               extra={"filename": "02.ogg"}), "original"))
+
+    assert res["key"] not in (BASE, de_la_01)
+    assert env.leer(de_la_01) == b"u" * len(nuevo)
+    assert env.leer(res["key"]) == nuevo
