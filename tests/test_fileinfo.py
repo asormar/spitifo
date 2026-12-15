@@ -60,6 +60,22 @@ def test_clean_record_recorta_textos_y_ignora_real_by_sin_real():
     assert "real_by" not in out and "score" not in out
 
 
+def test_clean_record_guarda_la_identidad_de_la_descarga():
+    out = clean_record(_rec(src_id="gd1977", src_file=" 01.mp3 "))
+    assert out["src_id"] == "gd1977"
+    assert out["src_file"] == "01.mp3"
+    # Sin identidad, el registro queda como los viejos: sin esos campos.
+    assert "src_id" not in clean_record(_rec())
+
+
+def test_record_identity_solo_si_hay_identidad_guardada():
+    assert fileinfo.record_identity(None) is None
+    assert fileinfo.record_identity(_rec()) is None
+    rec = clean_record(_rec(meta="archive", file="archive",
+                            src_id="gd1977", src_file="01.mp3"))
+    assert fileinfo.record_identity(rec) == ("archive", "gd1977", "01.mp3")
+
+
 # ------------------------------------------------------------- record_for_*
 def _archive(**extra) -> Track:
     base = {"match": "match", "real_title": "Ghost>", "title_source": "tags",
@@ -112,6 +128,33 @@ def test_una_fuente_sin_registro_no_lo_inventa():
     assert record_for_file(t, 1, T0) is None
 
 
+def test_el_registro_directo_guarda_fuente_id_y_archivo():
+    # Desde Buscar el archivo viene en extra.filename tras resolver; desde
+    # una guardada el source_id es el item y el archivo va en el mismo
+    # campo: la identidad guardada tiene que ser la misma en los dos casos.
+    buscada = _archive(filename="01.mp3")
+    guardada = Track(source="archive", source_id="x", title="Ghost",
+                     artist="Phish", extra={"filename": "01.mp3"})
+    for t in (buscada, guardada):
+        rec = record_for_file(t, 500, T0)
+        assert fileinfo.record_identity(rec) == ("archive", "x", "01.mp3")
+
+
+def test_la_identidad_directa_separa_los_archivos_de_un_mismo_item():
+    uno = Track(source="archive", source_id="gd1977", title="A", artist="B",
+                extra={"filename": "01.mp3"})
+    dos = Track(source="archive", source_id="gd1977", title="A", artist="B",
+                extra={"filename": "02.mp3"})
+    assert fileinfo.direct_identity(uno) != fileinfo.direct_identity(dos)
+
+
+def test_la_identidad_directa_sin_filename_sale_de_la_url():
+    t = Track(source="jamendo", source_id="9", title="T", artist="A",
+              audio_url="https://example.org/media/mi%20tema.mp3?x=1")
+    assert fileinfo.direct_identity(t) == (
+        "jamendo", "9", "mi tema.mp3")
+
+
 def _youtube(**extra) -> Track:
     base = {"webpage_url": "https://www.youtube.com/watch?v=abc",
             "item_url": "https://music.apple.com/ar/song/1", "from_itunes": True}
@@ -151,6 +194,18 @@ def test_un_titulo_distinto_en_el_video_es_mismatch():
                            video_title="Cooking pasta in 5 minutes",
                            vacuous=False)
     assert rec["verdict"] == "mismatch"
+
+
+def test_el_registro_de_ytdlp_guarda_el_id_del_video():
+    rec = record_for_ytdlp(_youtube(), 1, T0, query="numb",
+                           video_title="Numb", vacuous=False,
+                           video_id="abc", src_file="Artista - Numb.m4a")
+    assert fileinfo.record_identity(rec) == (
+        "youtube", "abc", "Artista - Numb.m4a")
+    # Sin el id de la extraccion, manda el de la URL pedida.
+    rec2 = record_for_ytdlp(_youtube(), 1, T0, query="numb",
+                            video_title="Numb", vacuous=False)
+    assert fileinfo.record_identity(rec2) == ("youtube", "abc", "")
 
 
 # ------------------------------------------------------------- nombres y libro
