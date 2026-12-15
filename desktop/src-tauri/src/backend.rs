@@ -99,7 +99,8 @@ fn start(app: &AppHandle) -> Result<(), String> {
     let log_path = log_dir.join("backend.log");
 
     let token = new_token()?;
-    let mut child = spawn(&resources, &library, &log_path, &token)
+    let version = app.package_info().version.to_string();
+    let mut child = spawn(&resources, &library, &log_path, &token, &version)
         .map_err(|e| format!("No se pudo iniciar el backend: {e}"))?;
     let stdout = child.stdout.take().expect("stdout is piped");
     let backend = app.state::<Backend>();
@@ -162,7 +163,13 @@ fn start(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-fn spawn(resources: &Path, library: &Path, log_path: &Path, token: &str) -> std::io::Result<Child> {
+fn spawn(
+    resources: &Path,
+    library: &Path,
+    log_path: &Path,
+    token: &str,
+    version: &str,
+) -> std::io::Result<Child> {
     let exe = resources.join("backend").join(executable("spitifo-backend"));
     let log = File::create(log_path)?;
     let qjs = resources.join("qjs").join(executable("qjs"));
@@ -174,6 +181,10 @@ fn spawn(resources: &Path, library: &Path, log_path: &Path, token: &str) -> std:
         .env("SPITIFO_FRONTEND_DIST", resources.join("frontend"))
         .env("SPITIFO_FFMPEG_DIR", resources.join("ffmpeg"))
         .env("YTDLP_ENABLED", "1")
+        // The version of this shell (tauri.conf.json, written by
+        // scripts/set_version.py): the backend offers an update only when a
+        // newer release exists, and never installs an equal or older one.
+        .env("SPITIFO_VERSION", version)
         // Python would otherwise write logs in the console code page.
         .env("PYTHONIOENCODING", "utf-8")
         .stdin(Stdio::null())
@@ -223,6 +234,11 @@ fn fail(window: &WebviewWindow, message: &str) {
 /// Puts the sidecar in a job object that kills it when the shell's last handle
 /// closes, so a crashed or force-closed shell never leaves the backend running.
 /// The job handle is leaked on purpose: Windows closes it when the process ends.
+///
+/// BREAKAWAY_OK lets the backend start the update installer outside the job
+/// (CREATE_BREAKAWAY_FROM_JOB): the installer closes this app, and without the
+/// breakaway the job would take the installer down with it, halfway through.
+/// Only a process that asks for it escapes; yt-dlp and ffmpeg stay in the job.
 #[cfg(windows)]
 fn kill_with_parent(child: &Child) {
     use std::os::windows::io::AsRawHandle;
@@ -230,7 +246,7 @@ fn kill_with_parent(child: &Child) {
     use windows_sys::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
         SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        JOB_OBJECT_LIMIT_BREAKAWAY_OK, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     };
 
     unsafe {
@@ -239,7 +255,8 @@ fn kill_with_parent(child: &Child) {
             return;
         }
         let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = mem::zeroed();
-        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        info.BasicLimitInformation.LimitFlags =
+            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK;
         SetInformationJobObject(
             job,
             JobObjectExtendedLimitInformation,
