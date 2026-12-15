@@ -718,7 +718,7 @@ button.allsongs__main:active {
 /* --- Tu biblioteca ---------------------------------------------------------------------- */
 
 /* Todas tus canciones: cuantas hay y donde. El cuerpo es un boton (abre la
-   pagina) o un bloque (ya estas en ella); el rosa baraja. */
+   pagina) o un bloque (ya estas en ella); el rosa reproduce. */
 .allsongs {
   display: flex;
   align-items: center;
@@ -766,7 +766,7 @@ button.allsongs__main {
   font-size: var(--fs-label);
 }
 
-.allsongs__play {
+.allsongs__alt {
   width: 52px;
   height: 52px;
 }

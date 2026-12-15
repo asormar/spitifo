@@ -7,7 +7,7 @@ vi.mock("../player/engine.js", () => ({
   engine: { subscribeState: () => () => {}, getState: () => state },
 }));
 
-import { AlbumCard, ArtistCard, Card, ListCard } from "./cards.jsx";
+import { AlbumCard, AllSongs, ArtistCard, Card, ListCard } from "./cards.jsx";
 
 const entries = [{ key: "k1", artist: "ROSALÍA", album: "EL MAL QUERER" }];
 const album = { id: "album:rosalia|el mal querer", name: "EL MAL QUERER", artist: "ROSALÍA", entries };
@@ -154,5 +154,17 @@ describe("Card sin `playing`", () => {
   it("sigue a `current`", async () => {
     const on = await paint(<Card current title="x" />);
     expect(on.classes).toEqual(expect.arrayContaining(["is-current", "is-playing"]));
+  });
+});
+
+/* F16: el rosa reproduce; aleatorio es el boton suave, antes que el rosa. */
+describe("Todas tus canciones", () => {
+  it("el rosa es Reproducir todo y el suave, aleatorio", async () => {
+    const out = await renderToStringAsync(
+      <AllSongs n={3} storage="este dispositivo" onPlay={() => {}} onShuffle={() => {}} />,
+    );
+    expect(out).toMatch(/aria-label="Reproducir todo"[^>]*class="pk"/);
+    expect(out).toMatch(/aria-label="Reproducir en aleatorio"[^>]*class="cbtn cbtn--soft allsongs__alt"/);
+    expect(out.indexOf("Reproducir en aleatorio")).toBeLessThan(out.indexOf("Reproducir todo"));
   });
 });
