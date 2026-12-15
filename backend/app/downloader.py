@@ -115,6 +115,36 @@ def _digest_identidad(identidad: tuple) -> str:
         "/".join(str(p) for p in identidad).encode("utf-8")).hexdigest()
 
 
+def _digests_antiguos(identidad: tuple, identidad_antigua: str | None) -> list[str]:
+    """Sufijos cortos que esta pista tuvo ANTES de la identidad por archivo.
+
+    El sufijo viejo era `sha1(f"{fuente}/{source_id or audio_url}")[:6]`: solo
+    existio en la descarga directa (archive, jamendo, wikimedia). De la
+    identidad actual sale cuando hay `source_id` (y, en Archive, cuando el
+    `source_id` guardado ya traia el archivo con barra); el caso sin id lo
+    pasa explicito quien llama, que es el unico que conoce la URL entera.
+    """
+    digests: list[str] = []
+
+    def agregar(texto) -> None:
+        if texto is None:
+            return
+        digest = hashlib.sha1(str(texto).encode("utf-8")).hexdigest()[:6]
+        if digest not in digests:
+            digests.append(digest)
+
+    if identidad_antigua is not None:
+        agregar(identidad_antigua)
+    if identidad and len(identidad) >= 2 \
+            and identidad[0] in downloads.DIRECT_SOURCES:
+        if identidad[1]:
+            agregar(f"{identidad[0]}/{identidad[1]}")
+        if identidad[0] == "archive" and len(identidad) >= 3 \
+                and identidad[1] and identidad[2]:
+            agregar("/".join(str(p) for p in identidad))
+    return digests
+
+
 def _clave_con_sufijo(folder: str, stem: str, ext: str, sufijo: str) -> str:
     base = stem
     marca = " (sin audio)"
@@ -154,7 +184,8 @@ async def _elegir_clave_publicacion(destino, folder: str, stem: str,
                                      tamano: int,
                                      cancel: threading.Event | None = None,
                                      *,
-                                     sin_registro: str = "tamano"
+                                     sin_registro: str = "tamano",
+                                     identidad_antigua: str | None = None
                                      ) -> tuple[str, object]:
     """Clave final para publicar, ya RESERVADA en `_PUBLICANDO`.
 
@@ -177,6 +208,11 @@ async def _elegir_clave_publicacion(destino, folder: str, stem: str,
       aparta); en yt-dlp, pisar la base (sus archivos viejos no traen la
       identidad nueva y re-bajarlos no debe duplicarlos).
 
+    Si la base no vale, antes de los sufijos nuevos se mira la clave con el
+    sufijo ANTIGUO de esta pista (el de antes de guardar la identidad), con
+    el mismo criterio que la base: misma identidad si hay registro util y,
+    sin el, el tamano. Sin archivo ahi no hay nada que reutilizar.
+
     Si la clave la esta publicando OTRA pista, se pasa al sufijo sin
     esperar; si es la misma identidad, se espera a que se libere y se vuelve
     a mirar.
@@ -185,18 +221,43 @@ async def _elegir_clave_publicacion(destino, folder: str, stem: str,
     saber, si cancela a media subida, si lo que quedo es lo nuevo.
     """
     digest = _digest_identidad(identidad)
+    clave_base = f"{folder}/{stem}{ext}"
+    # Claves ya formadas que van antes que los sufijos nuevos (hoy, el sufijo
+    # antiguo); `modo` es el criterio para aceptarlas: "antigua" reaprovecha
+    # solo con la misma identidad o con el mismo tamano, nunca pisando a
+    # ciegas como la base de yt-dlp.
+    en_cola: list[tuple[str, str]] = []
+    antiguas_en_cola = False
+
+    def encolar_antiguas() -> None:
+        nonlocal antiguas_en_cola
+        if antiguas_en_cola:
+            return
+        antiguas_en_cola = True
+        for sufijo in _digests_antiguos(identidad, identidad_antigua):
+            if sufijo == digest[:6]:
+                continue  # ya es la primera candidata con sufijo nuevo
+            en_cola.append((_clave_con_sufijo(folder, stem, ext, sufijo),
+                            "antigua"))
+
     indice = 0
     while True:
-        if indice == 0:
-            key = f"{folder}/{stem}{ext}"
+        if en_cola:
+            key, modo = en_cola.pop(0)
+        elif indice == 0:
+            key, modo = clave_base, "normal"
+            indice += 1
         elif indice == 1:
-            key = _clave_con_sufijo(folder, stem, ext, digest[:6])
+            key, modo = _clave_con_sufijo(folder, stem, ext, digest[:6]), \
+                "normal"
+            indice += 1
         elif indice == 2:
-            key = _clave_con_sufijo(folder, stem, ext, digest)
+            key, modo = _clave_con_sufijo(folder, stem, ext, digest), "normal"
+            indice += 1
         else:
-            key = _clave_con_sufijo(
-                folder, stem, ext, f"{digest[:6]}-{indice - 1}")
-        indice += 1
+            key, modo = _clave_con_sufijo(
+                folder, stem, ext, f"{digest[:6]}-{indice - 1}"), "normal"
+            indice += 1
 
         dueno = _PUBLICANDO.get(key)
         while dueno is not None and dueno == identidad:
@@ -204,12 +265,20 @@ async def _elegir_clave_publicacion(destino, folder: str, stem: str,
             await asyncio.sleep(0.01)
             dueno = _PUBLICANDO.get(key)
         if dueno is not None:
-            continue  # otra pista la publica ahora: al sufijo, sin esperar
+            # otra pista la publica ahora: a la siguiente candidata, sin
+            # esperar; si era la base, primero la copia con el sufijo viejo
+            if key == clave_base and modo == "normal":
+                encolar_antiguas()
+            continue
         _PUBLICANDO[key] = identidad
         try:
             _raise_if_cancelled(cancel)
             previo = await run_storage(_stat_previo, destino, key)
             if previo is None:
+                if modo == "antigua":
+                    # no hay archivo viejo que reutilizar: a la siguiente
+                    _liberar_publicando(key, identidad)
+                    continue
                 return key, previo
             registro = await _registro_previo(destino, key, previo)
             existente = fileinfo.record_identity(registro)
@@ -220,9 +289,14 @@ async def _elegir_clave_publicacion(destino, folder: str, stem: str,
                     and registro.get("file")
                     and registro["file"] != identidad[0]):
                 pass  # registro viejo de otra fuente: no se pisa
+            elif modo == "antigua":
+                if previo.size == tamano:
+                    return key, previo
             elif sin_registro == "pisar" or (
                     sin_registro == "tamano" and previo.size == tamano):
                 return key, previo
+            if key == clave_base and modo == "normal":
+                encolar_antiguas()
             _liberar_publicando(key, identidad)
             continue
         except BaseException:
@@ -547,12 +621,18 @@ async def _download_once(t: Track, fmt: str, on_destination=None,
         # el reintento de la misma pista espera esa reserva en vez de
         # apartarse con un sufijo.
         identidad = fileinfo.direct_identity(t)
+        # El sufijo de antes de guardar la identidad salia de esta cadena
+        # (ver `_digests_antiguos`): la URL entera solo se conoce aqui.
+        identidad_antigua = (
+            f"{t.source}/{t.source_id or t.audio_url or ''}"
+            if t.source in downloads.DIRECT_SOURCES else None)
         key, antes = await _elegir_clave_publicacion(
             destino, folder, stem, target_ext, identidad,
             terminado.stat().st_size, cancel,
             sin_registro=(
                 "tamano" if t.source in downloads.DIRECT_SOURCES
-                else "pisar"))
+                else "pisar"),
+            identidad_antigua=identidad_antigua)
         filename = key.rsplit("/", 1)[-1]
         antes_huella = _huella(antes)
         try:
