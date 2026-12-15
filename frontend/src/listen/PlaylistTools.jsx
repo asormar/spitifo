@@ -125,12 +125,31 @@ export function SelectButton({ disabled }) {
   );
 }
 
+/* Telefono (F6): «Buscar y ordenar» abre el buscador, los filtros y el orden
+   de una lista, para que al abrirla se vean canciones. `count`: cuantos hay
+   puestos, para no esconderlos sin avisar. */
+export function ToolsToggle({ open, count, controls, onToggle }) {
+  return (
+    <button type="button" className="lbtn ltoggle" aria-expanded={open}
+      aria-controls={open ? controls : undefined} onClick={onToggle}>
+      <Icon name="MagnifyingGlass" size="sm" />
+      Buscar y ordenar
+      {count > 0 && (
+        <span className="ltoggle__n">
+          {count}
+          <span className="sr-only">{count === 1 ? " activo" : " activos"}</span>
+        </span>
+      )}
+    </button>
+  );
+}
+
 /* Buscador, chips de filtro y selector de orden dentro de una lista. `lead` va
    delante: en PC «Añadir canciones» comparte la fila. */
-export function PlaylistToolbar({ lead, query, onQuery, filters, onFilter, sort, onSort, canDrag = true }) {
+export function PlaylistToolbar({ id, lead, query, onQuery, filters, onFilter, sort, onSort, canDrag = true }) {
   const selecting = useSelecting();
   return (
-    <div className="ltools">
+    <div className="ltools" id={id}>
       {lead}
       <label className="lsearch">
         <Icon name="MagnifyingGlass" size="sm" />
