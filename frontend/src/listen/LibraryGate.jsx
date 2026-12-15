@@ -62,7 +62,7 @@ export default function LibraryGate({ ready, error, errorCode, onRetry, folder, 
       <>
         <div className="lempty">
           <p>Aquí verás la música que guardes o descargues.</p>
-          <button type="button" className="btn btn--acc" onClick={() => nav.goTab("search")}>
+          <button type="button" className="btn btn--acc" onClick={() => nav.goTab("search", { root: true })}>
             <Icon name="MagnifyingGlass" size="md" />
             Buscar música
           </button>

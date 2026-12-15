@@ -30,7 +30,7 @@ describe("Tu biblioteca vacía", () => {
     expect(dom.root.textContent).not.toContain("contenido");
     const btn = dom.root.tags("button").find((b) => b.textContent.includes("Buscar música"));
     act(() => tap(btn));
-    expect(nav.goTab).toHaveBeenCalledWith("search");
+    expect(nav.goTab).toHaveBeenCalledWith("search", { root: true });
   });
 
   it("Inicio sigue usando su propia vista", async () => {

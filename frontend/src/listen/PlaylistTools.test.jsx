@@ -81,6 +81,13 @@ describe("Buscar y ordenar", () => {
     expect(btn().textContent).toContain("2 activos");
   });
 
+  it("mientras se selecciona no se puede cerrar", async () => {
+    await paint({ open: true, count: 0, locked: true });
+    expect(btn().attrs.disabled).toBeDefined();
+    await paint({ open: true, count: 0 });
+    expect(btn().attrs.disabled).toBeUndefined();
+  });
+
   it("al tocarlo avisa", async () => {
     await paint({ open: false, count: 0 });
     act(() => tap(btn()));

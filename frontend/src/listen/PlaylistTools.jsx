@@ -128,10 +128,12 @@ export function SelectButton({ disabled }) {
 /* Telefono (F6): «Buscar y ordenar» abre el buscador, los filtros y el orden
    de una lista, para que al abrirla se vean canciones. `count`: cuantos hay
    puestos, para no esconderlos sin avisar. */
-export function ToolsToggle({ open, count, controls, onToggle }) {
+/* `locked`: mientras se selecciona el panel sigue abierto (ahi esta «Listo»)
+   y el boton no puede cerrarlo. */
+export function ToolsToggle({ open, count, controls, onToggle, locked }) {
   return (
     <button type="button" className="lbtn ltoggle" aria-expanded={open}
-      aria-controls={open ? controls : undefined} onClick={onToggle}>
+      aria-controls={open ? controls : undefined} disabled={locked} onClick={onToggle}>
       <Icon name="MagnifyingGlass" size="sm" />
       Buscar y ordenar
       {count > 0 && (

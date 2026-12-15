@@ -81,6 +81,7 @@
     Delete "${SPITIFO_DATA_DIR}\storage.json"
     Delete "${SPITIFO_DATA_DIR}\device_id"
     Delete "${SPITIFO_DATA_DIR}\port"
+    Delete "${SPITIFO_DATA_DIR}\port.tmp"
     Delete "${SPITIFO_DATA_DIR}\downloads-queue.json"
     Delete "${SPITIFO_DATA_DIR}\stream-client.json"
     Delete "${SPITIFO_DATA_DIR}\oauth_clients.json"

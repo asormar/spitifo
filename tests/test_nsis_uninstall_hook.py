@@ -63,6 +63,7 @@ def test_borra_cada_nombre_que_el_backend_escribe():
         # actualiza.
         settings.STORAGE_FILE,
         stable_port.PORT_FILE,
+        f"{stable_port.PORT_FILE}.tmp",
         stream_direct.STATE_FILE,
         oauth.CLIENT_CONFIG_FILE,
         DB_FILE,
