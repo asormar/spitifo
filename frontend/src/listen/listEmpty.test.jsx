@@ -89,6 +89,9 @@ describe("lista vacía", () => {
 describe("lista con canciones", () => {
   it("lleva sus herramientas y el buscador cerrado tras «Añadir canciones»", async () => {
     await mount(FULL);
+    /* F6: en el telefono las herramientas van tras «Buscar y ordenar». */
+    expect(hasClass("ltools")).toBe(false);
+    await act(() => tap(button("Buscar y ordenar")));
     expect(hasClass("ltools")).toBe(true);
     expect(searchField()).toBeUndefined();
     expect(button("Añadir canciones")).toBeTruthy();
@@ -96,6 +99,7 @@ describe("lista con canciones", () => {
 
   it("«Añadir canciones» abre el mismo buscador y «Listo» lo cierra", async () => {
     await mount(FULL);
+    await act(() => tap(button("Buscar y ordenar")));
     await act(() => tap(button("Añadir canciones")));
     expect(searchField()).toBeTruthy();
     expect(hasClass("ltools")).toBe(true);
@@ -114,7 +118,8 @@ describe("llenar una lista vacía sin salir de ella", () => {
     await draw({ ...EMPTY, keys: ["A/uno.mp3"] }, view);
     expect(searchField()).toBe(field);
     expect(searchField().attrs.value ?? searchField().value).toBe("uno");
-    expect(hasClass("ltools")).toBe(true);
+    /* F6: en el telefono las herramientas siguen cerradas tras «Buscar y ordenar». */
+    expect(hasClass("ltools")).toBe(false);
     expect(button("Listo")).toBeTruthy();
   });
 });
