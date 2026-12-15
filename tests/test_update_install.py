@@ -467,5 +467,8 @@ def test_ruta_install_rechaza_lo_que_no_es_valido(cliente, entorno):
 
 
 def test_ruta_install_solo_acepta_post(cliente):
-    assert cliente.get("/api/update/install").status_code == 405
-    assert cliente.post("/api/update/status").status_code == 405
+    # 405 o 404 (si hay frontend compilado, su Mount atrapa lo que no encaja):
+    # lo que importa es que un GET no arranque nada.
+    assert cliente.get("/api/update/install").status_code in (404, 405)
+    assert cliente.post("/api/update/status").status_code in (404, 405)
+    assert ui.status()["phase"] == "idle"
