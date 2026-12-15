@@ -46,6 +46,15 @@
             </intent-filter>
         </activity>
 
+        <!-- Reopens the app after an update it started itself (UpdateInstaller). -->
+        <receiver
+            android:name=".UpdateRelauncher"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
         <service
             android:name=".DownloadService"
             android:exported="false"

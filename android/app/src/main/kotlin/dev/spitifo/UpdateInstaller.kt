@@ -280,9 +280,13 @@ class UpdateInstaller(
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
                 )
                 emit(PHASE_INSTALL, 0.0)
+                // The replace kills this process: the new version reads this
+                // flag (UpdateRelauncher) to know it should open itself again.
+                prefs.edit().putLong(KEY_RELAUNCH_AT, System.currentTimeMillis()).apply()
                 session.commit(pending.intentSender)
             }
         } catch (e: Exception) {
+            prefs.edit().remove(KEY_RELAUNCH_AT).apply()
             runCatching { app.unregisterReceiver(receiver) }
             runCatching { installer.abandonSession(id) }
             throw e
@@ -314,6 +318,8 @@ class UpdateInstaller(
     }
 
     private fun finish(receiver: BroadcastReceiver, failure: UpdateChecks.Failure?) {
+        // Declined or failed: the app is still here, nobody has to reopen it.
+        if (failure != null) prefs.edit().remove(KEY_RELAUNCH_AT).apply()
         runCatching { app.unregisterReceiver(receiver) }
         running.set(false)
         if (failure != null) emit(PHASE_ERROR, 0.0, failure)
@@ -326,6 +332,17 @@ class UpdateInstaller(
     }
 
     companion object {
+        /**
+         * True once (and only if) this update was started from the app and is
+         * recent: the new version calls it from MY_PACKAGE_REPLACED.
+         */
+        fun takeRelaunchFlag(context: Context): Boolean {
+            val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val at = p.getLong(KEY_RELAUNCH_AT, 0L)
+            p.edit().remove(KEY_RELAUNCH_AT).apply()
+            return at > 0 && System.currentTimeMillis() - at < STALE_MS
+        }
+
         private const val TAG = "SpitifoUpdate"
         const val PHASE_DOWNLOAD = "download"
         const val PHASE_VERIFY = "verify"
@@ -342,5 +359,6 @@ class UpdateInstaller(
         private const val KEY_SHA = "sha256"
         private const val KEY_VERSION = "version"
         private const val KEY_AT = "at"
+        private const val KEY_RELAUNCH_AT = "relaunch_at"
     }
 }

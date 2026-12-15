@@ -119,6 +119,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Log.i(TAG, "onCreate")
+        // Opened again after an in-app update: the "toca para abrirla" notice is done.
+        UpdateRelauncher.cancelNotice(this)
         // Predictive back (Android 13+): the system draws the previous screen
         // while the finger drags from the edge. Full screen first, then web
         // history, then leave. Leaving sends the task to the background, like
