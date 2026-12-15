@@ -39,7 +39,7 @@ from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from . import (activity, downloads, lyrics, release_check, silence,
+from . import (activity, downloads, lyrics, release_check, silence, update,
                ytdlp_update)
 from .config import AUDIO_EXTS, IMAGE_EXTS, USER_AGENT, VIDEO_EXTS
 from .executors import run_prefetch, run_storage
@@ -943,6 +943,14 @@ async def release_latest(request: Request):
     force = _query_bool(request, "force", False)
     payload = await asyncio.to_thread(release_check.latest_release, force=force)
     return JSONResponse(payload)
+
+
+async def update_info(request: Request):
+    """GET /api/update -> si hay version nueva y el recurso de esta plataforma.
+
+    Ver update.py. Nunca un error HTTP: sin red es `{"available": false}`.
+    """
+    return JSONResponse(await asyncio.to_thread(update.check))
 
 
 async def search(request: Request):
@@ -5195,6 +5203,7 @@ routes = [
     Route("/api/health", health),
     Route("/api/net", net_status),
     Route("/api/release/latest", release_latest),
+    Route("/api/update", update_info),
     Route("/api/search", search),
     Route("/api/search/suggest", search_suggest),
     Route("/api/search/match/{track_id}", search_match),
