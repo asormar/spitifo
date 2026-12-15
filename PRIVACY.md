@@ -58,10 +58,11 @@ including the Limited Use requirements.
 - Uninstalling Spitifo does not delete your music: it stays in the `Spitifo`
   folder inside your Music folder until you delete it. Files in your cloud
   folder stay in your account until you delete them.
-- On Windows, uninstalling also deletes Spitifo's settings, cache and
-  encrypted sign-in tokens from this PC. To also remove Spitifo's access to
-  your Google account, disconnect Google Drive before uninstalling or revoke
-  it at the link above.
+- On Windows, the uninstaller offers to delete Spitifo's settings, cache and
+  encrypted sign-in tokens from this PC. If you leave that box unticked, they
+  stay in `%LOCALAPPDATA%\Spitifo` for a reinstall. To also remove Spitifo's
+  access to your Google account, disconnect Google Drive before uninstalling
+  or revoke it at the link above.
 
 ## Contact
 

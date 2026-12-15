@@ -115,11 +115,14 @@ version; CI does it for you.
 ## Windows uninstall
 
 `desktop/src-tauri/windows/hooks.nsh` (`NSIS_HOOK_POSTUNINSTALL`) removes what
-the app wrote when the user uninstalls it: `%LOCALAPPDATA%\Spitifo` (settings,
+the app wrote when the user uninstalls it and ticks Tauri's "Delete the
+application data" box: `%LOCALAPPDATA%\Spitifo` (settings,
 audio cache, Drive snapshots, encrypted tokens, yt-dlp), the WebView2 profile
 and log under `%LOCALAPPDATA%\dev.spitifo.desktop`, the registry keys of the
-install and `%TEMP%\spitifo`. Tauri's own "Delete the application data" box
-does not know the backend's folder, so the hook does not depend on it.
+install and `%TEMP%\spitifo`. Unticked, and in a silent uninstall (`/S`),
+everything stays, ready for a reinstall. Tauri's own handling of that box does
+not know the backend's folder; the hook reads the same box
+(`$DeleteAppDataCheckboxState`).
 
 - **Music is never touched.** The library is `Music\Spitifo`
   (`SPITIFO_LIBRARY`, set by the shell). The data folder is cleaned from a
@@ -135,6 +138,7 @@ does not know the backend's folder, so the hook does not depend on it.
 
 To test it on a PC that holds real data, close the app, copy
 `%LOCALAPPDATA%\Spitifo` and `%LOCALAPPDATA%\dev.spitifo.desktop` aside with a
-hash manifest, run the new installer (`desktop\build.ps1`), uninstall
-(`uninstall.exe /S`), check what is left, then restore the copies and compare
+hash manifest, run the new installer (`desktop\build.ps1`), uninstall from
+"Add or remove programs" with the box ticked (a silent `/S` uninstall keeps the
+data), check what is left, then restore the copies and compare
 the hashes.

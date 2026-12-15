@@ -119,8 +119,11 @@
   ; NSIS strips _?= from $CMDLINE, but it shows: run in place, the uninstaller
   ; stays in $INSTDIR; run on its own it first copies itself to %TEMP%, so
   ; $EXEDIR is the temp folder.
+  ; And only when the user ticks Tauri's "Delete the application data" box
+  ; (unticked, and in a silent uninstall, everything stays for a reinstall).
   ${If} $UpdateMode <> 1
   ${AndIf} "$EXEDIR" != "$INSTDIR"
+  ${AndIf} $DeleteAppDataCheckboxState = 1
     !insertmacro SPITIFO_WIPE_DATA
   ${EndIf}
 !macroend

@@ -129,6 +129,9 @@ def test_actualizar_y_reinstalar_no_borran_datos():
     # (NSIS quita `_?=` de $CMDLINE: se nota en que $EXEDIR es $INSTDIR).
     assert '${AndIf} "$EXEDIR" != "$INSTDIR"' in post
     assert "GetOptions" not in post  # `_?=` no llega a $CMDLINE
+    # ... y solo con la casilla «Borrar datos de la aplicación» marcada
+    # (decisión del dueño, 2026-12-15): sin marcar, o en silencio, se guardan.
+    assert "${AndIf} $DeleteAppDataCheckboxState = 1" in post
     # La limpieza de datos solo se invoca desde ahi.
     assert HOOKS.count("!insertmacro SPITIFO_WIPE_DATA") == 1
 
