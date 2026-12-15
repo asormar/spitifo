@@ -773,6 +773,21 @@ button.allsongs__main {
 
 /* El boton rosa (.pk) vive en shared/pinkPlay.css, compartido con Buscar. */
 
+/* Tu biblioteca vacia (F9): que esta vacia y el camino a Buscar, antes de los
+   avances. */
+.lempty {
+  display: grid;
+  justify-items: start;
+  gap: var(--sp-3);
+  margin-block: var(--sp-4);
+}
+
+.lempty p {
+  max-width: 65ch;
+  margin: 0;
+  font: 500 var(--fs-body) / 1.4 var(--font-body);
+}
+
 .tiles {
   display: grid;
   grid-template-columns: 1fr 1fr;

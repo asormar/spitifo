@@ -2,6 +2,7 @@ import { libraryError } from "../app/libraryError.js";
 import { useNav } from "../app/useNav.js";
 import { useListen } from "./ListenProvider.jsx";
 import StarterStep from "./StarterStep.jsx";
+import { Icon } from "./icons.jsx";
 
 /* ---------------------------------------------------------------------------
    ESTADOS DE LA BIBLIOTECA
@@ -51,13 +52,24 @@ export default function LibraryGate({ ready, error, errorCode, onRetry, folder, 
   }
 
   /* Las guardadas viven en entries (van sin archivo), pero por si el registro
-     llega antes que la biblioteca tambien se mira directamente. En vacio no se
-     repite lo que ya dice la guia: se da un primer paso que suena ya. */
+     llega antes que la biblioteca tambien se mira directamente. */
   if (!model.entries.length && !model.savedById?.size && !model.lists.length) {
     /* Inicio lleva su propia vista de invitacion (la Mezcla sigue visible y
-       deshabilitada); Tu biblioteca da el primer paso que suena ya. */
+       deshabilitada). Tu biblioteca dice que esta vacia, lleva a Buscar (F9)
+       y da el primer paso que suena ya. */
     if (emptyView) return emptyView;
-    return <StarterStep />;
+    return (
+      <>
+        <div className="lempty">
+          <p>Aquí verás la música que guardes o descargues.</p>
+          <button type="button" className="btn btn--acc" onClick={() => nav.goTab("search")}>
+            <Icon name="MagnifyingGlass" size="md" />
+            Buscar música
+          </button>
+        </div>
+        <StarterStep />
+      </>
+    );
   }
 
   return children;
