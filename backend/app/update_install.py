@@ -8,7 +8,7 @@ datos ni musica y la vuelve a abrir.
 
 Lo que se cumple siempre, sea lo que sea que mande el cliente:
 
-- La version se vuelve a pedir a `update.latest_for_platform()` (el mismo dict
+- La version se vuelve a pedir a `update.check()` (el mismo dict
   que sirve `GET /api/update`): del cliente solo se acepta el numero, nunca una
   URL. Tiene que ser la que se ofrece y MAYOR que `SPITIFO_VERSION`: una
   version igual o menor no se instala jamas (ni como "reparacion").
@@ -157,7 +157,7 @@ def parse_sums(text: str) -> dict[str, str]:
 def _latest() -> dict:
     """El dict de `GET /api/update` para esta plataforma (lo escribe E3)."""
     from . import update
-    return update.latest_for_platform()
+    return update.check()
 
 
 def _is_windows() -> bool:

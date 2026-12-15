@@ -2,7 +2,7 @@
 
 Todo OFFLINE y sin lanzar nada: GitHub se imita con `httpx.MockTransport`, la
 respuesta de `GET /api/update` con una funcion que sustituye a
-`update.latest_for_platform()` (E3), y el instalador con una funcion que solo
+`update.check()` (E3), y el instalador con una funcion que solo
 anota con que ruta se habria lanzado. Las carpetas de trabajo caen dentro de
 `tmp_path`: la prueba no deja nada en el temporal del sistema.
 
@@ -472,3 +472,14 @@ def test_ruta_install_solo_acepta_post(cliente):
     assert cliente.get("/api/update/install").status_code in (404, 405)
     assert cliente.post("/api/update/status").status_code in (404, 405)
     assert ui.status()["phase"] == "idle"
+
+
+def test_latest_pide_la_oferta_al_modulo_de_e3():
+    """La instalacion vuelve a pedir la oferta a `update.check()`, la misma de
+    `GET /api/update` (el resto de pruebas sustituyen `_latest`, asi que aqui
+    se mira el codigo): el nombre tiene que existir de verdad."""
+    import inspect
+    from backend.app import update, update_install
+    assert callable(update.check)
+    src = inspect.getsource(update_install)
+    assert "return update.check()" in src
