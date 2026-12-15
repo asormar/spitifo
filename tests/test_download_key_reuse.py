@@ -322,6 +322,34 @@ def test_en_drive_la_busqueda_en_fileinfo_no_lista_la_carpeta(
     assert previo is not None and previo.size == 100
 
 
+# ---------------------------------------------------------------- hallazgo 9
+@pytest.mark.parametrize("kind", ["local", "drive"])
+def test_archive_en_subcarpeta_por_url_y_por_guardada_no_duplica(
+        kind, tmp_path, monkeypatch, storage_temporal):
+    """La misma pista de Archive en `disc1/01.ogg`: una vez con
+    `extra.filename` y otra solo con la URL de descarga. La identidad es la
+    misma (subcarpeta incluida), asi que la segunda sobrescribe la primera.
+    """
+    uno = b"OggS" + b"a" * 60
+    dos = b"OggS" + b"b" * 120
+    url_guardada = "https://example.org/01.ogg"
+    url_directa = "https://archive.org/download/item/disc1/01.ogg"
+    env = _preparar(kind, tmp_path, monkeypatch, storage_temporal,
+                    {url_guardada: uno, url_directa: dos})
+    primera = asyncio.run(env.dl.download_track(
+        _pista("item", url_guardada, source="archive",
+               extra={"filename": "disc1/01.ogg"}), "original"))
+    segunda = asyncio.run(env.dl.download_track(
+        _pista("item", url_directa, source="archive"), "original"))
+
+    assert segunda["key"] == primera["key"] == BASE
+    assert env.leer(BASE) == dos
+    assert env.claves_audio() == [BASE]
+    registro = env.storage.load_fileinfo()[BASE]
+    assert (registro["src_id"], registro["src_file"]) == (
+        "item", "disc1/01.ogg")
+
+
 def test_la_reutilizacion_tambien_aplica_a_la_identidad_de_youtube(
         tmp_path, monkeypatch, storage_temporal):
     """La ruta de yt-dlp elige clave con la misma funcion: una identidad

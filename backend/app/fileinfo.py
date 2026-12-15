@@ -109,9 +109,11 @@ def direct_identity(track) -> tuple[str, str, str]:
     El archivo es `extra.filename` cuando la fuente lo trae (Archive, tras
     resolver o desde una guardada: ahi el `source_id` es el item y el archivo
     va aparte). Sin ese campo, un `source_id` de Archive con barra se parte
-    igual, y el resto cae al ultimo tramo de la URL de audio, decodificado.
-    Asi la misma pista pedida desde Buscar y desde su guardada —con las
-    etiquetas cambiadas— conserva la misma identidad.
+    igual; si solo hay URL de Archive, se toma todo lo que va despues de
+    `/download/<item>/` (con sus subcarpetas, decodificado), y el resto cae
+    al ultimo tramo de la URL de audio, decodificado. Asi la misma pista
+    pedida desde Buscar y desde su guardada —con las etiquetas cambiadas—
+    conserva la misma identidad.
     """
     source = _identity_text(getattr(track, "source", ""))
     source_id = _identity_text(getattr(track, "source_id", ""))
@@ -123,7 +125,19 @@ def direct_identity(track) -> tuple[str, str, str]:
         url = _identity_text(getattr(track, "audio_url", ""))
         if url:
             ruta = url.split("?", 1)[0].split("#", 1)[0]
-            archivo = _identity_text(unquote(ruta.rsplit("/", 1)[-1]))
+            if source == "archive":
+                # `/download/<item>/<archivo>`: el archivo puede vivir en
+                # una subcarpeta del item («disc1/01.mp3») y esa ruta es la
+                # que trae extra.filename, asi que se conserva entera.
+                segmentos = ruta.split("/")
+                if "download" in segmentos:
+                    inicio = segmentos.index("download") + 2
+                    if inicio < len(segmentos):
+                        resto = "/".join(segmentos[inicio:]).lstrip("/")
+                        if resto:
+                            archivo = _identity_text(unquote(resto))
+            if not archivo:
+                archivo = _identity_text(unquote(ruta.rsplit("/", 1)[-1]))
     return (source, source_id, archivo)
 
 
