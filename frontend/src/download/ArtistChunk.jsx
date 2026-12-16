@@ -9,11 +9,8 @@ import { canStream, previewTrack, streamTrack } from "./streamTrack.js";
 import { useListen } from "../listen/ListenProvider.jsx";
 import { useShow } from "../listen/Notice.jsx";
 import { coverTone } from "../shared/cover.js";
-import { Cover, Mosaic, NowBadge } from "../listen/cards.jsx";
-import { mosaicTones } from "../listen/home.js";
+import { Cover, NowBadge } from "../listen/cards.jsx";
 import { albumSource, artistId, artistSource, sameSource } from "../listen/library.js";
-import { mosaicSources } from "../listen/libraryView.js";
-import { keyUrl } from "../shared/api.js";
 import { cx } from "../shared/ui.jsx";
 import Sheet from "../shared/Sheet.jsx";
 import { Icon } from "./icons.jsx";
@@ -24,6 +21,12 @@ import { loadQueue } from "./queueBoot.js";
 import { ownedSlots } from "./albumText.js";
 import { fetchArtist } from "./artistApi.js";
 import ArtistPopulares from "./ArtistPopulares.jsx";
+import ArtistMine from "../listen/ArtistMine.jsx";
+import SimilarArtists from "../listen/SimilarArtists.jsx";
+
+/* La ficha local de siempre (sin catalogo) los pide de aqui: asi no hacen un
+   chunk aparte. */
+export { SimilarArtists };
 import { MenuSurface } from "./ResultMenu.jsx";
 import { useResultPlayback } from "./resultPlayback.js";
 import { queueStore } from "./queueStore.js";
@@ -189,7 +192,10 @@ function DiscographySheet({ artist, data, entries, anchor, onClose }) {
   );
 }
 
-export function ArtistPage({ view, active }) {
+/* `localId`: el artista de la biblioteca cuya ficha es esta pagina (Tu
+   biblioteca la abre con el suyo). `onUnavailable`: sin discos, quien llama
+   pinta su ficha; un fallo de red se queda aqui con «Reintentar». */
+export function ArtistPage({ view, active, localId, onUnavailable }) {
   const nav = useNav();
   const { model, ctx } = useListen();
   const show = useShow();
@@ -223,6 +229,8 @@ export function ArtistPage({ view, active }) {
     for (const s of SECTIONS) for (const r of data[s.key] || []) out.set(r.id, albumOwnership(r, model.entries));
     return out;
   }, [data, model.entries]);
+  /* Lo que ya tienes de este artista va dentro de la pagina. */
+  const mine = data ? model.index.artists.find((a) => a.id === (localId ?? artistId({ artist: data.name }))) : null;
   const hero = useMemo(() => (data ? artistHero(data, data.name, model.entries) : ""), [data, model.entries]);
   /* El disco puesto va en rosa en su tarjeta, como en el resto de la app. */
   const queued = useEngine((s) => s.source);
@@ -243,11 +251,17 @@ export function ArtistPage({ view, active }) {
   const artistGroups = [
     {
       label: "Artista",
-      items: [{ kind: "discography", icon: "DownloadSimple", text: "Descargar discografía…" }],
+      items: [
+        { kind: "discography", icon: "DownloadSimple", text: "Descargar discografía…" },
+        /* La foto de tu biblioteca: la de la portada de aqui y la de sus tarjetas. */
+        ...(mine ? [{ kind: "photo", icon: "UploadSimple", text: "Cambiar foto" }] : []),
+      ],
     },
   ];
   const pickArtistMenu = (kind) => {
     const anchor = menuAt?.anchor;
+    /* La hoja de la foto sustituye al menu: atras vuelve a la pagina. */
+    if (kind === "photo" && mine) return ctx.replaceArt(mine.id, "artist", mine.name, anchor, mine.name);
     nav.back();
     if (kind === "discography") nav.open({ type: "discsheet", anchor });
   };
@@ -277,8 +291,12 @@ export function ArtistPage({ view, active }) {
 
   const art = data?.artwork_url ? thumbUrl(data.artwork_url) : undefined;
   const tint = useHeaderTint(coverTone(data?.name, ""), art);
+  const empty = state.status === "ok" && !SECTIONS.some((s) => data[s.key]?.length);
+  useEffect(() => {
+    if (empty) onUnavailable?.();
+  }, [empty]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (state.status === "loading") {
+  if (state.status === "loading" || (empty && onUnavailable)) {
     return (
       <div className="apage apage--msg" aria-busy="true">
         <p className="sr-only">Cargando el artista…</p>
@@ -296,18 +314,13 @@ export function ArtistPage({ view, active }) {
   }
 
   const groups = SECTIONS.map((s) => ({ ...s, items: data[s.key] || [] }));
-  if (!groups.some((g) => g.items.length)) {
+  if (empty) {
     return (
       <div className="apage apage--msg">
         <p>No hay discos de {data.name} en iTunes.</p>
       </div>
     );
   }
-
-  /* Lo que ya tienes de este artista: su ficha de la biblioteca. */
-  const localId = artistId({ artist: data.name });
-  const mine = model.index.artists.find((a) => a.id === localId);
-  const mineKeys = mine?.entries.map((e) => e.key);
 
   const top = nav.stack.at(-1);
   const sheet = top?.type === "discsheet" ? top : null;
@@ -327,7 +340,7 @@ export function ArtistPage({ view, active }) {
         onMore={(el) => nav.open({ type: "downmenu", kind: "artist", anchor: el })}
       />
       <header className="aphero">
-        <Cover tone={coverTone(data.name, "")} label={data.name} src={art} className="acv apcv acv--round" />
+        <Cover tone={coverTone(data.name, "")} label={data.name} src={art} target={mine?.id} className="acv apcv acv--round" />
         <div className="aphero__t">
           <h1 ref={titleRef} tabIndex={-1}>{data.name}</h1>
           <MetaLine who="Artista" parts={[hero]} />
@@ -340,20 +353,6 @@ export function ArtistPage({ view, active }) {
         <PlayActions disabled />
       )}
 
-      {mine && (
-        <button
-          type="button"
-          className="apown"
-          onClick={() => nav.open({ type: "artist", id: mine.id, name: mine.name })}
-        >
-          <Mosaic
-            tones={mosaicTones(mineKeys, model.byKey)}
-            srcs={mosaicSources(mineKeys, model.byKey, null, keyUrl)}
-          />
-          <span>Tus canciones de {data.name}</span>
-          <span className="apown__n">({mine.entries.length})</span>
-        </button>
-      )}
 
       <ArtistPopulares
         name={data.name}
@@ -362,6 +361,8 @@ export function ArtistPage({ view, active }) {
         query={view.name || data.name}
         onSongs={setPopulares}
       />
+
+      {mine && <ArtistMine key={mine.id} mine={mine} active={active} />}
 
       {groups.filter((g) => g.items.length).map((g) => (
         <section className="aps" key={g.key} aria-labelledby={`aph-${g.key}`}>
@@ -400,6 +401,8 @@ export function ArtistPage({ view, active }) {
           </div>
         </section>
       ))}
+
+      {mine && <SimilarArtists name={mine.name} entries={model.entries} />}
 
       {sheet && (
         <DiscographySheet

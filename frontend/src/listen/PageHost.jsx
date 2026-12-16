@@ -1,5 +1,6 @@
 import { useListen } from "./ListenProvider.jsx";
 import DetailPage from "./Detail.jsx";
+import ArtistHub from "./ArtistHub.jsx";
 import { AllPage, LibraryPage } from "./Pages.jsx";
 import { viewKey } from "../app/navigation.js";
 import "../shared/chips.css";
@@ -48,6 +49,19 @@ export default function PageHost({ view, tab, active, results }) {
         check={model.check}
         active={active}
         ctx={ctx}
+      />
+    );
+  } else if (view.type === "artist") {
+    /* El artista es la pagina del catalogo con lo tuyo dentro; su ficha de
+       la biblioteca solo queda cuando el catalogo no lo tiene. */
+    const detail = <DetailPage view={view} storage={model.storage} {...common} />;
+    page = (
+      <ArtistHub
+        key={key}
+        view={view}
+        active={active}
+        group={model.index.artists.find((a) => a.id === view.id)}
+        fallback={detail}
       />
     );
   } else {
