@@ -327,7 +327,11 @@ class UpdateInstaller(
         // (UpdateRelauncher) to know it should open itself again. Stamped here,
         // not at the commit: the user may have taken a while to come back.
         prefs.edit().putLong(KEY_RELAUNCH_AT, System.currentTimeMillis()).apply()
-        app.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        // CLEAR_TASK: an earlier confirmation left behind would otherwise just be
+        // brought to the front, and its buttons answer for a dead session.
+        app.startActivity(
+            confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
+        )
     }
 
     private fun emit(phase: String, progress: Double, failure: UpdateChecks.Failure? = null) {
