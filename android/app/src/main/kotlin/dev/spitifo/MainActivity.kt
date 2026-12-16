@@ -178,6 +178,11 @@ class MainActivity : ComponentActivity() {
         driveAuth.onResume()
     }
 
+    override fun onPause() {
+        updater.onAppPaused()
+        super.onPause()
+    }
+
     @Deprecated("Deprecated in Java")
     @Suppress("DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {

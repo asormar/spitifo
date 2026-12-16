@@ -10,6 +10,8 @@ import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.util.Log
 import java.io.File
@@ -17,7 +19,6 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
 import java.security.MessageDigest
-import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Updates the app from its own GitHub release: downloads the APK, checks it and
@@ -36,7 +37,9 @@ import java.util.concurrent.atomic.AtomicBoolean
  *  4. [UpdateChecks.verify]: same package, same signer (the release key's SHA-1
  *     in release builds), versionCode newer than the running one;
  *  5. the APK is streamed into a PackageInstaller session and the file deleted;
- *     the system shows its confirmation and replaces the app.
+ *     the system shows its confirmation and replaces the app. The confirmation
+ *     waits for the app to be on screen; [UpdateFlow] owns that and every other
+ *     way the run can end.
  *
  * The downloaded file never outlives the call: it is deleted as soon as the
  * installer has its own copy, and on every failure.
@@ -51,9 +54,11 @@ class UpdateInstaller(
     @Volatile
     var sink: ((String, Double, String?) -> Unit)? = null
 
-    private val running = AtomicBoolean(false)
-    @Volatile
-    private var startedAt = 0L
+    private val main = Handler(Looper.getMainLooper())
+    private val flow = UpdateFlow(
+        after = { delayMs, block -> main.postDelayed(block, delayMs) },
+        emit = ::emit,
+    )
 
     private val dir: File get() = File(app.cacheDir, "update")
     private val prefs get() = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -71,32 +76,27 @@ class UpdateInstaller(
         val digest = UpdateChecks.normalizeSha256(sha256)
         if (!urlPolicy(url) || digest == null || UpdateChecks.versionCodeOf(version) == null) {
             Log.w(TAG, "update refused: bad arguments")
-            emit(PHASE_ERROR, 0.0, UpdateChecks.Failure.OTHER)
+            if (!flow.running) emit(PHASE_ERROR, 0.0, UpdateChecks.Failure.OTHER)
             return
         }
-        val stale = System.currentTimeMillis() - startedAt > STALE_MS
-        if (!running.compareAndSet(false, true)) {
-            if (!stale) return // one at a time: the page is already following it
-            startedAt = 0L
-        }
-        startedAt = System.currentTimeMillis()
-        emit(PHASE_DOWNLOAD, 0.0)
+        // One at a time: a second request joins the run that is going.
+        if (!flow.begin()) return
         if (!app.packageManager.canRequestPackageInstalls()) {
             // First time: the system asks in its own settings screen, and we pick
             // the update up again in onAppResumed (or after a restart of the app).
             prefs.edit()
                 .putString(KEY_URL, url).putString(KEY_SHA, digest).putString(KEY_VERSION, version)
                 .putLong(KEY_AT, System.currentTimeMillis()).apply()
-            running.set(false)
             try {
                 app.startActivity(
                     Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${app.packageName}"))
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                 )
+                flow.end(null)
             } catch (e: Exception) {
                 Log.w(TAG, "cannot open the unknown-apps screen", e)
                 prefs.edit().clear().apply()
-                emit(PHASE_ERROR, 0.0, UpdateChecks.Failure.OTHER)
+                flow.end(UpdateChecks.Failure.OTHER)
             }
             return
         }
@@ -109,6 +109,8 @@ class UpdateInstaller(
      * declined. A request older than [PENDING_MS] is a leftover and is dropped.
      */
     fun onAppResumed() {
+        // A confirmation that was waiting for the app to be on screen opens now.
+        flow.resumed()
         val p = prefs
         val url = p.getString(KEY_URL, null) ?: return
         val sha = p.getString(KEY_SHA, "") ?: ""
@@ -123,11 +125,12 @@ class UpdateInstaller(
         }
     }
 
+    fun onAppPaused() = flow.paused()
+
     // ---------------------------------------------------------------- the run
 
     private fun run(url: String, sha256: String, version: String) {
         var apk: File? = null
-        var handedOver = false
         try {
             dir.deleteRecursively()
             dir.mkdirs()
@@ -135,31 +138,28 @@ class UpdateInstaller(
             val digest = download(url, apk)
             if (digest != sha256) {
                 Log.w(TAG, "update refused: checksum mismatch")
-                fail(UpdateChecks.Failure.CHECKSUM)
+                flow.end(UpdateChecks.Failure.CHECKSUM)
                 return
             }
-            emit(PHASE_VERIFY, 0.0)
+            flow.progress(PHASE_VERIFY, 0.0)
             val problem = verify(apk, version)
             if (problem != null) {
                 Log.w(TAG, "update refused: ${problem.code}")
-                fail(problem)
+                flow.end(problem)
                 return
             }
-            emit(PHASE_VERIFY, 1.0)
+            flow.progress(PHASE_VERIFY, 1.0)
             commit(apk)
-            handedOver = true
         } catch (e: IOException) {
             Log.w(TAG, "update download failed", e)
-            fail(UpdateChecks.Failure.NETWORK)
+            flow.end(UpdateChecks.Failure.NETWORK)
         } catch (e: Exception) {
             Log.w(TAG, "update failed", e)
-            fail(UpdateChecks.Failure.OTHER)
+            flow.end(UpdateChecks.Failure.OTHER)
         } finally {
             // The installer has its own copy by now (or there is nothing to keep).
             apk?.delete()
             dir.delete()
-            // After a hand-over the status receiver is what ends the run.
-            if (!handedOver) running.set(false)
         }
     }
 
@@ -204,14 +204,14 @@ class UpdateInstaller(
                                 val p = done.toDouble() / total
                                 if (p - lastShown >= 0.01) {
                                     lastShown = p
-                                    emit(PHASE_DOWNLOAD, p)
+                                    flow.progress(PHASE_DOWNLOAD, p)
                                 }
                             }
                         }
                     }
                 }
                 if (total > 0 && done != total) throw IOException("truncated download")
-                emit(PHASE_DOWNLOAD, 1.0)
+                flow.progress(PHASE_DOWNLOAD, 1.0)
                 return md.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
             } finally {
                 conn.disconnect()
@@ -258,7 +258,8 @@ class UpdateInstaller(
         val id = installer.createSession(params)
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
-                onStatus(this, intent)
+                // A late answer about an earlier session is not about this run.
+                if (intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, id) == id) onStatus(intent)
             }
         }
         try {
@@ -279,10 +280,16 @@ class UpdateInstaller(
                     Intent(ACTION_STATUS).setPackage(app.packageName),
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
                 )
-                emit(PHASE_INSTALL, 0.0)
-                // The replace kills this process: the new version reads this
-                // flag (UpdateRelauncher) to know it should open itself again.
-                prefs.edit().putLong(KEY_RELAUNCH_AT, System.currentTimeMillis()).apply()
+                // Before the commit, so no answer can get ahead of it.
+                flow.committed { failure ->
+                    runCatching { app.unregisterReceiver(receiver) }
+                    // Declined or failed: the app is still here, nobody has to
+                    // reopen it, and the session is of no more use.
+                    if (failure != null) {
+                        prefs.edit().remove(KEY_RELAUNCH_AT).apply()
+                        runCatching { installer.abandonSession(id) }
+                    }
+                }
                 session.commit(pending.intentSender)
             }
         } catch (e: Exception) {
@@ -294,7 +301,7 @@ class UpdateInstaller(
     }
 
     /** What the system installer reports back: ask the user, finish, or fail. */
-    private fun onStatus(receiver: BroadcastReceiver, intent: Intent) {
+    private fun onStatus(intent: Intent) {
         val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
         Log.i(TAG, "installer status $status ${intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)}")
         when (status) {
@@ -302,30 +309,26 @@ class UpdateInstaller(
                 // The system's own confirmation screen (it is what asks the user).
                 @Suppress("DEPRECATION")
                 val confirm = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
-                try {
-                    app.startActivity(confirm?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                    emit(PHASE_INSTALL, 0.5)
-                } catch (e: Exception) {
-                    Log.w(TAG, "cannot show the install confirmation", e)
-                    finish(receiver, UpdateChecks.Failure.OTHER)
+                if (confirm == null) {
+                    flow.end(UpdateChecks.Failure.OTHER)
+                } else {
+                    flow.confirmationReady { ask(confirm) }
                 }
             }
-            PackageInstaller.STATUS_SUCCESS -> finish(receiver, null)
-            PackageInstaller.STATUS_FAILURE_ABORTED -> finish(receiver, UpdateChecks.Failure.CANCELLED)
-            PackageInstaller.STATUS_FAILURE_CONFLICT -> finish(receiver, UpdateChecks.Failure.SIGNATURE)
-            else -> finish(receiver, UpdateChecks.Failure.OTHER)
+            PackageInstaller.STATUS_SUCCESS -> flow.end(null)
+            PackageInstaller.STATUS_FAILURE_ABORTED -> flow.end(UpdateChecks.Failure.CANCELLED)
+            PackageInstaller.STATUS_FAILURE_CONFLICT -> flow.end(UpdateChecks.Failure.SIGNATURE)
+            else -> flow.end(UpdateChecks.Failure.OTHER)
         }
     }
 
-    private fun finish(receiver: BroadcastReceiver, failure: UpdateChecks.Failure?) {
-        // Declined or failed: the app is still here, nobody has to reopen it.
-        if (failure != null) prefs.edit().remove(KEY_RELAUNCH_AT).apply()
-        runCatching { app.unregisterReceiver(receiver) }
-        running.set(false)
-        if (failure != null) emit(PHASE_ERROR, 0.0, failure)
+    private fun ask(confirm: Intent) {
+        // The replace kills this process: the new version reads this flag
+        // (UpdateRelauncher) to know it should open itself again. Stamped here,
+        // not at the commit: the user may have taken a while to come back.
+        prefs.edit().putLong(KEY_RELAUNCH_AT, System.currentTimeMillis()).apply()
+        app.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
-
-    private fun fail(failure: UpdateChecks.Failure) = emit(PHASE_ERROR, 0.0, failure)
 
     private fun emit(phase: String, progress: Double, failure: UpdateChecks.Failure? = null) {
         sink?.invoke(phase, progress.coerceIn(0.0, 1.0), failure?.code)
@@ -350,7 +353,7 @@ class UpdateInstaller(
         const val PHASE_ERROR = "error"
         private const val ACTION_STATUS = "dev.spitifo.UPDATE_STATUS"
         private const val MAX_REDIRECTS = 5
-        /** A run with no end in sight (the dialog was ignored) stops blocking after this. */
+        /** How long after the confirmation the new version still opens itself. */
         private const val STALE_MS = 15L * 60 * 1000
         /** How long a request waits for the user to grant "install unknown apps". */
         private const val PENDING_MS = 10L * 60 * 1000
