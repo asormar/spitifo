@@ -239,6 +239,20 @@ describe("volver a una pestana con paginas abiertas", () => {
     expect(s.web.window.location.search).toBe("?view=library");
   });
 
+  it("olvidar una lista borrada la saca de la pila de otra pestana", () => {
+    const s = start("?view=library");
+    const list = { type: "list", id: "p1" };
+    s.run((nav) => nav.open(list));
+    s.run((nav) => nav.open({ type: "lmenu", key: "p1" }));
+    s.run((nav) => nav.open(artist));
+    s.run((nav) => nav.goTab("search"));
+    s.run((nav) => nav.open(album));
+    s.run((nav) => nav.forget(list));
+    expectAligned(s, [album]);
+    s.run((nav) => nav.goTab("library"));
+    expectAligned(s, [artist]);
+  });
+
   it("cambiar a una pestana que no se habia abierto la monta", () => {
     const s = start("?view=library");
     expect(s.nav.visited.has("home")).toBe(false);

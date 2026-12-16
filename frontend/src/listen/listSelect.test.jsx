@@ -15,7 +15,7 @@ import { fakeDom, tap } from "../shared/fakeDom.testkit.js";
    lista, no en la barra de canciones (mueve la lista entera, no las elegidas).
    M3: la página no tiene selección ni barra propias: son las de la app. */
 const nav = vi.hoisted(() => ({
-  stack: [], page: null, back: vi.fn(), pop: vi.fn(), goTab: vi.fn(), goTo: vi.fn(),
+  stack: [], page: null, back: vi.fn(), pop: vi.fn(), forget: vi.fn(), goTab: vi.fn(), goTo: vi.fn(),
 }));
 const show = vi.hoisted(() => vi.fn());
 vi.mock("../player/useEngine.js", () => ({
@@ -25,7 +25,7 @@ vi.mock("../player/useEngine.js", () => ({
 vi.mock("../app/useNav.js", () => ({
   useNav: () => ({
     stack: nav.stack, getStack: () => nav.stack, tab: "library", pageOf: () => nav.page, open: () => {},
-    goTab: nav.goTab, goTo: nav.goTo, back: nav.back, pop: nav.pop,
+    goTab: nav.goTab, goTo: nav.goTo, back: nav.back, pop: nav.pop, forget: nav.forget,
   }),
 }));
 vi.mock("../app/crossMode.js", () => ({ backToLabel: () => "Volver", crossGo: () => {}, jumpFromSheet: () => {} }));
@@ -331,6 +331,20 @@ describe("menú de una lista del riel", () => {
     ];
     await draw(list, "Borrar lista");
     expect(nav.pop).toHaveBeenLastCalledWith(1);
+  });
+
+  /* La lista puede estar abierta en la pila de otra pestaña. */
+  it("borrar, desde el riel o desde la página, la saca de las otras pestañas", async () => {
+    vi.spyOn(playlists, "drop").mockReturnValue(undefined);
+    nav.stack = [{ type: "rlmenu", key: "p1" }];
+    await draw(list, "Borrar lista");
+    expect(nav.forget).toHaveBeenLastCalledWith({ type: "list", id: "p1" });
+    await act(() => render(null, dom.root));
+    nav.forget.mockClear();
+    nav.stack = [{ type: "list", id: "p1" }, { type: "lmenu", key: "p1", anchor: null }];
+    await mount();
+    await act(() => tap(button((b) => b.textContent.trim() === "Borrar lista")));
+    expect(nav.forget).toHaveBeenLastCalledWith({ type: "list", id: "p1" });
   });
 
   /* En móvil no hay riel: se borra desde el menú de la propia página. */
