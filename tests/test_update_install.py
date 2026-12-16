@@ -499,7 +499,7 @@ def test_se_lanza_con_ruta_absoluta_sin_shell(monkeypatch, tmp_path):
         assert visto["kwargs"]["creationflags"] & 0x01000000  # sale del trabajo del shell
 
 
-def test_si_no_puede_salir_del_trabajo_lanza_igual(monkeypatch, tmp_path):
+def test_si_no_puede_salir_del_trabajo_no_lanza(monkeypatch, tmp_path):
     if os.name != "nt":
         pytest.skip("solo Windows")
     llamadas = []
@@ -514,8 +514,10 @@ def test_si_no_puede_salir_del_trabajo_lanza_igual(monkeypatch, tmp_path):
     monkeypatch.setattr(ui.subprocess, "Popen", Falso)
     instalador = tmp_path / NOMBRE
     instalador.write_bytes(CONTENIDO)
-    ui._launch(instalador)
-    assert len(llamadas) == 2 and not llamadas[1] & 0x01000000
+    with pytest.raises(ui._Fail) as fallo:
+        ui._launch(instalador)
+    assert fallo.value.code == "other"
+    assert len(llamadas) == 1  # ni un segundo intento dentro del trabajo
 
 
 def test_lanzar_un_instalador_que_no_existe_falla(monkeypatch, tmp_path):

@@ -296,11 +296,9 @@ def _launch(installer: Path) -> subprocess.Popen:
             return subprocess.Popen(args, creationflags=detached | breakaway,
                                     **kwargs)
         except OSError as exc:
-            # El trabajo del shell no admite salirse (shell antiguo o
-            # contenedor ajeno): se lanza igual, pero sin garantia.
-            log.warning("update: sin CREATE_BREAKAWAY_FROM_JOB (%s)", exc)
-        subprocess.Popen(args, creationflags=detached, **kwargs)
-        return
+            # Un trabajo ajeno no deja salirse. Dentro de el, cerrar la app
+            # mataria al instalador a medias: mejor fallar y no cerrar nada.
+            raise _Fail(ERR_OTHER, f"no se pudo lanzar el instalador: {exc}") from exc
     return subprocess.Popen(args, **kwargs)  # pragma: no cover - solo Windows en uso
 
 
