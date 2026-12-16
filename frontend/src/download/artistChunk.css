@@ -393,3 +393,8 @@
   transform: translateY(calc(var(--sp-2) * -1));
   transition: opacity var(--t-quick) var(--ease), transform var(--t-quick) var(--ease);
 }
+
+/* «Ver más» de «En tu biblioteca»: a la izquierda, bajo las filas. */
+.apmine__all {
+  align-self: flex-start;
+}

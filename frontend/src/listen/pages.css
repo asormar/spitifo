@@ -141,12 +141,6 @@
   margin-top: var(--sp-3);
 }
 
-/* «Ver en el catálogo» sale bajo las acciones de la ficha de Escuchar. */
-.amore {
-  align-self: flex-start;
-  margin-top: var(--sp-1);
-}
-
 /* Un similar lleva debajo el genero que comparte. */
 .chip--why {
   flex-direction: column;

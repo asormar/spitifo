@@ -39,10 +39,11 @@ describe("pedido de busqueda", () => {
       "download/ResultRow.jsx": [false],
       "app/TopBar.jsx": [true, true],
       "discover/DiscoverView.jsx": [false],
-      "listen/Detail.jsx": [false, false, false],
+      "listen/Detail.jsx": [false],
       "listen/LibraryScreen.jsx": [true],
       "listen/ListenProvider.jsx": [false],
       "listen/SearchResults.jsx": [true],
+      "listen/SimilarArtists.jsx": [false],
       "onboarding/FirstRunCard.jsx": [false],
       "player/NowCards.jsx": [false],
     });
