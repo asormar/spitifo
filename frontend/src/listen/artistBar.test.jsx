@@ -5,11 +5,11 @@ import DetailPage from "./Detail.jsx";
 import { buildIndex } from "./home.js";
 import { normalizeLibrary } from "./library.js";
 import { takeSearch } from "../download/searchRequest.js";
-import { fakeDom, tap } from "../shared/fakeDom.testkit.js";
+import { deferred, fakeDom, tap } from "../shared/fakeDom.testkit.js";
 
 /* R49: la ficha de artista tiene la barra fija de las listas con volver, el
    nombre y un play; «Ver todo» de Álbumes enseña solo los de ese artista. */
-const fake = vi.hoisted(() => ({ engine: {}, open: null, playGroup: null, link: undefined, crossGo: null, goTab: null }));
+const fake = vi.hoisted(() => ({ engine: {}, open: null, playGroup: null, link: undefined, crossGo: null, goTab: null, artistLink: null }));
 
 vi.mock("../player/useEngine.js", () => ({
   useEngine: (selector) => selector(fake.engine),
@@ -23,7 +23,10 @@ vi.mock("../app/crossMode.js", () => ({
   crossGo: (_, view, origin) => fake.crossGo(view, origin),
   jumpFromSheet: () => {},
 }));
-vi.mock("../download/artistLink.js", () => ({ peekArtistLink: () => fake.link }));
+vi.mock("../download/artistLink.js", () => ({
+  peekArtistLink: () => fake.link,
+  artistLinkFor: (...args) => fake.artistLink(...args),
+}));
 vi.mock("../download/artistChunk.js", () => ({
   loadArtistChunk: () => Promise.reject(new Error("sin chunk")),
 }));
@@ -55,6 +58,7 @@ beforeEach(() => {
   fake.link = undefined;
   fake.crossGo = vi.fn();
   fake.goTab = vi.fn();
+  fake.artistLink = () => Promise.resolve(null);
   dom = fakeDom();
   vi.stubGlobal("document", dom.document);
   vi.stubGlobal("window", Object.assign(new EventTarget(), { scrollY: 0 }));
@@ -71,10 +75,10 @@ afterEach(async () => {
 const ctx = () => ({
   open: fake.open, playGroup: fake.playGroup, back() {}, show() {}, song: () => null, hideKeys() {},
 });
-const detail = (view) =>
+const detail = (view, active = true) =>
   render(
     <DetailPage view={view} index={index} byKey={byKey} savedById={new Map()}
-      lists={[]} listsReady storage="este dispositivo" active ctx={ctx()} />,
+      lists={[]} listsReady storage="este dispositivo" active={active} ctx={ctx()} />,
     dom.root
   );
 const scrollTo = (y) => act(() => {
@@ -131,22 +135,86 @@ describe("la ficha de artista tiene barra fija con play", () => {
   });
 
   it("«Ver en el catálogo» sin enlace resuelto busca el nombre en Buscar", async () => {
+    fake.artistLink = () => Promise.resolve(null);
     await act(() => detail({ type: "artist", id: rosalia.id }));
     takeSearch();
     const btn = buttons().find((b) => b.textContent.trim() === "Ver en el catálogo");
     expect(btn).toBeTruthy();
-    act(() => tap(btn));
+    await act(async () => {
+      tap(btn);
+      await Promise.resolve();
+    });
     expect(fake.goTab).toHaveBeenCalledWith("search", { root: true });
     expect(takeSearch()).toEqual({ text: "ROSALÍA", remember: false });
     expect(fake.crossGo).not.toHaveBeenCalled();
   });
 
   it("«Ver en el catálogo» con enlace resuelto abre la página del catálogo", async () => {
+    const asked = [];
+    fake.artistLink = (...args) => { asked.push(args); return Promise.resolve(null); };
     fake.link = { type: "itunesartist", id: 7, name: "ROSALÍA" };
     await act(() => detail({ type: "artist", id: rosalia.id }));
     const btn = buttons().find((b) => b.textContent.trim() === "Ver en el catálogo");
     act(() => tap(btn));
     expect(fake.crossGo).toHaveBeenCalledWith(fake.link, { tab: "library", label: "ROSALÍA" });
     expect(fake.goTab).not.toHaveBeenCalled();
+    expect(asked).toEqual([]);
+  });
+
+  it("«Ver en el catálogo» espera al enlace con el botón ocupado y abre el catálogo", async () => {
+    const pending = deferred();
+    const asked = [];
+    fake.artistLink = (...args) => { asked.push(args); return pending.promise; };
+    await act(() => detail({ type: "artist", id: rosalia.id }));
+    const btn = buttons().find((b) => b.textContent.trim() === "Ver en el catálogo");
+    act(() => tap(btn));
+    expect(asked).toHaveLength(1);
+    expect(asked[0][0]).toBe("ROSALÍA");
+    const busy = buttons().find((b) => b.textContent.trim() === "Ver en el catálogo");
+    expect(busy.attrs.disabled).toBeDefined();
+    expect(busy.attrs["aria-busy"]).toBe("true");
+    const view = { type: "itunesartist", id: 9, name: "ROSALÍA" };
+    await act(async () => {
+      pending.resolve(view);
+      await pending.promise;
+    });
+    expect(fake.crossGo).toHaveBeenCalledWith(view, { tab: "library", label: "ROSALÍA" });
+    expect(fake.goTab).not.toHaveBeenCalled();
+    const done = buttons().find((b) => b.textContent.trim() === "Ver en el catálogo");
+    expect(done.attrs.disabled).toBeUndefined();
+    expect(done.attrs["aria-busy"]).toBeUndefined();
+  });
+
+  it("ignores a late link response if the tab is no longer active", async () => {
+    const pending = deferred();
+    fake.artistLink = () => pending.promise;
+    await act(() => detail({ type: "artist", id: rosalia.id }));
+    const btn = buttons().find((b) => b.textContent.trim() === "Ver en el catálogo");
+    act(() => tap(btn));
+    await act(() => detail({ type: "artist", id: rosalia.id }, false));
+    await act(async () => {
+      pending.resolve({ type: "itunesartist", id: 9, name: "ROSALÍA" });
+      await pending.promise;
+    });
+    expect(fake.crossGo).not.toHaveBeenCalled();
+    expect(fake.goTab).not.toHaveBeenCalled();
+  });
+
+  it("ignores a late link response if the page changed to another artist", async () => {
+    const pending = deferred();
+    fake.artistLink = () => pending.promise;
+    await act(() => detail({ type: "artist", id: rosalia.id }));
+    const btn = buttons().find((b) => b.textContent.trim() === "Ver en el catálogo");
+    act(() => tap(btn));
+    const bad = index.artists.find((a) => a.name === "Bad Bunny");
+    await act(() => detail({ type: "artist", id: bad.id }));
+    await act(async () => {
+      pending.resolve(null);
+      await pending.promise;
+    });
+    expect(fake.crossGo).not.toHaveBeenCalled();
+    expect(fake.goTab).not.toHaveBeenCalled();
+    const done = buttons().find((b) => b.textContent.trim() === "Ver en el catálogo");
+    expect(done.attrs.disabled).toBeUndefined();
   });
 });
