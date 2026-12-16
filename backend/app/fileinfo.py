@@ -164,9 +164,22 @@ def _video_id_de_url(url: object) -> str:
     return ""
 
 
+def _formato_ytdlp(src_file: object) -> str:
+    """De un archivo de yt-dlp, lo unico que es identidad: su extension.
+
+    El resto del nombre lo sanea yt-dlp, que se actualiza solo: si cambia un
+    caracter, el mismo video dejaria de coincidir con su registro y entraria
+    otra vez con sufijo. Se aplica tambien a lo ya guardado, que trae el
+    nombre entero.
+    """
+    nombre = _identity_text(src_file)
+    _, punto, ext = nombre.rpartition(".")
+    return f".{ext.lower()}" if punto else nombre
+
+
 def ytdlp_identity(track, *, video_id: object = None,
                    src_file: object = None) -> tuple[str, str, str]:
-    """Identidad estable de una descarga por yt-dlp: `("youtube", id, archivo)`.
+    """Identidad estable de una descarga por yt-dlp: `("youtube", id, formato)`.
 
     El id manda el del video (`info["id"]` o la URL pedida), porque dos
     fichas distintas pueden resolver al mismo video y dos videos distintos
@@ -178,7 +191,7 @@ def ytdlp_identity(track, *, video_id: object = None,
         vid = _video_id_de_url(_extra_de(track).get("webpage_url"))
     if not vid:
         vid = _identity_text(getattr(track, "source_id", ""))
-    return ("youtube", vid, _identity_text(src_file))
+    return ("youtube", vid, _formato_ytdlp(src_file))
 
 
 def record_identity(record: dict | None) -> tuple[str, str, str] | None:
@@ -193,8 +206,10 @@ def record_identity(record: dict | None) -> tuple[str, str, str] | None:
     src_file = record.get("src_file")
     if src_id is None and src_file is None:
         return None
-    return (_identity_text(record.get("file")), _identity_text(src_id),
-            _identity_text(src_file))
+    fuente = _identity_text(record.get("file"))
+    archivo = (_formato_ytdlp(src_file) if fuente == "youtube"
+               else _identity_text(src_file))
+    return (fuente, _identity_text(src_id), archivo)
 
 
 def clean_record(raw: object) -> dict | None:
@@ -354,8 +369,7 @@ def record_for_ytdlp(track, size: int, now: float, *, query: str | None,
         score = round(similarity(query, video), 2)
         verdict = identify_verdict(query, video)[0]
     meta = "itunes" if from_itunes else "youtube"
-    _fuente, src_id, identidad_file = ytdlp_identity(
-        track, video_id=video_id, src_file=src_file)
+    _fuente, src_id, _formato = ytdlp_identity(track, video_id=video_id)
     return clean_record({
         "verdict": verdict, "at": int(now), "bytes": size,
         "meta": meta, "file": "youtube",
@@ -363,7 +377,7 @@ def record_for_ytdlp(track, size: int, now: float, *, query: str | None,
         "file_url": video_url,
         "title": track.title, "artist": track.artist,
         "real": video, "real_by": "video" if video else None, "score": score,
-        "src_id": src_id, "src_file": identidad_file,
+        "src_id": src_id, "src_file": _identity_text(src_file),
     })
 
 

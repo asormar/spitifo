@@ -214,6 +214,7 @@ export function RailMenu({ top }) {
       const page = pageOf(nav.stack);
       nav.pop(popThroughPage(nav.stack, page?.type === "list" && page.id === pl.id ? page : null));
       playlists.drop(pl.id, ctx.show);
+      nav.forget({ type: "list", id: pl.id });
       return;
     }
     nav.back();

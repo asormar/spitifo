@@ -137,6 +137,17 @@ describe("la tarjeta de version nueva", () => {
     expect(android.installUpdate).toHaveBeenCalledTimes(1);
   });
 
+  it("una confirmación pendiente se vuelve a abrir sin descargar", async () => {
+    await mount();
+    await act(() => tap(button("Actualizar")));
+    await progress({ phase: "confirm", progress: 0.5 });
+    expect(text()).toContain("Falta tu confirmación");
+    await act(() => tap(button("Instalar")));
+    expect(android.installUpdate).toHaveBeenCalledTimes(2);
+    expect(text()).toContain("Lista para instalar");
+    expect(text()).not.toContain("Descargando");
+  });
+
   it("cancelar en Android vuelve al aviso", async () => {
     await mount();
     await act(() => tap(button("Actualizar")));

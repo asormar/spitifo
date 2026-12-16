@@ -59,8 +59,9 @@ export default function UpdateCard({ delay = ASK_MS }) {
     }
     setInfo(null);
   };
-  const go = () => {
-    setSt({ phase: "download", progress: 0 });
+  /* Desde «confirm», Android reabre su ventana con lo ya descargado. */
+  const go = (phase = "download") => {
+    setSt({ phase, progress: 0 });
     install(info);
   };
   const cell = navigator.connection?.type === "cellular";
@@ -72,7 +73,7 @@ export default function UpdateCard({ delay = ASK_MS }) {
   let title = "Hay una versión nueva";
   let sub = `spitifo ${v}${cell ? "" : ` · ${size} MB`}`;
   let text = KEEP;
-  let acts = ["Actualizar", go];
+  let acts = ["Actualizar", () => go()];
   if (phase === "download") {
     title = `Descargando la versión ${v}`;
     sub = `${mb((st.progress || 0) * info.asset.size)} de ${size} MB`;
@@ -91,6 +92,12 @@ export default function UpdateCard({ delay = ASK_MS }) {
       ? `Android te pedirá confirmación. spitifo se cerrará y la música se detendrá; al terminar, toca «Abrir». ${KEEP}`
       : `spitifo se cerrará y volverá a abrirse ya actualizada. La música se detiene mientras tanto. ${KEEP}`;
     acts = null;
+  } else if (phase === "confirm") {
+    icon = "CheckCircle";
+    title = "Falta tu confirmación";
+    sub = null;
+    text = `Android sigue esperando tu respuesta. Toca «Instalar» para volver a ver su ventana. ${KEEP}`;
+    acts = ["Instalar", () => go("install")];
   } else if (phase === "error") {
     const net = st?.error === "network";
     icon = bad || !net ? "Warning" : "WifiSlash";
@@ -101,7 +108,7 @@ export default function UpdateCard({ delay = ASK_MS }) {
       : net
         ? `Revisa tu conexión a internet y vuelve a intentarlo. ${KEEP}`
         : `Sigues en la versión ${info.current}. Vuelve a intentarlo más tarde. ${KEEP}`;
-    acts = [bad ? "Descargar de nuevo" : "Reintentar", go];
+    acts = [bad ? "Descargar de nuevo" : "Reintentar", () => go()];
   }
   const busy = phase === "download" || phase === "verify";
 

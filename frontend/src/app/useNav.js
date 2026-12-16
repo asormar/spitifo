@@ -14,6 +14,7 @@ import {
   screenTop,
   stackAfterPop,
   stackAt,
+  forgetPage,
   switchTab,
   viewKey,
   withStack,
@@ -241,6 +242,14 @@ export default function useNavController({ leaveNp, warm, onNavigate } = {}) {
         unwind(k, (lost) => (lost ? restamp(next) : mirror(next)));
       });
 
+    /* Borrado en otra parte: no cambia nada a la vista. */
+    const forget = (page) =>
+      act(() => {
+        const next = forgetPage(ref.current, page);
+        ref.current = next;
+        setNav(next);
+      });
+
     /* Sin argumentos porque se cablea como onClick. */
     const back = () => pop(1);
 
@@ -411,6 +420,7 @@ export default function useNavController({ leaveNp, warm, onNavigate } = {}) {
       open,
       back,
       pop,
+      forget,
       replace,
       goTab,
       goTo,

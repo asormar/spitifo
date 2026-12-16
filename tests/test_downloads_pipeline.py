@@ -337,7 +337,7 @@ def test_ytdlp_no_pisa_una_directa_de_igual_nombre(ytdlp, monkeypatch,
     yt = asyncio.run(ys.YtDlpSource().download(_numb(), "original"))
 
     sufijo = hashlib.sha1(
-        b"youtube/abc/Linkin Park - Numb.m4a").hexdigest()[:6]
+        b"youtube/abc/.m4a").hexdigest()[:6]
     assert yt["key"] == f"{_BASE} [{sufijo}].m4a"
     lib = tmp_path / "lib"
     assert (lib / directa["key"]).read_bytes() == contenido

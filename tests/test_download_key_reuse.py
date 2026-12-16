@@ -355,7 +355,7 @@ def test_la_reutilizacion_tambien_aplica_a_la_identidad_de_youtube(
     """La ruta de yt-dlp elige clave con la misma funcion: una identidad
     `youtube` que ya vive en un sufijo se reutiliza con la base libre."""
     env = _preparar("local", tmp_path, monkeypatch, storage_temporal, {})
-    identidad = ("youtube", "abc", "Numb.mp3")
+    identidad = ("youtube", "abc", ".mp3")
     sufijada = ("Linkin Park/Linkin Park - Numb "
                 f"[{_sufijo_nuevo(identidad)}].mp3")
     env.sembrar(sufijada, b"v" * 100)

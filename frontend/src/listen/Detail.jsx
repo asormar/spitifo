@@ -474,6 +474,7 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
   const top = isList && nav.stack.at(-1);
   const deleteList = () => {
     playlists.drop(pl.id, ctx.show);
+    nav.forget({ type: "list", id: pl.id });
     /* El menu y la pagina, y lo que haya entre medias (un Ajustes abierto). */
     const page = pageOf(nav.stack);
     nav.pop(popThroughPage(nav.stack, page?.type === "list" && page.id === pl.id ? page : null));

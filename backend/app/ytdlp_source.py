@@ -1730,7 +1730,11 @@ class YtDlpSource(Source):
                 key, _previo_yt = await _elegir_clave_publicacion(
                     destino, folder, stem, path.suffix,
                     publicando_identidad, path.stat().st_size, cancel,
-                    sin_registro="pisar")
+                    sin_registro="pisar",
+                    # el sufijo que salia cuando la identidad llevaba el
+                    # nombre entero, para las copias sin registro
+                    identidad_antigua=(
+                        f"youtube/{publicando_identidad[1]}/{path.name}"))
                 publicando_key = key
                 filename = key.rsplit("/", 1)[-1]
                 # Audio con ficha de iTunes: su portada en dos tamanos va junto
@@ -1845,7 +1849,10 @@ class YtDlpSource(Source):
                     "real_title": info_title or None,
                 }
             except BaseException as e:
-                if _es_cancel(e):
+                # Esperando la clave (reserva, stat o fileinfo) la
+                # cancelacion llega como `CancelledError`.
+                if _es_cancel(e) or (isinstance(e, asyncio.CancelledError)
+                                     and cancel.is_set()):
                     # La cancelacion no es un error de red: el job se cierra
                     # como "cancelled" y el progress hook ya aborto la bajada.
                     cancelado = True
