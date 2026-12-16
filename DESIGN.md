@@ -212,6 +212,8 @@ Breakpoints: 960px (PC) and 1280px (wide PC). They are defined once and shared b
 
 Touch targets are at least 48px in both directions on the phone, even when the visible shape is smaller.
 
+**Exception (M6, decided by the owner on 2026-12-15):** the artist and album links inside song rows and search results keep a touch area between 25px and 38px high, not 48px. They sit under the title, which plays the song, and a taller area would cover it. Artist and album stay reachable from the row's ⋯ menu as well.
+
 ### Named Rules
 **The Scale-Only Rule.** Every gap, padding and margin is a spacing token. A literal px spacing in component CSS is a bug. The same goes for colours, type sizes, radii, durations and curves: `frontend/src/shared/designLiterals.test.js` fails the build on any of them. A value with no token goes to `tokens.css`, between the markers of its zone when only one area uses it.
 
@@ -288,7 +290,7 @@ While music plays, the mini-player shows the cover as a record that turns once e
 - **Do** animate only `transform` and `opacity`, and keep every animation interruptible.
 - **Do** use pink only for sound (play, playing, playback progress, heart) and cobalt for every other accent.
 - **Do** set every size, gap, radius, duration and colour from a token.
-- **Do** keep touch targets at 48px or more on the phone.
+- **Do** keep touch targets at 48px or more on the phone (the only exception is the artist and album links in song rows, see Layout).
 - **Do** show the verdict in words on every row that has one.
 - **Do** test every motion on a mid-range Android profile before calling it done.
 

@@ -284,7 +284,8 @@ export function Cards({ cards, byKey, ctx, tag }) {
 
 /* Todas tus canciones: cuantas hay y donde estan, y cuantas se comprobaron
    (`check`, de checkedSummary: vacio si ninguna). El cuerpo abre la pagina
-   (`onOpen`); el boton rosa las baraja y, si se pide, uno suave las reproduce. */
+   (`onOpen`); el boton rosa las reproduce y uno suave las baraja, en el orden de la
+   cabecera de PC (F16). */
 export function AllSongs({ n, storage, check, onOpen, onPlay, onShuffle }) {
   const body = (
     <>
@@ -305,13 +306,11 @@ export function AllSongs({ n, storage, check, onOpen, onPlay, onShuffle }) {
       ) : (
         <div className="allsongs__main">{body}</div>
       )}
-      {onPlay && (
-        <button type="button" className="cbtn cbtn--soft allsongs__play" aria-label="Reproducir todo" onClick={onPlay}>
-          <Icon name="Play" weight="fill" size="lg" />
-        </button>
-      )}
-      <button type="button" className="pk" aria-label="Reproducir en aleatorio" onClick={onShuffle}>
+      <button type="button" className="cbtn cbtn--soft allsongs__alt" aria-label="Reproducir en aleatorio" onClick={onShuffle}>
         <Icon name="Shuffle" size="lg" />
+      </button>
+      <button type="button" className="pk" aria-label="Reproducir todo" onClick={onPlay}>
+        <Icon name="Play" weight="fill" size="lg" />
       </button>
     </div>
   );

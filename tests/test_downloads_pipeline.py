@@ -14,6 +14,7 @@ Todo OFFLINE: `FakeDrive`, storage local temporal y yt-dlp doble. Cubre:
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import threading
 import time
@@ -300,6 +301,143 @@ def test_el_veredicto_entra_en_el_mismo_lote_que_el_audio(ytdlp, monkeypatch):
     monkeypatch.setattr(ytdlp, "put_files", espia)
     asyncio.run(ys.YtDlpSource().download(_numb(), "original"))
     assert dentro == [True]
+
+
+def _directa_numb(monkeypatch, contenido: bytes) -> Track:
+    """Una directa de Archive con el mismo nombre que `_numb()` (hallazgo 7)."""
+    from backend.app import downloader as dl
+
+    async def falso(url, dest, cancel=None, on_progress=None):
+        dest.write_bytes(contenido)
+        return dest
+
+    monkeypatch.setattr(dl, "_download_to", falso)
+    return Track(source="archive", source_id="gd1977", title="Numb",
+                 artist="Linkin Park",
+                 audio_url="https://example.org/01.m4a",
+                 extra={"filename": "01.m4a"})
+
+
+def test_ytdlp_no_pisa_una_directa_de_igual_nombre(ytdlp, monkeypatch,
+                                                  tmp_path):
+    """Hallazgo 7: Archive primero y YouTube despues, mismo titulo y artista.
+
+    yt-dlp escribia en la misma clave sin mirar: la segunda pisaba a la
+    primera. Ahora pasa por la misma eleccion: identidad distinta (el
+    registro de la directa dice archive), sufijo estable, las dos quedan.
+    """
+    from backend.app import downloader as dl
+    from backend.app import ytdlp_source as ys
+
+    contenido = b"directa-de-archive" + b"x" * 50
+    directa = asyncio.run(dl.download_track(
+        _directa_numb(monkeypatch, contenido), "original"))
+    assert directa["key"] == f"{_BASE}.m4a"
+
+    yt = asyncio.run(ys.YtDlpSource().download(_numb(), "original"))
+
+    sufijo = hashlib.sha1(
+        b"youtube/abc/Linkin Park - Numb.m4a").hexdigest()[:6]
+    assert yt["key"] == f"{_BASE} [{sufijo}].m4a"
+    lib = tmp_path / "lib"
+    assert (lib / directa["key"]).read_bytes() == contenido
+    assert (lib / yt["key"]).exists()
+    assert (lib / yt["key"]).read_bytes() != contenido
+
+
+def test_directa_no_pisa_una_de_ytdlp_de_igual_nombre(ytdlp, monkeypatch,
+                                                     tmp_path):
+    """El orden inverso: primero YouTube, despues la directa de Archive.
+
+    La directa tampoco puede pisar lo que ocupa otra identidad (youtube),
+    aunque el tamano del archivo de yt-dlp sea el que sea.
+    """
+    from backend.app import downloader as dl
+    from backend.app import ytdlp_source as ys
+
+    yt = asyncio.run(ys.YtDlpSource().download(_numb(), "original"))
+    assert yt["key"] == f"{_BASE}.m4a"
+    contenido_yt = (tmp_path / "lib" / yt["key"]).read_bytes()
+
+    contenido = b"directa-de-archive" + b"x" * 50
+    directa = asyncio.run(dl.download_track(
+        _directa_numb(monkeypatch, contenido), "original"))
+
+    sufijo = hashlib.sha1(b"archive/gd1977/01.m4a").hexdigest()[:6]
+    assert directa["key"] == f"{_BASE} [{sufijo}].m4a"
+    lib = tmp_path / "lib"
+    assert (lib / yt["key"]).read_bytes() == contenido_yt
+    assert (lib / directa["key"]).read_bytes() == contenido
+
+
+def test_ytdlp_no_pisa_un_registro_viejo_de_archive(ytdlp, monkeypatch,
+                                                    tmp_path):
+    """Una directa vieja (registro sin la identidad nueva) tampoco se pisa.
+
+    El registro anterior a este cambio no trae `src_id`/`src_file`, pero su
+    fuente de archivo (`archive`) ya dice que no es este video de YouTube.
+    """
+    from backend.app.fileinfo import clean_record
+    from backend.app.ytdlp_source import YtDlpSource
+
+    key = f"{_BASE}.m4a"
+    contenido_viejo = b"directa-vieja"
+    registro = clean_record({
+        "verdict": "unknown", "at": 1_760_000_000,
+        "bytes": len(contenido_viejo), "meta": "archive", "file": "archive"})
+    ytdlp.put_files([(key, _origen(tmp_path, key, contenido_viejo))],
+                    journal=True, fileinfo=(key, registro))
+
+    yt = asyncio.run(YtDlpSource().download(_numb(), "original"))
+
+    assert yt["key"] != key
+    assert (tmp_path / "lib" / key).read_bytes() == contenido_viejo
+    assert (tmp_path / "lib" / yt["key"]).exists()
+
+
+def test_ytdlp_y_directa_a_la_vez_no_se_pisan(ytdlp, monkeypatch, tmp_path):
+    """A la vez tampoco: la reserva compartida aparta a la segunda.
+
+    La barrera en `put_file` garantiza que las dos eligieron clave antes
+    de que ninguna escriba, como en el test de dos directas a la vez.
+    """
+    from backend.app import downloader as dl
+    from backend.app import ytdlp_source as ys
+
+    contenido = b"directa-de-archive" + b"x" * 50
+    pista = _directa_numb(monkeypatch, contenido)
+    storage = ytdlp
+    real_put = storage.put_file
+    juntas = threading.Barrier(2, timeout=5)
+
+    def put_file(key, src):
+        juntas.wait()
+        return real_put(key, src)
+
+    monkeypatch.setattr(storage, "put_file", put_file)
+
+    async def correr():
+        return await asyncio.gather(
+            dl.download_track(pista, "original"),
+            ys.YtDlpSource().download(_numb(), "original"))
+
+    directa, yt = asyncio.run(correr())
+    assert directa["key"] != yt["key"]
+    lib = tmp_path / "lib"
+    assert (lib / directa["key"]).read_bytes() == contenido
+    assert (lib / yt["key"]).exists()
+    assert (lib / yt["key"]).read_bytes() != contenido
+
+
+def test_ytdlp_repetida_sobrescribe_la_suya(ytdlp, monkeypatch, tmp_path):
+    """El mismo video otra vez sobrescribe su archivo, sin crear otra copia."""
+    from backend.app import ytdlp_source as ys
+
+    uno = asyncio.run(ys.YtDlpSource().download(_numb(), "original"))
+    dos = asyncio.run(ys.YtDlpSource().download(_numb(), "original"))
+
+    assert dos["key"] == uno["key"]
+    assert [f.key for f in ytdlp.list()] == [uno["key"]]
 
 
 def test_una_portada_lenta_no_retrasan_el_done(ytdlp, monkeypatch):

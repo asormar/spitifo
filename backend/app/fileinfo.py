@@ -20,6 +20,7 @@ import re
 import threading
 import time
 from dataclasses import dataclass, field
+from urllib.parse import parse_qs, unquote, urlparse
 
 from .identify import similarity, verdict as identify_verdict
 from .listens import month_of
@@ -50,6 +51,9 @@ TTL = 30.0
 
 MAX_TEXT = 200
 MAX_URL = 300
+#: Identidad de la descarga (`src_id`/`src_file`): basta para distinguir dos
+#: archivos de un mismo item o dos ids largos sin guardar una URL entera.
+MAX_IDENT = 1000
 
 
 class FileInfoFormatError(ValueError):
@@ -85,6 +89,114 @@ def _url(value: object) -> str | None:
     return value
 
 
+def _identity_text(value: object) -> str:
+    """Texto de identidad recortado, sin colapsar los espacios internos."""
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        value = str(value)
+    return value.strip()[:MAX_IDENT]
+
+
+def _extra_de(track) -> dict:
+    extra = getattr(track, "extra", None)
+    return extra if isinstance(extra, dict) else {}
+
+
+def direct_identity(track) -> tuple[str, str, str]:
+    """Identidad estable de una descarga directa: `(fuente, id, archivo)`.
+
+    El archivo es `extra.filename` cuando la fuente lo trae (Archive, tras
+    resolver o desde una guardada: ahi el `source_id` es el item y el archivo
+    va aparte). Sin ese campo, un `source_id` de Archive con barra se parte
+    igual; si solo hay URL de Archive, se toma todo lo que va despues de
+    `/download/<item>/` (con sus subcarpetas, decodificado), y el resto cae
+    al ultimo tramo de la URL de audio, decodificado. Asi la misma pista
+    pedida desde Buscar y desde su guardada —con las etiquetas cambiadas—
+    conserva la misma identidad.
+    """
+    source = _identity_text(getattr(track, "source", ""))
+    source_id = _identity_text(getattr(track, "source_id", ""))
+    archivo = _identity_text(_extra_de(track).get("filename"))
+    if not archivo and source == "archive" and "/" in source_id:
+        source_id, _, resto = source_id.partition("/")
+        archivo = _identity_text(resto.lstrip("/"))
+    if not archivo:
+        url = _identity_text(getattr(track, "audio_url", ""))
+        if url:
+            ruta = url.split("?", 1)[0].split("#", 1)[0]
+            if source == "archive":
+                # `/download/<item>/<archivo>`: el archivo puede vivir en
+                # una subcarpeta del item («disc1/01.mp3») y esa ruta es la
+                # que trae extra.filename, asi que se conserva entera.
+                segmentos = ruta.split("/")
+                # (o `/items/<item>/<archivo>`, la que forma la app)
+                marca = next((m for m in ("download", "items")
+                              if m in segmentos), None)
+                if marca:
+                    inicio = segmentos.index(marca) + 2
+                    if inicio < len(segmentos):
+                        resto = "/".join(segmentos[inicio:]).lstrip("/")
+                        if resto:
+                            archivo = _identity_text(unquote(resto))
+            if not archivo:
+                archivo = _identity_text(unquote(ruta.rsplit("/", 1)[-1]))
+    return (source, source_id, archivo)
+
+
+def _video_id_de_url(url: object) -> str:
+    """El id del video en una URL de YouTube conocida, o "" si no se lee."""
+    texto = _identity_text(url)
+    if not texto:
+        return ""
+    try:
+        parsed = urlparse(texto)
+    except ValueError:
+        return ""
+    v = parse_qs(parsed.query).get("v", [None])[0]
+    if isinstance(v, str) and v.strip():
+        return v.strip()
+    partes = [p for p in parsed.path.split("/") if p]
+    if partes and partes[0] in ("shorts", "embed", "live", "v"):
+        return _identity_text(partes[1]) if len(partes) > 1 else ""
+    if "youtu.be" in (parsed.hostname or "") and partes:
+        return _identity_text(partes[0])
+    return ""
+
+
+def ytdlp_identity(track, *, video_id: object = None,
+                   src_file: object = None) -> tuple[str, str, str]:
+    """Identidad estable de una descarga por yt-dlp: `("youtube", id, archivo)`.
+
+    El id manda el del video (`info["id"]` o la URL pedida), porque dos
+    fichas distintas pueden resolver al mismo video y dos videos distintos
+    pueden compartir titulo y artista. Sin id de video, se cae al
+    `source_id` de la pista.
+    """
+    vid = _identity_text(video_id)
+    if not vid:
+        vid = _video_id_de_url(_extra_de(track).get("webpage_url"))
+    if not vid:
+        vid = _identity_text(getattr(track, "source_id", ""))
+    return ("youtube", vid, _identity_text(src_file))
+
+
+def record_identity(record: dict | None) -> tuple[str, str, str] | None:
+    """La identidad guardada en un registro, o None si no trae ninguna.
+
+    La fuente es `file` (la del ARCHIVO, no la de la ficha): en una descarga
+    directa coincide con `meta`, y en una de yt-dlp es siempre `youtube`.
+    """
+    if not isinstance(record, dict):
+        return None
+    src_id = record.get("src_id")
+    src_file = record.get("src_file")
+    if src_id is None and src_file is None:
+        return None
+    return (_identity_text(record.get("file")), _identity_text(src_id),
+            _identity_text(src_file))
+
+
 def clean_record(raw: object) -> dict | None:
     """Registro valido o None. Un enum desconocido tira el registro entero."""
     if not isinstance(raw, dict):
@@ -106,6 +218,10 @@ def clean_record(raw: object) -> dict | None:
             out[name] = value
     for name in ("title", "artist", "real"):
         value = _text(raw.get(name))
+        if value:
+            out[name] = value
+    for name in ("src_id", "src_file"):
+        value = _identity_text(raw.get(name))
         if value:
             out[name] = value
     real_by = raw.get("real_by")
@@ -207,16 +323,20 @@ def record_for_file(track, size: int, now: float) -> dict | None:
         score = extra.get("match_score")
     url = extra.get("item_url") if source == "archive" else (
         extra.get("shareurl") if source == "jamendo" else None)
+    _fuente, src_id, src_file = direct_identity(track)
     return clean_record({
         "verdict": verdict, "at": int(now), "bytes": size,
         "meta": source, "file": source, "meta_url": url, "file_url": url,
         "title": track.title, "artist": track.artist,
         "real": real, "real_by": real_by, "score": score,
+        "src_id": src_id, "src_file": src_file,
     })
 
 
 def record_for_ytdlp(track, size: int, now: float, *, query: str | None,
-                     video_title: str | None, vacuous: bool) -> dict | None:
+                     video_title: str | None, vacuous: bool,
+                     video_id: object = None,
+                     src_file: object = None) -> dict | None:
     """Registro de una descarga por yt-dlp (la ficha puede ser de iTunes).
 
     Se compara el titulo del VIDEO con `query`, que es la ficha elegida (iTunes)
@@ -234,6 +354,8 @@ def record_for_ytdlp(track, size: int, now: float, *, query: str | None,
         score = round(similarity(query, video), 2)
         verdict = identify_verdict(query, video)[0]
     meta = "itunes" if from_itunes else "youtube"
+    _fuente, src_id, identidad_file = ytdlp_identity(
+        track, video_id=video_id, src_file=src_file)
     return clean_record({
         "verdict": verdict, "at": int(now), "bytes": size,
         "meta": meta, "file": "youtube",
@@ -241,6 +363,7 @@ def record_for_ytdlp(track, size: int, now: float, *, query: str | None,
         "file_url": video_url,
         "title": track.title, "artist": track.artist,
         "real": video, "real_by": "video" if video else None, "score": score,
+        "src_id": src_id, "src_file": identidad_file,
     })
 
 

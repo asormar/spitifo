@@ -143,6 +143,7 @@ export default function LibraryHome({ model, ctx }) {
       storage={model.storage}
       check={model.check}
       onOpen={() => ctx.open({ type: "library", sort: "recent" })}
+      onPlay={() => ctx.playGroup(model.entries, false, "library:")}
       onShuffle={() => ctx.playGroup(model.entries, true, "library:")}
     />
   );

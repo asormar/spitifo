@@ -94,10 +94,297 @@ def _raise_if_cancelled(cancel: threading.Event | None) -> None:
         raise asyncio.CancelledError()
 
 
-#: Claves que una descarga directa esta publicando ahora mismo. La cola baja dos
-#: a la vez: sin esto, dos pistas de igual nombre verian las dos la clave libre y
-#: la segunda pisaria a la primera. Solo se toca desde el event loop.
-_PUBLICANDO: set[str] = set()
+#: Claves que una descarga esta publicando ahora mismo, con la identidad de
+#: su pista (`(fuente, id, archivo)`, ver `fileinfo.direct_identity`). La cola
+#: baja varias a la vez: sin esto, dos pistas de igual nombre verian las dos la
+#: clave libre y la segunda pisaria a la primera. La identidad importa para el
+#: reintento de la misma pista: si la clave la tiene SU viejo intento (p. ej.
+#: cancelado a media subida), espera a que se libere en vez de ponerse un
+#: sufijo que parecia de otra pista. Solo se toca desde el event loop.
+_PUBLICANDO: dict[str, tuple] = {}
+
+
+def _liberar_publicando(key: str, identidad: tuple | None = None) -> None:
+    """Suelta la reserva de `key` si sigue siendo de `identidad`."""
+    if identidad is None or _PUBLICANDO.get(key) == identidad:
+        _PUBLICANDO.pop(key, None)
+
+
+def _digest_identidad(identidad: tuple) -> str:
+    return hashlib.sha1(
+        "/".join(str(p) for p in identidad).encode("utf-8")).hexdigest()
+
+
+def _digests_antiguos(identidad: tuple, identidad_antigua: str | None) -> list[str]:
+    """Sufijos cortos que esta pista tuvo ANTES de la identidad por archivo.
+
+    El sufijo viejo era `sha1(f"{fuente}/{source_id or audio_url}")[:6]`: solo
+    existio en la descarga directa (archive, jamendo, wikimedia). De la
+    identidad actual sale cuando hay `source_id` (y, en Archive, cuando el
+    `source_id` guardado ya traia el archivo con barra); el caso sin id lo
+    pasa explicito quien llama, que es el unico que conoce la URL entera.
+    """
+    digests: list[str] = []
+    # En Archive, «archive/<item>» lo comparten todas las pistas del item: con
+    # el archivo conocido, esa clave podria ser de otra y no se mira.
+    de_item = bool(identidad and identidad[0] == "archive"
+                   and len(identidad) >= 3 and identidad[2])
+
+    def agregar(texto) -> None:
+        if texto is None or (de_item and str(texto).count("/") < 2):
+            return
+        digest = hashlib.sha1(str(texto).encode("utf-8")).hexdigest()[:6]
+        if digest not in digests:
+            digests.append(digest)
+
+    if identidad_antigua is not None:
+        agregar(identidad_antigua)
+    if identidad and len(identidad) >= 2 \
+            and identidad[0] in downloads.DIRECT_SOURCES:
+        if identidad[1]:
+            agregar(f"{identidad[0]}/{identidad[1]}")
+        if identidad[0] == "archive" and len(identidad) >= 3 \
+                and identidad[1] and identidad[2]:
+            agregar("/".join(str(p) for p in identidad))
+    return digests
+
+
+def _clave_con_sufijo(folder: str, stem: str, ext: str, sufijo: str) -> str:
+    base = stem
+    marca = " (sin audio)"
+    if base.endswith(marca):
+        # `library_scan` reconoce el sin-audio por el FINAL del stem: el
+        # sufijo va antes de la marca para no mentir sobre el archivo.
+        base = base[: -len(marca)]
+        return f"{folder}/{base} [{sufijo}]{marca}{ext}"
+    return f"{folder}/{stem} [{sufijo}]{ext}"
+
+
+def _token_sufijo(key: str, folder: str, stem: str, ext: str) -> str | None:
+    """El `<sufijo>` de una clave formada por `_clave_con_sufijo`, o None.
+
+    Es la misma forma que genera `_clave_con_sufijo` (con la marca «sin
+    audio» antes del sufijo): otra cosa con corchetes no es una clave con
+    sufijo de este stem.
+    """
+    marca = " (sin audio)"
+    base = stem[: -len(marca)] if stem.endswith(marca) else stem
+    prefijo = f"{folder}/{base} ["
+    cola = f"]{marca}{ext}" if stem.endswith(marca) else f"]{ext}"
+    if not key.startswith(prefijo) or not key.endswith(cola) \
+            or len(key) <= len(prefijo) + len(cola):
+        return None
+    sufijo = key[len(prefijo): len(key) - len(cola)]
+    if not sufijo or any(c in sufijo for c in "[]/"):
+        return None
+    return sufijo
+
+
+async def _registros_fileinfo(destino) -> dict:
+    """Los registros de fileinfo de `destino`, o {} si no se pueden leer.
+
+    Leerlos es trabajo de storage (en Drive puede esperar la relectura de
+    los fragmentos), asi que va a `run_storage` y nunca bloquea el loop.
+    """
+    cargar = getattr(destino, "load_fileinfo", None)
+    if cargar is None:
+        return {}
+    try:
+        registros = await run_storage(cargar)
+    except Exception:
+        return {}
+    return registros if isinstance(registros, dict) else {}
+
+
+async def _registro_previo(destino, key: str, previo) -> dict | None:
+    """El registro guardado de lo que hoy ocupa `key`, o None.
+
+    Un registro de otro tamaño describe otro contenido (se reemplazo bajo la
+    misma clave): no vale, igual que en el join de la biblioteca. Leerlo es
+    trabajo de storage: en Drive puede esperar la relectura del indice, asi
+    que va a `run_storage` y nunca bloquea el event loop.
+    """
+    record = (await _registros_fileinfo(destino)).get(key)
+    if not record or record.get("bytes") != getattr(previo, "size", None):
+        return None
+    return record
+
+
+async def _elegir_clave_publicacion(destino, folder: str, stem: str,
+                                     ext: str, identidad: tuple,
+                                     tamano: int,
+                                     cancel: threading.Event | None = None,
+                                     *,
+                                     sin_registro: str = "tamano",
+                                     identidad_antigua: str | None = None
+                                     ) -> tuple[str, object]:
+    """Clave final para publicar, ya RESERVADA en `_PUBLICANDO`.
+
+    La reserva se toma ANTES de mirar disco (que es una espera): si se
+    mirara primero, dos descargas de igual nombre verian las dos la clave
+    libre al volver de la espera. Quien la elige la retiene hasta publicar y
+    guardar su registro; libera con `_liberar_publicando`.
+
+    Con la clave reservada se mira lo que la ocupa:
+
+    - nada: es suya;
+    - un registro con la MISMA identidad: es su propia pista, se sobrescribe
+      aunque las etiquetas (y el tamaño) hayan cambiado;
+    - un registro de OTRA identidad: no se pisa, entra con el sufijo estable
+      de su identidad (incluido el archivo);
+    - un registro viejo de OTRA fuente de archivo (`file` distinto, sin
+      identidad): tampoco se pisa, aunque sea directa contra yt-dlp;
+    - sin registro util (archivos viejos): manda el criterio de la ruta,
+      como antes — en la directa, el tamano (igual pisa, distinto se
+      aparta); en yt-dlp, pisar la base (sus archivos viejos no traen la
+      identidad nueva y re-bajarlos no debe duplicarlos).
+
+    Si la base no vale, antes de los sufijos nuevos se mira la clave con el
+    sufijo ANTIGUO de esta pista (el de antes de guardar la identidad), con
+    el mismo criterio que la base: misma identidad si hay registro util y,
+    sin el, el tamano. Sin archivo ahi no hay nada que reutilizar.
+
+    Y antes de quedarse con una base LIBRE se busca en el fileinfo (sin
+    listar la carpeta) si esta misma identidad ya vive en una clave con
+    sufijo de este stem: si vive ahi, se reutiliza esa clave en vez de
+    escribir otra copia en la base. Solo manda un registro con esta
+    identidad y del tamano de hoy: un registro rancio describe otro
+    contenido y esa clave no se pisa. Si la antigua tampoco vale, la base
+    libre queda como respaldo, tras las candidatas ya formadas.
+
+    Si la clave la esta publicando OTRA pista, se pasa al sufijo sin
+    esperar; si es la misma identidad, se espera a que se libere y se vuelve
+    a mirar.
+
+    Devuelve `(clave, stat_previo)`; el llamador conserva el stat para
+    saber, si cancela a media subida, si lo que quedo es lo nuevo.
+    """
+    digest = _digest_identidad(identidad)
+    clave_base = f"{folder}/{stem}{ext}"
+    # Claves ya formadas que van antes que los sufijos nuevos: primero las
+    # que el fileinfo atribuye a ESTA identidad en un sufijo ("reutilizada",
+    # solo con esa identidad y del tamano de hoy) y despues la del sufijo
+    # antiguo ("antigua", misma identidad o mismo tamano, nunca pisando a
+    # ciegas como la base de yt-dlp).
+    en_cola: list[tuple[str, str]] = []
+    previas_en_cola = False
+    claves_antiguas = [
+        _clave_con_sufijo(folder, stem, ext, sufijo)
+        for sufijo in _digests_antiguos(identidad, identidad_antigua)
+        if sufijo != digest[:6]]  # ese ya es el sufijo nuevo corto
+
+    def _prioridad_previa(key: str) -> tuple[int, int, str]:
+        token = _token_sufijo(key, folder, stem, ext) or ""
+        if token == digest[:6]:
+            return (0, 0, key)
+        if key in claves_antiguas:
+            return (1, 0, key)
+        if token == digest:
+            return (2, 0, key)
+        if token.startswith(f"{digest[:6]}-") \
+                and token[len(digest[:6]) + 1:].isdigit():
+            return (3, int(token[len(digest[:6]) + 1:]), key)
+        return (4, 0, key)
+
+    async def encolar_previas() -> None:
+        nonlocal previas_en_cola
+        if previas_en_cola:
+            return
+        previas_en_cola = True
+        registros = await _registros_fileinfo(destino)
+        reutilizadas = [
+            key for key, record in registros.items()
+            if key != clave_base
+            and _token_sufijo(key, folder, stem, ext) is not None
+            and fileinfo.record_identity(record) == identidad]
+        reutilizadas.sort(key=_prioridad_previa)
+        vistas = {key for key, _modo in en_cola}
+        for key in reutilizadas:
+            if key not in vistas:
+                en_cola.append((key, "reutilizada"))
+                vistas.add(key)
+        for key in claves_antiguas:
+            if key not in vistas:
+                en_cola.append((key, "antigua"))
+                vistas.add(key)
+
+    indice = 0
+    while True:
+        if en_cola:
+            key, modo = en_cola.pop(0)
+        elif indice == 0:
+            key, modo = clave_base, "normal"
+            indice += 1
+        elif indice == 1:
+            key, modo = _clave_con_sufijo(folder, stem, ext, digest[:6]), \
+                "normal"
+            indice += 1
+        elif indice == 2:
+            key, modo = _clave_con_sufijo(folder, stem, ext, digest), "normal"
+            indice += 1
+        else:
+            key, modo = _clave_con_sufijo(
+                folder, stem, ext, f"{digest[:6]}-{indice - 1}"), "normal"
+            indice += 1
+
+        dueno = _PUBLICANDO.get(key)
+        while dueno is not None and dueno == identidad:
+            _raise_if_cancelled(cancel)
+            await asyncio.sleep(0.01)
+            dueno = _PUBLICANDO.get(key)
+        if dueno is not None:
+            # otra pista la publica ahora: a la siguiente candidata, sin
+            # esperar; si era la base, primero las copias ya formadas
+            if key == clave_base and modo == "normal" \
+                    and not previas_en_cola:
+                await encolar_previas()
+            continue
+        _PUBLICANDO[key] = identidad
+        try:
+            _raise_if_cancelled(cancel)
+            previo = await run_storage(_stat_previo, destino, key)
+            if previo is None:
+                if modo in ("antigua", "reutilizada"):
+                    # no hay archivo que reutilizar ahi: a la siguiente
+                    _liberar_publicando(key, identidad)
+                    continue
+                if key == clave_base and modo == "normal" \
+                        and not previas_en_cola:
+                    # base libre: antes de quedarsela, las copias ya
+                    # formadas de esta pista; si no valen, ella misma queda
+                    # de respaldo detras de ellas.
+                    await encolar_previas()
+                    if en_cola:
+                        en_cola.append((clave_base, "normal"))
+                        _liberar_publicando(key, identidad)
+                        continue
+                return key, previo
+            registro = await _registro_previo(destino, key, previo)
+            existente = fileinfo.record_identity(registro)
+            if modo == "reutilizada":
+                if existente == identidad:
+                    return key, previo
+            elif existente is not None:
+                if existente == identidad:
+                    return key, previo
+            elif (registro is not None and identidad
+                    and registro.get("file")
+                    and registro["file"] != identidad[0]):
+                pass  # registro viejo de otra fuente: no se pisa
+            elif modo == "antigua":
+                if previo.size == tamano:
+                    return key, previo
+            elif sin_registro == "pisar" or (
+                    sin_registro == "tamano" and previo.size == tamano):
+                return key, previo
+            if key == clave_base and modo == "normal" \
+                    and not previas_en_cola:
+                await encolar_previas()
+            _liberar_publicando(key, identidad)
+            continue
+        except BaseException:
+            _liberar_publicando(key, identidad)
+            raise
 
 
 def _stat_previo(destino, key: str):
@@ -234,14 +521,16 @@ def _ffmpeg_convert(src: Path, out_path: Path) -> Path:
 def build_download_record(track: Track, size: int, *, via: str = "file",
                           query: str | None = None,
                           video_title: str | None = None,
-                          vacuous: bool = False) -> dict | None:
+                          vacuous: bool = False,
+                          video_id: object = None,
+                          src_file: object = None) -> dict | None:
     """Arma el veredicto sin escribirlo. Puro, para poder pasarlo al mismo lote
     de subida que el audio y las portadas (P-downloads-pipeline-6)."""
     now = time.time()
     if via == "ytdlp":
         return fileinfo.record_for_ytdlp(
             track, size, now, query=query, video_title=video_title,
-            vacuous=vacuous)
+            vacuous=vacuous, video_id=video_id, src_file=src_file)
     return fileinfo.record_for_file(track, size, now)
 
 
@@ -400,76 +689,81 @@ async def _download_once(t: Track, fmt: str, on_destination=None,
         if target_ext.lower() in AUDIO_EXTS:
             detected_silence = await run_storage(detect_silence, terminado)
 
-        filename = f"{stem}{target_ext}"
-        key = f"{folder}/{filename}"
         destino = get_storage()
 
         def _huella(st) -> tuple | None:
             return None if st is None else (st.size, st.mtime, st.etag)
 
-        # Dos pistas directas DISTINTAS con el mismo título y artista
-        # (mismo stem) no se pisan: si la clave ya la ocupa otra grabación
-        # (otro tamaño), esta entra con un sufijo estable de su identidad.
-        # La misma pista re-bajada pesa lo mismo y sobrescribe la suya.
-        previo = _stat_previo(destino, key)
-        antes = previo
-        if t.source in downloads.DIRECT_SOURCES and (
-                key in _PUBLICANDO
-                or (previo is not None
-                    and previo.size != terminado.stat().st_size)):
-            identidad = t.source_id or t.audio_url or ""
-            sufijo = hashlib.sha1(
-                f"{t.source}/{identidad}".encode("utf-8")).hexdigest()[:6]
-            filename = f"{stem} [{sufijo}]{target_ext}"
-            key = f"{folder}/{filename}"
-            antes = _stat_previo(destino, key)
+        # Dos pistas DISTINTAS con el mismo titulo y artista (mismo stem)
+        # no se pisan: manda la identidad guardada de lo que ya ocupa la
+        # clave (fuente, id y archivo), no el tamano, que cambia con las
+        # etiquetas entre Buscar y una guardada y puede coincidir entre
+        # dos grabaciones distintas. Sin registro usable manda el tamano,
+        # como antes. La clave queda reservada antes de mirar (mirar
+        # espera a storage) y hasta guardar el registro de esta descarga:
+        # el reintento de la misma pista espera esa reserva en vez de
+        # apartarse con un sufijo.
+        identidad = fileinfo.direct_identity(t)
+        # El sufijo de antes de guardar la identidad salia de esta cadena
+        # (ver `_digests_antiguos`): la URL entera solo se conoce aqui.
+        identidad_antigua = (
+            f"{t.source}/{t.source_id or t.audio_url or ''}"
+            if t.source in downloads.DIRECT_SOURCES else None)
+        key, antes = await _elegir_clave_publicacion(
+            destino, folder, stem, target_ext, identidad,
+            terminado.stat().st_size, cancel,
+            sin_registro=(
+                "tamano" if t.source in downloads.DIRECT_SOURCES
+                else "pisar"),
+            identidad_antigua=identidad_antigua)
+        filename = key.rsplit("/", 1)[-1]
         antes_huella = _huella(antes)
-        # Por el diario, como la cola: no re-sube el indice entero.
-        _raise_if_cancelled(cancel)
-        if on_destination is not None:
-            on_destination(destino)
-
-        from .cloud.base import UploadCancelled
-
-        def _on_bytes(done, total) -> None:
-            # Cancelar mientras se guarda o se sube corta la publicación:
-            # `put_files` borra lo nuevo que ya llegó (y en Drive lo manda
-            # a la papelera sin indexarlo) y conserva, sin borrar, lo que
-            # ya estaba antes de esta descarga.
-            if cancel is not None and cancel.is_set():
-                raise UploadCancelled()
-            if on_phase is not None:
-                on_phase("uploading",
-                         round(done / total * 100, 1) if total else 0.0)
-
-        _PUBLICANDO.add(key)
         try:
-            (stored,) = await run_storage(
-                destino.put_files, [(key, terminado)], journal=True,
-                on_bytes=_on_bytes)
-        except UploadCancelled:
-            # Si el archivo nuevo ya quedó publicado (pisó al anterior o
-            # no se pudo retirar lo subido), la descarga está hecha:
-            # termina bien y enlaza quien la pidió. Si no quedó nada
-            # nuevo, es una cancelación de verdad y no queda archivo.
-            despues = _stat_previo(destino, key)
-            if despues is None or (antes is not None
-                                   and _huella(despues) == antes_huella):
-                raise asyncio.CancelledError()
-            stored = despues
+            # Por el diario, como la cola: no re-sube el indice entero.
+            _raise_if_cancelled(cancel)
+            if on_destination is not None:
+                on_destination(destino)
+
+            from .cloud.base import UploadCancelled
+
+            def _on_bytes(done, total) -> None:
+                # Cancelar mientras se guarda o se sube corta la publicación:
+                # `put_files` borra lo nuevo que ya llegó (y en Drive lo manda
+                # a la papelera sin indexarlo) y conserva, sin borrar, lo que
+                # ya estaba antes de esta descarga.
+                if cancel is not None and cancel.is_set():
+                    raise UploadCancelled()
+                if on_phase is not None:
+                    on_phase("uploading",
+                             round(done / total * 100, 1) if total else 0.0)
+
+            try:
+                (stored,) = await run_storage(
+                    destino.put_files, [(key, terminado)], journal=True,
+                    on_bytes=_on_bytes)
+            except UploadCancelled:
+                # Si el archivo nuevo ya quedó publicado (pisó al anterior o
+                # no se pudo retirar lo subido), la descarga está hecha:
+                # termina bien y enlaza quien la pidió. Si no quedó nada
+                # nuevo, es una cancelación de verdad y no queda archivo.
+                despues = await run_storage(_stat_previo, destino, key)
+                if despues is None or (antes is not None
+                                        and _huella(despues) == antes_huella):
+                    raise asyncio.CancelledError()
+                stored = despues
+            downloads.compact_when_due()
+            size = stored.size
+            await record_download(key, size, t)
+            if detected_silence is not None:
+                record = make_record(detected_silence, size, time.time())
+                await run_storage(save_record, destino, key, record)
+            return {
+                "key": key, "filename": filename, "folder": folder,
+                "bytes": size, "size_mb": round(size / 1_048_576, 2),
+                "format": target_ext.lstrip(".").upper(),
+            }
         finally:
-            _PUBLICANDO.discard(key)
-        downloads.compact_when_due()
-        size = stored.size
-        await record_download(key, size, t)
-        if detected_silence is not None:
-            record = make_record(detected_silence, size, time.time())
-            await run_storage(save_record, destino, key, record)
-        return {
-            "key": key, "filename": filename, "folder": folder,
-            "bytes": size, "size_mb": round(size / 1_048_576, 2),
-            "format": target_ext.lstrip(".").upper(),
-        }
+            _liberar_publicando(key, identidad)
     finally:
         # Toda la subcarpeta de trabajo se limpia: temporales, el src de una
         # conversion y, si algo fallo, la descarga a medias.

@@ -11,7 +11,9 @@ de la cola son dobles controlados por eventos.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import threading
+import time
 
 import httpx
 import pytest
@@ -649,6 +651,231 @@ def test_download_track_distinct_direct_tracks_same_name_do_not_overwrite(
         pista("uno", "https://example.org/uno.ogg"), "original"))
     assert otra_vez["key"] == uno["key"]
     assert len(list((lib / "Artista").iterdir())) == 2
+
+
+def test_download_track_misma_identidad_con_otras_etiquetas_sobrescribe(
+        tmp_path, monkeypatch, storage_temporal):
+    """Hallazgo 2a: misma pista desde Buscar y desde su guardada, una copia.
+
+    Cambian las etiquetas (anio y album) y con ellas el tamano del archivo;
+    por tamano parecia otra grabacion y quedaba «Tema [sufijo].ogg». La
+    identidad guardada (fuente, id y archivo) es la misma: sobrescribe.
+    """
+    contenidos = {"https://example.org/buscar.ogg": b"OggS" + b"a" * 60,
+                  "https://example.org/guardada.ogg": b"OggS" + b"b" * 180}
+    dl, storage, lib = _preparar_directa(
+        tmp_path, monkeypatch, storage_temporal, contenidos)
+    buscada = Track(
+        source="archive", source_id="gd1977", title="Tema", artist="Artista",
+        album="Disco", year="1977",
+        audio_url="https://example.org/buscar.ogg",
+        extra={"filename": "01.ogg", "match": "match",
+               "title_source": "tags"})
+    guardada = Track(
+        source="archive", source_id="gd1977", title="Tema", artist="Artista",
+        audio_url="https://example.org/guardada.ogg",
+        extra={"filename": "01.ogg"})
+
+    uno = asyncio.run(dl.download_track(buscada, "original"))
+    dos = asyncio.run(dl.download_track(guardada, "original"))
+
+    assert dos["key"] == uno["key"]
+    assert (lib / uno["key"]).read_bytes() == contenidos[
+        "https://example.org/guardada.ogg"]
+    assert len(list((lib / "Artista").iterdir())) == 1
+    registro = storage.load_fileinfo()[uno["key"]]
+    assert (registro["src_id"], registro["src_file"]) == ("gd1977", "01.ogg")
+
+
+def test_download_track_distinta_identidad_igual_tamano_no_pisa(
+        tmp_path, monkeypatch, storage_temporal):
+    """Hallazgo 2b: dos grabaciones con el MISMO tamano tampoco se pisan.
+
+    Por tamano, la segunda sobrescribia a la primera perdiendola. Ahora la
+    identidad guardada manda: distinta identidad, sufijo estable.
+    """
+    contenidos = {"https://example.org/a.ogg": b"OggS" + b"a" * 60,
+                  "https://example.org/b.ogg": b"OggS" + b"b" * 60}
+    dl, storage, lib = _preparar_directa(
+        tmp_path, monkeypatch, storage_temporal, contenidos)
+
+    def pista(source_id, filename, url):
+        return Track(source="archive", source_id=source_id, title="Tema",
+                     artist="Artista", audio_url=url,
+                     extra={"filename": filename})
+
+    uno = asyncio.run(dl.download_track(
+        pista("ident-a", "a.ogg", "https://example.org/a.ogg"), "original"))
+    dos = asyncio.run(dl.download_track(
+        pista("ident-b", "b.ogg", "https://example.org/b.ogg"), "original"))
+
+    sufijo = hashlib.sha1(b"archive/ident-b/b.ogg").hexdigest()[:6]
+    assert dos["key"] == f"Artista/Artista - Tema [{sufijo}].ogg"
+    assert (lib / uno["key"]).read_bytes() == contenidos[
+        "https://example.org/a.ogg"]
+    assert (lib / dos["key"]).read_bytes() == contenidos[
+        "https://example.org/b.ogg"]
+    assert len(list((lib / "Artista").iterdir())) == 2
+
+
+def test_download_track_mismo_item_distinto_archivo_no_pisa(
+        tmp_path, monkeypatch, storage_temporal):
+    """El sufijo incluye el archivo: mismo item, otro archivo, otra pista.
+
+    Sin el archivo en la identidad, las dos pistas de un disco guardado
+    (mismo source_id) compartirian sufijo y una pisaria a la otra.
+    """
+    contenidos = {"https://example.org/01.ogg": b"OggS" + b"a" * 60,
+                  "https://example.org/02.ogg": b"OggS" + b"b" * 120}
+    dl, storage, lib = _preparar_directa(
+        tmp_path, monkeypatch, storage_temporal, contenidos)
+
+    def pista(filename):
+        return Track(source="archive", source_id="gd1977", title="Tema",
+                     artist="Artista",
+                     audio_url=f"https://example.org/{filename}",
+                     extra={"filename": filename})
+
+    uno = asyncio.run(dl.download_track(pista("01.ogg"), "original"))
+    dos = asyncio.run(dl.download_track(pista("02.ogg"), "original"))
+
+    sufijo = hashlib.sha1(b"archive/gd1977/02.ogg").hexdigest()[:6]
+    assert dos["key"] == f"Artista/Artista - Tema [{sufijo}].ogg"
+    assert (lib / uno["key"]).read_bytes() == contenidos[
+        "https://example.org/01.ogg"]
+    assert (lib / dos["key"]).read_bytes() == contenidos[
+        "https://example.org/02.ogg"]
+
+
+def test_download_track_sin_registro_manda_el_tamano_como_antes(
+        tmp_path, monkeypatch, storage_temporal):
+    """Archivo viejo sin registro: igual tamano sobrescribe, otro aparta."""
+    contenido_nuevo = b"OggS" + b"n" * 60
+    dl, storage, lib = _preparar_directa(
+        tmp_path, monkeypatch, storage_temporal,
+        {"https://example.org/tono.ogg": contenido_nuevo})
+    carpeta = lib / "Artista"
+    carpeta.mkdir(parents=True)
+    (carpeta / "Artista - Tema.ogg").write_bytes(b"v" * len(contenido_nuevo))
+
+    res = asyncio.run(dl.download_track(
+        _pista_directa("1", "https://example.org/tono.ogg"), "original"))
+
+    assert res["key"] == "Artista/Artista - Tema.ogg"
+    assert (lib / res["key"]).read_bytes() == contenido_nuevo
+    assert len(list(carpeta.iterdir())) == 1
+
+
+def test_download_track_sin_registro_distinto_tamano_aparta(
+        tmp_path, monkeypatch, storage_temporal):
+    """Archivo viejo sin registro y otro tamano: no se pisa, va con sufijo."""
+    dl, storage, lib = _preparar_directa(
+        tmp_path, monkeypatch, storage_temporal,
+        {"https://example.org/tono.ogg": b"OggS" + b"n" * 120})
+    carpeta = lib / "Artista"
+    carpeta.mkdir(parents=True)
+    viejo = carpeta / "Artista - Tema.ogg"
+    viejo.write_bytes(b"v" * 64)
+
+    res = asyncio.run(dl.download_track(
+        _pista_directa("1", "https://example.org/tono.ogg"), "original"))
+
+    assert res["key"] != "Artista/Artista - Tema.ogg"
+    assert "[" in res["filename"]
+    assert viejo.read_bytes() == b"v" * 64
+    assert (lib / res["key"]).exists()
+
+
+def test_stat_previo_no_bloquea_el_loop(tmp_path, monkeypatch,
+                                         storage_temporal):
+    """Hallazgo 3: mirar lo que ocupa la clave es espera de storage.
+
+    Con el stat en el event loop, un Drive releyendo el indice congelaba
+    audio y progreso hasta que contestaba la red. Ahora va a
+    `run_storage`: mientras el stat duerme en su hilo, el loop sigue.
+    """
+    dl, storage, lib = _preparar_directa(
+        tmp_path, monkeypatch, storage_temporal,
+        {"https://example.org/tono.ogg": b"OggS" + b"a" * 60})
+    real_stat = storage.stat
+    entro = threading.Event()
+
+    def stat_lento(key, allow_force=True):
+        entro.set()
+        time.sleep(0.5)
+        return real_stat(key, allow_force=allow_force)
+
+    monkeypatch.setattr(storage, "stat", stat_lento)
+
+    async def correr():
+        tarea = asyncio.create_task(dl.download_track(
+            _pista_directa(), "original"))
+        while not entro.is_set():
+            await asyncio.sleep(0.01)
+        ticks = 0
+
+        async def contar():
+            nonlocal ticks
+            while not tarea.done():
+                ticks += 1
+                await asyncio.sleep(0.02)
+
+        contador = asyncio.create_task(contar())
+        resultado = await tarea
+        await contador
+        return resultado, ticks
+
+    res, ticks = asyncio.run(correr())
+    assert ticks >= 5, f"el loop se paro en el stat (ticks={ticks})"
+    assert (lib / res["key"]).exists()
+
+
+def test_cancelar_en_la_subida_y_reintentar_enseguida_sin_sufijo(
+        tmp_path, monkeypatch, storage_temporal):
+    """Hallazgo 4: reintentar la MISMA pista espera la reserva, no aparta.
+
+    Cancelada a media subida, la primera descarga aun tenia la clave; el
+    reintento se creia otra pista y guardaba «Tema [sufijo].ogg». Ahora
+    espera a que la vieja se libere y publica con el nombre limpio.
+    """
+    contenido = b"OggS" + b"a" * 60
+    dl, storage, lib = _preparar_directa(
+        tmp_path, monkeypatch, storage_temporal,
+        {"https://example.org/tono.ogg": contenido})
+    real_put = storage.put_file
+    llamadas = [0]
+    primera_adentro = threading.Event()
+    soltar_primera = threading.Event()
+
+    def put_file(key, src):
+        llamadas[0] += 1
+        if llamadas[0] == 1:
+            primera_adentro.set()
+            assert soltar_primera.wait(5)
+        return real_put(key, src)
+
+    monkeypatch.setattr(storage, "put_file", put_file)
+    cancel_primero = threading.Event()
+
+    async def correr():
+        primero = asyncio.create_task(dl.download_track(
+            _pista_directa(), "original", cancel=cancel_primero))
+        while not primera_adentro.is_set():
+            await asyncio.sleep(0.01)
+        segundo = asyncio.create_task(dl.download_track(
+            _pista_directa(), "original"))
+        await asyncio.sleep(0.3)  # el segundo llega a esperar la reserva
+        cancel_primero.set()
+        soltar_primera.set()
+        return await asyncio.gather(primero, segundo,
+                                    return_exceptions=True)
+
+    primero_res, segundo_res = asyncio.run(correr())
+    assert isinstance(primero_res, asyncio.CancelledError)
+    assert segundo_res["key"] == "Artista/Artista - Tema.ogg"
+    assert (lib / segundo_res["key"]).read_bytes() == contenido
+    assert [p.name for p in (lib / "Artista").iterdir()] == [
+        "Artista - Tema.ogg"]
 
 
 def test_queue_two_archive_downloads_run_at_once_with_own_progress(monkeypatch):

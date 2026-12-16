@@ -1,7 +1,7 @@
 import { render } from "preact";
 import { act } from "preact/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DuplicateSheet, coverCandidates } from "./PlaylistTools.jsx";
+import { DuplicateSheet, ToolsToggle, coverCandidates } from "./PlaylistTools.jsx";
 import { fakeDom, tap } from "../shared/fakeDom.testkit.js";
 
 /* La hoja solo envuelve: sin portal ni gestos. */
@@ -54,5 +54,43 @@ describe("portadas que se pueden elegir", () => {
     ]);
     expect(found.map((c) => c.key)).toEqual(["A/a.jpg", "B/b.jpg"]);
     expect(found.every((c) => c.key)).toBe(true);
+  });
+});
+
+/* F6: el boton del telefono que abre buscador, filtros y orden. */
+describe("Buscar y ordenar", () => {
+  let toggle;
+  const paint = (props) => act(() => render(<ToolsToggle controls="lt" onToggle={toggle} {...props} />, dom.root));
+  const btn = () => dom.root.tags("button")[0];
+  beforeEach(() => { toggle = vi.fn(); });
+
+  it("dice si está abierto y solo entonces apunta al panel", async () => {
+    await paint({ open: false, count: 0 });
+    expect(btn().textContent).toContain("Buscar y ordenar");
+    expect(btn().attrs["aria-expanded"]).toBe("false");
+    expect(btn().attrs["aria-controls"]).toBeUndefined();
+    await paint({ open: true, count: 0 });
+    expect(btn().attrs["aria-expanded"]).toBe("true");
+    expect(btn().attrs["aria-controls"]).toBe("lt");
+  });
+
+  it("enseña cuántos filtros hay puestos, y nada si no hay", async () => {
+    await paint({ open: false, count: 0 });
+    expect(dom.root.find((n) => n.has?.("ltoggle__n"))).toHaveLength(0);
+    await paint({ open: false, count: 2 });
+    expect(btn().textContent).toContain("2 activos");
+  });
+
+  it("mientras se selecciona no se puede cerrar", async () => {
+    await paint({ open: true, count: 0, locked: true });
+    expect(btn().attrs.disabled).toBeDefined();
+    await paint({ open: true, count: 0 });
+    expect(btn().attrs.disabled).toBeUndefined();
+  });
+
+  it("al tocarlo avisa", async () => {
+    await paint({ open: false, count: 0 });
+    act(() => tap(btn()));
+    expect(toggle).toHaveBeenCalledTimes(1);
   });
 });

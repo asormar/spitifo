@@ -1381,8 +1381,10 @@ class YtDlpSource(Source):
         from .cloud.base import LibraryChanged, UploadCancelled
         from .cloud.tokens import AccountChanged
         from .covers import fetch_itunes_covers
-        from .downloader import (TEMP_DIR, _write_tags, build_download_record,
-                                 thumb_small_sidecar)
+        from . import fileinfo
+        from .downloader import (TEMP_DIR, _elegir_clave_publicacion,
+                                 _liberar_publicando, _write_tags,
+                                 build_download_record, thumb_small_sidecar)
         from .identify import verdict
         from .storage import built_storage
         inicio = built_storage()
@@ -1530,6 +1532,11 @@ class YtDlpSource(Source):
         cover_task: asyncio.Task | None = None
         exito = False
         cancelado = False
+        # Reserva de la clave de salida (ver `_elegir_clave_publicacion` en
+        # downloader): se toma recien al publicar y se suelta en el
+        # `finally` de abajo, salga bien o mal.
+        publicando_key: str | None = None
+        publicando_identidad: tuple | None = None
 
         def _preparar_reintento():
             """Vuelve a estado de bajada, SIN borrar el avance si quedo un .part.
@@ -1707,6 +1714,25 @@ class YtDlpSource(Source):
                         covers = await asyncio.wait_for(cover_task, COVER_WAIT_S)
                     except Exception:
                         covers = None
+                # La clave de salida pasa por la misma eleccion y reserva
+                # que una descarga directa: si ya la ocupa OTRA pista (una
+                # de Archive con el mismo artista y titulo, p. ej.), esta
+                # entra con su sufijo estable en vez de pisarla; si la
+                # ocupa este mismo video, lo sobrescribe. Sin registro
+                # manda el criterio de esta ruta, como antes (ver
+                # `_elegir_clave_publicacion`). La reserva se mantiene
+                # hasta el `finally`, asi una directa que publica a la vez
+                # tampoco pisa esto.
+                _check_cancel()
+                destino = _upload_target(inicio)
+                publicando_identidad = fileinfo.ytdlp_identity(
+                    track, video_id=info.get("id"), src_file=path.name)
+                key, _previo_yt = await _elegir_clave_publicacion(
+                    destino, folder, stem, path.suffix,
+                    publicando_identidad, path.stat().st_size, cancel,
+                    sin_registro="pisar")
+                publicando_key = key
+                filename = key.rsplit("/", 1)[-1]
                 # Audio con ficha de iTunes: su portada en dos tamanos va junto
                 # al audio, en un solo `put_files`. El registro del veredicto
                 # entra EN EL MISMO lote de subida, no como un PUT serial mas.
@@ -1723,7 +1749,8 @@ class YtDlpSource(Source):
                     track, size_esperado, via="ytdlp", query=referencia,
                     video_title=info_title,
                     vacuous=bool(query and parse_youtube_url(query))
-                    or (not query and not track.extra.get("from_itunes")))
+                    or (not query and not track.extra.get("from_itunes")),
+                    video_id=info.get("id"), src_file=path.name)
 
                 def _on_upload_bytes(done: int, total: int) -> None:
                     # El storage la llama antes y despues de cada archivo (en
@@ -1747,7 +1774,6 @@ class YtDlpSource(Source):
                     on_progress()
                 # Cancelado con la bajada ya terminada (tags, portadas).
                 _check_cancel()
-                destino = _upload_target(inicio)
                 if on_destination is not None:
                     on_destination(destino)
                 try:
@@ -1831,6 +1857,9 @@ class YtDlpSource(Source):
                     _finish(job_id, job=job, status="error", error=str(e))
                 raise
             finally:
+                if publicando_key is not None:
+                    _liberar_publicando(publicando_key,
+                                        publicando_identidad)
                 if cover_task is not None and not cover_task.done():
                     cover_task.cancel()
                 # Exito o cancelacion: la carpeta se borra (el archivo terminado

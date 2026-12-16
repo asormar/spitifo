@@ -281,9 +281,13 @@ export const SongRow = memo(function SongRow({
   const videoTag = video && (
     <span className="tag">{entry.hasAudio ? "Vídeo" : "Vídeo sin audio"}</span>
   );
-  /* Con pastilla en el telefono queda el icono: las dos no dejan ver el artista. */
+  /* Fuera de las tablas de PC, solo el icono: el texto no dejaba ver el
+     artista (F7). Los lectores de pantalla lo siguen leyendo. */
   const here = !video && entry.downloaded && (
-    <span className="here"><Icon name="ArrowCircleDown:fill" size="sm" />{(table || !pill) && "En este dispositivo"}</span>
+    <span className="here">
+      <Icon name="ArrowCircleDown:fill" size="sm" />
+      {table ? "En este dispositivo" : <span className="sr-only">En este dispositivo</span>}
+    </span>
   );
   const metaNode = (
     <>

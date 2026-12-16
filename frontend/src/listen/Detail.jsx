@@ -9,7 +9,7 @@ import { share } from "../shared/share.js";
 import { usePc } from "../shared/viewport.js";
 import "../shared/pinkPlay.css";
 import { useNav } from "../app/useNav.js";
-import { selection, useSelectionScope } from "../app/selection.js";
+import { selection, useSelecting, useSelectionScope } from "../app/selection.js";
 import { pageOf, popThroughPage } from "../app/navigation.js";
 import { keyUrl } from "../shared/api.js";
 import { crossGo } from "../app/crossMode.js";
@@ -30,7 +30,7 @@ import { deferredDelete } from "./deleteSong.js";
 import { Back, useFocusBack } from "./Pages.jsx";
 import { NameField } from "./PlaylistPicker.jsx";
 import { ArtistMenu } from "./Overlays.jsx";
-import { CoverSheet, DescriptionField, DuplicateSheet, FolderSheet, ImportSheet, PlaylistToolbar, SortableHead, coverCandidates } from "./PlaylistTools.jsx";
+import { CoverSheet, DescriptionField, DuplicateSheet, FolderSheet, ImportSheet, PlaylistToolbar, SortableHead, ToolsToggle, coverCandidates } from "./PlaylistTools.jsx";
 import { cycleSort, filterRows, foldersOf, libraryOrder, mosaicSources, sortRows, withOrder } from "./libraryView.js";
 import { duplicatesIn } from "./playlists.js";
 import PlaylistSongs from "./PlaylistSongs.jsx";
@@ -200,6 +200,9 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
   useEffect(() => {
     if (wantsAdding(view)) setAddingId(view.id);
   }, [view]);
+  /* Telefono (F6): el panel de buscar, filtrar y ordenar, abierto en esta lista. */
+  const [toolsId, setToolsId] = useState(null);
+  const listSelecting = useSelecting();
 
   useEffect(() => {
     setQuery("");
@@ -549,6 +552,11 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
       Añadir canciones
     </button>
   );
+  /* En PC las herramientas estan siempre; en el telefono, tras «Buscar y
+     ordenar», y abiertas mientras se selecciona (ahi esta «Listo»). */
+  const toolsShown = pc || toolsId === view.id || listSelecting;
+  const toolsCount = (query ? 1 : 0) + filters.length + (sort?.key ? 1 : 0);
+  const toolsDom = `ltools-${view.id}`;
   /* Un solo sitio para el buscador: al entrar la primera cancion la lista deja
      de estar vacia y el buscador sigue montado (con su texto y sus resultados). */
   const tracks = isList && (
@@ -556,9 +564,16 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
       {empty || adding ? (
         <ListAdd pl={pl} index={index} byKey={byKey} savedById={savedById} show={ctx.show}
           onAdded={() => setAddingId(view.id)} onClose={empty ? undefined : () => { closeAdding(view); setAddingId(null); }} />
-      ) : !pc && addOpen}
-      {!empty && (
+      ) : !pc && (
+        <div className="lacts">
+          {addOpen}
+          <ToolsToggle open={toolsShown} count={toolsCount} controls={toolsDom} locked={listSelecting}
+            onToggle={() => setToolsId(toolsId === view.id ? null : view.id)} />
+        </div>
+      )}
+      {!empty && toolsShown && (
         <PlaylistToolbar
+          id={toolsDom}
           lead={pc && !adding && addOpen}
           query={query} onQuery={setQuery}
           filters={filters} onFilter={setFilters}

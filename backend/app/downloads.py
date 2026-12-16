@@ -642,9 +642,15 @@ def enqueue(specs: list[dict], group: dict | None = None) -> list[dict]:
                      == source_id),
                     None)
             else:
+                # Una directa en curso con la misma clave NO fusiona: es
+                # otra grabacion que puede convivir con sufijo (la
+                # eleccion de clave al publicar lo resuelve), no este
+                # mismo archivo. Entre descargas de yt-dlp la clave de
+                # salida sigue siendo la identidad, como hasta ahora.
                 existente = next(
                     (it for it in _QUEUE.values()
                      if it.get("key_base") == key
+                     and it.get("source") not in DIRECT_SOURCES
                      and it.get("status") in BUSY_STATES),
                     None)
             if existente is not None:

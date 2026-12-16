@@ -78,6 +78,12 @@ const button = (test) => dom.root.tags("button").find(test);
 const named = (label) => button((b) => b.attrs["aria-label"] === label);
 const texted = (label) => button((b) => b.textContent.trim() === label);
 const pick = (title) => act(() => tap(named(`Elegir ${title}`)));
+/* F6: en el telefono «Seleccionar» esta dentro de «Buscar y ordenar». */
+const openTools = () => act(() => tap(texted("Buscar y ordenar")));
+const startSelect = async () => {
+  await openTools();
+  await act(() => tap(texted("Seleccionar")));
+};
 const boxes = () => dom.root.tags("button").filter((b) => b.attrs["aria-label"]?.startsWith("Elegir "));
 const bars = () => dom.root.find((n) => n.attrs.role === "toolbar");
 const barShown = () => bars()[0].attrs["data-state"] === "open";
@@ -107,6 +113,8 @@ describe("Seleccionar", () => {
   it("sin nada elegido no hay casillas; el botón las enseña", async () => {
     await mount();
     expect(boxes()).toHaveLength(0);
+    expect(texted("Seleccionar")).toBeUndefined();
+    await openTools();
     expect(texted("Seleccionar")).toBeTruthy();
     await act(() => tap(texted("Seleccionar")));
     expect(boxes()).toHaveLength(3);
@@ -116,7 +124,7 @@ describe("Seleccionar", () => {
   it("elegir dos canciones y quitarlas es una sola escritura con las dos claves", async () => {
     const removeKeys = vi.spyOn(playlists, "removeKeys").mockReturnValue(2);
     await mount();
-    await act(() => tap(texted("Seleccionar")));
+    await startSelect();
     await pick("Saoko");
     await pick("Bizcochito");
     await act(() => tap(named("Quitar de la lista")));
@@ -147,7 +155,7 @@ describe("Seleccionar", () => {
   it("la papelera de la barra usa el scope de ahora, no el capturado al pintar", async () => {
     const fresh = vi.fn();
     await mount();
-    await act(() => tap(texted("Seleccionar")));
+    await startSelect();
     await pick("Saoko");
     /* La página renueva su scope (p. ej. tras añadir una canción) y la barra
        no se repinta: el botón tiene que leer el scope al pulsar. */
@@ -159,7 +167,7 @@ describe("Seleccionar", () => {
   it("quitar las elegidas apaga el modo", async () => {
     vi.spyOn(playlists, "removeKeys").mockReturnValue(1);
     await mount();
-    await act(() => tap(texted("Seleccionar")));
+    await startSelect();
     await pick("Candy");
     await act(() => tap(named("Quitar de la lista")));
     expect(boxes()).toHaveLength(0);
@@ -168,7 +176,7 @@ describe("Seleccionar", () => {
 
   it("«Listo» apaga el modo y suelta lo elegido", async () => {
     await mount();
-    await act(() => tap(texted("Seleccionar")));
+    await startSelect();
     await pick("Saoko");
     expect(texted("Seleccionar")).toBeUndefined();
     await act(() => tap(texted("Listo")));
@@ -180,7 +188,7 @@ describe("Seleccionar", () => {
 
   it("la X de la barra apaga el modo", async () => {
     await mount();
-    await act(() => tap(texted("Seleccionar")));
+    await startSelect();
     await act(() => tap(named("Limpiar selección")));
     expect(boxes()).toHaveLength(0);
     expect(barShown()).toBe(false);
@@ -193,7 +201,7 @@ describe("Mover a carpeta…", () => {
 
   it("la barra de canciones no tiene el botón de carpeta", async () => {
     await mount();
-    await act(() => tap(texted("Seleccionar")));
+    await startSelect();
     const labels = bars()[0].tags("button").map((b) => b.attrs["aria-label"] ?? b.textContent.trim());
     expect(labels).toEqual(["Añadir a cola", "Añadir a lista", "Quitar de la lista", "Limpiar selección"]);
   });

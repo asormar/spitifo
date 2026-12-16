@@ -60,6 +60,22 @@ def test_clean_record_recorta_textos_y_ignora_real_by_sin_real():
     assert "real_by" not in out and "score" not in out
 
 
+def test_clean_record_guarda_la_identidad_de_la_descarga():
+    out = clean_record(_rec(src_id="gd1977", src_file=" 01.mp3 "))
+    assert out["src_id"] == "gd1977"
+    assert out["src_file"] == "01.mp3"
+    # Sin identidad, el registro queda como los viejos: sin esos campos.
+    assert "src_id" not in clean_record(_rec())
+
+
+def test_record_identity_solo_si_hay_identidad_guardada():
+    assert fileinfo.record_identity(None) is None
+    assert fileinfo.record_identity(_rec()) is None
+    rec = clean_record(_rec(meta="archive", file="archive",
+                            src_id="gd1977", src_file="01.mp3"))
+    assert fileinfo.record_identity(rec) == ("archive", "gd1977", "01.mp3")
+
+
 # ------------------------------------------------------------- record_for_*
 def _archive(**extra) -> Track:
     base = {"match": "match", "real_title": "Ghost>", "title_source": "tags",
@@ -112,6 +128,87 @@ def test_una_fuente_sin_registro_no_lo_inventa():
     assert record_for_file(t, 1, T0) is None
 
 
+def test_el_registro_directo_guarda_fuente_id_y_archivo():
+    # Desde Buscar el archivo viene en extra.filename tras resolver; desde
+    # una guardada el source_id es el item y el archivo va en el mismo
+    # campo: la identidad guardada tiene que ser la misma en los dos casos.
+    buscada = _archive(filename="01.mp3")
+    guardada = Track(source="archive", source_id="x", title="Ghost",
+                     artist="Phish", extra={"filename": "01.mp3"})
+    for t in (buscada, guardada):
+        rec = record_for_file(t, 500, T0)
+        assert fileinfo.record_identity(rec) == ("archive", "x", "01.mp3")
+
+
+def test_la_identidad_directa_separa_los_archivos_de_un_mismo_item():
+    uno = Track(source="archive", source_id="gd1977", title="A", artist="B",
+                extra={"filename": "01.mp3"})
+    dos = Track(source="archive", source_id="gd1977", title="A", artist="B",
+                extra={"filename": "02.mp3"})
+    assert fileinfo.direct_identity(uno) != fileinfo.direct_identity(dos)
+
+
+def test_la_identidad_directa_sin_filename_sale_de_la_url():
+    t = Track(source="jamendo", source_id="9", title="T", artist="A",
+              audio_url="https://example.org/media/mi%20tema.mp3?x=1")
+    assert fileinfo.direct_identity(t) == (
+        "jamendo", "9", "mi tema.mp3")
+
+
+def test_la_identidad_de_archive_desde_la_url_conserva_la_subcarpeta():
+    # Todo lo que va despues de /download/<item>/, igual que extra.filename:
+    # la misma pista pedida por la URL o por su guardada es una sola.
+    por_url = Track(
+        source="archive", source_id="item", title="T", artist="A",
+        audio_url="https://archive.org/download/item/disc1/01.mp3")
+    por_guardada = Track(
+        source="archive", source_id="item", title="T", artist="A",
+        audio_url="https://example.org/01.mp3",
+        extra={"filename": "disc1/01.mp3"})
+    assert fileinfo.direct_identity(por_url) == (
+        "archive", "item", "disc1/01.mp3")
+    assert fileinfo.direct_identity(por_url) == \
+        fileinfo.direct_identity(por_guardada)
+
+
+def test_la_identidad_de_archive_desde_la_url_en_la_raiz_del_item():
+    t = Track(source="archive", source_id="item", title="T", artist="A",
+              audio_url="https://archive.org/download/item/01.mp3")
+    assert fileinfo.direct_identity(t) == ("archive", "item", "01.mp3")
+
+
+def test_la_identidad_de_archive_desde_la_url_decodifica_la_ruta():
+    t = Track(
+        source="archive", source_id="item", title="T", artist="A",
+        audio_url=("https://archive.org/download/item/disc%201/"
+                   "%C3%A9xito%2001.mp3?x=/download/otro/99.mp3#final"))
+    assert fileinfo.direct_identity(t) == (
+        "archive", "item", "disc 1/éxito 01.mp3")
+
+
+def test_la_identidad_de_archive_sin_download_cae_al_ultimo_tramo():
+    t = Track(source="archive", source_id="item", title="T", artist="A",
+              audio_url="https://example.org/disc1/01.mp3")
+    assert fileinfo.direct_identity(t) == ("archive", "item", "01.mp3")
+
+
+def test_el_registro_de_archive_guarda_la_subcarpeta_que_trae_la_url():
+    por_url = Track(
+        source="archive", source_id="item", title="T", artist="A",
+        audio_url="https://archive.org/download/item/disc1/01.mp3",
+        extra={"match": "match", "title_source": "tags"})
+    por_guardada = Track(
+        source="archive", source_id="item", title="T", artist="A",
+        audio_url="https://example.org/01.mp3",
+        extra={"filename": "disc1/01.mp3", "match": "match",
+               "title_source": "tags"})
+    assert fileinfo.record_identity(
+        record_for_file(por_url, 500, T0)) == ("archive", "item",
+                                               "disc1/01.mp3")
+    assert fileinfo.record_identity(record_for_file(por_url, 500, T0)) == \
+        fileinfo.record_identity(record_for_file(por_guardada, 500, T0))
+
+
 def _youtube(**extra) -> Track:
     base = {"webpage_url": "https://www.youtube.com/watch?v=abc",
             "item_url": "https://music.apple.com/ar/song/1", "from_itunes": True}
@@ -151,6 +248,18 @@ def test_un_titulo_distinto_en_el_video_es_mismatch():
                            video_title="Cooking pasta in 5 minutes",
                            vacuous=False)
     assert rec["verdict"] == "mismatch"
+
+
+def test_el_registro_de_ytdlp_guarda_el_id_del_video():
+    rec = record_for_ytdlp(_youtube(), 1, T0, query="numb",
+                           video_title="Numb", vacuous=False,
+                           video_id="abc", src_file="Artista - Numb.m4a")
+    assert fileinfo.record_identity(rec) == (
+        "youtube", "abc", "Artista - Numb.m4a")
+    # Sin el id de la extraccion, manda el de la URL pedida.
+    rec2 = record_for_ytdlp(_youtube(), 1, T0, query="numb",
+                            video_title="Numb", vacuous=False)
+    assert fileinfo.record_identity(rec2) == ("youtube", "abc", "")
 
 
 # ------------------------------------------------------------- nombres y libro
@@ -363,3 +472,8 @@ def test_en_drive_un_proceso_nuevo_reusa_la_copia_local_por_sello(tmp_path):
     descargas = [p for m, p in fake.calls
                  if m == "GET" and p.startswith("/drive/v3/files/")]
     assert descargas == [], "nada cambio: no se vuelve a bajar ningun fragmento"
+
+def test_la_identidad_de_archive_desde_la_url_de_items_conserva_la_subcarpeta():
+    t = Track(source="archive", source_id="item", title="T", artist="A",
+              audio_url="https://archive.org/items/item/disc1/01.ogg")
+    assert fileinfo.direct_identity(t) == ("archive", "item", "disc1/01.ogg")

@@ -195,6 +195,31 @@ def test_dedupe_por_clave_salida(fake, storage_temporal, tmp_path):
     assert len(d.get_items()) == 1
 
 
+def test_dedupe_no_fusiona_ytdlp_con_directa(monkeypatch):
+    """Hallazgo 7 en la cola: igual clave de salida, distinta grabacion.
+
+    Una directa y una de YouTube con el mismo artista y titulo no son el
+    mismo item: se bajan las dos y al publicar se apartan con sufijo.
+    Dos de yt-dlp con la misma clave si siguen fusionando, como antes.
+    """
+    monkeypatch.setattr(d, "_schedule", lambda jid: None)
+    payload = Track(
+        source="archive", source_id="gd1977", title="Misma",
+        artist="Artista", extra={"filename": "01.mp3"}).to_dict()
+    payload.pop("downloadable", None)
+    directa = {"source": "archive", "track": payload, "fmt": "original",
+               "media": "audio", "height": None, "query": None,
+               "key_base": "Artista/Artista - Misma"}
+
+    out_directa = d.enqueue([directa])
+    out_yt = d.enqueue([spec("Misma")])
+    out_yt_otra = d.enqueue([spec("Misma")])
+
+    assert out_yt[0]["id"] != out_directa[0]["id"]
+    assert out_yt_otra[0]["id"] == out_yt[0]["id"]
+    assert len(d.get_items()) == 2
+
+
 def test_persistencia_round_trip_reanuda_como_queued(fake):
     salida = d.enqueue([spec("Uno"), spec("Dos")])
     d._update(salida[0]["id"], status="downloading", phase="preparing")
