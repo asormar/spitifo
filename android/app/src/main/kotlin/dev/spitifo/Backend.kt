@@ -154,6 +154,9 @@ class Backend(private val app: Application) {
             // Drive sign-in goes through this app (DriveAuth), not a loopback
             // OAuth flow. See backend/app/cloud/android.py.
             environ.callAttr("__setitem__", "SPITIFO_PLATFORM", "android")
+            // The running version, which GET /api/update compares with the
+            // latest release (it stays off when this is not set).
+            environ.callAttr("__setitem__", "SPITIFO_VERSION", BuildConfig.VERSION_NAME)
             environ.callAttr("__setitem__", "YTDLP_ENABLED", "1")
             // yt-dlp and friends keep their caches under HOME.
             environ.callAttr("__setitem__", "HOME", app.filesDir.absolutePath)

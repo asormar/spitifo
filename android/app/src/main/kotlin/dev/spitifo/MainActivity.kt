@@ -63,6 +63,8 @@ class MainActivity : ComponentActivity() {
 
     private var web: WebView? = null
 
+    private val updater: UpdateInstaller get() = (application as SpitifoApp).updater
+
     /**
      * Selector de archivos de la WebView: <input type=file> (la foto y las
      * cookies de YouTube en Ajustes) no hace nada sin onShowFileChooser. El
@@ -117,6 +119,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Log.i(TAG, "onCreate")
+        // Opened again after an in-app update: the "toca para abrirla" notice is done.
+        UpdateRelauncher.cancelNotice(this)
         // Predictive back (Android 13+): the system draws the previous screen
         // while the finger drags from the edge. Full screen first, then web
         // history, then leave. Leaving sends the task to the background, like
@@ -159,6 +163,7 @@ class MainActivity : ComponentActivity() {
         } else {
             DriveAuth.forgetCachedToken(applicationContext)
         }
+        updater.sink = { phase, progress, error -> dispatchUpdate(phase, progress, error) }
         backend.addListener(listener)
         MediaActionRelay.register(mediaReceiver)
         registerScreenReceiver()
@@ -166,9 +171,16 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        // Back from the "install unknown apps" screen: carry on with the update.
+        updater.onAppResumed()
         // Coming back from the background can mean the token aged out while the
         // app was not running: DriveAuth refreshes only if it is old enough.
         driveAuth.onResume()
+    }
+
+    override fun onPause() {
+        updater.onAppPaused()
+        super.onPause()
     }
 
     @Deprecated("Deprecated in Java")
@@ -200,6 +212,7 @@ class MainActivity : ComponentActivity() {
                 ?.unregisterNetworkCallback(callback)
         }
         networkCallback = null
+        updater.sink = null
         backend.removeListener(listener)
         driveAuth.onDestroy()
         val view = web
@@ -244,6 +257,17 @@ class MainActivity : ComponentActivity() {
             // JavascriptInterfaces are called on the WebView's own thread; the
             // consent screen and the Activity lifecycle belong to the UI one.
             runOnUiThread { driveAuth.connect() }
+        }
+
+        /**
+         * Update from the app's own GitHub release (frontend/src/update/bridge.js).
+         * Returns at once: progress and errors come back as `spitifo:update`.
+         * [UpdateInstaller] refuses any URL that is not a release download of
+         * this repository, so the page is not trusted to pick the source.
+         */
+        @JavascriptInterface
+        fun installUpdate(url: String, sha256: String, version: String) {
+            updater.install(url, sha256, version)
         }
 
         /** One media snapshot from the page. position and duration are seconds. */
@@ -308,6 +332,22 @@ class MainActivity : ComponentActivity() {
                 }
                 web?.performHapticFeedback(constant)
             }
+        }
+    }
+
+    /**
+     * `spitifo:update`, the same event the Windows shell's status turns into
+     * (frontend/src/update/bridge.js). Phase and error are internal constants
+     * and progress is a number, so nothing needs escaping.
+     */
+    private fun dispatchUpdate(phase: String, progress: Double, error: String?) {
+        val detail = StringBuilder("{phase:'$phase',progress:$progress")
+        if (error != null) detail.append(",error:'$error'")
+        detail.append("}")
+        runOnUiThread {
+            web?.evaluateJavascript(
+                "window.dispatchEvent(new CustomEvent('spitifo:update',{detail:$detail}))", null,
+            )
         }
     }
 

@@ -1,0 +1,82 @@
+/* AVISO DE VERSION NUEVA (UpdateCard.jsx). El sitio es el de .stream-note
+   (streamErrors.css y shell.css: sobre la barra y el mini-reproductor en el
+   telefono, sin pisar "Ahora suena" en el PC); aqui, la esquina derecha. */
+
+.upd {
+  z-index: 50;
+  justify-content: flex-end;
+}
+
+/* Ocupa el sitio del aviso de reproduccion: la oferta se aparta mientras ese
+   esta; descargando o instalando, queda encima. */
+body:has(.stream-note:not(.upd)) .upd--offer {
+  display: none;
+}
+
+.upd__card {
+  flex: 1;
+  max-width: 400px;
+  padding: var(--sp-4);
+  border-radius: var(--r-card);
+  background: var(--s1);
+  color: var(--mut);
+  font: 500 var(--fs-caption) / 1.35 var(--font-body);
+  box-shadow: var(--shadow);
+  pointer-events: auto;
+  animation: var(--rise-both);
+}
+
+.upd__head {
+  display: flex;
+  gap: var(--sp-3);
+  color: var(--ink);
+  font-size: var(--fs-ui);
+}
+
+.upd__head svg {
+  color: var(--acc);
+}
+
+.upd__head span {
+  flex: 1;
+}
+
+.upd__card > :not(:first-child),
+.upd__sub {
+  display: block;
+  margin-top: var(--sp-3);
+}
+
+.upd__sub {
+  margin-top: var(--sp-1);
+  font-size: var(--fs-caption);
+}
+
+.upd__cell {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.upd__bar {
+  height: 4px;
+  overflow: hidden;
+  border-radius: var(--r-pill);
+  background: var(--s3);
+}
+
+.upd__bar span {
+  display: block;
+  height: 100%;
+  background: var(--acc);
+  transform-origin: left;
+  transition: transform var(--t-quick) var(--ease);
+}
+
+.upd .upd__acts {
+  display: flex;
+  gap: var(--sp-2);
+}
+
+.upd .btn {
+  min-height: 48px;
+}

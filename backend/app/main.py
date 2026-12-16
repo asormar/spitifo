@@ -39,12 +39,13 @@ from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from . import (activity, downloads, lyrics, release_check, silence,
+from . import (activity, downloads, lyrics, release_check, silence, update,
                ytdlp_update)
 from .config import AUDIO_EXTS, IMAGE_EXTS, USER_AGENT, VIDEO_EXTS
 from .executors import run_prefetch, run_storage
 from .library_snapshot import SnapshotStore
 from .runtime import configure_runtime, start_ytdlp_zip_check, ytdlp_version
+from . import update_install
 
 # ANTES de importar el motor: fija el PATH de ffmpeg (SPITIFO_FFMPEG_DIR) y los
 # MIME de audio que Android no trae, para que esten listos cuando algo llame a
@@ -467,6 +468,8 @@ async def _recover_queue_and_cleanup(recovered: asyncio.Event) -> None:
         await asyncio.to_thread(cleanup_partials)
     except Exception as e:
         log.warning("no se pudieron limpiar las carpetas parciales viejas: %s", e)
+    # Restos de una actualizacion de Windows (el instalador ya corrio).
+    await asyncio.to_thread(update_install.cleanup_stale)
 
 
 def _open_library_state(storage) -> _LibraryState:
@@ -943,6 +946,14 @@ async def release_latest(request: Request):
     force = _query_bool(request, "force", False)
     payload = await asyncio.to_thread(release_check.latest_release, force=force)
     return JSONResponse(payload)
+
+
+async def update_info(request: Request):
+    """GET /api/update -> si hay version nueva y el recurso de esta plataforma.
+
+    Ver update.py. Nunca un error HTTP: sin red es `{"available": false}`.
+    """
+    return JSONResponse(await asyncio.to_thread(update.check))
 
 
 async def search(request: Request):
@@ -5190,11 +5201,34 @@ class _CloudErrorMiddleware:
             await response(scope, receive, send)
 
 
+async def update_install_route(request: Request):
+    """POST /api/update/install {"version": "X.Y.Z"} (solo Windows).
+
+    Arranca la descarga del instalador y devuelve 202; el avance sale por
+    GET /api/update/status. La version se vuelve a comprobar contra
+    `GET /api/update`: del cliente solo se acepta el numero (ver
+    `update_install`).
+    """
+    try:
+        body = await request.json()
+    except ValueError:
+        body = None
+    version = body.get("version") if isinstance(body, dict) else None
+    code, payload = await asyncio.to_thread(update_install.begin, version)
+    return JSONResponse(payload, status_code=code)
+
+
+async def update_status_route(request: Request):
+    """GET /api/update/status -> {"phase", "progress", "error"?}."""
+    return JSONResponse(update_install.status())
+
+
 # ---------------------------------------------------------------- aplicacion
 routes = [
     Route("/api/health", health),
     Route("/api/net", net_status),
     Route("/api/release/latest", release_latest),
+    Route("/api/update", update_info),
     Route("/api/search", search),
     Route("/api/search/suggest", search_suggest),
     Route("/api/search/match/{track_id}", search_match),
@@ -5259,6 +5293,8 @@ routes = [
     Route("/api/covers/missing", covers_missing),
     Route("/api/covers/candidates", covers_candidates),
     Route("/api/covers/apply", covers_apply, methods=["POST"]),
+    Route("/api/update/install", update_install_route, methods=["POST"]),
+    Route("/api/update/status", update_status_route),
 ]
 # Cache-Control del frontend compilado: los chunks de Vite bajo assets/ llevan
 # el hash en el nombre (un ano es seguro, el nombre cambia si cambian los

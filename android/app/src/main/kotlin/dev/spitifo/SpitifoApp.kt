@@ -14,10 +14,15 @@ class SpitifoApp : Application() {
     /** Process-wide, created once. See [Backend]. */
     val backend: Backend by lazy { Backend(this) }
 
+    /** Process-wide too: an update outlives the Activity that asked for it. */
+    val updater: UpdateInstaller by lazy { UpdateInstaller(this) }
+
     override fun onCreate() {
         super.onCreate()
         // Only in a build made for measuring (docs/performance.md).
         if (BuildConfig.INSPECTABLE) WebView.setWebContentsDebuggingEnabled(true)
         backend.start()
+        // A download left behind by a process that died mid-update.
+        updater.cleanUp()
     }
 }

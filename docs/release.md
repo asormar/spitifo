@@ -142,3 +142,16 @@ hash manifest, run the new installer (`desktop\build.ps1`), uninstall from
 "Add or remove programs" with the box ticked (a silent `/S` uninstall keeps the
 data), check what is left, then restore the copies and compare
 the hashes.
+
+## Updating from inside the Windows app
+
+`POST /api/update/install` (`backend/app/update_install.py`) downloads
+`spitifo-<version>-windows-setup.exe` from this release, checks it against the
+release's own `SHA256SUMS.txt` and starts it with `/UPDATE /P /R`: no questions,
+a progress bar, and the app reopens when it ends. NSIS closes the running app
+(and its backend sidecar) by itself; the sidecar's job object allows breakaway
+so the installer it starts survives that. Only
+`github.com/asormar/spitifo/releases/download/` (and GitHub's own asset hosts,
+`release-assets.githubusercontent.com` today) is ever fetched, and a version
+equal to or lower than the installed one is refused, so the asset names above
+and `SHA256SUMS.txt` must stay exactly as the workflow writes them.
