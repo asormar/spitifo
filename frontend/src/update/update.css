@@ -8,9 +8,18 @@
 }
 
 /* Ocupa el sitio del aviso de reproduccion: la oferta se aparta mientras ese
-   esta; descargando o instalando, queda encima. */
+   esta; descargando, instalando o con un error, se apila encima de el, y los
+   dos se ven y se tocan. */
 body:has(.stream-note:not(.upd)) .upd--offer {
   display: none;
+}
+
+.stream-note:not(.upd) {
+  anchor-name: --note;
+}
+
+body:has(.stream-note:not(.upd)) .upd {
+  bottom: calc(anchor(--note top) + var(--sp-2));
 }
 
 .upd__card {
