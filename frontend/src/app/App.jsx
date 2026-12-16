@@ -1087,7 +1087,7 @@ export default function App() {
         {helpOpen && <ShortcutsSheet onClose={() => setHelpOpen(false)} />}
         {hasAndroidMedia() && (
           <Suspense fallback={null}>
-            <AndroidLikes />
+            <AndroidLikes libFailed={libErr} />
           </Suspense>
         )}
       </ListenProvider>

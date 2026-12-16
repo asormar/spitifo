@@ -17,7 +17,7 @@ import { EMPTY_LIBRARY } from "./library.js";
    Aleatorio de la pagina de la biblioteca, en cuanto esta cargada.
    ------------------------------------------------------------------------- */
 
-export default function AndroidLikes() {
+export default function AndroidLikes({ libFailed = false }) {
   const track = useEngine((s) => s.track);
   const { show, filled, toggle } = useSaveTarget({ track });
   const listen = useListen();
@@ -31,23 +31,23 @@ export default function AndroidLikes() {
 
   const pending = useSyncExternalStore(androidLikes.subscribe, androidLikes.shufflePending);
   const savedSettled = useSaved((s) => s.ready || s.error);
-  const libReady = listen?.model?.ready;
+  const savedFailed = useSaved((s) => s.error);
   const entries = listen?.model?.entries;
-  /* Con canciones no hace falta esperar a las guardadas; sin ellas, se piden
-     aqui por si /api/library fallo y App.jsx nunca llego a pedirlas. */
-  const ready = libReady && (entries?.length > 0 || savedSettled);
+  /* Se esperan tambien las guardadas (las de solo streaming cuentan). App.jsx
+     las pide tras /api/library; si esa fallo, nadie lo hara: se piden aqui. */
+  const ready = (listen?.model?.ready || libFailed) && savedSettled;
   useEffect(() => {
-    if (pending && libReady && !savedSettled) saved.load();
-  }, [pending, libReady, savedSettled]);
+    if (pending && libFailed && !savedSettled) saved.load();
+  }, [pending, libFailed, savedSettled]);
   const playGroup = listen?.ctx?.playGroup;
   const notify = listen?.ctx?.show;
   useEffect(() => {
     const action = shuffleAction(pending, ready, entries?.length ?? 0);
     if (action === "wait" || !playGroup) return;
     if (!androidLikes.takeShuffle()) return;
-    if (action === "empty") notify?.(EMPTY_LIBRARY);
+    if (action === "empty") notify?.(libFailed || savedFailed ? "No se pudo cargar tu biblioteca." : EMPTY_LIBRARY);
     else playGroup(entries, true, "library:");
-  }, [pending, ready, entries, playGroup, notify]);
+  }, [pending, ready, entries, playGroup, notify, libFailed, savedFailed]);
 
   return null;
 }
