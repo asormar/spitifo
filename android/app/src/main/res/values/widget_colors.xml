@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Home screen widgets, in spitifo's own colours (DESIGN.md, light
+     theme): pink plays, cobalt marks what is on, ink on pink. The launcher
+     resolves these with the phone's light or dark mode. -->
+<resources>
+    <color name="widget_bg">#FFFFFF</color>
+    <color name="widget_ink">#11111C</color>
+    <color name="widget_muted">#585870</color>
+    <color name="widget_soft">#EBEBF3</color>
+    <color name="widget_play">#FF4FA3</color>
+    <color name="widget_on_play">#11111C</color>
+    <color name="widget_act">#3045FF</color>
+    <color name="widget_on_act">#FFFFFF</color>
+    <color name="widget_heart">#FF4FA3</color>
+    <color name="widget_track">#D8D8E6</color>
+</resources>

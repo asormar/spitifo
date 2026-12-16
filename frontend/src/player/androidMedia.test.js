@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { bindAndroidMedia } from "./androidMedia.js";
+import { albumOf, artistOf, bindAndroidMedia } from "./androidMedia.js";
+import { createAndroidLikes } from "./androidLikes.js";
 
 const A = {
   key: "a",
@@ -51,6 +52,15 @@ function fakeEngine(initial = baseState()) {
     pause: vi.fn(),
     next: vi.fn(),
     prev: vi.fn(),
+    setShuffle: vi.fn((on) => {
+      state = { ...state, shuffle: on };
+      subscribers.forEach((fn) => fn());
+    }),
+    cycleRepeat: vi.fn(() => {
+      const next = { off: "all", all: "one", one: "off" }[state.repeat || "off"];
+      state = { ...state, repeat: next };
+      subscribers.forEach((fn) => fn());
+    }),
   };
 }
 
@@ -104,6 +114,10 @@ describe("bindAndroidMedia", () => {
       duration: 200,
       hasNext: true,
       hasPrev: false,
+      album: "",
+      liked: null,
+      shuffle: false,
+      repeat: "off",
     });
   });
 
@@ -202,5 +216,83 @@ describe("bindAndroidMedia", () => {
     engine.set({ playing: false });
     expect(bridge.mediaUpdate).toHaveBeenCalledTimes(1);
     expect(bridge.mediaClear).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("android media extras", () => {
+  it("sends the artist and album, not the app's data line", () => {
+    expect(artistOf({ meta: "Ana · avance de 30 s" })).toBe("Ana");
+    expect(artistOf({ meta: "Ana · Disco", artist: "Ana B" })).toBe("Ana B");
+    expect(artistOf(null)).toBe("");
+    expect(albumOf({ title: "X", album: "Disco" })).toBe("Disco");
+    expect(albumOf({ title: "X", album: "X" })).toBe("");
+    expect(albumOf({ title: "X", result: { album: "R" } })).toBe("R");
+    const engine = fakeEngine(baseState({ track: { ...A, meta: "Artist A · avance de 30 s" } }));
+    bindAndroidMedia(engine);
+    expect(payloads()[0].artist).toBe("Artist A");
+  });
+
+  it("reports liked, shuffle and repeat and resends when they change", () => {
+    const likes = createAndroidLikes();
+    const toggle = vi.fn();
+    likes.publish({ show: true, filled: false }, toggle);
+    const engine = fakeEngine(baseState({ shuffle: false, repeat: "off" }));
+    bindAndroidMedia(engine, { likes });
+    expect(payloads()[0]).toMatchObject({ liked: false, shuffle: false, repeat: "off" });
+
+    fire({ action: "like" });
+    expect(toggle).toHaveBeenCalledTimes(1);
+    likes.publish({ show: true, filled: true }, toggle);
+    expect(payloads().at(-1).liked).toBe(true);
+
+    fire({ action: "shuffle" });
+    expect(engine.setShuffle).toHaveBeenCalledWith(true);
+    expect(payloads().at(-1).shuffle).toBe(true);
+
+    fire({ action: "repeat" });
+    expect(engine.cycleRepeat).toHaveBeenCalled();
+    expect(payloads().at(-1).repeat).toBe("all");
+  });
+
+  it("has no heart for a track that cannot be saved", () => {
+    const likes = createAndroidLikes();
+    const toggle = vi.fn();
+    likes.publish({ show: false, filled: true }, toggle);
+    bindAndroidMedia(fakeEngine(), { likes });
+    expect(payloads()[0].liked).toBeNull();
+    fire({ action: "like" });
+    expect(toggle).not.toHaveBeenCalled();
+  });
+
+  it("runs the command the widget left when the app opens", () => {
+    const likes = createAndroidLikes();
+    bridge.takeMediaCommand = vi.fn(() => "play");
+    const engine = fakeEngine(baseState({ playing: false }));
+    bindAndroidMedia(engine, { likes });
+    expect(engine.resume).toHaveBeenCalledTimes(1);
+
+    bridge.takeMediaCommand = vi.fn(() => "shuffle-likes");
+    fire({ action: "launch" });
+    expect(likes.takeShuffle()).toBe(true);
+    expect(likes.takeShuffle()).toBe(false);
+
+    bridge.takeMediaCommand = vi.fn(() => "pause; rm");
+    fire({ action: "launch" });
+    expect(engine.pause).not.toHaveBeenCalled();
+  });
+});
+
+describe("createAndroidLikes", () => {
+  it("only notifies when what is shown changes", () => {
+    const likes = createAndroidLikes();
+    const fn = vi.fn();
+    likes.subscribe(fn);
+    likes.publish({ show: true, filled: false }, () => {});
+    likes.publish({ show: true, filled: false }, () => {});
+    expect(fn).toHaveBeenCalledTimes(1);
+    expect(likes.liked()).toBe(false);
+    likes.clear();
+    expect(likes.liked()).toBeNull();
+    expect(likes.toggle()).toBe(false);
   });
 });

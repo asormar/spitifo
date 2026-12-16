@@ -139,6 +139,11 @@ const ProgressStack = lazy(() =>
 /* La pildora llega con el espejo de la cola, no con el shell: hasta que el
    usuario descarga algo o el sondeo de entrada encuentra trabajo, no se carga. */
 const QueuePill = lazy(() => import("../download/QueuePill.jsx"));
+/* Solo en el shell Android: publica el corazon de la pista para la pantalla de
+   bloqueo y los widgets. Fuera de Android su chunk ni se pide. */
+const AndroidLikes = lazy(() => import("../listen/AndroidLikes.jsx"));
+const hasAndroidMedia = () =>
+  typeof window !== "undefined" && typeof window.SpitifoAndroid?.mediaUpdate === "function";
 /* Las paginas de la pila de Buscar (Explorar la biblioteca, «Ver las N canciones»). */
 const SearchPage = lazy(() => import("../download/SearchPage.jsx"));
 /* La hoja de Descargas comparte chunk con la ficha del album; se adelanta al
@@ -1079,6 +1084,11 @@ export default function App() {
           </Suspense>
         )}
         {helpOpen && <ShortcutsSheet onClose={() => setHelpOpen(false)} />}
+        {hasAndroidMedia() && (
+          <Suspense fallback={null}>
+            <AndroidLikes />
+          </Suspense>
+        )}
       </ListenProvider>
     </NavContext.Provider>
   );

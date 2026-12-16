@@ -10,7 +10,15 @@
    El sistema interpola la barra de progreso entre informes, asi que la
    posicion se manda como muy tarde cada 5 s. Los cambios de pista, estado o
    duracion van de inmediato, y un seek tambien (el motor avisa aparte).
+
+   Ademas de transporte, la pantalla de bloqueo y los widgets muestran Me
+   gusta, aleatorio y repetir: el JSON lleva su estado y las ordenes vuelven
+   por el mismo evento `spitifo-media`. Lo que el widget pide con la app
+   cerrada (seguir o «Mezclar Me gusta») lo guarda Kotlin y la pagina lo
+   recoge con takeMediaCommand al enlazarse o al recibir «launch».
    ------------------------------------------------------------------------- */
+
+import { androidLikes } from "./androidLikes.js";
 
 const DEFAULT_THROTTLE_MS = 5_000;
 const DRIFT_MIN_SECONDS = 1;
@@ -18,9 +26,23 @@ const JUMP_SECONDS = 2;
 
 const clamp = (n, lo, hi) => Math.min(Math.max(n, lo), hi);
 
+/* `meta` es la linea de datos de la app: «Artista · Album» o «Artista · avance
+   de 30 s». La segunda linea del sistema es solo el artista. */
+export function artistOf(track) {
+  if (!track) return "";
+  if (track.artist) return String(track.artist);
+  return String(track.meta || "").split(" · ")[0];
+}
+
+export function albumOf(track) {
+  if (!track) return "";
+  const album = track.album || track.song?.album || track.result?.album || "";
+  return album && album !== track.title ? String(album) : "";
+}
+
 export function bindAndroidMedia(
   engine,
-  { now = () => Date.now(), throttleMs = DEFAULT_THROTTLE_MS } = {},
+  { now = () => Date.now(), throttleMs = DEFAULT_THROTTLE_MS, likes = androidLikes } = {},
 ) {
   const bridge = typeof window !== "undefined" ? window.SpitifoAndroid : null;
   if (!bridge || typeof bridge.mediaUpdate !== "function") return () => {};
@@ -44,7 +66,8 @@ export function bindAndroidMedia(
     const validDuration = hasTrack && Number.isFinite(duration) && duration > 0;
     return {
       title: hasTrack ? track.title || "" : "",
-      artist: hasTrack ? track.meta || "" : "",
+      artist: artistOf(track),
+      album: albumOf(track),
       /* Relativa (/api/...) o absoluta (https): Kotlin distingue las dos y
          anade el host local y el token solo a las relativas. */
       artwork: hasTrack ? track.artwork || "" : "",
@@ -56,6 +79,10 @@ export function bindAndroidMedia(
       duration: validDuration ? duration : 0,
       hasNext: hasTrack && s.index >= 0 && s.index + 1 < s.queue.length,
       hasPrev: hasTrack && s.index > 0,
+      /* null: la pista no se puede guardar (un avance) y no hay corazon. */
+      liked: hasTrack ? likes.liked() : null,
+      shuffle: Boolean(s.shuffle),
+      repeat: s.repeat === "all" || s.repeat === "one" ? s.repeat : "off",
     };
   };
 
@@ -68,6 +95,7 @@ export function bindAndroidMedia(
     return [
       t.title, t.meta, t.artwork, s.playing, s.buffering,
       s.duration, s.index, s.queue.length,
+      likes.liked(), s.shuffle, s.repeat,
     ].join("\u0000");
   };
 
@@ -122,9 +150,10 @@ export function bindAndroidMedia(
     apply(engine.getState(), force);
   });
 
-  const onEvent = (e) => {
-    const detail = e?.detail;
-    switch (detail?.action) {
+  const offLikes = likes.subscribe(() => apply(engine.getState()));
+
+  const run = (action, detail = {}) => {
+    switch (action) {
       case "play":
         engine.resume();
         break;
@@ -140,17 +169,44 @@ export function bindAndroidMedia(
       case "seekto":
         if (Number.isFinite(detail.time)) engine.seek(detail.time);
         break;
+      case "like":
+        likes.toggle();
+        break;
+      case "shuffle":
+        engine.setShuffle?.(!engine.getState().shuffle);
+        break;
+      case "repeat":
+        engine.cycleRepeat?.();
+        break;
+      case "shuffle-likes":
+        likes.requestShuffle();
+        break;
+      case "launch":
+        takeCommand();
+        break;
       default:
         break;
     }
   };
+
+  /* La orden que dejo el widget al abrir la app: «play» sigue la sesion
+     restaurada y «shuffle-likes» mezcla la biblioteca. Solo esas dos. */
+  const takeCommand = () => {
+    if (typeof bridge.takeMediaCommand !== "function") return;
+    const command = bridge.takeMediaCommand();
+    if (command === "play" || command === "shuffle-likes") run(command);
+  };
+
+  const onEvent = (e) => run(e?.detail?.action, e?.detail || {});
   window.addEventListener("spitifo-media", onEvent);
   apply(engine.getState());
   handledEpoch = seekEpoch;
+  takeCommand();
 
   return () => {
     off();
     offSeek();
+    offLikes();
     window.removeEventListener("spitifo-media", onEvent);
     if (sent && !cleared && typeof bridge.mediaClear === "function") bridge.mediaClear();
   };

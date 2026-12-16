@@ -14,6 +14,7 @@ import android.graphics.drawable.Icon
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
+import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -66,6 +67,17 @@ class PlaybackService : Service() {
     private var positionMs = 0L
     private var durationMs = 0L
     private var hasNext = false
+    private var album = ""
+    /** null: the track cannot be saved (a 30 s preview), so no heart. */
+    private var liked: Boolean? = null
+    private var shuffle = false
+    private var repeat = "off"
+    private var hasTrack = false
+
+    /** Widgets repaint on any change but the position, which waits a tick. */
+    private var widgetSignature = ""
+    private var widgetPaintedAt = 0L
+    private var reportedAt = 0L
 
     /* Reported by the page for completeness; prev stays actionable even with
        no earlier track because the engine restarts the current one. */
@@ -86,7 +98,20 @@ class PlaybackService : Service() {
                 override fun onSkipToNext() = MediaActionRelay.dispatch("next")
                 override fun onSkipToPrevious() = MediaActionRelay.dispatch("prev")
                 override fun onSeekTo(pos: Long) = MediaActionRelay.dispatch("seekto", pos / 1000.0)
+                override fun onCustomAction(action: String, extras: Bundle?) {
+                    if (action == MediaControls.LIKE || action == MediaControls.SHUFFLE) {
+                        MediaActionRelay.dispatch(action)
+                    }
+                }
             })
+            /* D5: Siguiente keeps its slot on the last track, so Me gusta and
+               Aleatorio never jump into it. Previous always has an action. */
+            setExtras(
+                Bundle().apply {
+                    putBoolean(SLOT_RESERVATION_NEXT, true)
+                    putBoolean(SLOT_RESERVATION_PREV, true)
+                },
+            )
             isActive = true
         }
         instance = this
@@ -102,6 +127,9 @@ class PlaybackService : Service() {
             ACTION_PAUSE -> MediaActionRelay.dispatch("pause")
             ACTION_PREV -> MediaActionRelay.dispatch("prev")
             ACTION_NEXT -> MediaActionRelay.dispatch("next")
+            ACTION_LIKE -> MediaActionRelay.dispatch(MediaControls.LIKE)
+            ACTION_SHUFFLE -> MediaActionRelay.dispatch(MediaControls.SHUFFLE)
+            ACTION_REPEAT -> MediaActionRelay.dispatch(MediaControls.REPEAT)
         }
         val json = intent?.getStringExtra(EXTRA_UPDATE)
         if (json != null) {
@@ -113,6 +141,10 @@ class PlaybackService : Service() {
         } else if (!foregrounded && intent?.action == null) {
             enterForeground()
             refresh()
+        } else if (intent?.action != null && !hasTrack) {
+            // A widget button reached a service that had died with the app: no
+            // page will answer, so leave the widgets in "closed" and go away.
+            clearAndStop(keepLast = true)
         }
         return START_NOT_STICKY
     }
@@ -144,6 +176,12 @@ class PlaybackService : Service() {
             val art = o.optString("artwork", "")
             title = o.optString("title", "")
             artist = o.optString("artist", "")
+            album = o.optString("album", "")
+            liked = if (o.has("liked") && !o.isNull("liked")) o.optBoolean("liked") else null
+            shuffle = o.optBoolean("shuffle", false)
+            repeat = MediaControls.repeatMode(o.optString("repeat", "off"))
+            hasTrack = true
+            reportedAt = SystemClock.elapsedRealtime()
             playing = o.optBoolean("playing", false)
             buffering = o.optBoolean("buffering", false)
             positionMs = (number(o, "position") * 1000).toLong().coerceAtLeast(0)
@@ -154,7 +192,13 @@ class PlaybackService : Service() {
                 artworkUrl = art
                 requestedArtwork = art
                 cachedBitmap = null
-                if (art.isNotEmpty()) artworkExecutor.execute { loadArtwork(art) }
+                val app = applicationContext
+                if (art.isNotEmpty()) {
+                    artworkExecutor.execute { loadArtwork(art) }
+                } else {
+                    artworkExecutor.execute { PlayerWidgets.storeArt(app, null) }
+                }
+                widgetSignature = ""
             }
             refresh()
         } catch (e: Exception) {
@@ -172,13 +216,18 @@ class PlaybackService : Service() {
     private fun loadArtwork(url: String) {
         var bitmap: Bitmap? = null
         try {
-            bitmap = fetchArtwork(url)
+            // D4: iTunes covers come as 100x100; the same path serves 1000x1000.
+            val large = MediaControls.artworkUrl(url)
+            bitmap = fetchArtwork(large)
+            if (bitmap == null && large != url) bitmap = fetchArtwork(url)
         } catch (e: Exception) {
             Log.w(TAG, "could not load artwork $url", e)
         }
+        if (requestedArtwork == url) PlayerWidgets.storeArt(applicationContext, bitmap)
         main.post {
             if (stopped || requestedArtwork != url) return@post
             cachedBitmap = bitmap
+            widgetSignature = ""
             refresh()
         }
     }
@@ -254,6 +303,7 @@ class PlaybackService : Service() {
             .putString(MediaMetadata.METADATA_KEY_TITLE, title)
             .putString(MediaMetadata.METADATA_KEY_ARTIST, artist)
             .putLong(MediaMetadata.METADATA_KEY_DURATION, durationMs)
+        if (album.isNotEmpty()) meta.putString(MediaMetadata.METADATA_KEY_ALBUM, album)
         cachedBitmap?.let { meta.putBitmap(MediaMetadata.METADATA_KEY_ART, it) }
         mediaSession.setMetadata(meta.build())
 
@@ -269,12 +319,22 @@ class PlaybackService : Service() {
         /* elapsedRealtime is the clock the system expects for updateTime: it
            advances during deep sleep, so the seek bar keeps moving on its own
            instead of freezing at the last reported position. */
-        mediaSession.setPlaybackState(
-            PlaybackState.Builder()
-                .setState(state, positionMs, 1.0f, SystemClock.elapsedRealtime())
-                .setActions(actions)
-                .build(),
-        )
+        /* Paused or buffering, the speed is 0: otherwise the system keeps
+           moving the bar from the last position on its own. */
+        val playback = PlaybackState.Builder()
+            .setState(
+                state, positionMs, MediaControls.playbackSpeed(playing, buffering),
+                SystemClock.elapsedRealtime(),
+            )
+            .setActions(actions)
+        // D1-D3: the two custom slots of the Android 13+ player, in order.
+        for (custom in MediaControls.customActions(liked, shuffle)) {
+            playback.addCustomAction(
+                PlaybackState.CustomAction.Builder(custom.action, custom.label, iconRes(custom.icon)).build(),
+            )
+        }
+        mediaSession.setPlaybackState(playback.build())
+        publishWidgets()
 
         val notification = buildNotification()
         if (playing || buffering) {
@@ -306,6 +366,40 @@ class PlaybackService : Service() {
         }
     }
 
+    private fun iconRes(icon: MediaControls.Icon): Int = when (icon) {
+        MediaControls.Icon.HEART -> R.drawable.ic_heart
+        MediaControls.Icon.HEART_FILL -> R.drawable.ic_heart_fill
+        MediaControls.Icon.SHUFFLE -> R.drawable.ic_shuffle
+        MediaControls.Icon.SHUFFLE_ON -> R.drawable.ic_shuffle_on
+    }
+
+    /** D6-D10: the widgets follow every change, the bar at most every 15 s. */
+    private fun publishWidgets(force: Boolean = false) {
+        val sig = listOf(title, artist, playing, buffering, durationMs, liked, shuffle, repeat, cachedBitmap != null)
+            .joinToString("\u0000")
+        val now = SystemClock.elapsedRealtime()
+        if (!force && !MediaControls.widgetDue(sig != widgetSignature, now - widgetPaintedAt)) return
+        widgetSignature = sig
+        widgetPaintedAt = now
+        PlayerWidgets.publish(
+            this,
+            PlayerWidgets.State(
+                title = title,
+                artist = artist,
+                playing = playing,
+                buffering = buffering,
+                positionMs = positionMs,
+                durationMs = durationMs,
+                reportedAt = reportedAt,
+                liked = liked,
+                shuffle = shuffle,
+                repeat = repeat,
+                hasTrack = hasTrack,
+            ),
+            isAlive = true,
+        )
+    }
+
     private fun buildNotification(): Notification {
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java),
@@ -319,7 +413,7 @@ class PlaybackService : Service() {
         val style = Notification.MediaStyle()
             .setMediaSession(mediaSession.sessionToken)
             .setShowActionsInCompactView(0, 1, 2)
-        return Notification.Builder(this, CHANNEL)
+        val builder = Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_music)
             .setContentTitle(title.ifEmpty { "Spitifo" })
             .setContentText(artist)
@@ -332,7 +426,16 @@ class PlaybackService : Service() {
             .setOngoing(playing || buffering)
             .setOnlyAlertOnce(true)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
-            .build()
+        /* Android 12 and older draw the buttons from the notification, not the
+           PlaybackState: the same two custom actions go after the transport. */
+        for (custom in MediaControls.customActions(liked, shuffle)) {
+            val (serviceAction, code) = when (custom.action) {
+                MediaControls.LIKE -> ACTION_LIKE to 4
+                else -> ACTION_SHUFFLE to 5
+            }
+            builder.addAction(action(serviceAction, code, iconRes(custom.icon), custom.label))
+        }
+        return builder.build()
     }
 
     private fun action(serviceAction: String, requestCode: Int, icon: Int, label: String): Notification.Action {
@@ -355,8 +458,11 @@ class PlaybackService : Service() {
     private fun notificationManager(): NotificationManager =
         getSystemService(NotificationManager::class.java)
 
-    private fun clearAndStop() {
+    private fun clearAndStop(keepLast: Boolean) {
         stopped = true
+        // "closed" keeps whatever the widgets last showed; with nothing stored
+        // that is already the "nothing plays" state.
+        if (keepLast) PlayerWidgets.closed(this) else PlayerWidgets.clear(this)
         notificationManager().cancel(NOTIFICATION_ID)
         mediaSession.isActive = false
         mediaSession.release()
@@ -373,9 +479,16 @@ class PlaybackService : Service() {
         Log.i(TAG, "playback service stopped")
     }
 
+    /* Swiped away from recents: the WebView and its audio go with the task. */
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        if (hasTrack) PlayerWidgets.closed(this)
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
         if (!stopped) {
             stopped = true
+            if (hasTrack) PlayerWidgets.closed(this)
             if (instance === this) instance = null
             main.removeCallbacks(renewWakeLock)
             wakeLock?.let { if (it.isHeld) it.release() }
@@ -394,7 +507,9 @@ class PlaybackService : Service() {
         private const val TAG = "Spitifo"
         private const val CHANNEL = "playback"
         private const val NOTIFICATION_ID = 2
-        private const val ART_SIZE = 512
+        /* The system scales the cover down to config_mediaMetadataBitmapMaxSize
+           (320 dp, about 960 px on a Pixel): more than this is wasted. */
+        private const val ART_SIZE = 1024
         private const val MAX_ART_BYTES = 8 * 1024 * 1024
         private const val EXTRA_UPDATE = "dev.spitifo.media.update"
         private const val WAKE_LOCK_TIMEOUT_MS = 10 * 60 * 1000L
@@ -403,6 +518,16 @@ class PlaybackService : Service() {
         private const val ACTION_PAUSE = "dev.spitifo.media.pause"
         private const val ACTION_PREV = "dev.spitifo.media.prev"
         private const val ACTION_NEXT = "dev.spitifo.media.next"
+        private const val ACTION_LIKE = "dev.spitifo.media.like"
+        private const val ACTION_SHUFFLE = "dev.spitifo.media.shuffle"
+        private const val ACTION_REPEAT = "dev.spitifo.media.repeat"
+
+        /* MediaConstants.SESSION_EXTRAS_KEY_SLOT_RESERVATION_* (androidx.media),
+           spelled out to avoid the dependency. */
+        private const val SLOT_RESERVATION_NEXT =
+            "android.media.playback.ALWAYS_RESERVE_SPACE_FOR.ACTION_SKIP_TO_NEXT"
+        private const val SLOT_RESERVATION_PREV =
+            "android.media.playback.ALWAYS_RESERVE_SPACE_FOR.ACTION_SKIP_TO_PREVIOUS"
 
         private val main = Handler(Looper.getMainLooper())
         private val artworkExecutor = Executors.newSingleThreadExecutor { r ->
@@ -435,17 +560,42 @@ class PlaybackService : Service() {
             }
         }
 
-        /** No track (or the Activity is gone): drop the notification entirely. */
-        fun clear(context: Context) {
+        /**
+         * No track (or the Activity is gone): drop the notification entirely.
+         * [keepLast] (the Activity is going away) leaves the widgets on the
+         * last track in "closed"; without it they show that nothing plays.
+         */
+        fun clear(context: Context, keepLast: Boolean = false) {
             main.post {
                 val app = context.applicationContext
                 val service = instance
                 if (service != null && !service.stopped) {
-                    service.clearAndStop()
+                    service.clearAndStop(keepLast)
                 } else {
                     app.getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
+                    if (keepLast) PlayerWidgets.closed(app) else PlayerWidgets.clear(app)
                 }
             }
+        }
+
+        fun isAlive(): Boolean = instance?.stopped == false
+
+        /** The same service actions as the notification, for the widgets. */
+        fun actionIntent(context: Context, action: String): PendingIntent {
+            val (serviceAction, code) = when (action) {
+                "play" -> ACTION_PLAY to 2
+                "pause" -> ACTION_PAUSE to 2
+                "prev" -> ACTION_PREV to 1
+                "next" -> ACTION_NEXT to 3
+                MediaControls.LIKE -> ACTION_LIKE to 4
+                MediaControls.SHUFFLE -> ACTION_SHUFFLE to 5
+                else -> ACTION_REPEAT to 6
+            }
+            val intent = Intent(context, PlaybackService::class.java).setAction(serviceAction)
+            return PendingIntent.getService(
+                context, code, intent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
         }
     }
 }

@@ -102,6 +102,13 @@ class MainActivity : ComponentActivity() {
     private var fullscreenView: View? = null
     private var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
     private var pendingShare: String? = null
+
+    /**
+     * What a widget asked for when it had to open the app (carry on, or mix
+     * Me gusta). The page takes it once its media bridge is up, through
+     * `takeMediaCommand`, which runs on a WebView thread: hence atomic.
+     */
+    private val pendingMediaCommand = java.util.concurrent.atomic.AtomicReference<String?>(null)
     /** True when the startup refresh was already started from onCreate. */
     private var tokenRefreshStarted = false
 
@@ -147,6 +154,7 @@ class MainActivity : ComponentActivity() {
         // be listed. Everything has to keep working when they are denied.
         requestOptionalPermissions()
         pendingShare = shareUrl(intent)
+        takeWidgetCommand(intent)
         if (pendingShare != null) Log.i(TAG, "shared link: $pendingShare")
         showStatus("Starting…")
         // Drive's silent refresh starts HERE, in parallel with Python boot,
@@ -192,6 +200,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        // A running page picks the command up straight away; a page still
+        // loading takes it when its media bridge binds.
+        if (takeWidgetCommand(intent)) MediaActionRelay.dispatch("launch")
         // Deliberately no setIntent: the share has been consumed here, and
         // keeping it around would replay the search on an Activity recreation.
         val share = shareUrl(intent) ?: return
@@ -224,8 +235,9 @@ class MainActivity : ComponentActivity() {
         MediaActionRelay.unregister(mediaReceiver)
         screenReceiver?.let { unregisterReceiver(it) }
         screenReceiver = null
-        // The audio dies with the WebView, so the notification must not outlive it.
-        PlaybackService.clear(this)
+        // The audio dies with the WebView, so the notification must not outlive
+        // it. The widgets keep the last track, in "closed".
+        PlaybackService.clear(this, keepLast = true)
         super.onDestroy()
     }
 
@@ -277,6 +289,10 @@ class MainActivity : ComponentActivity() {
             // is not thread-safe, so hop to the UI thread first.
             runOnUiThread { PlaybackService.update(this@MainActivity, json) }
         }
+
+        /** The widget's command that opened the app, once; "" when none. */
+        @JavascriptInterface
+        fun takeMediaCommand(): String = pendingMediaCommand.getAndSet(null) ?: ""
 
         /** The page has no track left: remove the notification entirely. */
         @JavascriptInterface
@@ -634,6 +650,16 @@ class MainActivity : ComponentActivity() {
     // -------------------------------------------------------- share target
 
     /** The first http(s) URL in an ACTION_SEND text, or null for any other call. */
+    /** Keeps a widget's launch command; true when the intent carried one. */
+    private fun takeWidgetCommand(intent: Intent?): Boolean {
+        val command = MediaControls.launchCommand(intent?.getStringExtra(MediaControls.EXTRA_COMMAND))
+            ?: return false
+        // Consumed: an Activity recreation must not play again.
+        intent?.removeExtra(MediaControls.EXTRA_COMMAND)
+        pendingMediaCommand.set(command)
+        return true
+    }
+
     private fun shareUrl(intent: Intent?): String? {
         if (intent?.action != Intent.ACTION_SEND) return null
         if (intent.type?.startsWith("text/") != true) return null
