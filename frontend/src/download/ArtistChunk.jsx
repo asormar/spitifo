@@ -193,9 +193,8 @@ function DiscographySheet({ artist, data, entries, anchor, onClose }) {
 }
 
 /* `localId`: el artista de la biblioteca cuya ficha es esta pagina (Tu
-   biblioteca la abre con el suyo). `onUnavailable`: sin el, un fallo o un
-   artista sin discos se cuentan aqui; con el, quien llama pinta otra cosa (la
-   ficha de la biblioteca de siempre). */
+   biblioteca la abre con el suyo). `onUnavailable`: sin discos, quien llama
+   pinta su ficha; un fallo de red se queda aqui con «Reintentar». */
 export function ArtistPage({ view, active, localId, onUnavailable }) {
   const nav = useNav();
   const { model, ctx } = useListen();
@@ -293,12 +292,11 @@ export function ArtistPage({ view, active, localId, onUnavailable }) {
   const art = data?.artwork_url ? thumbUrl(data.artwork_url) : undefined;
   const tint = useHeaderTint(coverTone(data?.name, ""), art);
   const empty = state.status === "ok" && !SECTIONS.some((s) => data[s.key]?.length);
-  const unavailable = state.status === "error" || empty;
   useEffect(() => {
-    if (unavailable) onUnavailable?.();
-  }, [unavailable]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (empty) onUnavailable?.();
+  }, [empty]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (state.status === "loading" || (unavailable && onUnavailable)) {
+  if (state.status === "loading" || (empty && onUnavailable)) {
     return (
       <div className="apage apage--msg" aria-busy="true">
         <p className="sr-only">Cargando el artista…</p>
@@ -364,7 +362,7 @@ export function ArtistPage({ view, active, localId, onUnavailable }) {
         onSongs={setPopulares}
       />
 
-      {mine && <ArtistMine key={mine.id} mine={mine} />}
+      {mine && <ArtistMine key={mine.id} mine={mine} active={active} />}
 
       {groups.filter((g) => g.items.length).map((g) => (
         <section className="aps" key={g.key} aria-labelledby={`aph-${g.key}`}>

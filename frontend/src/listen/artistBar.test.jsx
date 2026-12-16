@@ -4,20 +4,29 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import DetailPage from "./Detail.jsx";
 import { buildIndex } from "./home.js";
 import { normalizeLibrary } from "./library.js";
+import { takeSearch } from "../download/searchRequest.js";
 import { fakeDom, tap } from "../shared/fakeDom.testkit.js";
 
 /* R49: la ficha de artista tiene la barra fija de las listas con volver, el
    nombre y un play; «Ver todo» de Álbumes enseña solo los de ese artista. */
-const fake = vi.hoisted(() => ({ engine: {}, open: null, playGroup: null }));
+const fake = vi.hoisted(() => ({ engine: {}, open: null, playGroup: null, link: undefined, crossGo: null, goTab: null }));
 
 vi.mock("../player/useEngine.js", () => ({
   useEngine: (selector) => selector(fake.engine),
   useEngineTime: () => 0,
 }));
 vi.mock("../app/useNav.js", () => ({
-  useNav: () => ({ stack: [], tab: "library", pageOf: () => null, open: () => {}, back: () => {}, goTab: () => {} }),
+  useNav: () => ({ stack: [], tab: "library", pageOf: () => null, open: () => {}, back: () => {}, goTab: (...a) => fake.goTab(...a) }),
 }));
-vi.mock("../app/crossMode.js", () => ({ backToLabel: () => "Volver", crossGo: () => {}, jumpFromSheet: () => {} }));
+vi.mock("../app/crossMode.js", () => ({
+  backToLabel: () => "Volver",
+  crossGo: (_, view, origin) => fake.crossGo(view, origin),
+  jumpFromSheet: () => {},
+}));
+vi.mock("../download/artistLink.js", () => ({ peekArtistLink: () => fake.link }));
+vi.mock("../download/artistChunk.js", () => ({
+  loadArtistChunk: () => Promise.reject(new Error("sin chunk")),
+}));
 vi.mock("./ListenProvider.jsx", () => ({ useListen: () => ({ model: null, ctx: {}, show: () => {} }) }));
 vi.mock("./Notice.jsx", () => ({ useShow: () => () => {} }));
 vi.mock("../shared/viewport.js", () => ({ usePc: () => false, isPc: () => false }));
@@ -43,6 +52,9 @@ beforeEach(() => {
   fake.engine = { source: null, playing: false, shuffle: false, track: null };
   fake.open = vi.fn();
   fake.playGroup = vi.fn();
+  fake.link = undefined;
+  fake.crossGo = vi.fn();
+  fake.goTab = vi.fn();
   dom = fakeDom();
   vi.stubGlobal("document", dom.document);
   vi.stubGlobal("window", Object.assign(new EventTarget(), { scrollY: 0 }));
@@ -116,5 +128,25 @@ describe("la ficha de artista tiene barra fija con play", () => {
     const all = buttons().find((b) => b.attrs["aria-label"] === "Ver todos los álbumes");
     act(() => tap(all));
     expect(fake.open).toHaveBeenCalledWith({ type: "all", what: "albums", artist: rosalia.id });
+  });
+
+  it("«Ver en el catálogo» sin enlace resuelto busca el nombre en Buscar", async () => {
+    await act(() => detail({ type: "artist", id: rosalia.id }));
+    takeSearch();
+    const btn = buttons().find((b) => b.textContent.trim() === "Ver en el catálogo");
+    expect(btn).toBeTruthy();
+    act(() => tap(btn));
+    expect(fake.goTab).toHaveBeenCalledWith("search", { root: true });
+    expect(takeSearch()).toEqual({ text: "ROSALÍA", remember: false });
+    expect(fake.crossGo).not.toHaveBeenCalled();
+  });
+
+  it("«Ver en el catálogo» con enlace resuelto abre la página del catálogo", async () => {
+    fake.link = { type: "itunesartist", id: 7, name: "ROSALÍA" };
+    await act(() => detail({ type: "artist", id: rosalia.id }));
+    const btn = buttons().find((b) => b.textContent.trim() === "Ver en el catálogo");
+    act(() => tap(btn));
+    expect(fake.crossGo).toHaveBeenCalledWith(fake.link, { tab: "library", label: "ROSALÍA" });
+    expect(fake.goTab).not.toHaveBeenCalled();
   });
 });

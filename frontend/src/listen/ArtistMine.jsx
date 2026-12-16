@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { useSelectionScope } from "../app/selection.js";
 import { usePc } from "../shared/viewport.js";
 import { keyUrl } from "../shared/api.js";
 import { useListen } from "./ListenProvider.jsx";
@@ -21,7 +22,7 @@ import { mosaicSources } from "./libraryView.js";
 const FIRST = 5;
 const STEP = 20;
 
-export default function ArtistMine({ mine }) {
+export default function ArtistMine({ mine, active }) {
   const { ctx, model } = useListen();
   const pc = usePc();
   const [count, setCount] = useState(FIRST);
@@ -31,6 +32,7 @@ export default function ArtistMine({ mine }) {
   const from = artistSource(mine.name);
   const shown = rows.slice(0, count);
   const more = rows.length > shown.length;
+  useSelectionScope(active, shown);
 
   return (
     <section className="aps" aria-labelledby="aph-mine">

@@ -46,6 +46,18 @@ describe("una sola pagina de artista: lo resuelto se recuerda", () => {
       .toEqual({ type: "itunesartist", id: 77, name: "Los Planetas" });
   });
 
+  it("el id guardado en una cancion manda sobre lo recordado por nombre", async () => {
+    const search = async () => [{ id: 3, name: "Nombre Repetido" }];
+    expect(await artistLinkFor("Nombre Repetido", [], search)).toMatchObject({ id: 3 });
+    const entries = [{ artist: "Nombre Repetido", artist_id: 77 }];
+    expect(peekArtistLink("Nombre Repetido", entries)).toEqual({
+      type: "itunesartist", id: 77, name: "Nombre Repetido",
+    });
+    expect(await artistLinkFor("Nombre Repetido", entries, search)).toEqual({
+      type: "itunesartist", id: 77, name: "Nombre Repetido",
+    });
+  });
+
   it("un «no hay» (o la red caida) no se recuerda: la siguiente visita lo vuelve a intentar", async () => {
     let up = false;
     const search = async () => {

@@ -46,9 +46,9 @@ export async function resolveArtistLink(name, entries, search = searchArtists) {
 
 const known = new Map();
 
-/* Sin esperar: la vista ya conocida (o la del id guardado en las canciones),
-   o undefined si hay que preguntar. */
-export const peekArtistLink = (name, entries) => known.get(fold(name)) || resolveSaved(name, entries);
+/* Sin esperar: la vista del id guardado en las canciones (manda sobre lo
+   recordado por nombre) o la ya conocida, o undefined si hay que preguntar. */
+export const peekArtistLink = (name, entries) => resolveSaved(name, entries) || known.get(fold(name));
 
 /* Como resolveArtistLink, recordando lo encontrado. */
 export const artistLinkFor = (name, entries, search) =>

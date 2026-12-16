@@ -2,6 +2,7 @@ import { render } from "preact";
 import { act } from "preact/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ArtistMine from "./ArtistMine.jsx";
+import { selection, selectionKey } from "../app/selection.js";
 import { groupArtists, normalizeLibrary } from "./library.js";
 
 /* «En tu biblioteca» dentro de la pagina del artista del catalogo: lo que
@@ -56,10 +57,10 @@ const library = (n) => normalizeLibrary(Array.from({ length: n }, (_, i) => ({
 })));
 
 let root;
-const mount = async (n) => {
+const mount = async (n, active = true) => {
   const mine = groupArtists(library(n))[0];
   root = new Node(1, "div");
-  await act(() => render(<ArtistMine mine={mine} />, root));
+  await act(() => render(<ArtistMine mine={mine} active={active} />, root));
   return mine;
 };
 const button = (start) => root.find((x) => x.localName === "button" && x.text.startsWith(start))[0];
@@ -69,6 +70,8 @@ const click = async (el) => {
 };
 
 beforeEach(() => {
+  selection.clear();
+  selection.scope = null;
   fake.rows = [];
   fake.ctx = {
     playGroup: vi.fn(),
@@ -123,5 +126,29 @@ describe("en tu biblioteca", () => {
   it("con pocas canciones no hay «Ver más»", async () => {
     await mount(3);
     expect(button("Ver")).toBeUndefined();
+  });
+
+  it("registra la selección de las filas a la vista; Ctrl+A elige las mostradas", async () => {
+    await mount(30);
+    const ctrlA = () => {
+      const e = {
+        key: "a", ctrlKey: true, metaKey: false, altKey: false, shiftKey: false,
+        target: { closest: () => null }, preventDefault: vi.fn(),
+      };
+      selectionKey(e, []);
+      return e;
+    };
+    expect(selection.scope.rows.map((e) => e.key)).toHaveLength(5);
+    expect(ctrlA().preventDefault).toHaveBeenCalled();
+    expect(selection.get().map((e) => e.key)).toEqual(selection.scope.rows.map((e) => e.key));
+    await click(button("Ver más"));
+    expect(selection.scope.rows).toHaveLength(25);
+    await click(button("Ver más"));
+    expect(selection.scope.rows).toHaveLength(30);
+  });
+
+  it("inactivo no registra ámbito de selección", async () => {
+    await mount(3, false);
+    expect(selection.scope).toBe(null);
   });
 });

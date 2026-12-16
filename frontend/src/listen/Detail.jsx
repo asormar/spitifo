@@ -1,7 +1,9 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import DetailHero from "./DetailHero.jsx";
 import { loadAlbumChunk } from "../download/albumChunk.js";
+import { peekArtistLink } from "../download/artistLink.js";
 import { requestSearch } from "../download/searchRequest.js";
+import { crossGo } from "../app/crossMode.js";
 import { Icon } from "./icons.jsx";
 import { share } from "../shared/share.js";
 import { usePc } from "../shared/viewport.js";
@@ -48,7 +50,15 @@ import { loadArtistChunk } from "../download/artistChunk.js";
 function SimilarArtists(props) {
   const [Similar, setSimilar] = useState(null);
   useEffect(() => {
-    loadArtistChunk().then((m) => setSimilar(() => m.SimilarArtists));
+    let vivo = true;
+    loadArtistChunk()
+      .then((m) => {
+        if (vivo && m) setSimilar(() => m.SimilarArtists);
+      })
+      .catch(() => {});
+    return () => {
+      vivo = false;
+    };
   }, []);
   return Similar && <Similar {...props} />;
 }
@@ -717,6 +727,20 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
             acts={acts}
           />
           <div className="dmain">
+            <button
+              type="button"
+              className="btn btn--ghost amore"
+              onClick={() => {
+                const view = peekArtistLink(name, rows);
+                if (view) crossGo(nav, view, { tab: nav.tab, label: name });
+                else {
+                  requestSearch(name);
+                  nav.goTab("search", { root: true });
+                }
+              }}
+            >
+              Ver en el catálogo
+            </button>
             {d.albums.length > 0 && (
               <section className="sec dalb" aria-labelledby="h-dalb">
                 <SectionHead id="h-dalb" title="Álbumes"

@@ -5,7 +5,7 @@ import { ArtistPage } from "./ArtistChunk.jsx";
 import { groupArtists, normalizeLibrary } from "../listen/library.js";
 
 /* Sin jsdom: el DOM minimo para montar la pagina del artista de catalogo. */
-const fake = vi.hoisted(() => ({ entries: [], opened: [], source: null, playing: false, artist: null, mine: [] }));
+const fake = vi.hoisted(() => ({ entries: [], opened: [], source: null, playing: false, artist: null, mine: [], actives: [] }));
 
 vi.mock("../app/useNav.js", () => ({
   useNav: () => ({ stack: [], open: (view) => fake.opened.push(view), back: () => {} }),
@@ -45,8 +45,9 @@ vi.mock("./artistApi.js", () => ({
 }));
 /* «En tu biblioteca» tiene su propia prueba: aqui solo importa a quien recibe. */
 vi.mock("../listen/ArtistMine.jsx", () => ({
-  default: ({ mine }) => {
+  default: ({ mine, active }) => {
     fake.mine.push(mine);
+    fake.actives.push(active);
     return <section>En tu biblioteca</section>;
   },
 }));
@@ -95,6 +96,12 @@ const mount = async (props = {}) => {
   for (let i = 0; i < 4; i++) await act(() => new Promise((r) => setTimeout(r, 0)));
 };
 const own = () => root.find((n) => n.localName === "section" && n.text === "En tu biblioteca");
+const click = async (label) => {
+  const btn = root.find((n) => n.localName === "button" && n.text.includes(label))[0];
+  const { type, fn } = btn.on.click;
+  await act(() => fn.call(btn, { type, currentTarget: btn }));
+  for (let i = 0; i < 4; i++) await act(() => new Promise((r) => setTimeout(r, 0)));
+};
 
 beforeEach(() => {
   fake.entries = [];
@@ -102,6 +109,7 @@ beforeEach(() => {
   fake.source = null;
   fake.artist = null;
   fake.mine = [];
+  fake.actives = [];
   vi.stubGlobal("requestAnimationFrame", () => 0);
   vi.stubGlobal("cancelAnimationFrame", () => {});
   vi.stubGlobal("document", {
@@ -132,6 +140,12 @@ describe("artista de catálogo que tienes", () => {
     expect(fake.mine.at(-1)).toMatchObject({ name: "Rosalía y amigos" });
   });
 
+  it("le pasa active para que registre la selección de lo que se ve", async () => {
+    fake.entries = songs("Rosalia", 2);
+    await mount({ active: false });
+    expect(fake.actives.at(-1)).toBe(false);
+  });
+
   it("sin canciones suyas no hay seccion", async () => {
     fake.entries = songs("Otro", 2);
     await mount();
@@ -141,22 +155,32 @@ describe("artista de catálogo que tienes", () => {
 });
 
 describe("cuando el catalogo no sirve", () => {
-  it.each([
-    ["falla la red", new Error("red")],
-    ["no tiene discos", { name: "ROSALÍA", albums: [] }],
-  ])("si %s avisa a quien la abrio y no pinta el error", async (_, artist) => {
-    fake.artist = artist;
+  it("sin discos avisa a quien la abrio y no pinta el mensaje", async () => {
+    fake.artist = { name: "ROSALÍA", albums: [] };
     const onUnavailable = vi.fn();
     await mount({ onUnavailable });
     expect(onUnavailable).toHaveBeenCalledTimes(1);
-    expect(root.text).not.toContain("No se pudo cargar");
     expect(root.text).not.toContain("No hay discos");
+  });
+
+  it("si falla la red mantiene el error con Reintentar aunque haya onUnavailable", async () => {
+    fake.artist = new Error("red");
+    const onUnavailable = vi.fn();
+    await mount({ onUnavailable });
+    expect(onUnavailable).not.toHaveBeenCalled();
+    expect(root.text).toContain("No se pudo cargar el artista.");
+    fake.artist = null;
+    await click("Reintentar");
+    expect(onUnavailable).not.toHaveBeenCalled();
+    expect(root.text).not.toContain("No se pudo cargar");
+    expect(root.text).toContain("Motomami");
   });
 
   it("sin quien la abra, el error de siempre con Reintentar", async () => {
     fake.artist = new Error("red");
     await mount();
     expect(root.text).toContain("No se pudo cargar el artista.");
+    expect(root.text).toContain("Reintentar");
   });
 });
 
