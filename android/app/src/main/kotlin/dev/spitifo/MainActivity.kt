@@ -102,6 +102,15 @@ class MainActivity : ComponentActivity() {
     private var fullscreenView: View? = null
     private var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
     private var pendingShare: String? = null
+
+    /**
+     * What a widget asked for when it had to open the app (carry on, or mix
+     * Me gusta). The page takes it once its media bridge is up, through
+     * `takeMediaCommand`, which runs on a WebView thread: hence atomic.
+     */
+    private val pendingMediaCommand = java.util.concurrent.atomic.AtomicReference<String?>(null)
+    /** True once the launch intent's widget command was consumed (saved across recreations). */
+    private var widgetCommandConsumed = false
     /** True when the startup refresh was already started from onCreate. */
     private var tokenRefreshStarted = false
 
@@ -147,6 +156,13 @@ class MainActivity : ComponentActivity() {
         // be listed. Everything has to keep working when they are denied.
         requestOptionalPermissions()
         pendingShare = shareUrl(intent)
+        // A recreated Activity (rotation, or the system bringing the task back
+        // after a process death) receives the original intent again; its
+        // widget command was already handled and must not run twice.
+        if (savedInstanceState != null) {
+            widgetCommandConsumed = savedInstanceState.getBoolean(KEY_WIDGET_COMMAND_CONSUMED)
+        }
+        takeWidgetCommand(intent, replayed = savedInstanceState != null || widgetCommandConsumed)
         if (pendingShare != null) Log.i(TAG, "shared link: $pendingShare")
         showStatus("Starting…")
         // Drive's silent refresh starts HERE, in parallel with Python boot,
@@ -192,6 +208,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        // A running page picks the command up straight away; a page still
+        // loading takes it when its media bridge binds.
+        if (takeWidgetCommand(intent)) MediaActionRelay.dispatch("launch")
         // Deliberately no setIntent: the share has been consumed here, and
         // keeping it around would replay the search on an Activity recreation.
         val share = shareUrl(intent) ?: return
@@ -203,6 +222,11 @@ class MainActivity : ComponentActivity() {
         } else {
             pendingShare = share
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(KEY_WIDGET_COMMAND_CONSUMED, widgetCommandConsumed)
     }
 
     override fun onDestroy() {
@@ -224,8 +248,9 @@ class MainActivity : ComponentActivity() {
         MediaActionRelay.unregister(mediaReceiver)
         screenReceiver?.let { unregisterReceiver(it) }
         screenReceiver = null
-        // The audio dies with the WebView, so the notification must not outlive it.
-        PlaybackService.clear(this)
+        // The audio dies with the WebView, so the notification must not outlive
+        // it. The widgets keep the last track, in "closed".
+        PlaybackService.clear(this, keepLast = true)
         super.onDestroy()
     }
 
@@ -277,6 +302,10 @@ class MainActivity : ComponentActivity() {
             // is not thread-safe, so hop to the UI thread first.
             runOnUiThread { PlaybackService.update(this@MainActivity, json) }
         }
+
+        /** The widget's command that opened the app, once; "" when none. */
+        @JavascriptInterface
+        fun takeMediaCommand(): String = pendingMediaCommand.getAndSet(null) ?: ""
 
         /** The page has no track left: remove the notification entirely. */
         @JavascriptInterface
@@ -633,6 +662,25 @@ class MainActivity : ComponentActivity() {
 
     // -------------------------------------------------------- share target
 
+    /**
+     * Keeps a widget's launch command; true when the intent carried a new one.
+     * A replayed launch (saved state or Recents) is ignored, and the command
+     * is consumed so a later recreation cannot run it again.
+     */
+    private fun takeWidgetCommand(intent: Intent?, replayed: Boolean = false): Boolean {
+        val fromHistory =
+            (intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        val command = MediaControls.widgetCommand(
+            intent?.getStringExtra(MediaControls.EXTRA_COMMAND),
+            replayed = replayed,
+            fromHistory = fromHistory,
+        ) ?: return false
+        widgetCommandConsumed = true
+        intent?.removeExtra(MediaControls.EXTRA_COMMAND)
+        pendingMediaCommand.set(command)
+        return true
+    }
+
     /** The first http(s) URL in an ACTION_SEND text, or null for any other call. */
     private fun shareUrl(intent: Intent?): String? {
         if (intent?.action != Intent.ACTION_SEND) return null
@@ -682,6 +730,7 @@ class MainActivity : ComponentActivity() {
         const val PERMISSION_PREFS = "spitifo_permissions"
         const val PERMISSION_DECLINED_AT = "declined_at"
         const val PERMISSION_RETRY_MS = 7L * 24 * 60 * 60 * 1000
+        const val KEY_WIDGET_COMMAND_CONSUMED = "dev.spitifo.widget.command.consumed"
         const val TAG = "Spitifo"
         const val PERMISSIONS_REQUEST = 1
         /** Bounds for the system font scale mirrored into WebView textZoom. */

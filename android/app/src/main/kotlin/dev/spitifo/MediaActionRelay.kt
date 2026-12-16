@@ -22,6 +22,8 @@ object MediaActionRelay {
     @Volatile
     private var receiver: ((String, Double?) -> Unit)? = null
 
+    val hasPage: Boolean get() = receiver != null
+
     /** [handler] receives (action, seek time in seconds, or null). */
     fun register(handler: (String, Double?) -> Unit) {
         main.post { receiver = handler }

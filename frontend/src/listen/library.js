@@ -116,6 +116,10 @@ export function filterByDownload(entries, filter) {
   return entries;
 }
 
+/* La biblioteca vacia: el mismo texto en Tu biblioteca y en el aviso de
+   «Mezclar Me gusta» cuando no hay nada que mezclar. */
+export const EMPTY_LIBRARY = "Aquí verás la música que guardes o descargues.";
+
 /* Una lista vacia por el filtro no es la biblioteca vacia: se dice por que. */
 export const emptyFilterNote = (filter) =>
   filter === "downloaded" ? "Nada descargado todavía."

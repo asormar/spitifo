@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <!-- Keeps white text legible on any cover (2x2 widget). -->
+    <gradient
+        android:angle="270"
+        android:startColor="#0011111C"
+        android:centerColor="#0011111C"
+        android:centerY="0.4"
+        android:endColor="#D911111C" />
+</shape>

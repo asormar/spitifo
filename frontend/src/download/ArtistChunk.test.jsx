@@ -5,7 +5,7 @@ import { ArtistPage } from "./ArtistChunk.jsx";
 import { groupArtists, normalizeLibrary } from "../listen/library.js";
 
 /* Sin jsdom: el DOM minimo para montar la pagina del artista de catalogo. */
-const fake = vi.hoisted(() => ({ entries: [], opened: [], source: null, playing: false }));
+const fake = vi.hoisted(() => ({ entries: [], opened: [], source: null, playing: false, artist: null, mine: [], actives: [] }));
 
 vi.mock("../app/useNav.js", () => ({
   useNav: () => ({ stack: [], open: (view) => fake.opened.push(view), back: () => {} }),
@@ -38,8 +38,20 @@ vi.mock("./ResultMenu.jsx", () => ({ MenuSurface: () => null }));
 vi.mock("./resultPlayback.js", () => ({ useResultPlayback: () => ({}) }));
 vi.mock("./queueStore.js", () => ({ queueStore: {} }));
 vi.mock("./artistApi.js", () => ({
-  fetchArtist: async () => ({ name: "ROSALÍA", albums: [{ id: 1, title: "Motomami" }] }),
+  fetchArtist: async () => {
+    if (fake.artist instanceof Error) throw fake.artist;
+    return fake.artist || { name: "ROSALÍA", albums: [{ id: 1, title: "Motomami" }] };
+  },
 }));
+/* «En tu biblioteca» tiene su propia prueba: aqui solo importa a quien recibe. */
+vi.mock("../listen/ArtistMine.jsx", () => ({
+  default: ({ mine, active }) => {
+    fake.mine.push(mine);
+    fake.actives.push(active);
+    return <section>En tu biblioteca</section>;
+  },
+}));
+vi.mock("../listen/SimilarArtists.jsx", () => ({ default: () => null }));
 
 class Node {
   constructor(nodeType = 1, localName = "", data = "") {
@@ -78,17 +90,26 @@ const songs = (artist, n) =>
   normalizeLibrary(Array.from({ length: n }, (_, i) => ({ key: `${artist}/${i}.mp3`, artist, title: `T${i}` })));
 
 let root;
-const mount = async () => {
+const mount = async (props = {}) => {
   root = new Node(1, "div");
-  await act(() => render(<ArtistPage view={{ id: 7, name: "ROSALÍA" }} />, root));
+  await act(() => render(<ArtistPage view={{ id: 7, name: "ROSALÍA" }} {...props} />, root));
   for (let i = 0; i < 4; i++) await act(() => new Promise((r) => setTimeout(r, 0)));
 };
-const own = () => root.find((n) => n.localName === "button" && n.text.startsWith("Tus canciones de"));
+const own = () => root.find((n) => n.localName === "section" && n.text === "En tu biblioteca");
+const click = async (label) => {
+  const btn = root.find((n) => n.localName === "button" && n.text.includes(label))[0];
+  const { type, fn } = btn.on.click;
+  await act(() => fn.call(btn, { type, currentTarget: btn }));
+  for (let i = 0; i < 4; i++) await act(() => new Promise((r) => setTimeout(r, 0)));
+};
 
 beforeEach(() => {
   fake.entries = [];
   fake.opened = [];
   fake.source = null;
+  fake.artist = null;
+  fake.mine = [];
+  fake.actives = [];
   vi.stubGlobal("requestAnimationFrame", () => 0);
   vi.stubGlobal("cancelAnimationFrame", () => {});
   vi.stubGlobal("document", {
@@ -104,21 +125,62 @@ afterEach(async () => {
 });
 
 describe("artista de catálogo que tienes", () => {
-  it("muestra «Tus canciones de X (N)» y lleva a la ficha local", async () => {
+  it("lleva «En tu biblioteca» dentro, sin saltar a otra ficha", async () => {
     fake.entries = [...songs("Rosalia", 4), ...songs("Otro", 2)];
     await mount();
     expect(own()).toHaveLength(1);
-    expect(own()[0].text).toBe("Tus canciones de ROSALÍA(4)");
-    const { type, fn } = own()[0].on.click;
-    await act(() => fn.call(own()[0], { type, currentTarget: own()[0] }));
-    expect(fake.opened).toEqual([{ type: "artist", id: "artist:rosalia", name: "Rosalia" }]);
+    expect(fake.mine.at(-1)).toMatchObject({ id: "artist:rosalia", name: "Rosalia" });
+    expect(fake.mine.at(-1).entries).toHaveLength(4);
+    expect(fake.opened).toEqual([]);
   });
 
-  it("sin canciones suyas no hay fila", async () => {
+  it("desde Tu biblioteca usa el artista que la abrio aunque el nombre no coincida", async () => {
+    fake.entries = [...songs("Rosalía y amigos", 3), ...songs("Rosalia", 1)];
+    await mount({ localId: "artist:rosalia y amigos" });
+    expect(fake.mine.at(-1)).toMatchObject({ name: "Rosalía y amigos" });
+  });
+
+  it("le pasa active para que registre la selección de lo que se ve", async () => {
+    fake.entries = songs("Rosalia", 2);
+    await mount({ active: false });
+    expect(fake.actives.at(-1)).toBe(false);
+  });
+
+  it("sin canciones suyas no hay seccion", async () => {
     fake.entries = songs("Otro", 2);
     await mount();
     expect(root.text).toContain("Motomami");
     expect(own()).toHaveLength(0);
+  });
+});
+
+describe("cuando el catalogo no sirve", () => {
+  it("sin discos avisa a quien la abrio y no pinta el mensaje", async () => {
+    fake.artist = { name: "ROSALÍA", albums: [] };
+    const onUnavailable = vi.fn();
+    await mount({ onUnavailable });
+    expect(onUnavailable).toHaveBeenCalledTimes(1);
+    expect(root.text).not.toContain("No hay discos");
+  });
+
+  it("si falla la red mantiene el error con Reintentar aunque haya onUnavailable", async () => {
+    fake.artist = new Error("red");
+    const onUnavailable = vi.fn();
+    await mount({ onUnavailable });
+    expect(onUnavailable).not.toHaveBeenCalled();
+    expect(root.text).toContain("No se pudo cargar el artista.");
+    fake.artist = null;
+    await click("Reintentar");
+    expect(onUnavailable).not.toHaveBeenCalled();
+    expect(root.text).not.toContain("No se pudo cargar");
+    expect(root.text).toContain("Motomami");
+  });
+
+  it("sin quien la abra, el error de siempre con Reintentar", async () => {
+    fake.artist = new Error("red");
+    await mount();
+    expect(root.text).toContain("No se pudo cargar el artista.");
+    expect(root.text).toContain("Reintentar");
   });
 });
 

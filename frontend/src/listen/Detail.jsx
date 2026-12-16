@@ -1,9 +1,9 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import DetailHero from "./DetailHero.jsx";
 import { loadAlbumChunk } from "../download/albumChunk.js";
-import { loadArtistChunk } from "../download/artistChunk.js";
-import { resolveArtistLink } from "../download/artistLink.js";
+import { artistLinkFor, peekArtistLink } from "../download/artistLink.js";
 import { requestSearch } from "../download/searchRequest.js";
+import { crossGo } from "../app/crossMode.js";
 import { Icon } from "./icons.jsx";
 import { share } from "../shared/share.js";
 import { usePc } from "../shared/viewport.js";
@@ -12,10 +12,7 @@ import { useNav } from "../app/useNav.js";
 import { selection, useSelecting, useSelectionScope } from "../app/selection.js";
 import { pageOf, popThroughPage } from "../app/navigation.js";
 import { keyUrl } from "../shared/api.js";
-import { crossGo } from "../app/crossMode.js";
-import { artistView, fetchArtistGenres, relatedArtists } from "./entityLinks.js";
 import { albumSource, artistSource, sameSource } from "./library.js";
-import { useReco } from "../discover/reco.js";
 import { AlbumCard, Cover, ListCard, Mosaic, SectionHead, Shelf, coverOf, distinctCovers } from "./cards.jsx";
 import { detailMeta, detailOf } from "./detail.js";
 import { ArtistAvatar, DetailBar, MetaLine, PlayActions, useHeaderTint } from "./DetailActions.jsx";
@@ -47,9 +44,24 @@ import { resultOf } from "../player/savedTrack.js";
 import { formatForQuality, readDownloadQuality } from "../settings/downloadPrefs.js";
 import "../shared/sheet.css";
 import "./libraryTools.css";
-/* La ficha de Escuchar ya es un chunk perezoso: el top y sus filas se piden
-   aparte al pintar, sin meter nada en el chunk de arranque. */
-import ArtistPopulares from "../download/ArtistPopulares.jsx";
+import { loadArtistChunk } from "../download/artistChunk.js";
+/* Los similares viven en el chunk del artista, que ArtistHub ya adelanto: se
+   pintan cuando llega, sin suspender la ficha. */
+function SimilarArtists(props) {
+  const [Similar, setSimilar] = useState(null);
+  useEffect(() => {
+    let vivo = true;
+    loadArtistChunk()
+      .then((m) => {
+        if (vivo && m) setSimilar(() => m.SimilarArtists);
+      })
+      .catch(() => {});
+    return () => {
+      vivo = false;
+    };
+  }, []);
+  return Similar && <Similar {...props} />;
+}
 
 /* ---------------------------------------------------------------------------
    FICHA DE UN ALBUM, UN ARTISTA O UNA LISTA
@@ -283,6 +295,21 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
     () => (d.state === "ok" && d.kind === "album" ? mergeAlbumTracks(d.rows, tracklist?.tracks) : null),
     [d, tracklist]
   );
+  /* «Ver en el catálogo» puede tardar (resuelve el enlace por nombre): el
+     botón queda ocupado y, si cambias de ficha o de pestaña, la respuesta
+     vieja se ignora. */
+  const [linking, setLinking] = useState(false);
+  const linkSeq = useRef(0);
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const linkKey = d.state === "ok" ? d.name : "";
+  useEffect(
+    () => () => {
+      linkSeq.current += 1;
+      setLinking(false);
+    },
+    [linkKey]
+  );
 
   /* El boton de una fila que falta abre la misma ficha que Buscar. El album
      sale de la respuesta de /api/album, con la forma que AlbumSheet espera. */
@@ -309,70 +336,6 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
     },
     [nav.open, tracklist, tracklistId, d]
   );
-
-  /* «Ver en el catálogo» puede tardar (busca el nombre en iTunes). Mientras
-     tanto el boton queda ocupado, y si cambias de ficha o de pestana la
-     respuesta vieja se ignora: nunca te arrastra a Buscar sin pedirlo. */
-  const [linking, setLinking] = useState(false);
-  const linkSeq = useRef(0);
-  const activeRef = useRef(active);
-  activeRef.current = active;
-  const linkKey = d.state === "ok" ? d.name : "";
-  useEffect(
-    () => () => {
-      linkSeq.current += 1;
-      setLinking(false);
-    },
-    [linkKey]
-  );
-
-  /* El id de iTunes para Populares se resuelve con la MISMA funcion de «Ver en
-     el catálogo»: id guardado en las canciones o busqueda por nombre. Sin id no hay
-     seccion; el resultado se ignora si mientras tanto cambiamos de ficha. La
-     promesa se guarda en un ref para que ese boton la reuse en vez de pedir lo
-     mismo otra vez: una sola llamada a /api/artists/search por artista y
-     visita, aunque se pulse el boton antes de que esta termine. */
-  const linkPromiseRef = useRef(null);
-  const [artistLinkId, setArtistLinkId] = useState(null);
-  /* Artistas similares: se usan los datos que Descubrir ya dejo en el
-     dispositivo. La vista es estable (el selector devuelve la foto entera). */
-  const recoArtists = useReco((s) => s.artists);
-  /* linkKey y no `name`: `name` se declara mas abajo (tras el return de
-     Gone), y leerlo aqui, en las dependencias, rompe la ficha entera. */
-  const isArtist = d.state === "ok" && d.kind === "artist";
-  /* Sin recomendaciones no hay con que comparar: ni se piden los generos. */
-  const askGenres = isArtist && recoArtists.length > 0;
-  const [ownGenres, setOwnGenres] = useState({ name: "", list: [] });
-  useEffect(() => {
-    if (!askGenres) return undefined;
-    let vivo = true;
-    fetchArtistGenres(linkKey).then((list) => {
-      if (vivo) setOwnGenres({ name: linkKey, list });
-    });
-    return () => {
-      vivo = false;
-    };
-  }, [askGenres, linkKey]);
-  const similar = useMemo(
-    () => (ownGenres.name === linkKey ? relatedArtists(linkKey, ownGenres.list, recoArtists) : []),
-    [ownGenres, linkKey, recoArtists]
-  );
-  useEffect(() => {
-    if (d.state !== "ok" || d.kind !== "artist") {
-      linkPromiseRef.current = null;
-      setArtistLinkId(null);
-      return undefined;
-    }
-    let vivo = true;
-    const promise = resolveArtistLink(d.name, d.rows);
-    linkPromiseRef.current = promise;
-    promise.then((vista) => {
-      if (vivo) setArtistLinkId(vista?.id ?? null);
-    });
-    return () => {
-      vivo = false;
-    };
-  }, [d.state, d.kind, d.name]);
 
   const found = d.state === "ok";
   /* «Pausar» mientras suena lo de esta ficha: su origen en la cola. */
@@ -747,27 +710,6 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
     />
   );
 
-  /* «Ver en el catálogo»: con el id guardado se abre la pagina de iTunes; si no,
-     se resuelve por nombre y, sin coincidencia exacta, se cae a una busqueda
-     normal en Buscar. El chunk del artista se adelanta al enfocar. */
-  const moreArtist = async () => {
-    const seq = ++linkSeq.current;
-    loadArtistChunk();
-    setLinking(true);
-    const view = await (linkPromiseRef.current || resolveArtistLink(name, rows));
-    if (seq !== linkSeq.current) return;
-    setLinking(false);
-    if (!activeRef.current) return;
-    /* El contenido local se abre aqui; el catalogo salta a Buscar dejando
-       la migaja con el album del que se salio. */
-    const origin = { tab: nav.tab, label: name };
-    if (view) crossGo(nav, view, origin);
-    else {
-      requestSearch(name);
-      nav.goTab("search", { root: true });
-    }
-  };
-
   /* Hojas de la ficha de lista: importar, elegir portada, destino del bloque
      y carpeta. Todas cierran con Escape/atras como el resto de la app. */
   const doImport = (keys, info) => {
@@ -784,6 +726,26 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
     if (folder.id === (pl.folder_id || "")) return;
     playlists.moveToFolder(pl.id, folder.id);
     ctx.show(folder.id ? `«${pl.name}» movida a «${folder.name}»` : `«${pl.name}» ya no está en una carpeta`);
+  };
+
+  /* «Ver en el catálogo»: si el enlace ya está resuelto abre la página del
+     catálogo; si no, lo espera (botón ocupado) y solo cae a Buscar cuando de
+     verdad no hay coincidencia exacta. */
+  const moreArtist = async () => {
+    let view = peekArtistLink(name, rows);
+    if (!view) {
+      const seq = ++linkSeq.current;
+      setLinking(true);
+      view = await Promise.race([artistLinkFor(name, rows), new Promise((r) => setTimeout(r, 6000))]);
+      if (seq !== linkSeq.current) return;
+      setLinking(false);
+      if (!activeRef.current) return;
+    }
+    if (view) crossGo(nav, view, { tab: nav.tab, label: name });
+    else {
+      requestSearch(name);
+      nav.goTab("search", { root: true });
+    }
   };
 
   if (artist) {
@@ -803,8 +765,6 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
             <button
               type="button"
               className="btn btn--ghost amore"
-              onPointerEnter={loadArtistChunk}
-              onFocus={loadArtistChunk}
               onClick={moreArtist}
               disabled={linking}
               aria-busy={linking || undefined}
@@ -823,34 +783,9 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
                 </Shelf>
               </section>
             )}
-            {/* Encima de las canciones guardadas, como en Spotify. El boton rosa
-                sigue reproduciendo `rows`: lo tuyo, no el top de iTunes. */}
-            <ArtistPopulares name={name} artistId={artistLinkId} />
-            {similar.length > 0 && (
-              <section className="sec" aria-labelledby="h-similares">
-                <SectionHead id="h-similares" title="Artistas similares" />
-                <div className="chips">
-                  {similar.map((a) => (
-                    <button
-                      key={a.name}
-                      type="button"
-                      className="chip chip--why"
-                      onClick={() => {
-                        const view = artistView(a.name, index.entries);
-                        if (view) crossGo(nav, view, { tab: nav.tab, label: name });
-                        else {
-                          requestSearch(a.name);
-                          nav.goTab("search", { root: true });
-                        }
-                      }}
-                    >
-                      {a.name}
-                      <small>{a.genre}</small>
-                    </button>
-                  ))}
-                </div>
-              </section>
-            )}
+            {/* Sin pagina en el catalogo (sin coincidencia exacta o sin red):
+                la ficha de siempre, con sus similares y sin enlace roto. */}
+            <SimilarArtists name={name} entries={index.entries} />
             {tracks}
             {body}
             {artistMenu}

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_4x1_label">spitifo · barra</string>
+    <string name="widget_2x2_label">spitifo · carátula</string>
+    <string name="widget_4x2_label">spitifo · reproductor</string>
+    <string name="widget_4x1_description">Lo que suena, con anterior, reproducir y siguiente.</string>
+    <string name="widget_2x2_description">La carátula de lo que suena y un botón para reproducir o pausar.</string>
+    <string name="widget_4x2_description">Lo que suena, con la barra de avance, Me gusta, aleatorio y repetir.</string>
+</resources>

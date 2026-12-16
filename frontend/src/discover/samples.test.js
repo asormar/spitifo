@@ -50,13 +50,13 @@ describe("pickSamples", () => {
     expect(pickSamples([null, 4, "x"], "g")).toEqual([]);
   });
 
-  it("puts iTunes rock genres before songs that only say rock in the title", () => {
+  it("puts iTunes rock genres before songs from other genres", () => {
     const fake = (title, artist, genre) => ({
       ...hit(title, artist), extra: { genre },
     });
     const results = [
-      fake("Rock", "Stepz", "Hip-Hop/Rap"),
-      fake("Jingle Bell Rock", "Bobby Helms", "Holiday"),
+      fake("Rap Anthem", "Stepz", "Hip-Hop/Rap"),
+      fake("Jingle Bells", "Bobby Helms", "Holiday"),
       fake("Everlong", "Foo Fighters", "Alternative"),
       fake("Enter Sandman", "Metallica", "Hard Rock"),
       fake("Smells Like Teen Spirit", "Nirvana", "Rock"),
@@ -64,8 +64,48 @@ describe("pickSamples", () => {
     ];
     expect(pickSamples(results, "Rock", 6).map((t) => t.title)).toEqual([
       "Everlong", "Enter Sandman", "Smells Like Teen Spirit", "In the End",
-      "Rock", "Jingle Bell Rock",
+      "Rap Anthem", "Jingle Bells",
     ]);
+  });
+
+  it("drops a song titled like the genre when its iTunes genre does not match", () => {
+    const fake = (title, artist, genre) => ({
+      ...hit(title, artist), extra: { genre },
+    });
+    const out = pickSamples([
+      fake("Pop", "Stepz", "Hip-Hop/Rap"),
+      fake("Popcorn", "Hot Butter", "Electronic"),
+      fake("Babydoll", "Jamie Miller", "Pop"),
+      hit("Pop Star", "Un Artista"),
+    ], "Pop");
+    expect(out.map((t) => t.title)).toEqual(["Babydoll", "Popcorn"]);
+  });
+
+  it("keeps a song titled like the genre when iTunes agrees it is that genre", () => {
+    const fake = (title, artist, genre) => ({
+      ...hit(title, artist), extra: { genre },
+    });
+    const out = pickSamples([
+      fake("Pop", "Artista Pop", "Pop"),
+      fake("Babydoll", "Jamie Miller", "Pop"),
+    ], "Pop");
+    expect(out.map((t) => t.title)).toEqual(["Pop", "Babydoll"]);
+  });
+
+  it("treats iTunes genre aliases like the backend (Reggaeton = Urbano latino)", () => {
+    const fake = (title, artist, genre) => ({
+      ...hit(title, artist), extra: { genre },
+    });
+    const kept = pickSamples([
+      fake("Reggaeton", "Artista", "Urbano latino"),
+      fake("Babydoll", "Jamie Miller", "Pop"),
+    ], "Reggaeton");
+    expect(kept.map((t) => t.title)).toEqual(["Reggaeton", "Babydoll"]);
+    const dropped = pickSamples([
+      fake("Reggaeton", "Stepz", "Hip-Hop/Rap"),
+      fake("Otro", "Artista", "Pop"),
+    ], "Reggaeton");
+    expect(dropped.map((t) => t.title)).toEqual(["Otro"]);
   });
 
   it("keeps one song per artist first inside the matching group", () => {
@@ -74,12 +114,12 @@ describe("pickSamples", () => {
     });
     const out = pickSamples([
       fake("Solo", "Nirvana", "Rock"),
-      fake("Rock", "Stepz", "Hip-Hop/Rap"),
+      fake("Rap Anthem", "Stepz", "Hip-Hop/Rap"),
       fake("Lithium", "nirvana", "Alternative Rock"),
-      fake("Jingle Bell Rock", "Bobby Helms", "Holiday"),
+      fake("Jingle Bells", "Bobby Helms", "Holiday"),
     ], "Rock");
     expect(out.map((t) => t.title)).toEqual([
-      "Solo", "Lithium", "Rock", "Jingle Bell Rock",
+      "Solo", "Lithium", "Rap Anthem", "Jingle Bells",
     ]);
   });
 
@@ -93,26 +133,70 @@ describe("pickSamples", () => {
 });
 
 describe("fetchSamples con el género del backend", () => {
-  it("recibe extra.genre en el JSON de /api/search y lo usa para ordenar", async () => {
+  it("recibe extra.genre en el JSON de /api/genre-samples y lo usa para ordenar", async () => {
     const fetchFn = async () => ({
       ok: true,
       json: async () => ({
         results: [
-          { ...hit("Rock", "Stepz"), extra: { genre: "Hip-Hop/Rap" } },
-          { ...hit("Jingle Bell Rock", "Bobby Helms"), extra: { genre: "Holiday" } },
+          { ...hit("Rap Anthem", "Stepz"), extra: { genre: "Hip-Hop/Rap" } },
+          { ...hit("Jingle Bells", "Bobby Helms"), extra: { genre: "Holiday" } },
           { ...hit("Everlong", "Foo Fighters"), extra: { genre: "Alternative" } },
         ],
       }),
     });
     const out = await fetchSamples("Rock", { fetchFn });
-    expect(out.map((t) => t.title)).toEqual(["Everlong", "Rock", "Jingle Bell Rock"]);
+    expect(out.map((t) => t.title)).toEqual(["Everlong", "Rap Anthem", "Jingle Bells"]);
+  });
+
+  it("discards a song titled Pop from a Pop sample when it is another genre", async () => {
+    const fetchFn = async () => ({
+      ok: true,
+      json: async () => ({
+        results: [
+          { ...hit("Pop", "Stepz"), extra: { genre: "Hip-Hop/Rap" } },
+          { ...hit("Babydoll", "Jamie Miller"), extra: { genre: "Pop" } },
+        ],
+      }),
+    });
+    const out = await fetchSamples("Pop", { fetchFn });
+    expect(out.map((t) => t.title)).toEqual(["Babydoll"]);
+  });
+
+  it("does not drop genre-like titles when iTunes chart or MusicBrainz already filtered", async () => {
+    for (const [genre, source] of [["Reggaeton", "itunes-chart"], ["reggaeton", "musicbrainz-artists"]]) {
+      const fetchFn = async () => ({
+        ok: true,
+        json: async () => ({
+          source,
+          results: [{ ...hit(source, "X"), extra: { genre: "Hip-Hop/Rap" } }],
+        }),
+      });
+      const out = await fetchSamples(genre, { fetchFn });
+      expect(out.map((t) => t.title)).toEqual([source]);
+    }
+  });
+
+  it("keeps the title filter as a safety net for the text search, aliases included", async () => {
+    const fetchFn = async () => ({
+      ok: true,
+      json: async () => ({
+        source: "itunes-search",
+        results: [
+          { ...hit("Reggaeton", "Stepz"), extra: { genre: "Hip-Hop/Rap" } },
+          { ...hit("Titulo", "Duki"), extra: { genre: "Urbano latino" } },
+          { ...hit("Babydoll", "Jamie Miller"), extra: { genre: "Pop" } },
+        ],
+      }),
+    });
+    const out = await fetchSamples("REGGAETON", { fetchFn });
+    expect(out.map((t) => t.title)).toEqual(["Titulo", "Babydoll"]);
   });
 });
 
 describe("fetchSamples", () => {
   const ok = (results) => async () => ({ ok: true, json: async () => ({ results }) });
 
-  it("asks iTunes only, once per genre", async () => {
+  it("asks the genre samples endpoint, once per genre", async () => {
     const urls = [];
     const fetchFn = async (url) => {
       urls.push(url);
@@ -122,8 +206,9 @@ describe("fetchSamples", () => {
     const b = await fetchSamples("genero unico", { fetchFn });
     expect(a).toEqual(b);
     expect(urls).toHaveLength(1);
-    expect(urls[0]).toContain("source=itunes");
-    expect(urls[0]).toContain("q=genero+unico");
+    expect(urls[0]).toContain("/genre-samples?");
+    expect(urls[0]).toContain("genre=genero+unico");
+    expect(urls[0]).toContain("limit=25");
   });
 
   it("forgets a failure so the next try goes to the network", async () => {
@@ -155,6 +240,11 @@ describe("pickArtistSamples", () => {
   it("falls back to every result when none is by that artist", () => {
     const out = pickArtistSamples([hit("Uno", "A"), hit("Dos", "B")], "Nadie");
     expect(out.map((t) => t.title)).toEqual(["Uno", "Dos"]);
+  });
+
+  it("does not discard a song that names the artist", () => {
+    const out = pickArtistSamples([hit("Zoé", "Zoé"), hit("Otra", "Zoé")], "Zoé");
+    expect(out.map((t) => t.title)).toEqual(["Zoé", "Otra"]);
   });
 
   it("words the second line without a genre and keeps the order", () => {

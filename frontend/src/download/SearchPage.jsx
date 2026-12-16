@@ -1,16 +1,14 @@
-import { lazy, Suspense } from "react";
 import PageHost from "../listen/PageHost.jsx";
+import { CatalogArtist } from "../listen/ArtistHub.jsx";
 import useLibraryHits from "./useLibraryHits.js";
 import { useNav } from "../app/useNav.js";
 import { backLabel } from "../app/crossMode.js";
 import { pagesOf } from "../app/navigation.js";
-import { loadArtistChunk } from "./artistChunk.js";
 import { Icon } from "../shared/icons.jsx";
 
 /* La pagina apilada de Buscar: Explorar la biblioteca y «Ver las N canciones»
    de lo que se escribio, mas la pagina del artista que abre «Mejor resultado»
    o «Más de <artista>». Esta ultima vive en su propio chunk. */
-const ArtistPage = lazy(() => loadArtistChunk().then((m) => ({ default: m.ArtistPage })));
 
 export default function SearchPage({ view, active }) {
   const nav = useNav();
@@ -23,11 +21,7 @@ export default function SearchPage({ view, active }) {
   const origin = view?.origin?.tab === "search" ? null : view?.origin;
   let content;
   if (artist) {
-    content = (
-      <Suspense fallback={<div className="apage apage--msg" aria-busy="true"><p className="sr-only">Cargando el artista…</p></div>}>
-        <ArtistPage key={artist.id} view={artist} active={active} />
-      </Suspense>
-    );
+    content = <CatalogArtist key={artist.id} view={artist} active={active} />;
   } else {
     content = <PageHost view={view} tab="search" active={active} results={results} />;
   }

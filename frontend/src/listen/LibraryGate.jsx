@@ -1,5 +1,6 @@
 import { libraryError } from "../app/libraryError.js";
 import { useNav } from "../app/useNav.js";
+import { EMPTY_LIBRARY } from "./library.js";
 import { useListen } from "./ListenProvider.jsx";
 import StarterStep from "./StarterStep.jsx";
 import { Icon } from "./icons.jsx";
@@ -61,7 +62,7 @@ export default function LibraryGate({ ready, error, errorCode, onRetry, folder, 
     return (
       <>
         <div className="lempty">
-          <p>Aquí verás la música que guardes o descargues.</p>
+          <p>{EMPTY_LIBRARY}</p>
           <button type="button" className="btn btn--acc" onClick={() => nav.goTab("search", { root: true })}>
             <Icon name="MagnifyingGlass" size="md" />
             Buscar música
