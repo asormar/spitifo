@@ -16,8 +16,11 @@ import java.io.IOException
  *    nothing: after "update" the install goes on behind it, so it is neither
  *    reopened nor discarded;
  *  - no wait without a way out: a confirmation that does not show ends the run,
- *    and one left without an answer offers the page a retry. Deadlines only
- *    count while the app is on screen.
+ *    and one left without an answer (the user went Home and came back) is
+ *    offered to the page again ([UpdateInstaller.PHASE_CONFIRM]), whose
+ *    button brings it up through [begin]. Once it has shown, only the system
+ *    ends the run: a reopening that does not show is offered again, never
+ *    discarded. Deadlines only count while the app is on screen.
  */
 class UpdateFlow(
     /** Runs a block after a delay; a stale one finds [epoch] changed and does nothing. */
@@ -41,6 +44,8 @@ class UpdateFlow(
     private var epoch = 0
     private var foreground = false
     private var covered = false
+    /** The confirmation has covered the app at least once in this run. */
+    private var shown = false
     private var last = UpdateInstaller.PHASE_DOWNLOAD to 0.0
     private var confirm: (() -> Unit)? = null
     private var release: ((UpdateChecks.Failure?) -> Unit)? = null
@@ -125,14 +130,11 @@ class UpdateFlow(
             // only delivered now.
             Stage.COMMITTED -> awaitStatus()
             // Back without an answer: the install may well be going on (the
-            // user pressed "update"), so nothing is reopened or discarded. If
-            // nothing has happened in a long while, the page gets a retry, which
-            // comes through begin() and brings the confirmation up again.
-            Stage.ASKING -> if (covered) {
-                later(STALL_MS) {
-                    emit(UpdateInstaller.PHASE_ERROR, 0.0, UpdateChecks.Failure.OTHER)
-                }
-            }
+            // user pressed "update"), so nothing is reopened or discarded. An
+            // accepted install replaces the app well before CONFIRM_MS; still
+            // here by then, the confirmation is waiting (the user went Home),
+            // and the page offers it again through begin().
+            Stage.ASKING -> if (covered) later(CONFIRM_MS) { offerAgain() }
             Stage.IDLE, Stage.WORKING -> Unit
         }
     }
@@ -140,7 +142,10 @@ class UpdateFlow(
     @Synchronized
     fun paused() {
         foreground = false
-        if (stage == Stage.ASKING) covered = true
+        if (stage == Stage.ASKING) {
+            covered = true
+            shown = true
+        }
         // Drops the running deadline; resumed() starts it again.
         epoch++
     }
@@ -153,6 +158,7 @@ class UpdateFlow(
         release = null
         confirm = null
         enter(Stage.IDLE)
+        shown = false
         done?.invoke(failure)
         if (failure != null) emit(UpdateInstaller.PHASE_ERROR, 0.0, failure)
     }
@@ -164,14 +170,22 @@ class UpdateFlow(
         try {
             show()
         } catch (e: Exception) {
-            end(UpdateChecks.Failure.OTHER)
+            if (shown) offerAgain() else end(UpdateChecks.Failure.OTHER)
             return
         }
         progress(UpdateInstaller.PHASE_INSTALL, 0.5)
         // The system can refuse to open it without saying so: if nothing has
-        // covered the app by now, it never showed.
-        later(SHOW_MS) { if (!covered) end(UpdateChecks.Failure.OTHER) }
+        // covered the app by now, it never showed. After it has shown once, the
+        // session may be installing: it is offered again, never abandoned.
+        later(SHOW_MS) {
+            if (!covered) {
+                if (shown) offerAgain() else end(UpdateChecks.Failure.OTHER)
+            }
+        }
     }
+
+    /** The page's button for [UpdateInstaller.PHASE_CONFIRM] reopens it through [begin]. */
+    private fun offerAgain() = progress(UpdateInstaller.PHASE_CONFIRM, 0.5)
 
     private fun awaitStatus() = later(STATUS_MS) { end(UpdateChecks.Failure.OTHER) }
 
@@ -190,8 +204,8 @@ class UpdateFlow(
         const val STATUS_MS = 60_000L
         /** From opening the confirmation to it covering the app. */
         const val SHOW_MS = 10_000L
-        /** Back in the app with a confirmation unanswered, to offering a retry. */
-        const val STALL_MS = 3 * 60_000L
+        /** Back in the app with a confirmation unanswered, to offering it again. */
+        const val CONFIRM_MS = 20_000L
         /** How long a request waits for the user to grant "install unknown apps". */
         const val PENDING_MS = 10 * 60_000L
     }

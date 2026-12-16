@@ -102,11 +102,17 @@ class UpdateFlowTest {
         assertTrue(flow.running)
     }
 
+    private val confirmOffer = Triple(UpdateInstaller.PHASE_CONFIRM, 0.5, null as Failure?)
+
     @Test
-    fun aConfirmationLeftUnansweredOffersARetryThatBringsItBack() {
+    fun aConfirmationLeftUnansweredIsOfferedAgainAndTheOfferBringsItBack() {
         acceptedAndBack()
-        pass(UpdateFlow.STALL_MS)
-        assertEquals(listOf(Failure.OTHER), errors())
+        // Long enough for an accepted install to have replaced the app.
+        pass(UpdateFlow.CONFIRM_MS - 1)
+        assertFalse(confirmOffer in events)
+        pass(1)
+        assertEquals(confirmOffer, events.last())
+        assertEquals(emptyList<Failure>(), errors())
         // The session is left alone: it may still be installing.
         assertEquals(emptyList<Failure?>(), released)
         assertFalse(flow.begin())
@@ -114,10 +120,37 @@ class UpdateFlowTest {
     }
 
     @Test
-    fun theRetryIsNotOfferedWhileTheAppIsAway() {
+    fun aReopeningThatDoesNotShowIsOfferedAgainNotDiscarded() {
+        acceptedAndBack()
+        pass(UpdateFlow.CONFIRM_MS)
+        assertFalse(flow.begin())
+        events.clear()
+        // An accepted session may not show its screen again: nothing is ended.
+        pass(UpdateFlow.SHOW_MS)
+        assertEquals(listOf(confirmOffer), events)
+        assertEquals(emptyList<Failure?>(), released)
+        assertTrue(flow.running)
+        // Nor when it throws.
+        val again = UpdateFlow({ _, _ -> }, { _, _, _ -> })
+        again.resumed()
+        again.begin()
+        again.committed { released += it }
+        var calls = 0
+        again.confirmationReady { if (++calls > 1) throw IllegalStateException("gone") }
+        again.paused()
+        again.resumed()
+        again.begin()
+        assertEquals(2, calls)
+        assertEquals(emptyList<Failure?>(), released)
+        assertTrue(again.running)
+    }
+
+    @Test
+    fun theOfferIsNotMadeWhileTheAppIsAway() {
         acceptedAndBack()
         flow.paused()
         pass(60 * 60 * 1000L)
+        assertFalse(confirmOffer in events)
         assertEquals(emptyList<Failure>(), errors())
     }
 
@@ -128,7 +161,8 @@ class UpdateFlowTest {
         flow.paused()
         flow.resumed()
         flow.end(Failure.CANCELLED)
-        pass(UpdateFlow.STALL_MS)
+        pass(UpdateFlow.CONFIRM_MS)
+        assertFalse(confirmOffer in events)
         assertEquals(1, opened)
         assertEquals(listOf(Failure.CANCELLED), errors())
     }

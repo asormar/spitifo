@@ -348,6 +348,8 @@ class UpdateInstaller(
         const val PHASE_DOWNLOAD = "download"
         const val PHASE_VERIFY = "verify"
         const val PHASE_INSTALL = "install"
+        /** The confirmation is waiting for an answer: the page offers to bring it back. */
+        const val PHASE_CONFIRM = "confirm"
         const val PHASE_ERROR = "error"
         private const val ACTION_STATUS = "dev.spitifo.UPDATE_STATUS"
         private const val MAX_REDIRECTS = 5
