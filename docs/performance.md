@@ -336,6 +336,11 @@ open to DevTools); everything else comes from the published files.
   with download progress and errors) brings the branch to 208,695 B of CSS,
   rounded up to the next 1,000 B. JS stays at 596,000 B (the branch measures
   about 594,700 B). The entry chunk does not grow.
+- **2026-12-16 (0.14.0, the APK)**: APK limit 31,000,000 → **31,500,000 B**.
+  The 0.14.0 release build measured 31,012,778 B, 73,219 B more than 0.13.0
+  (30,939,559 B): the in-app update (download, SHA-256, package and signing
+  checks, PackageInstaller session and its confirmation flow). The new limit
+  leaves about 0.5 MB for the next releases.
 - The speed numbers are medians of several runs (see each section). The PC
   figures were taken with nothing else running: a compile in the background
   made every start-up number about 20% worse.

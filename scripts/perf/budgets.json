@@ -9,5 +9,5 @@
     "css": { "budget": 209000, "baseline": 52787 }
   },
   "installer": { "budget": 24000000, "baseline": 22707225 },
-  "apk": { "budget": 31000000, "baseline": 29451010 }
+  "apk": { "budget": 31500000, "baseline": 29451010 }
 }
