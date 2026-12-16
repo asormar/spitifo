@@ -25,6 +25,7 @@ import os
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 from . import activity
@@ -597,6 +598,24 @@ def _schedule(item_id: str) -> None:
 
 
 # ------------------------------------------------------------------ la cola
+def _misma_directa(fuente: str, track: dict) -> tuple | None:
+    """Con que se reconoce una pista directa pedida dos veces, o None.
+
+    La identidad del archivo (item y archivo en Archive) y, sin source_id,
+    tambien la URL entera: en varias fuentes la identidad sola sale de su
+    ultimo tramo, que puede ser igual en dos pistas distintas.
+    """
+    from .fileinfo import direct_identity
+    source_id = str(track.get("source_id") or "")
+    url = str(track.get("audio_url") or "")
+    if not source_id and not url:
+        return None
+    identidad = direct_identity(SimpleNamespace(
+        source=fuente, source_id=source_id, audio_url=url,
+        extra=track.get("extra")))
+    return (identidad, "" if source_id else url)
+
+
 def enqueue(specs: list[dict], group: dict | None = None) -> list[dict]:
     """Encola items y devuelve `[{id, key}]` en el orden pedido.
 
@@ -607,8 +626,9 @@ def enqueue(specs: list[dict], group: dict | None = None) -> list[dict]:
     Las fuentes directas son la excepción: dos pistas distintas pueden
     compartir título y artista (todas las de un concierto de Archive
     traen el título de la búsqueda), y las guardadas de un mismo disco, el
-    source_id: su identidad son las dos cosas, source_id y clave. La misma pista pedida dos
-    veces sigue sin duplicarse.
+    source_id: cuentan la clave y la identidad del archivo
+    (`_misma_directa`). La misma pista pedida dos veces sigue sin
+    duplicarse.
     """
     now = time.time()
     salida: list[dict] = []
@@ -631,15 +651,16 @@ def enqueue(specs: list[dict], group: dict | None = None) -> list[dict]:
         for spec in specs:
             key = spec.get("key_base") or ""
             fuente = spec.get("source") or ""
-            source_id = str((spec.get("track") or {}).get("source_id") or "")
-            if fuente in DIRECT_SOURCES and source_id:
+            if fuente in DIRECT_SOURCES:
+                misma = _misma_directa(fuente, spec.get("track") or {})
                 existente = next(
                     (it for it in _QUEUE.values()
-                     if it.get("status") in BUSY_STATES
+                     if misma is not None
+                     and it.get("status") in BUSY_STATES
                      and it.get("source") == fuente
                      and it.get("key_base") == key
-                     and str((it.get("track") or {}).get("source_id") or "")
-                     == source_id),
+                     and _misma_directa(fuente, it.get("track") or {})
+                     == misma),
                     None)
             else:
                 # Una directa en curso con la misma clave NO fusiona: es
