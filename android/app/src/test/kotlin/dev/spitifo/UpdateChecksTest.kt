@@ -75,6 +75,10 @@ class UpdateChecksTest {
         assertFalse(UpdateChecks.isAllowedRedirect("https://evilgithubusercontent.com/a"))
         assertFalse(UpdateChecks.isAllowedRedirect("https://objects.githubusercontent.com.evil.com/a"))
         assertFalse(UpdateChecks.isAllowedRedirect("https://evil.com/a"))
+        // Only the two asset hosts Windows accepts: raw and user content hold anyone's files.
+        for (host in listOf("raw", "gist", "user-images", "anything")) {
+            assertFalse(host, UpdateChecks.isAllowedRedirect("https://$host.githubusercontent.com/a"))
+        }
         assertFalse(UpdateChecks.isAllowedRedirect("https://github.com/other/repo/releases/download/v/a.apk"))
     }
 

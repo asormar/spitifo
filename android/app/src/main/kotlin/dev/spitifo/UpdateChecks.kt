@@ -41,8 +41,14 @@ object UpdateChecks {
     private const val RELEASE_HOST = "github.com"
     private const val RELEASE_PATH = "/asormar/spitifo/releases/download/"
 
-    /** GitHub serves the asset itself from a second host after a redirect. */
-    private const val CDN_SUFFIX = ".githubusercontent.com"
+    /**
+     * GitHub serves the asset itself from a second host after a redirect. The
+     * same two as Windows (ALLOWED_NETLOCS in backend/app/update_install.py).
+     */
+    private val CDN_HOSTS = setOf(
+        "objects.githubusercontent.com",
+        "release-assets.githubusercontent.com",
+    )
 
     /** An APK is ~100 MB; anything far past that is not ours. */
     const val MAX_BYTES = 400L * 1024 * 1024
@@ -70,15 +76,13 @@ object UpdateChecks {
 
     /**
      * A hop of the redirect chain: still https, and either the release URL or
-     * GitHub's own asset CDN (objects.githubusercontent.com today,
-     * release-assets.githubusercontent.com on newer releases).
+     * one of GitHub's two asset hosts ([CDN_HOSTS]).
      */
     fun isAllowedRedirect(url: String): Boolean {
         if (isReleaseUrl(url)) return true
         val uri = try { URI(url) } catch (e: Exception) { return false }
-        val host = uri.host ?: return false
-        return uri.scheme == "https" && uri.userInfo == null && uri.port == -1 &&
-            host.endsWith(CDN_SUFFIX) && host.length > CDN_SUFFIX.length
+        val host = uri.host?.lowercase() ?: return false
+        return uri.scheme == "https" && uri.userInfo == null && uri.port == -1 && host in CDN_HOSTS
     }
 
     /** Lower-case 64-hex digest, or null when [value] is not a SHA-256. */
