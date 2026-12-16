@@ -106,7 +106,7 @@ export default function UpdateCard({ delay = ASK_MS }) {
   const busy = phase === "download" || phase === "verify";
 
   return (
-    <div className="stream-note upd" role="status" aria-live="polite">
+    <div className={phase ? "stream-note upd" : "stream-note upd upd--offer"} role="status" aria-live="polite">
       <div className="upd__card">
         <p className="upd__head">
           <Icon name={icon} size="md" />

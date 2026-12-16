@@ -3,11 +3,13 @@
    telefono, sin pisar "Ahora suena" en el PC); aqui, la esquina derecha. */
 
 .upd {
+  z-index: 50;
   justify-content: flex-end;
 }
 
-/* Ocupa el sitio del aviso de reproduccion: mientras ese esta, se aparta. */
-body:has(.stream-note:not(.upd)) .upd {
+/* Ocupa el sitio del aviso de reproduccion: la oferta se aparta mientras ese
+   esta; descargando o instalando, queda encima. */
+body:has(.stream-note:not(.upd)) .upd--offer {
   display: none;
 }
 

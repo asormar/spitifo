@@ -111,6 +111,14 @@ describe("la tarjeta de version nueva", () => {
     expect(text()).toContain("Descargando la versión 0.14.0");
   });
 
+  it("solo la oferta se aparta del aviso de reproducción", async () => {
+    await mount();
+    const card = () => dom.root.find((n) => n.has?.("upd"))[0];
+    expect(card().has("upd--offer")).toBe(true);
+    await act(() => tap(button("Actualizar")));
+    expect(card().has("upd--offer")).toBe(false);
+  });
+
   it("un fallo que no es de la red no culpa a la conexión", async () => {
     await mount();
     await progress({ phase: "error", progress: 0, error: "other" });
