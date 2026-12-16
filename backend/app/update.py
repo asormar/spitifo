@@ -6,8 +6,9 @@ SHA-256 sacado del SHA256SUMS.txt de esa misma release. La instalacion la
 hacen los shells (POST /api/update/install en Windows, SpitifoAndroid en
 Android); aqui solo se averigua que hay.
 
-- La version instalada la da `SPITIFO_VERSION`, que ponen los shells. Sin ella
-  (modo desarrollo) nunca hay aviso y ni se pregunta a GitHub.
+- La version instalada la da `SPITIFO_VERSION`, que ponen los shells. Sin ella,
+  o con la del repositorio (`DEV_VERSION`: una compilacion local), es modo
+  desarrollo: nunca hay aviso y ni se pregunta a GitHub.
 - A GitHub se pregunta como mucho una vez cada 6 h, sin token (60 pedidos por
   hora por IP), y la respuesta se guarda en disco: reabrir la app no vuelve a
   preguntar. Un fallo (sin red, GitHub caido o lento) tambien se guarda: un
@@ -44,6 +45,10 @@ CHECK_INTERVAL = 6 * 60 * 60
 TIMEOUT_S = 5.0
 #: SHA256SUMS.txt trae dos lineas; algo mucho mayor no es el archivo.
 MAX_SUMS_BYTES = 64 * 1024
+#: La version que hay en el repositorio. Solo CI la cambia
+#: (scripts/set_version.py) antes de compilar una release, asi que un shell que
+#: la trae es una compilacion local: no se le ofrece ni se le instala nada.
+DEV_VERSION = "0.1.0"
 
 _VERSION = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$")
 _SUM_LINE = re.compile(r"^([0-9a-fA-F]{64}) [ *]?(\S+)$")
@@ -76,7 +81,7 @@ def check(client: httpx.Client | None = None, *, now: float | None = None) -> di
     """Payload de GET /api/update. Nunca lanza."""
     current = os.getenv("SPITIFO_VERSION", "").strip().lstrip("v")
     plat = platform()
-    if not _parse(current) or plat is None:
+    if _parse(current) in (None, _parse(DEV_VERSION)) or plat is None:
         return {"available": False, "current": current or None}
     release = latest(client, now=now)
     latest_v = release.get("version") if release else None

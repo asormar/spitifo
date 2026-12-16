@@ -26,6 +26,7 @@ from pathlib import Path
 import httpx
 import pytest
 
+from backend.app import update
 from backend.app import update_install as ui
 
 CONTENIDO = b"MZ" + b"\x00" * 5000  # un "instalador" cualquiera
@@ -330,6 +331,18 @@ def test_tras_un_error_se_puede_reintentar(monkeypatch, entorno):
     _con_github(monkeypatch, Github())
     assert ui.begin(VERSION)[0] == 202
     assert _esperar_fin()["phase"] == "install"
+
+
+def test_la_version_del_repositorio_no_instala(monkeypatch, entorno):
+    # Una compilacion local lleva la version sin tocar: es desarrollo.
+    monkeypatch.setenv("SPITIFO_VERSION", "0.1.0")
+    monkeypatch.setattr(ui, "_latest", update.check)
+    monkeypatch.setattr(update, "platform", lambda: "windows")
+    monkeypatch.setattr(update, "latest", lambda *a, **k: {
+        "version": VERSION, "notes_url": "", "sums": {NOMBRE: SHA},
+        "assets": {NOMBRE: {"url": URL, "size": len(CONTENIDO)}}})
+    assert ui.begin(VERSION)[0] == 409
+    assert ui.status()["phase"] == "idle" and entorno.lanzados == []
 
 
 # --------------------------------------------------- redirecciones y hosts

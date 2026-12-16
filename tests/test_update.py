@@ -8,6 +8,8 @@ La cache en disco cae en `SPITIFO_DATA_DIR`, que cada test apunta a su
 from __future__ import annotations
 
 import json
+import re
+from pathlib import Path
 
 import httpx
 import pytest
@@ -67,6 +69,26 @@ def test_en_android_da_el_apk(monkeypatch):
     with _github() as c:
         payload = update.check(c)
     assert payload["asset"] == {"url": DL + "spitifo-0.14.0-android.apk", "sha256": SHA_APK, "size": 1001}
+
+
+def test_la_version_del_repositorio_es_desarrollo(monkeypatch):
+    monkeypatch.setenv("SPITIFO_VERSION", "0.1.0")
+    registro = []
+    with _github(registro=registro) as c:
+        assert update.check(c) == {"available": False, "current": "0.1.0"}
+    assert registro == []
+
+
+def test_dev_version_es_la_que_lleva_el_repositorio():
+    # Si alguien la sube sin cambiar DEV_VERSION, las compilaciones locales
+    # volverian a ofrecer la release.
+    raiz = Path(__file__).resolve().parent.parent
+    for ruta, patron in (
+        ("desktop/src-tauri/tauri.conf.json", r'"version":\s*"([^"]+)"'),
+        ("android/app/build.gradle.kts", r'versionName = "([^"]+)"'),
+    ):
+        texto = (raiz / ruta).read_text(encoding="utf-8")
+        assert re.search(patron, texto).group(1) == update.DEV_VERSION, ruta
 
 
 def test_sin_version_actual_no_pregunta(monkeypatch):
