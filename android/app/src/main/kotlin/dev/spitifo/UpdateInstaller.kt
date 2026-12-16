@@ -79,8 +79,9 @@ class UpdateInstaller(
             if (!flow.running) emit(PHASE_ERROR, 0.0, UpdateChecks.Failure.OTHER)
             return
         }
-        // One at a time: a second request joins the run that is going.
-        if (!flow.begin()) return
+        // One at a time: a request for the same version joins the run that is
+        // going, one for another version replaces it.
+        val run = flow.begin(version) ?: return
         if (!app.packageManager.canRequestPackageInstalls()) {
             // First time: the system asks in its own settings screen, and we pick
             // the update up again in onAppResumed (or after a restart of the app).
@@ -100,7 +101,7 @@ class UpdateInstaller(
             }
             return
         }
-        Thread({ run(url, digest, version) }, "spitifo-update").apply { isDaemon = true }.start()
+        Thread({ update(run, url, digest, version) }, "spitifo-update").apply { isDaemon = true }.start()
     }
 
     /**
@@ -126,10 +127,13 @@ class UpdateInstaller(
 
     // ---------------------------------------------------------------- the run
 
-    private fun run(url: String, sha256: String, version: String) {
-        val apk = File(dir, "spitifo-update.apk")
+    private fun update(run: Int, url: String, sha256: String, version: String) {
+        // A file per run: a replaced one may still be writing its own.
+        val apk = File(dir, "spitifo-update-$run.apk")
         try {
-            flow.work({ Log.w(TAG, "update failed", it) }) { fetchAndCommit(url, sha256, version, apk) }
+            flow.work({ Log.w(TAG, "update failed", it) }, run) {
+                fetchAndCommit(run, url, sha256, version, apk)
+            }
         } finally {
             // The installer has its own copy by now (or there is nothing to keep).
             apk.delete()
@@ -137,28 +141,27 @@ class UpdateInstaller(
         }
     }
 
-    private fun fetchAndCommit(url: String, sha256: String, version: String, apk: File) {
+    private fun fetchAndCommit(run: Int, url: String, sha256: String, version: String, apk: File) {
         dir.deleteRecursively()
-        dir.mkdirs()
-        val digest = download(url, apk)
+        val digest = download(run, url, apk)
         if (digest != sha256) {
             Log.w(TAG, "update refused: checksum mismatch")
-            flow.end(UpdateChecks.Failure.CHECKSUM)
+            flow.end(UpdateChecks.Failure.CHECKSUM, run)
             return
         }
-        flow.progress(PHASE_VERIFY, 0.0)
+        flow.progress(PHASE_VERIFY, 0.0, run)
         val problem = verify(apk, version)
         if (problem != null) {
             Log.w(TAG, "update refused: ${problem.code}")
-            flow.end(problem)
+            flow.end(problem, run)
             return
         }
-        flow.progress(PHASE_VERIFY, 1.0)
-        commit(apk)
+        flow.progress(PHASE_VERIFY, 1.0, run)
+        commit(run, apk)
     }
 
     /** Downloads [url] into [dest] and returns the SHA-256 of what arrived. */
-    private fun download(url: String, dest: File): String {
+    private fun download(run: Int, url: String, dest: File): String {
         val md = MessageDigest.getInstance("SHA-256")
         var current = url
         var hops = 0
@@ -185,11 +188,14 @@ class UpdateInstaller(
                 var done = 0L
                 var lastShown = -1.0
                 conn.inputStream.use { input ->
+                    // Here: a replaced run may have removed the folder meanwhile.
+                    dir.mkdirs()
                     dest.outputStream().use { out ->
                         val buf = ByteArray(64 * 1024)
                         while (true) {
                             val n = input.read(buf)
                             if (n < 0) break
+                            if (!flow.isCurrent(run)) throw IllegalStateException("replaced")
                             out.write(buf, 0, n)
                             md.update(buf, 0, n)
                             done += n
@@ -198,14 +204,14 @@ class UpdateInstaller(
                                 val p = done.toDouble() / total
                                 if (p - lastShown >= 0.01) {
                                     lastShown = p
-                                    flow.progress(PHASE_DOWNLOAD, p)
+                                    flow.progress(PHASE_DOWNLOAD, p, run)
                                 }
                             }
                         }
                     }
                 }
                 if (total > 0 && done != total) throw IOException("truncated download")
-                flow.progress(PHASE_DOWNLOAD, 1.0)
+                flow.progress(PHASE_DOWNLOAD, 1.0, run)
                 return md.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
             } finally {
                 conn.disconnect()
@@ -242,7 +248,7 @@ class UpdateInstaller(
     }
 
     /** Streams [apk] into a PackageInstaller session and commits it. */
-    private fun commit(apk: File) {
+    private fun commit(run: Int, apk: File) {
         val installer = app.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
             .apply {
@@ -253,7 +259,7 @@ class UpdateInstaller(
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
                 // A late answer about an earlier session is not about this run.
-                if (intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, id) == id) onStatus(intent)
+                if (intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, id) == id) onStatus(run, intent)
             }
         }
         try {
@@ -275,15 +281,18 @@ class UpdateInstaller(
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
                 )
                 // Before the commit, so no answer can get ahead of it.
-                flow.committed { failure ->
+                val wanted = flow.committed(run) { failure, discard ->
                     runCatching { app.unregisterReceiver(receiver) }
                     // Declined or failed: the app is still here, nobody has to
-                    // reopen it, and the session is of no more use.
-                    if (failure != null) {
+                    // reopen it, and the session is of no more use. Kept when it
+                    // may have been accepted.
+                    if (failure != null && discard) {
                         prefs.edit().remove(KEY_RELAUNCH_AT).apply()
                         runCatching { installer.abandonSession(id) }
                     }
                 }
+                // Replaced by another version while the APK was being copied.
+                if (!wanted) throw IllegalStateException("replaced")
                 session.commit(pending.intentSender)
             }
         } catch (e: Throwable) {
@@ -295,7 +304,7 @@ class UpdateInstaller(
     }
 
     /** What the system installer reports back: ask the user, finish, or fail. */
-    private fun onStatus(intent: Intent) {
+    private fun onStatus(run: Int, intent: Intent) {
         val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
         Log.i(TAG, "installer status $status ${intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)}")
         when (status) {
@@ -304,15 +313,15 @@ class UpdateInstaller(
                 @Suppress("DEPRECATION")
                 val confirm = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
                 if (confirm == null) {
-                    flow.end(UpdateChecks.Failure.OTHER)
+                    flow.end(UpdateChecks.Failure.OTHER, run)
                 } else {
-                    flow.confirmationReady { ask(confirm) }
+                    flow.confirmationReady(run) { ask(confirm) }
                 }
             }
-            PackageInstaller.STATUS_SUCCESS -> flow.end(null)
-            PackageInstaller.STATUS_FAILURE_ABORTED -> flow.end(UpdateChecks.Failure.CANCELLED)
-            PackageInstaller.STATUS_FAILURE_CONFLICT -> flow.end(UpdateChecks.Failure.SIGNATURE)
-            else -> flow.end(UpdateChecks.Failure.OTHER)
+            PackageInstaller.STATUS_SUCCESS -> flow.end(null, run)
+            PackageInstaller.STATUS_FAILURE_ABORTED -> flow.end(UpdateChecks.Failure.CANCELLED, run)
+            PackageInstaller.STATUS_FAILURE_CONFLICT -> flow.end(UpdateChecks.Failure.SIGNATURE, run)
+            else -> flow.end(UpdateChecks.Failure.OTHER, run)
         }
     }
 
