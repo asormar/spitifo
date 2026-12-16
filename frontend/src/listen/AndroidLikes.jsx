@@ -2,6 +2,7 @@ import { useEffect, useRef, useSyncExternalStore } from "react";
 import { useEngine } from "../player/useEngine.js";
 import { androidLikes, shuffleAction } from "../player/androidLikes.js";
 import { useSaveTarget } from "./saveSong.js";
+import { useSaved } from "./saved.js";
 import { useListen } from "./ListenProvider.jsx";
 import { EMPTY_LIBRARY } from "./library.js";
 
@@ -29,7 +30,8 @@ export default function AndroidLikes() {
   useEffect(() => () => androidLikes.clear(), []);
 
   const pending = useSyncExternalStore(androidLikes.subscribe, androidLikes.shufflePending);
-  const ready = listen?.model?.ready;
+  const savedSettled = useSaved((s) => s.ready || s.error);
+  const ready = listen?.model?.ready && savedSettled;
   const entries = listen?.model?.entries;
   const playGroup = listen?.ctx?.playGroup;
   const notify = listen?.ctx?.show;

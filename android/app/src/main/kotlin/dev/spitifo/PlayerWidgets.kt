@@ -142,10 +142,10 @@ object PlayerWidgets {
     }
 
     /** Off the main thread (artwork executor): keeps a small cover for later. */
-    fun storeArt(context: Context, source: Bitmap?) {
-        val file = File(context.filesDir, ART_FILE)
+    fun storeArt(context: Context, source: Bitmap?, ifCurrent: (() -> Unit) -> Unit) {
+        val file = File(context.filesDir, "$ART_FILE.tmp")
         if (source == null) {
-            clearArt(context)
+            ifCurrent { clearArt(context) }
             return
         }
         val ratio = ART_PX.toFloat() / maxOf(source.width, source.height)
@@ -159,11 +159,15 @@ object PlayerWidgets {
         } else {
             source
         }
-        memoryArt = small
-        try {
+        val written = try {
             FileOutputStream(file).use { small.compress(Bitmap.CompressFormat.JPEG, 88, it) }
         } catch (e: Exception) {
             Log.w(TAG, "could not keep the widget cover", e)
+            false
+        }
+        ifCurrent {
+            memoryArt = small
+            if (written) file.renameTo(File(context.filesDir, ART_FILE))
         }
     }
 

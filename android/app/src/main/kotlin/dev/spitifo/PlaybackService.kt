@@ -226,8 +226,8 @@ class PlaybackService : Service() {
         } catch (e: Exception) {
             Log.w(TAG, "could not load artwork $url", e)
         }
-        synchronized(artworkLock) {
-            if (requestedArtwork == url) PlayerWidgets.storeArt(applicationContext, bitmap)
+        PlayerWidgets.storeArt(applicationContext, bitmap) { commit ->
+            synchronized(artworkLock) { if (requestedArtwork == url) commit() }
         }
         main.post {
             if (stopped || requestedArtwork != url) return@post

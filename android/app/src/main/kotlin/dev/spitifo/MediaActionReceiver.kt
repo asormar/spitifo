@@ -10,11 +10,11 @@ import android.content.Intent
  * through [MediaActionRelay]. It is a broadcast on purpose: a widget tap can
  * start the app's foreground service on Android 12+, but a plain service start
  * from the background can be refused. With no Activity alive the action is
- * dropped; with the app gone the widgets only offer to open it.
+ * dropped and the widgets are painted "closed", which only offers to open it.
  */
 class MediaActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val action = PlaybackService.pageAction(intent.action) ?: return
-        MediaActionRelay.dispatch(action)
+        if (MediaActionRelay.hasPage) MediaActionRelay.dispatch(action) else PlayerWidgets.closed(context)
     }
 }

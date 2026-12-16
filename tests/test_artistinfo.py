@@ -315,6 +315,12 @@ def test_artists_by_tag_acota_el_limite_entre_uno_y_diez():
     assert [r.url.params["limit"] for r in calls] == ["10", "1"]
 
 
+def test_artists_by_tag_no_pide_con_el_plazo_vencido():
+    calls: list = []
+    assert _mb([], calls=calls).artists_by_tag("shoegaze", timeout=0) == []
+    assert calls == []
+
+
 def test_artists_by_tag_acepta_un_plazo_para_la_peticion():
     calls: list[httpx.Request] = []
     client = _mb([{"name": "A", "score": 100}], calls=calls)

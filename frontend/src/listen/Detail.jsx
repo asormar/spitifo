@@ -736,7 +736,7 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
     if (!view) {
       const seq = ++linkSeq.current;
       setLinking(true);
-      view = await artistLinkFor(name, rows);
+      view = await Promise.race([artistLinkFor(name, rows), new Promise((r) => setTimeout(r, 6000))]);
       if (seq !== linkSeq.current) return;
       setLinking(false);
       if (!activeRef.current) return;

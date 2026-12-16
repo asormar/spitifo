@@ -185,6 +185,18 @@ describe("la ficha de artista tiene barra fija con play", () => {
     expect(done.attrs["aria-busy"]).toBeUndefined();
   });
 
+  it("«Ver en el catálogo» va a Buscar si el enlace no llega en 6 s", async () => {
+    fake.artistLink = () => new Promise(() => {});
+    await act(() => detail({ type: "artist", id: rosalia.id }));
+    vi.useFakeTimers();
+    act(() => tap(buttons().find((b) => b.textContent.trim() === "Ver en el catálogo")));
+    await act(() => vi.advanceTimersByTimeAsync(6000));
+    vi.useRealTimers();
+    expect(fake.goTab).toHaveBeenCalledWith("search", { root: true });
+    const done = buttons().find((b) => b.textContent.trim() === "Ver en el catálogo");
+    expect(done.attrs.disabled).toBeUndefined();
+  });
+
   it("ignores a late link response if the tab is no longer active", async () => {
     const pending = deferred();
     fake.artistLink = () => pending.promise;

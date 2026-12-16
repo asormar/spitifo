@@ -436,8 +436,9 @@ class MusicBrainz:
 
     @property
     def client(self) -> httpx.Client:
-        if self._client is None:
-            self._client = _http_client()
+        with _SHARED_MB_LOCK:  # la comparten el enricher y genre-mb
+            if self._client is None:
+                self._client = _http_client()
         return self._client
 
     def _get(self, path: str, params: dict,
@@ -448,7 +449,9 @@ class MusicBrainz:
         if timeout is not None:
             # La espera del throttle cuenta contra el plazo pedido.
             left = timeout - (time.monotonic() - started)
-            extra["timeout"] = max(0.01, left)
+            if left <= 0:
+                return {}
+            extra["timeout"] = left
         resp = self.client.get(f"{MB_BASE}/{path}",
                                params={"fmt": "json", **params}, **extra)
         resp.raise_for_status()
