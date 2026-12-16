@@ -30,7 +30,7 @@ open to DevTools); everything else comes from the published files.
 | Library scroll, 300 tracks | every refresh (60 Hz PC, 120 Hz Pixel) | 60 fps, under 5% dropped frames | 25–32 fps ❌ | 43–50 fps ❌ | 60 fps, 0% ✅ | `ui.mjs`, by hand |
 | Frames while the library drawer animates, 300 tracks | no frame over 2 refreshes | same | longest 50–67 ms ❌ | longest 125–150 ms ❌ | no drawer since session 17 | `ui.mjs`, by hand |
 | Frames while the map pans and zooms, and "Para ti" opens and closes | no frame over 2 refreshes | same | — | — | 60 fps, longest 17–33 ms ✅ | `ui.mjs`, by hand |
-| JavaScript bundle (raw, all `.js`) | — | 600,000 B | 314,126 B (gzip 88,464 B) | same file | 369,716 B | CI, `test.yml` |
+| JavaScript bundle (raw, all `.js`) | — | 601,000 B | 314,126 B (gzip 88,464 B) | same file | 369,716 B | CI, `test.yml` |
 | CSS bundle (raw, all `.css`) | — | 209,000 B | 52,787 B (gzip 11,115 B) | same file | 102,395 B | CI, `test.yml` |
 | Entry chunk JS (what `index.html` loads: its script and modulepreloads) | — | 191,000 B | — | — | 189,926 B (gzip 67,683 B, R65) | CI, `test.yml` |
 | Entry chunk CSS (the stylesheets `index.html` links) | — | 61,000 B | — | — | 59,854 B (gzip 13,157 B, R65) | CI, `test.yml` |
@@ -342,8 +342,10 @@ open to DevTools); everything else comes from the published files.
   update; the APK carries the whole backend and frontend, so the Windows
   installer code and the new UI count too. The new limit
   leaves about 0.5 MB for the next releases.
-- **2026-12-16 (T109, T111, T112)**: JS 596,000 → **600,000 B**. `main`
-  (a05aed26) measured about 595,400 B; the branch measures 599,890 B, rounded
+- **2026-12-16 (T109, T111, T112)**: JS 596,000 → **601,000 B**. `main`
+  (a05aed26) measured about 595,400 B; the branch measures 600,915 B after its
+  review fixes (no replay of widget commands, «Ver en el catálogo» waits for the
+  lookup, genre aliases), rounded
   up to the next 1,000 B: a library artist opens the full catalog artist page
   with «En tu biblioteca» inside it (+~1.3 KB, with its fallbacks), the Android
   bridge carries like, shuffle, repeat and «Mezclar Me gusta» for the lock
