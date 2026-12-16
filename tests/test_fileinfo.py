@@ -254,8 +254,8 @@ def test_el_registro_de_ytdlp_guarda_el_id_del_video():
     rec = record_for_ytdlp(_youtube(), 1, T0, query="numb",
                            video_title="Numb", vacuous=False,
                            video_id="abc", src_file="Artista - Numb.m4a")
-    assert fileinfo.record_identity(rec) == (
-        "youtube", "abc", "Artista - Numb.m4a")
+    assert rec["src_file"] == "Artista - Numb.m4a"
+    assert fileinfo.record_identity(rec) == ("youtube", "abc", ".m4a")
     # Sin el id de la extraccion, manda el de la URL pedida.
     rec2 = record_for_ytdlp(_youtube(), 1, T0, query="numb",
                             video_title="Numb", vacuous=False)
