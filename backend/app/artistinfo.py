@@ -458,6 +458,39 @@ class MusicBrainz:
             return []
         return [item for item in artists if isinstance(item, dict)]
 
+    def artists_by_tag(self, tag: str, limit: int = 5) -> list[str]:
+        """Artistas de una etiqueta (genero) de MusicBrainz, de mas a menos.
+
+        Descubrir lo usa para los generos de nicho que iTunes no tiene como
+        lista de exitos: con esos nombres se buscan sus canciones en iTunes.
+        `_get` ya pasa por el throttle compartido de MusicBrainz.
+        """
+        wanted = tag.strip() if isinstance(tag, str) else ""
+        if not wanted:
+            return []
+        safe = wanted.replace("\\", "\\\\").replace('"', '\\"')
+        top = max(1, min(int(limit), 10))
+        payload = self._get("artist", {"query": f'tag:"{safe}"',
+                                       "limit": top})
+        artists = payload.get("artists")
+        if not isinstance(artists, list):
+            return []
+        rows = [a for a in artists if isinstance(a, dict)
+                and isinstance(a.get("name"), str) and a["name"].strip()]
+        rows.sort(key=lambda a: -(_number(a.get("score")) or 0.0))
+        out: list[str] = []
+        seen: set[str] = set()
+        for artist in rows:
+            name = artist["name"].strip()
+            folded = fold(name)
+            if not folded or folded in seen:
+                continue
+            seen.add(folded)
+            out.append(name)
+            if len(out) >= top:
+                break
+        return out
+
     def match(self, name: str) -> dict | None:
         """El artista de MusicBrainz que corresponde a `name`, o None.
 
