@@ -5,6 +5,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
 
 /**
  * One update at a time, a confirmation that waits for the app to be on screen,
@@ -79,21 +80,45 @@ class UpdateFlowTest {
         assertFalse(flow.running)
     }
 
-    @Test
-    fun comingBackWithoutAnAnswerOpensItOnceMoreAndThenGivesUp() {
+    /** The user presses "update": the screen closes and the install goes on. */
+    private fun acceptedAndBack() {
         upToTheInstaller()
         confirmation()
         flow.paused()
         flow.resumed()
-        pass(UpdateFlow.ANSWER_MS)
+    }
+
+    @Test
+    fun comingBackWithoutAnAnswerNeitherReopensNorDiscardsTheInstall() {
+        acceptedAndBack()
+        repeat(3) {
+            pass(30_000L)
+            flow.paused()
+            flow.resumed()
+        }
+        assertEquals(1, opened)
+        assertEquals(emptyList<Failure>(), errors())
+        assertEquals(emptyList<Failure?>(), released)
+        assertTrue(flow.running)
+    }
+
+    @Test
+    fun aConfirmationLeftUnansweredOffersARetryThatBringsItBack() {
+        acceptedAndBack()
+        pass(UpdateFlow.STALL_MS)
+        assertEquals(listOf(Failure.OTHER), errors())
+        // The session is left alone: it may still be installing.
+        assertEquals(emptyList<Failure?>(), released)
+        assertFalse(flow.begin())
         assertEquals(2, opened)
+    }
+
+    @Test
+    fun theRetryIsNotOfferedWhileTheAppIsAway() {
+        acceptedAndBack()
         flow.paused()
-        pass(UpdateFlow.SHOW_MS)
-        flow.resumed()
-        pass(UpdateFlow.ANSWER_MS)
-        assertEquals(2, opened)
-        assertEquals(listOf(Failure.CANCELLED), errors())
-        assertFalse(flow.running)
+        pass(60 * 60 * 1000L)
+        assertEquals(emptyList<Failure>(), errors())
     }
 
     @Test
@@ -103,7 +128,7 @@ class UpdateFlowTest {
         flow.paused()
         flow.resumed()
         flow.end(Failure.CANCELLED)
-        pass(UpdateFlow.ANSWER_MS)
+        pass(UpdateFlow.STALL_MS)
         assertEquals(1, opened)
         assertEquals(listOf(Failure.CANCELLED), errors())
     }
@@ -114,6 +139,75 @@ class UpdateFlowTest {
         pass(UpdateFlow.STATUS_MS)
         assertEquals(listOf(Failure.OTHER), errors())
         assertFalse(flow.running)
+    }
+
+    @Test
+    fun theInstallerDeadlineOnlyCountsOnScreen() {
+        upToTheInstaller()
+        flow.paused()
+        // Android 14 queues the broadcast of a cached app: the timer is due
+        // long before the answer is delivered.
+        pass(60 * 60 * 1000L)
+        assertEquals(emptyList<Failure>(), errors())
+        flow.resumed()
+        pass(UpdateFlow.STATUS_MS - 1)
+        confirmation()
+        assertEquals(1, opened)
+    }
+
+    @Test
+    fun committedInTheBackgroundTheDeadlineStartsOnTheWayBack() {
+        flow.resumed()
+        assertTrue(flow.begin())
+        flow.paused()
+        flow.committed { released += it }
+        pass(60 * 60 * 1000L)
+        assertEquals(emptyList<Failure>(), errors())
+        flow.resumed()
+        pass(UpdateFlow.STATUS_MS)
+        assertEquals(listOf(Failure.OTHER), errors())
+    }
+
+    @Test
+    fun anErrorInTheWorkerEndsTheRunAndFreesIt() {
+        val thrown = listOf(
+            OutOfMemoryError() to Failure.OTHER,
+            NoClassDefFoundError() to Failure.OTHER,
+            IllegalStateException() to Failure.OTHER,
+            IOException() to Failure.NETWORK,
+        )
+        for ((throwable, failure) in thrown) {
+            events.clear()
+            assertTrue(flow.begin())
+            flow.work({}) { throw throwable }
+            assertEquals(listOf(failure), errors())
+            assertFalse(flow.running)
+        }
+    }
+
+    /** What the installer does before sending the user to the settings screen. */
+    private fun askedForThePermission() {
+        assertTrue(flow.begin())
+        flow.end(null)
+        events.clear()
+    }
+
+    @Test
+    fun backFromThePermissionScreenInTimeTheDownloadGoesOn() {
+        askedForThePermission()
+        var resumed = false
+        flow.backFromPermission(UpdateFlow.PENDING_MS - 1, true) { resumed = true }
+        assertTrue(resumed)
+        assertEquals(emptyList<Failure>(), errors())
+    }
+
+    @Test
+    fun backTooLateOrWithoutThePermissionThePageIsToldItWasCancelled() {
+        for ((waited, allowed) in listOf(UpdateFlow.PENDING_MS to true, 1_000L to false)) {
+            askedForThePermission()
+            flow.backFromPermission(waited, allowed) { throw AssertionError("resumed") }
+            assertEquals(listOf(Failure.CANCELLED), errors())
+        }
     }
 
     @Test

@@ -1,5 +1,7 @@
 package dev.spitifo
 
+import java.io.IOException
+
 /**
  * The one update run there can be, and what gets it out of every wait. Pure
  * Kotlin on purpose (no Android classes), so it runs in JVM unit tests;
@@ -10,8 +12,12 @@ package dev.spitifo
  *  - the system's confirmation can only be opened with the app on screen
  *    (Android 10+ drops it silently from the background), so until then it is
  *    held and opened on the next [resumed];
- *  - a confirmation that does not show, or is left without an answer, ends in an
- *    error the page can retry from. Nothing waits forever.
+ *  - only the system says how a confirmation ended. Coming back to the app says
+ *    nothing: after "update" the install goes on behind it, so it is neither
+ *    reopened nor discarded;
+ *  - no wait without a way out: a confirmation that does not show ends the run,
+ *    and one left without an answer offers the page a retry. Deadlines only
+ *    count while the app is on screen.
  */
 class UpdateFlow(
     /** Runs a block after a delay; a stale one finds [epoch] changed and does nothing. */
@@ -35,7 +41,6 @@ class UpdateFlow(
     private var epoch = 0
     private var foreground = false
     private var covered = false
-    private var shows = 0
     private var last = UpdateInstaller.PHASE_DOWNLOAD to 0.0
     private var confirm: (() -> Unit)? = null
     private var release: ((UpdateChecks.Failure?) -> Unit)? = null
@@ -52,13 +57,39 @@ class UpdateFlow(
     fun begin(): Boolean {
         if (stage == Stage.IDLE) {
             enter(Stage.WORKING)
-            shows = 0
             progress(UpdateInstaller.PHASE_DOWNLOAD, 0.0)
             return true
         }
         emit(last.first, last.second, null)
         if (foreground && (stage == Stage.HELD || stage == Stage.ASKING)) open()
         return false
+    }
+
+    /**
+     * The body of the worker thread. Whatever it throws, an [Error] too, ends
+     * the run: nothing else would, and no new one could start.
+     */
+    fun work(log: (Throwable) -> Unit, block: () -> Unit) {
+        try {
+            block()
+        } catch (e: Throwable) {
+            end(if (e is IOException) UpdateChecks.Failure.NETWORK else UpdateChecks.Failure.OTHER)
+            log(e)
+        }
+    }
+
+    /**
+     * Back from the "install unknown apps" screen, [waitedMs] after asking:
+     * [resume] the update, or tell the page (still showing the download it asked
+     * for) that there is none.
+     */
+    @Synchronized
+    fun backFromPermission(waitedMs: Long, allowed: Boolean, resume: () -> Unit) {
+        if (allowed && waitedMs < PENDING_MS) {
+            resume()
+        } else if (stage == Stage.IDLE) {
+            emit(UpdateInstaller.PHASE_ERROR, 0.0, UpdateChecks.Failure.CANCELLED)
+        }
     }
 
     @Synchronized
@@ -74,7 +105,7 @@ class UpdateFlow(
         this.release = release
         enter(Stage.COMMITTED)
         progress(UpdateInstaller.PHASE_INSTALL, 0.0)
-        later(STATUS_MS) { end(UpdateChecks.Failure.OTHER) }
+        if (foreground) awaitStatus()
     }
 
     /** The system wants the user to confirm: [show] opens its screen, or throws. */
@@ -88,15 +119,21 @@ class UpdateFlow(
     @Synchronized
     fun resumed() {
         foreground = true
-        if (stage == Stage.HELD) {
-            open()
-        } else if (stage == Stage.ASKING && covered) {
-            // Back without an answer. The answer may still be on its way (the
-            // user just pressed "cancel"), so give it a moment first.
-            later(ANSWER_MS) {
-                if (!foreground) return@later
-                if (shows < MAX_SHOWS) open() else end(UpdateChecks.Failure.CANCELLED)
+        when (stage) {
+            Stage.HELD -> open()
+            // A fresh deadline: an answer queued while the app was cached is
+            // only delivered now.
+            Stage.COMMITTED -> awaitStatus()
+            // Back without an answer: the install may well be going on (the
+            // user pressed "update"), so nothing is reopened or discarded. If
+            // nothing has happened in a long while, the page gets a retry, which
+            // comes through begin() and brings the confirmation up again.
+            Stage.ASKING -> if (covered) {
+                later(STALL_MS) {
+                    emit(UpdateInstaller.PHASE_ERROR, 0.0, UpdateChecks.Failure.OTHER)
+                }
             }
+            Stage.IDLE, Stage.WORKING -> Unit
         }
     }
 
@@ -104,6 +141,8 @@ class UpdateFlow(
     fun paused() {
         foreground = false
         if (stage == Stage.ASKING) covered = true
+        // Drops the running deadline; resumed() starts it again.
+        epoch++
     }
 
     /** Over: installed ([failure] null) or not. Safe to call twice. */
@@ -122,7 +161,6 @@ class UpdateFlow(
         val show = confirm ?: return
         enter(Stage.ASKING)
         covered = false
-        shows++
         try {
             show()
         } catch (e: Exception) {
@@ -134,6 +172,8 @@ class UpdateFlow(
         // covered the app by now, it never showed.
         later(SHOW_MS) { if (!covered) end(UpdateChecks.Failure.OTHER) }
     }
+
+    private fun awaitStatus() = later(STATUS_MS) { end(UpdateChecks.Failure.OTHER) }
 
     private fun enter(next: Stage) {
         stage = next
@@ -150,9 +190,9 @@ class UpdateFlow(
         const val STATUS_MS = 60_000L
         /** From opening the confirmation to it covering the app. */
         const val SHOW_MS = 10_000L
-        /** From coming back to the app to giving up on the answer. */
-        const val ANSWER_MS = 2_000L
-        /** The confirmation is reopened once by itself; then the user decides. */
-        const val MAX_SHOWS = 2
+        /** Back in the app with a confirmation unanswered, to offering a retry. */
+        const val STALL_MS = 3 * 60_000L
+        /** How long a request waits for the user to grant "install unknown apps". */
+        const val PENDING_MS = 10 * 60_000L
     }
 }

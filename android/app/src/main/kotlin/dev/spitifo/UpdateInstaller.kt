@@ -105,8 +105,8 @@ class UpdateInstaller(
 
     /**
      * The user may have come back from the "install unknown apps" screen: carry
-     * on with the update that was waiting for it, or tell the page it was
-     * declined. A request older than [PENDING_MS] is a leftover and is dropped.
+     * on with the update that was waiting for it, or tell the page there is none
+     * (declined, or older than [UpdateFlow.PENDING_MS]).
      */
     fun onAppResumed() {
         // A confirmation that was waiting for the app to be on screen opens now.
@@ -115,13 +115,10 @@ class UpdateInstaller(
         val url = p.getString(KEY_URL, null) ?: return
         val sha = p.getString(KEY_SHA, "") ?: ""
         val version = p.getString(KEY_VERSION, "") ?: ""
-        val fresh = System.currentTimeMillis() - p.getLong(KEY_AT, 0L) < PENDING_MS
+        val waited = System.currentTimeMillis() - p.getLong(KEY_AT, 0L)
         p.edit().clear().apply()
-        if (!fresh) return
-        if (app.packageManager.canRequestPackageInstalls()) {
+        flow.backFromPermission(waited, app.packageManager.canRequestPackageInstalls()) {
             install(url, sha, version)
-        } else {
-            emit(PHASE_ERROR, 0.0, UpdateChecks.Failure.CANCELLED)
         }
     }
 
@@ -130,37 +127,34 @@ class UpdateInstaller(
     // ---------------------------------------------------------------- the run
 
     private fun run(url: String, sha256: String, version: String) {
-        var apk: File? = null
+        val apk = File(dir, "spitifo-update.apk")
         try {
-            dir.deleteRecursively()
-            dir.mkdirs()
-            apk = File(dir, "spitifo-update.apk")
-            val digest = download(url, apk)
-            if (digest != sha256) {
-                Log.w(TAG, "update refused: checksum mismatch")
-                flow.end(UpdateChecks.Failure.CHECKSUM)
-                return
-            }
-            flow.progress(PHASE_VERIFY, 0.0)
-            val problem = verify(apk, version)
-            if (problem != null) {
-                Log.w(TAG, "update refused: ${problem.code}")
-                flow.end(problem)
-                return
-            }
-            flow.progress(PHASE_VERIFY, 1.0)
-            commit(apk)
-        } catch (e: IOException) {
-            Log.w(TAG, "update download failed", e)
-            flow.end(UpdateChecks.Failure.NETWORK)
-        } catch (e: Exception) {
-            Log.w(TAG, "update failed", e)
-            flow.end(UpdateChecks.Failure.OTHER)
+            flow.work({ Log.w(TAG, "update failed", it) }) { fetchAndCommit(url, sha256, version, apk) }
         } finally {
             // The installer has its own copy by now (or there is nothing to keep).
-            apk?.delete()
+            apk.delete()
             dir.delete()
         }
+    }
+
+    private fun fetchAndCommit(url: String, sha256: String, version: String, apk: File) {
+        dir.deleteRecursively()
+        dir.mkdirs()
+        val digest = download(url, apk)
+        if (digest != sha256) {
+            Log.w(TAG, "update refused: checksum mismatch")
+            flow.end(UpdateChecks.Failure.CHECKSUM)
+            return
+        }
+        flow.progress(PHASE_VERIFY, 0.0)
+        val problem = verify(apk, version)
+        if (problem != null) {
+            Log.w(TAG, "update refused: ${problem.code}")
+            flow.end(problem)
+            return
+        }
+        flow.progress(PHASE_VERIFY, 1.0)
+        commit(apk)
     }
 
     /** Downloads [url] into [dest] and returns the SHA-256 of what arrived. */
@@ -292,7 +286,7 @@ class UpdateInstaller(
                 }
                 session.commit(pending.intentSender)
             }
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             prefs.edit().remove(KEY_RELAUNCH_AT).apply()
             runCatching { app.unregisterReceiver(receiver) }
             runCatching { installer.abandonSession(id) }
@@ -359,8 +353,6 @@ class UpdateInstaller(
         private const val MAX_REDIRECTS = 5
         /** How long after the confirmation the new version still opens itself. */
         private const val STALE_MS = 15L * 60 * 1000
-        /** How long a request waits for the user to grant "install unknown apps". */
-        private const val PENDING_MS = 10L * 60 * 1000
         private const val PREFS = "spitifo_update"
         private const val KEY_URL = "url"
         private const val KEY_SHA = "sha256"
