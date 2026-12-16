@@ -92,12 +92,15 @@ export default function UpdateCard({ delay = ASK_MS }) {
       : `spitifo se cerrará y volverá a abrirse ya actualizada. La música se detiene mientras tanto. ${KEEP}`;
     acts = null;
   } else if (phase === "error") {
-    icon = bad ? "Warning" : "WifiSlash";
-    title = bad ? "No instalamos el archivo" : "No se pudo descargar";
+    const net = st?.error === "network";
+    icon = bad || !net ? "Warning" : "WifiSlash";
+    title = bad ? "No instalamos el archivo" : net ? "No se pudo descargar" : "No se pudo actualizar";
     sub = null;
     text = bad
       ? `Lo que se descargó no coincide con el original, así que lo borramos. Sigues en la versión ${info.current}. ${KEEP}`
-      : `Revisa tu conexión a internet y vuelve a intentarlo. ${KEEP}`;
+      : net
+        ? `Revisa tu conexión a internet y vuelve a intentarlo. ${KEEP}`
+        : `Sigues en la versión ${info.current}. Vuelve a intentarlo más tarde. ${KEEP}`;
     acts = [bad ? "Descargar de nuevo" : "Reintentar", go];
   }
   const busy = phase === "download" || phase === "verify";

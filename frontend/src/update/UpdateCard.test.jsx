@@ -111,6 +111,15 @@ describe("la tarjeta de version nueva", () => {
     expect(text()).toContain("Descargando la versión 0.14.0");
   });
 
+  it("un fallo que no es de la red no culpa a la conexión", async () => {
+    await mount();
+    await progress({ phase: "error", progress: 0, error: "other" });
+    expect(text()).toContain("No se pudo actualizar");
+    expect(text()).toContain("Sigues en la versión 0.13.0.");
+    expect(text()).not.toContain("conexión");
+    expect(button("Reintentar")).toBeTruthy();
+  });
+
   it("un archivo que no coincide se borra y se puede descargar de nuevo", async () => {
     await mount();
     await progress({ phase: "error", progress: 0, error: "checksum" });

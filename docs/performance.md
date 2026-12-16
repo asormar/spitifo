@@ -330,12 +330,12 @@ open to DevTools); everything else comes from the published files.
   `main` (7507bc6) was left under both limits; the branch measures 595,894 B of
   JS and 207,747 B of CSS, each rounded up to the next 1,000 B. The entry chunk
   keeps its own limits.
-- **2026-12-16 (T100, update from inside the app)**: JS 596,000 → **597,000 B**
-  and CSS 208,000 → **209,000 B**. `main` (ac852dd, with the folded list tools
-  on phones) was under both limits; the new-version card (its own lazy chunk,
-  with download progress and errors) brings the branch to 594,651 B of JS and
-  208,695 B of CSS, each rounded up to the next 1,000 B. The entry chunk does
-  not grow.
+- **2026-12-16 (T100, update from inside the app)**: CSS 208,000 → **209,000 B**.
+  `main` (ac852dd, with the folded list tools on phones) was under both limits;
+  the new-version card (in the ShellExtras chunk, loaded after the first paint,
+  with download progress and errors) brings the branch to 208,695 B of CSS,
+  rounded up to the next 1,000 B. JS stays at 596,000 B (the branch measures
+  about 594,700 B). The entry chunk does not grow.
 - The speed numbers are medians of several runs (see each section). The PC
   figures were taken with nothing else running: a compile in the background
   made every start-up number about 20% worse.

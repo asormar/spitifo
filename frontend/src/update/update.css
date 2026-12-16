@@ -6,6 +6,11 @@
   justify-content: flex-end;
 }
 
+/* Ocupa el sitio del aviso de reproduccion: mientras ese esta, se aparta. */
+body:has(.stream-note:not(.upd)) .upd {
+  display: none;
+}
+
 .upd__card {
   flex: 1;
   max-width: 400px;
