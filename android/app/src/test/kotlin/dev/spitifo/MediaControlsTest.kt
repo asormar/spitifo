@@ -110,9 +110,79 @@ class MediaControlsTest {
         assertEquals("Toca para seguir", MediaControls.widgetSubtitle(WidgetMode.CLOSED, "x", true))
         assertEquals("Toca reproducir para seguir", MediaControls.widgetSubtitle(WidgetMode.CLOSED, "x", false))
         assertEquals(
-            "Android cerró spitifo. Toca reproducir para seguir en 1:24.",
+            "Toca para seguir escuchando en 1:24.",
             MediaControls.closedMessage(84_900),
         )
+    }
+
+    @Test
+    fun pausedPositionIsKeptAndPlayingPositionIsProjected() {
+        assertEquals(
+            "1:30",
+            MediaControls.clock(
+                MediaControls.currentPosition(
+                    positionMs = 90_000,
+                    reportedAt = 1_000,
+                    now = 6_000,
+                    playing = false,
+                    buffering = false,
+                    durationMs = 180_000,
+                ),
+            ),
+        )
+        assertEquals(
+            97_000,
+            MediaControls.currentPosition(
+                positionMs = 90_000,
+                reportedAt = 1_000,
+                now = 8_000,
+                playing = true,
+                buffering = false,
+                durationMs = 180_000,
+            ),
+        )
+        // A buffering track stands still, and the end clamps to the duration.
+        assertEquals(
+            90_000,
+            MediaControls.currentPosition(90_000, 1_000, 8_000, playing = true, buffering = true, 180_000),
+        )
+        assertEquals(
+            180_000,
+            MediaControls.currentPosition(179_000, 1_000, 8_000, playing = true, buffering = false, 180_000),
+        )
+    }
+
+    @Test
+    fun aSeekWhilePausedChangesTheWidgetSignature() {
+        fun fingerprint(playing: Boolean, positionMs: Long) = MediaControls.widgetFingerprint(
+            title = "Tema",
+            artist = "Artista",
+            playing = playing,
+            buffering = false,
+            positionMs = positionMs,
+            durationMs = 180_000,
+            liked = false,
+            shuffle = false,
+            repeat = "off",
+            hasArtwork = true,
+        )
+        // Paused: jumping from 0:30 to 2:00 must repaint now.
+        assertTrue(fingerprint(playing = false, positionMs = 30_000) != fingerprint(playing = false, positionMs = 120_000))
+        // Playing: the bar is interpolated between ticks; position alone waits.
+        assertEquals(fingerprint(playing = true, positionMs = 30_000), fingerprint(playing = true, positionMs = 35_000))
+        // Any other field still changes the signature.
+        assertTrue(fingerprint(playing = true, positionMs = 30_000) != fingerprint(playing = false, positionMs = 30_000))
+    }
+
+    @Test
+    fun aReplayedWidgetLaunchDoesNotRunAgain() {
+        assertEquals("shuffle-likes", MediaControls.widgetCommand("shuffle-likes", replayed = false, fromHistory = false))
+        assertEquals("play", MediaControls.widgetCommand("play", replayed = false, fromHistory = false))
+        assertNull(MediaControls.widgetCommand("shuffle-likes", replayed = true, fromHistory = false))
+        assertNull(MediaControls.widgetCommand("play", replayed = false, fromHistory = true))
+        assertNull(MediaControls.widgetCommand("play", replayed = true, fromHistory = true))
+        assertNull(MediaControls.widgetCommand("next", replayed = false, fromHistory = false))
+        assertNull(MediaControls.widgetCommand(null, replayed = false, fromHistory = false))
     }
 
     @Test

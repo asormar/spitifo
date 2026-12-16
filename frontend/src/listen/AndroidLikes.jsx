@@ -1,8 +1,9 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { useEngine } from "../player/useEngine.js";
-import { androidLikes } from "../player/androidLikes.js";
+import { androidLikes, shuffleAction } from "../player/androidLikes.js";
 import { useSaveTarget } from "./saveSong.js";
 import { useListen } from "./ListenProvider.jsx";
+import { EMPTY_LIBRARY } from "./library.js";
 
 /* ---------------------------------------------------------------------------
    PUENTE DEL CORAZON (ANDROID)
@@ -28,12 +29,17 @@ export default function AndroidLikes() {
   useEffect(() => () => androidLikes.clear(), []);
 
   const pending = useSyncExternalStore(androidLikes.subscribe, androidLikes.shufflePending);
+  const ready = listen?.model?.ready;
   const entries = listen?.model?.entries;
   const playGroup = listen?.ctx?.playGroup;
+  const notify = listen?.ctx?.show;
   useEffect(() => {
-    if (!pending || !entries?.length || !playGroup) return;
-    if (androidLikes.takeShuffle()) playGroup(entries, true, "library:");
-  }, [pending, entries, playGroup]);
+    const action = shuffleAction(pending, ready, entries?.length ?? 0);
+    if (action === "wait" || !playGroup) return;
+    if (!androidLikes.takeShuffle()) return;
+    if (action === "empty") notify?.(EMPTY_LIBRARY);
+    else playGroup(entries, true, "library:");
+  }, [pending, ready, entries, playGroup, notify]);
 
   return null;
 }

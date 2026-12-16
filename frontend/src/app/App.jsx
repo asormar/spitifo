@@ -911,6 +911,7 @@ export default function App() {
           mosaicos de su hoja de listas); no pinta DOM propio. */}
       <ListenProvider
         files={libFiles}
+        ready={libReady}
         nav={nav}
         leaveNp={leaveNp}
         locationToken={locationToken}

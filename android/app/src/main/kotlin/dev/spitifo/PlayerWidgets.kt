@@ -91,6 +91,15 @@ object PlayerWidgets {
         updateAll(context)
     }
 
+    /**
+     * Keeps the snapshot for later (a pause or a seek) even when the repaint is
+     * throttled: "closed" must show the last known position, not a 15 s photo.
+     */
+    fun remember(context: Context, state: State) {
+        memory = state
+        save(context, state)
+    }
+
     /** The page has no track: the widgets invite to pick music. */
     fun clear(context: Context) {
         memory = State()
@@ -101,20 +110,42 @@ object PlayerWidgets {
         updateAll(context)
     }
 
-    /** The service is going away with a track loaded: paint "closed". */
-    fun closed(context: Context) {
-        val last = memory ?: load(context)
+    /**
+     * The service is going away with a track loaded: paint "closed". [state]
+     * is the service's live snapshot, so the closed widget keeps the position
+     * the user actually reached instead of the last 15 s photo. While the app
+     * was playing, the position is projected to now (the page reports it every
+     * few seconds), then frozen.
+     */
+    fun closed(context: Context, state: State? = null) {
+        val last = state ?: memory ?: load(context)
         alive = false
-        if (last != null) memory = last.copy(playing = false, buffering = false)
+        if (last != null) {
+            memory = last.copy(
+                positionMs = currentPosition(last),
+                playing = false,
+                buffering = false,
+            )
+            memory?.let { save(context, it) }
+        }
         updateAll(context)
+    }
+
+    /**
+     * Forgets the cover at once (main thread): a track change must not pair the
+     * new title with the old art while the new one downloads. The disk copy
+     * goes too, so a process death in that gap does not bring it back.
+     */
+    fun clearArt(context: Context) {
+        memoryArt = null
+        File(context.filesDir, ART_FILE).delete()
     }
 
     /** Off the main thread (artwork executor): keeps a small cover for later. */
     fun storeArt(context: Context, source: Bitmap?) {
         val file = File(context.filesDir, ART_FILE)
         if (source == null) {
-            memoryArt = null
-            file.delete()
+            clearArt(context)
             return
         }
         val ratio = ART_PX.toFloat() / maxOf(source.width, source.height)
@@ -264,12 +295,14 @@ object PlayerWidgets {
         v.setTextViewText(R.id.widget_duration, if (s.durationMs > 0) MediaControls.clock(s.durationMs) else "")
     }
 
-    private fun currentPosition(s: State): Long {
-        if (!s.playing || s.buffering || s.reportedAt <= 0) return s.positionMs
-        val since = (SystemClock.elapsedRealtime() - s.reportedAt).coerceAtLeast(0)
-        val pos = s.positionMs + since
-        return if (s.durationMs > 0) pos.coerceAtMost(s.durationMs) else pos
-    }
+    private fun currentPosition(s: State): Long = MediaControls.currentPosition(
+        positionMs = s.positionMs,
+        reportedAt = s.reportedAt,
+        now = SystemClock.elapsedRealtime(),
+        playing = s.playing,
+        buffering = s.buffering,
+        durationMs = s.durationMs,
+    )
 
     private fun transport(context: Context, v: RemoteViews, show: Boolean) {
         val vis = if (show) View.VISIBLE else View.GONE

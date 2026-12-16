@@ -60,6 +60,11 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <!-- Widget transport/toggle buttons, forwarded to the running page. -->
+        <receiver
+            android:name=".MediaActionReceiver"
+            android:exported="false" />
+
         <!-- Home screen widgets (PlayerWidgets.kt): 4x1 bar, 2x2 cover, 4x2 panel. -->
         <receiver
             android:name=".PlayerWidget4x1"

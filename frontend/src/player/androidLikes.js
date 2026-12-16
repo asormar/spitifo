@@ -11,6 +11,14 @@
    Sin window ni document: se prueba en Node.
    ------------------------------------------------------------------------- */
 
+/* Qué hacer con una orden «Mezclar Me gusta» del widget: esperar mientras la
+   biblioteca no está lista; reproducir si hay canciones; o soltarla con aviso
+   si ya cargó y está vacía (no debe quedarse pendiente y saltar más tarde). */
+export function shuffleAction(pending, ready, count) {
+  if (!pending || !ready) return "wait";
+  return count > 0 ? "play" : "empty";
+}
+
 export function createAndroidLikes() {
   /* { show, filled } de la pista actual, o null si nadie lo ha publicado. */
   let heart = null;

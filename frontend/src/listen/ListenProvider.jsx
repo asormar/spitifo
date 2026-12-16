@@ -76,7 +76,7 @@ const ListenContext = createContext(null);
 
 export const useListen = () => useContext(ListenContext);
 
-export default function ListenProvider({ files, nav, leaveNp, locationToken, storage, refresh, hideKeys, restoreFiles, children }) {
+export default function ListenProvider({ files, ready = true, nav, leaveNp, locationToken, storage, refresh, hideKeys, restoreFiles, children }) {
   /* Solo se leen las acciones (estables): depender de `nav` entero
      reconstruiria el contexto en cada cambio de pestana. */
   const { open: navOpen, back: navBack, replace: navReplace, getStack } = nav;
@@ -106,8 +106,8 @@ export default function ListenProvider({ files, nav, leaveNp, locationToken, sto
   const index = useMemo(() => buildIndex(entries), [entries]);
   const check = useMemo(() => checkedSummary(entries), [entries]);
   const model = useMemo(
-    () => ({ entries, index, byKey, savedById, plays, lists, listsReady, storage, check }),
-    [entries, index, byKey, savedById, plays, lists, listsReady, storage, check]
+    () => ({ entries, index, byKey, savedById, plays, lists, listsReady, ready, storage, check }),
+    [entries, index, byKey, savedById, plays, lists, listsReady, ready, storage, check]
   );
 
   /* Las listas y el historial no deciden el primer pintado: se van al ocio

@@ -131,8 +131,12 @@ object MediaControls {
         else -> artist
     }
 
+    /**
+     * The closed state does not know why the process went away (the system, the
+     * user swiping the task, an update), so the text does not blame anyone.
+     */
     fun closedMessage(positionMs: Long): String =
-        "Android cerró spitifo. Toca reproducir para seguir en ${clock(positionMs)}."
+        "Toca para seguir escuchando en ${clock(positionMs)}."
 
     /** m:ss, or h:mm:ss past an hour. Negative values count as zero. */
     fun clock(ms: Long): String {
@@ -150,6 +154,24 @@ object MediaControls {
         return ((positionMs.coerceIn(0, durationMs) * 1000) / durationMs).toInt()
     }
 
+    /**
+     * The position at [now] (elapsedRealtime) for a snapshot: the last reported
+     * second plus the time elapsed while it was actually playing. Paused or
+     * buffering, the position stands still.
+     */
+    fun currentPosition(
+        positionMs: Long,
+        reportedAt: Long,
+        now: Long,
+        playing: Boolean,
+        buffering: Boolean,
+        durationMs: Long,
+    ): Long {
+        if (!playing || buffering || reportedAt <= 0) return positionMs
+        val pos = positionMs + (now - reportedAt).coerceAtLeast(0)
+        return if (durationMs > 0) pos.coerceAtMost(durationMs) else pos
+    }
+
     /** The bar moves in steps: at most once every 15 s while only time passes. */
     const val WIDGET_TICK_MS = 15_000L
 
@@ -159,6 +181,35 @@ object MediaControls {
      */
     fun widgetDue(signatureChanged: Boolean, sinceLastMs: Long): Boolean =
         signatureChanged || sinceLastMs >= WIDGET_TICK_MS
+
+    /**
+     * The snapshot fields a widget repaint depends on. While playing the bar is
+     * interpolated between repaints, so the position is left out (the 15 s tick
+     * is enough); paused, a seek changes nothing else and must show at once.
+     */
+    fun widgetFingerprint(
+        title: String,
+        artist: String,
+        playing: Boolean,
+        buffering: Boolean,
+        positionMs: Long,
+        durationMs: Long,
+        liked: Boolean?,
+        shuffle: Boolean,
+        repeat: String,
+        hasArtwork: Boolean,
+    ): String = listOf(
+        title,
+        artist,
+        playing,
+        buffering,
+        durationMs,
+        liked,
+        shuffle,
+        repeat,
+        hasArtwork,
+        if (playing) "" else positionMs,
+    ).joinToString("\u0000")
 
     // ------------------------------------------------------ launch commands
 
@@ -172,5 +223,16 @@ object MediaControls {
     fun launchCommand(raw: String?): String? = when (raw) {
         COMMAND_PLAY, COMMAND_SHUFFLE_LIKES -> raw
         else -> null
+    }
+
+    /**
+     * The command a widget launch may still run. [replayed] is an Activity
+     * recreated from saved state (a rotation, or the system restoring the task
+     * after a process death) and [fromHistory] is a launch from Recents: both
+     * are the system replaying the old intent, not a new tap.
+     */
+    fun widgetCommand(raw: String?, replayed: Boolean, fromHistory: Boolean): String? {
+        if (replayed || fromHistory) return null
+        return launchCommand(raw)
     }
 }
