@@ -35,7 +35,7 @@ open to DevTools); everything else comes from the published files.
 | Entry chunk JS (what `index.html` loads: its script and modulepreloads) | — | 191,000 B | — | — | 189,926 B (gzip 67,683 B, R65) | CI, `test.yml` |
 | Entry chunk CSS (the stylesheets `index.html` links) | — | 61,000 B | — | — | 59,854 B (gzip 13,157 B, R65) | CI, `test.yml` |
 | Windows installer | — | 24,000,000 B | 22,707,225 B | — | 19,952,579 B (local build) | CI, `release.yml` |
-| Android APK | — | 31,000,000 B | — | 29,451,010 B | — | CI, `release.yml` |
+| Android APK | — | 31,500,000 B | — | 29,451,010 B | — | CI, `release.yml` |
 
 - **Target** is where the app should be; **limit** is the line no change may
   cross. A row over its limit today (❌) is a known debt with a session that
@@ -336,6 +336,12 @@ open to DevTools); everything else comes from the published files.
   with download progress and errors) brings the branch to 208,695 B of CSS,
   rounded up to the next 1,000 B. JS stays at 596,000 B (the branch measures
   about 594,700 B). The entry chunk does not grow.
+- **2026-12-16 (0.14.0, the APK)**: APK limit 31,000,000 → **31,500,000 B**.
+  The 0.14.0 release build measured 31,012,778 B, 73,219 B more than 0.13.0
+  (30,939,559 B): everything merged since (#306-#308), mostly the in-app
+  update; the APK carries the whole backend and frontend, so the Windows
+  installer code and the new UI count too. The new limit
+  leaves about 0.5 MB for the next releases.
 - The speed numbers are medians of several runs (see each section). The PC
   figures were taken with nothing else running: a compile in the background
   made every start-up number about 20% worse.
