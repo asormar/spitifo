@@ -19,13 +19,13 @@ const SEARCH_LIMIT = 25;
    el reparto por artista de siempre. */
 const ROCK_KIN = /\b(?:rock|alternative|metal|punk|grunge|indie|emo|ska|hardcore)\b/i;
 
-function isGenre(t, genre) {
-  const want = normalize(genre);
-  const got = normalize(t?.extra?.genre || t?.genre);
-  if (!want || !got) return false;
-  if (got === want || got.includes(want) || want.includes(got)) return true;
-  return want === "rock" && ROCK_KIN.test(got);
-}
+/* Alias de genero de iTunes: los mismos grupos que GENRE_IDS del backend
+   (Reggaeton y Urbano latino son el mismo id). */
+const ALIAS_OF = new Map(
+  "hip hop;hip hop rap;rap|electronic;electronica;edm|r and b;r and b soul;rnb;rhythm and blues;soul|alternative;alternative rock;indie|reggaeton;urbano latino;latin urban|rock y alternativo;rock en espanol|metal;heavy metal|k pop;kpop|j pop;jpop"
+    .split("|")
+    .flatMap((group) => group.split(";").map((key) => [key, group]))
+);
 
 /* Texto de comparacion: plegado y con la puntuacion como separador, para que
    "Hip-Hop" y "hip hop" sean lo mismo y "Popcorn" no cuente como "Pop". */
@@ -34,6 +34,16 @@ function plain(text) {
     .replace(/&/g, " and ")
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim();
+}
+
+function isGenre(t, genre) {
+  const want = plain(genre);
+  const got = plain(t?.extra?.genre || t?.genre);
+  if (!want || !got) return false;
+  if (got === want || got.includes(want) || want.includes(got)) return true;
+  const alias = ALIAS_OF.get(want);
+  if (alias && alias === ALIAS_OF.get(got)) return true;
+  return want === "rock" && ROCK_KIN.test(got);
 }
 
 /* True si el titulo es el genero o lo contiene como palabra suelta. */
@@ -112,7 +122,7 @@ function search(key, url, name, pick, fetchFn) {
       .then(async (r) => {
         if (!r.ok) throw new Error(`search: HTTP ${r.status}`);
         const d = await r.json();
-        return pick(d.results, name);
+        return pick(d.results, name, d.source);
       })
       .catch((e) => {
         /* Un fallo no se guarda: el siguiente intento vuelve a la red. */
@@ -128,12 +138,17 @@ export function fetchSamples(genre, { fetchFn = (...a) => fetch(...a) } = {}) {
   const name = String(genre || "").trim();
   if (!name) return Promise.resolve([]);
   const params = new URLSearchParams({ genre: name, limit: String(SEARCH_LIMIT) });
-  return search(`genre:${name}`, `${API}/genre-samples?${params}`, name, pickSamples, fetchFn);
+  return search(`genre:${name}`, `${API}/genre-samples?${params}`, name,
+    (results, genre, source) => pickSamples(results, genre, SAMPLE_COUNT, undefined, {
+      /* Red de seguridad: la lista de éxitos y los artistas ya vienen filtrados. */
+      dropGenreTitles: source !== "itunes-chart" && source !== "musicbrainz-artists",
+    }), fetchFn);
 }
 
 export function fetchArtistSamples(artist, { fetchFn = (...a) => fetch(...a) } = {}) {
   const name = String(artist || "").trim();
   if (!name) return Promise.resolve([]);
   const params = new URLSearchParams({ q: name, source: "itunes", limit: String(SEARCH_LIMIT) });
-  return search(`artist:${name}`, `${API}/search?${params}`, name, pickArtistSamples, fetchFn);
+  return search(`artist:${name}`, `${API}/search?${params}`, name,
+    (results, artist) => pickArtistSamples(results, artist), fetchFn);
 }

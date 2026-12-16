@@ -92,6 +92,22 @@ describe("pickSamples", () => {
     expect(out.map((t) => t.title)).toEqual(["Pop", "Babydoll"]);
   });
 
+  it("treats iTunes genre aliases like the backend (Reggaeton = Urbano latino)", () => {
+    const fake = (title, artist, genre) => ({
+      ...hit(title, artist), extra: { genre },
+    });
+    const kept = pickSamples([
+      fake("Reggaeton", "Artista", "Urbano latino"),
+      fake("Babydoll", "Jamie Miller", "Pop"),
+    ], "Reggaeton");
+    expect(kept.map((t) => t.title)).toEqual(["Reggaeton", "Babydoll"]);
+    const dropped = pickSamples([
+      fake("Reggaeton", "Stepz", "Hip-Hop/Rap"),
+      fake("Otro", "Artista", "Pop"),
+    ], "Reggaeton");
+    expect(dropped.map((t) => t.title)).toEqual(["Otro"]);
+  });
+
   it("keeps one song per artist first inside the matching group", () => {
     const fake = (title, artist, genre) => ({
       ...hit(title, artist), extra: { genre },
@@ -144,6 +160,36 @@ describe("fetchSamples con el género del backend", () => {
     });
     const out = await fetchSamples("Pop", { fetchFn });
     expect(out.map((t) => t.title)).toEqual(["Babydoll"]);
+  });
+
+  it("does not drop genre-like titles when iTunes chart or MusicBrainz already filtered", async () => {
+    for (const [genre, source] of [["Reggaeton", "itunes-chart"], ["reggaeton", "musicbrainz-artists"]]) {
+      const fetchFn = async () => ({
+        ok: true,
+        json: async () => ({
+          source,
+          results: [{ ...hit(source, "X"), extra: { genre: "Hip-Hop/Rap" } }],
+        }),
+      });
+      const out = await fetchSamples(genre, { fetchFn });
+      expect(out.map((t) => t.title)).toEqual([source]);
+    }
+  });
+
+  it("keeps the title filter as a safety net for the text search, aliases included", async () => {
+    const fetchFn = async () => ({
+      ok: true,
+      json: async () => ({
+        source: "itunes-search",
+        results: [
+          { ...hit("Reggaeton", "Stepz"), extra: { genre: "Hip-Hop/Rap" } },
+          { ...hit("Titulo", "Duki"), extra: { genre: "Urbano latino" } },
+          { ...hit("Babydoll", "Jamie Miller"), extra: { genre: "Pop" } },
+        ],
+      }),
+    });
+    const out = await fetchSamples("REGGAETON", { fetchFn });
+    expect(out.map((t) => t.title)).toEqual(["Titulo", "Babydoll"]);
   });
 });
 

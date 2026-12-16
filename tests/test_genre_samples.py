@@ -8,6 +8,8 @@ y `_mb_artists` se dobla: ningun test sale a internet.
 from __future__ import annotations
 
 import asyncio
+import threading
+import time
 
 import httpx
 import pytest
@@ -200,7 +202,7 @@ def test_la_cache_respeta_el_limite_pedido(usar_itunes):
 
 # ------------------------------------------------------------- MusicBrainz
 def test_un_genero_de_nicho_usa_artistas_de_musicbrainz(usar_itunes, monkeypatch):
-    monkeypatch.setattr(gs, "_mb_artists", lambda genre: ["Slowdive",
+    monkeypatch.setattr(gs, "_mb_artists", lambda genre, timeout=None: ["Slowdive",
                                                           "My Bloody Valentine"])
     pedidos: list[str] = []
 
@@ -223,8 +225,74 @@ def test_un_genero_de_nicho_usa_artistas_de_musicbrainz(usar_itunes, monkeypatch
     assert all("entity=song" in url for url in pedidos)
 
 
+def test_las_muestras_usan_el_musicbrainz_compartido(monkeypatch):
+    from backend.app import artistinfo as ai
+    calls: list[tuple] = []
+
+    class FakeMB:
+        def artists_by_tag(self, tag, limit=5, *, timeout=None):
+            calls.append((tag, limit, timeout))
+            return ["Slowdive"]
+
+    fake = FakeMB()
+    # Se usa el singleton de artistinfo: el mismo cliente que las fichas.
+    monkeypatch.setattr(ai, "_SHARED_MB", fake)
+    assert gs._mb_artists("shoegaze", timeout=2.0) == ["Slowdive"]
+    assert gs._mb_artists("dream pop") == ["Slowdive"]
+    assert calls == [("shoegaze", gs.MUSICBRAINZ_ARTISTS, 2.0),
+                     ("dream pop", gs.MUSICBRAINZ_ARTISTS, None)]
+
+
+def test_una_consulta_vencida_no_toca_musicbrainz_ni_el_throttle(monkeypatch):
+    llamadas: list[str] = []
+    monkeypatch.setattr(gs, "_mb_artists",
+                        lambda genre, timeout=None: llamadas.append(genre) or [])
+    assert gs._mb_artists_until("shoegaze", time.monotonic() - 1) == []
+    assert llamadas == []
+
+
+def test_el_tiempo_de_espera_de_musicbrainz_cancela_la_consulta(monkeypatch):
+    started = threading.Event()
+    release = threading.Event()
+    genres: list[str] = []
+
+    def lento(genre: str, timeout=None):
+        genres.append(genre)
+        started.set()
+        release.wait(2.0)
+        return ["Slowdive"]
+
+    monkeypatch.setattr(gs, "_mb_artists", lento)
+    monkeypatch.setattr(gs, "MB_TIMEOUT_S", 0.05)
+
+    async def correr():
+        primera = asyncio.create_task(
+            gs._fetch_musicbrainz_songs(None, "shoegaze"))
+        while not started.is_set():
+            await asyncio.sleep(0.005)
+        segunda = asyncio.create_task(
+            gs._fetch_musicbrainz_songs(None, "dream pop"))
+        return await asyncio.gather(primera, segunda, return_exceptions=True)
+
+    resultados = asyncio.run(correr())
+    assert all(isinstance(r, asyncio.TimeoutError) for r in resultados)
+    # La segunda esperaba en la cola del unico hilo: su plazo vencio y se fue
+    # sin llegar a MusicBrainz (ni al throttle compartido, 1 pet./s).
+    assert genres == ["shoegaze"]
+    release.set()
+    # El hilo unico sigue disponible para la siguiente consulta.
+    monkeypatch.setattr(gs, "_mb_artists",
+                        lambda genre, timeout=None: ["Slowdive"])
+    assert gs._mb_artists_until("otra", time.monotonic() + 1) == ["Slowdive"]
+    assert gs._MB_POOL.submit(
+        gs._mb_artists_until, "otra", time.monotonic() + 1).result(
+            timeout=2.0) == ["Slowdive"]
+    # La consulta cancelada nunca corrio al liberarse el hilo.
+    assert genres == ["shoegaze"]
+
+
 def test_si_musicbrainz_falla_cae_a_la_busqueda_por_texto(usar_itunes, monkeypatch):
-    def romper(genre: str):
+    def romper(genre: str, timeout=None):
         raise RuntimeError("MusicBrainz no responde")
 
     monkeypatch.setattr(gs, "_mb_artists", romper)
@@ -244,7 +312,7 @@ def test_si_musicbrainz_falla_cae_a_la_busqueda_por_texto(usar_itunes, monkeypat
 # ----------------------------------------------------------- red caida
 def test_la_lista_caida_cae_a_la_busqueda_sin_las_canciones_del_genero(
         usar_itunes, monkeypatch):
-    monkeypatch.setattr(gs, "_mb_artists", lambda genre: [])
+    monkeypatch.setattr(gs, "_mb_artists", lambda genre, timeout=None: [])
 
     def handler(request: httpx.Request) -> httpx.Response:
         if "/rss/topsongs/" in str(request.url):
@@ -262,7 +330,7 @@ def test_la_lista_caida_cae_a_la_busqueda_sin_las_canciones_del_genero(
 
 
 def test_sin_red_ni_musicbrainz_devuelve_vacio_sin_romper(usar_itunes, monkeypatch):
-    monkeypatch.setattr(gs, "_mb_artists", lambda genre: [])
+    monkeypatch.setattr(gs, "_mb_artists", lambda genre, timeout=None: [])
 
     def handler(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("sin red", request=request)
@@ -317,7 +385,7 @@ def test_el_endpoint_valida_genero_y_limite(cliente):
 
 def test_el_endpoint_no_devuelve_500_si_todo_falla(cliente, usar_itunes,
                                                    monkeypatch):
-    monkeypatch.setattr(gs, "_mb_artists", lambda genre: [])
+    monkeypatch.setattr(gs, "_mb_artists", lambda genre, timeout=None: [])
 
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(503)

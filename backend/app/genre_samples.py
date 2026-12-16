@@ -23,8 +23,9 @@ import re
 import threading
 import time
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 
-from .artistinfo import MusicBrainz, fold
+from .artistinfo import fold, shared_musicbrainz
 from .models import Track
 from .sources import BY_NAME
 
@@ -369,9 +370,23 @@ async def _fetch_chart(itunes, genre_id: int) -> list[Track]:
     return parse_chart_feed(response.json())
 
 
-def _mb_artists(genre: str) -> list[str]:
+#: Ejecutor propio de MusicBrainz: un solo hilo, asi que como mucho una
+#: consulta ocupa el throttle compartido (1 pet./s). Las que esperan en la cola
+#: miran su plazo antes de tocar la red: si el tiempo de espera vencio, se van.
+_MB_POOL = ThreadPoolExecutor(max_workers=1, thread_name_prefix="genre-mb")
+
+
+def _mb_artists(genre: str, timeout: float | None = None) -> list[str]:
     """Artistas de la etiqueta del genero en MusicBrainz (sin red simulada)."""
-    return MusicBrainz().artists_by_tag(genre, limit=MUSICBRAINZ_ARTISTS)
+    return shared_musicbrainz().artists_by_tag(
+        genre, limit=MUSICBRAINZ_ARTISTS, timeout=timeout)
+
+
+def _mb_artists_until(genre: str, deadline: float) -> list[str]:
+    left = deadline - time.monotonic()
+    if left <= 0:
+        return []
+    return _mb_artists(genre, timeout=left)
 
 
 async def _artist_songs(itunes, artist: str) -> list[Track]:
@@ -401,8 +416,11 @@ async def _artist_songs(itunes, artist: str) -> list[Track]:
 
 
 async def _fetch_musicbrainz_songs(itunes, genre: str) -> list[Track]:
+    deadline = time.monotonic() + MB_TIMEOUT_S
+    loop = asyncio.get_running_loop()
     artists = await asyncio.wait_for(
-        asyncio.to_thread(_mb_artists, genre), MB_TIMEOUT_S)
+        loop.run_in_executor(_MB_POOL, _mb_artists_until, genre, deadline),
+        MB_TIMEOUT_S)
     if not isinstance(artists, list):
         return []
     artists = [a for a in artists

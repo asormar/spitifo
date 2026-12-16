@@ -440,10 +440,17 @@ class MusicBrainz:
             self._client = _http_client()
         return self._client
 
-    def _get(self, path: str, params: dict) -> dict:
+    def _get(self, path: str, params: dict,
+             timeout: float | None = None) -> dict:
+        started = time.monotonic()
         self._throttle.wait()
+        extra: dict = {}
+        if timeout is not None:
+            # La espera del throttle cuenta contra el plazo pedido.
+            left = timeout - (time.monotonic() - started)
+            extra["timeout"] = max(0.01, left)
         resp = self.client.get(f"{MB_BASE}/{path}",
-                               params={"fmt": "json", **params})
+                               params={"fmt": "json", **params}, **extra)
         resp.raise_for_status()
         payload = resp.json()
         if not isinstance(payload, dict):
@@ -458,7 +465,8 @@ class MusicBrainz:
             return []
         return [item for item in artists if isinstance(item, dict)]
 
-    def artists_by_tag(self, tag: str, limit: int = 5) -> list[str]:
+    def artists_by_tag(self, tag: str, limit: int = 5,
+                       *, timeout: float | None = None) -> list[str]:
         """Artistas de una etiqueta (genero) de MusicBrainz, de mas a menos.
 
         Descubrir lo usa para los generos de nicho que iTunes no tiene como
@@ -471,7 +479,7 @@ class MusicBrainz:
         safe = wanted.replace("\\", "\\\\").replace('"', '\\"')
         top = max(1, min(int(limit), 10))
         payload = self._get("artist", {"query": f'tag:"{safe}"',
-                                       "limit": top})
+                                       "limit": top}, timeout=timeout)
         artists = payload.get("artists")
         if not isinstance(artists, list):
             return []
@@ -520,6 +528,21 @@ class MusicBrainz:
         return _clean_genres(payload.get("genres"))
 
 
+#: Un solo MusicBrainz (y su httpx.Client) por proceso: lo comparten el
+#: enricher y las muestras de genero de Descubrir. Se crea al primer uso.
+_SHARED_MB: MusicBrainz | None = None
+_SHARED_MB_LOCK = threading.Lock()
+
+
+def shared_musicbrainz() -> MusicBrainz:
+    """Instancia de MusicBrainz compartida por todo el proceso."""
+    global _SHARED_MB
+    with _SHARED_MB_LOCK:
+        if _SHARED_MB is None:
+            _SHARED_MB = MusicBrainz()
+        return _SHARED_MB
+
+
 class ListenBrainz:
     """Artistas similares de ListenBrainz Labs (decision 3 del ADR)."""
 
@@ -565,7 +588,7 @@ class ArtistSource:
     def __init__(self, musicbrainz: MusicBrainz | None = None,
                  listenbrainz: ListenBrainz | None = None, *,
                  clock=time.time) -> None:
-        self._mb = musicbrainz if musicbrainz is not None else MusicBrainz()
+        self._mb = musicbrainz if musicbrainz is not None else shared_musicbrainz()
         self._lb = (listenbrainz if listenbrainz is not None
                     else ListenBrainz())
         self._clock = clock

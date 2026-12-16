@@ -315,6 +315,23 @@ def test_artists_by_tag_acota_el_limite_entre_uno_y_diez():
     assert [r.url.params["limit"] for r in calls] == ["10", "1"]
 
 
+def test_artists_by_tag_acepta_un_plazo_para_la_peticion():
+    calls: list[httpx.Request] = []
+    client = _mb([{"name": "A", "score": 100}], calls=calls)
+    client.artists_by_tag("shoegaze", timeout=0.5)
+    assert calls[0].extensions["timeout"]["read"] <= 0.5
+
+
+def test_musicbrainz_es_uno_solo_por_proceso_y_lo_comparten_las_fichas(
+        monkeypatch):
+    from backend.app import artistinfo as ai
+    monkeypatch.setattr(ai, "_SHARED_MB", None)
+    primero = ai.shared_musicbrainz()
+    assert ai.shared_musicbrainz() is primero
+    assert ArtistSource()._mb is primero
+    assert ArtistSource()._mb is primero
+
+
 # --------------------------------------------------------------- ListenBrainz
 def test_similar_parsea_los_campos_y_descarta_los_invalidos():
     rows = [

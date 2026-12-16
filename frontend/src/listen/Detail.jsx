@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import DetailHero from "./DetailHero.jsx";
 import { loadAlbumChunk } from "../download/albumChunk.js";
-import { peekArtistLink } from "../download/artistLink.js";
+import { artistLinkFor, peekArtistLink } from "../download/artistLink.js";
 import { requestSearch } from "../download/searchRequest.js";
 import { crossGo } from "../app/crossMode.js";
 import { Icon } from "./icons.jsx";
@@ -294,6 +294,21 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
   const merged = useMemo(
     () => (d.state === "ok" && d.kind === "album" ? mergeAlbumTracks(d.rows, tracklist?.tracks) : null),
     [d, tracklist]
+  );
+  /* «Ver en el catálogo» puede tardar (resuelve el enlace por nombre): el
+     botón queda ocupado y, si cambias de ficha o de pestaña, la respuesta
+     vieja se ignora. */
+  const [linking, setLinking] = useState(false);
+  const linkSeq = useRef(0);
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const linkKey = d.state === "ok" ? d.name : "";
+  useEffect(
+    () => () => {
+      linkSeq.current += 1;
+      setLinking(false);
+    },
+    [linkKey]
   );
 
   /* El boton de una fila que falta abre la misma ficha que Buscar. El album
@@ -713,6 +728,26 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
     ctx.show(folder.id ? `«${pl.name}» movida a «${folder.name}»` : `«${pl.name}» ya no está en una carpeta`);
   };
 
+  /* «Ver en el catálogo»: si el enlace ya está resuelto abre la página del
+     catálogo; si no, lo espera (botón ocupado) y solo cae a Buscar cuando de
+     verdad no hay coincidencia exacta. */
+  const moreArtist = async () => {
+    let view = peekArtistLink(name, rows);
+    if (!view) {
+      const seq = ++linkSeq.current;
+      setLinking(true);
+      view = await artistLinkFor(name, rows);
+      if (seq !== linkSeq.current) return;
+      setLinking(false);
+      if (!activeRef.current) return;
+    }
+    if (view) crossGo(nav, view, { tab: nav.tab, label: name });
+    else {
+      requestSearch(name);
+      nav.goTab("search", { root: true });
+    }
+  };
+
   if (artist) {
     return (
       <div className="lpage dpage dpage--artist dtint" style={tint}>
@@ -730,14 +765,9 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
             <button
               type="button"
               className="btn btn--ghost amore"
-              onClick={() => {
-                const view = peekArtistLink(name, rows);
-                if (view) crossGo(nav, view, { tab: nav.tab, label: name });
-                else {
-                  requestSearch(name);
-                  nav.goTab("search", { root: true });
-                }
-              }}
+              onClick={moreArtist}
+              disabled={linking}
+              aria-busy={linking || undefined}
             >
               Ver en el catálogo
             </button>
