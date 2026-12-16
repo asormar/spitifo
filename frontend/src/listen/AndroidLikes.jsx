@@ -2,7 +2,7 @@ import { useEffect, useRef, useSyncExternalStore } from "react";
 import { useEngine } from "../player/useEngine.js";
 import { androidLikes, shuffleAction } from "../player/androidLikes.js";
 import { useSaveTarget } from "./saveSong.js";
-import { useSaved } from "./saved.js";
+import { saved, useSaved } from "./saved.js";
 import { useListen } from "./ListenProvider.jsx";
 import { EMPTY_LIBRARY } from "./library.js";
 
@@ -31,8 +31,14 @@ export default function AndroidLikes() {
 
   const pending = useSyncExternalStore(androidLikes.subscribe, androidLikes.shufflePending);
   const savedSettled = useSaved((s) => s.ready || s.error);
-  const ready = listen?.model?.ready && savedSettled;
+  const libReady = listen?.model?.ready;
   const entries = listen?.model?.entries;
+  /* Con canciones no hace falta esperar a las guardadas; sin ellas, se piden
+     aqui por si /api/library fallo y App.jsx nunca llego a pedirlas. */
+  const ready = libReady && (entries?.length > 0 || savedSettled);
+  useEffect(() => {
+    if (pending && libReady && !savedSettled) saved.load();
+  }, [pending, libReady, savedSettled]);
   const playGroup = listen?.ctx?.playGroup;
   const notify = listen?.ctx?.show;
   useEffect(() => {
