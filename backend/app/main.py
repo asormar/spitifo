@@ -1060,6 +1060,26 @@ async def search_suggest(request: Request):
     return JSONResponse({"query": q, "suggestions": suggestions_from_raw(raws, limit)})
 
 
+async def genre_samples_route(request: Request):
+    """GET /api/genre-samples?genre=: avances de 30 s para un genero.
+
+    Primero la lista de exitos del genero en iTunes (si el genero existe
+    alli); para generos de nicho, canciones de artistas de esa etiqueta en
+    MusicBrainz; y si todo falla, la busqueda por texto de siempre sin las
+    canciones que solo nombran el genero. Un fallo de red deja la lista
+    vacia: Descubrir nunca recibe un 500 por esto.
+    """
+    from .genre_samples import get_genre_samples
+
+    genre = _query_str(request, "genre", required=True, min_length=1,
+                       max_length=200)
+    if not genre.strip():
+        raise _invalid(["query", "genre"],
+                       "String should have at least 1 characters")
+    limit = _query_int(request, "limit", 25, 1, 50)
+    return JSONResponse(await get_genre_samples(genre, limit))
+
+
 async def search_match(request: Request):
     """GET /api/search/match/{track_id}: match suelto de una fila `lazy`.
 
@@ -5232,6 +5252,7 @@ routes = [
     Route("/api/search", search),
     Route("/api/search/suggest", search_suggest),
     Route("/api/search/match/{track_id}", search_match),
+    Route("/api/genre-samples", genre_samples_route),
     Route("/api/lyrics", lyrics_route),
     Route("/api/albums/search", albums_search),
     Route("/api/artists/search", artists_search),

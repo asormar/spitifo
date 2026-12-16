@@ -4,19 +4,19 @@ import { normalize } from "./map.js";
 /* ---------------------------------------------------------------------------
    MUESTRAS DE UN GENERO
 
-   El mapa no trae canciones: la muestra sale de la misma busqueda de iTunes
-   que usa Descargar, que devuelve previews de 30 s. Es una busqueda por texto,
-   asi que con nombres raros llegan canciones que se llaman como el genero; por
-   eso se mezclan artistas en vez de tomar los primeros tal cual.
+   El mapa no trae canciones: la muestra sale de /api/genre-samples, que usa
+   la lista de exitos del genero de iTunes (o artistas de esa etiqueta para los
+   generos de nicho) y devuelve previews de 30 s. El reparto por artista se
+   mantiene, y como red de seguridad se descartan las canciones que solo
+   repiten el nombre del genero cuando su genero de iTunes no coincide.
    ------------------------------------------------------------------------- */
 
 export const SAMPLE_COUNT = 10;
 const SEARCH_LIMIT = 25;
 
-/* El genero de iTunes viaja en `extra.genre` (backend/app/sources.py). La
-   busqueda es por TEXTO: con "Rock" llegan "Rock" de Stepz (hip hop) y
-   "Jingle Bell Rock" (Holiday). Se ordenan primero los del genero pedido y se
-   completa con el resto, sin perder el reparto por artista de siempre. */
+/* El genero de iTunes viaja en `extra.genre` (backend/app/sources.py). Se
+   ordenan primero los del genero pedido y se completa con el resto, sin perder
+   el reparto por artista de siempre. */
 const ROCK_KIN = /\b(?:rock|alternative|metal|punk|grunge|indie|emo|ska|hardcore)\b/i;
 
 function isGenre(t, genre) {
@@ -27,10 +27,38 @@ function isGenre(t, genre) {
   return want === "rock" && ROCK_KIN.test(got);
 }
 
-/* Resultados de /api/search -> pistas del motor, una por artista primero y
-   el resto despues, sin repetir preview. `metaOf(track)` cambia la segunda
-   linea (por defecto "artista · muestra de <genero>"). */
-export function pickSamples(results, genre, n = SAMPLE_COUNT, metaOf) {
+/* Texto de comparacion: plegado y con la puntuacion como separador, para que
+   "Hip-Hop" y "hip hop" sean lo mismo y "Popcorn" no cuente como "Pop". */
+function plain(text) {
+  return normalize(text)
+    .replace(/&/g, " and ")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+}
+
+/* True si el titulo es el genero o lo contiene como palabra suelta. */
+function repeatsGenre(title, genre) {
+  const t = plain(title);
+  const g = plain(genre);
+  if (!t || !g) return false;
+  return t === g || t.startsWith(`${g} `) || t.endsWith(` ${g}`)
+    || t.includes(` ${g} `);
+}
+
+/* Una cancion que solo dice el nombre del genero y que iTunes cataloga en
+   OTRO genero no es una muestra del genero: es el falso positivo de la
+   busqueda por texto. */
+function isGenreTitleFalsePositive(t, genre) {
+  return repeatsGenre(t?.title, genre) && !isGenre(t, genre);
+}
+
+/* Resultados de /api/genre-samples (o /api/search) -> pistas del motor, una
+   por artista primero y el resto despues, sin repetir preview. `metaOf(track)`
+   cambia la segunda linea (por defecto "artista · avance de <genero>"). Solo
+   las muestras de genero descartan el falso positivo del titulo: en las de un
+   artista, que el titulo lo nombre no dice nada del genero. */
+export function pickSamples(results, genre, n = SAMPLE_COUNT, metaOf,
+                            { dropGenreTitles = true } = {}) {
   const seen = new Set();
   const artists = new Set();
   const first = [];
@@ -38,6 +66,7 @@ export function pickSamples(results, genre, n = SAMPLE_COUNT, metaOf) {
   for (const t of Array.isArray(results) ? results : []) {
     const url = t?.preview_url;
     if (typeof url !== "string" || !url || seen.has(url)) continue;
+    if (dropGenreTitles && isGenreTitleFalsePositive(t, genre)) continue;
     seen.add(url);
     const artist = (t.artist || "").trim().toLowerCase();
     (artist && artists.has(artist) ? rest : first).push(t);
@@ -69,16 +98,17 @@ export function pickArtistSamples(results, artist, n = SAMPLE_COUNT) {
   const list = Array.isArray(results) ? results : [];
   const want = normalize(artist);
   const same = list.filter((t) => normalize(t?.artist) === want);
-  return pickSamples(same.length ? same : list, artist, n, (t) => `${t.artist || artist} · avance`);
+  return pickSamples(same.length ? same : list, artist, n,
+    (t) => `${t.artist || artist} · avance`, { dropGenreTitles: false });
 }
 
-/* Una busqueda por texto y sesion: volver a pedir la muestra no repite la red. */
+/* Una peticion por genero/artista y sesion: volver a pedir la muestra no
+   repite la red. */
 const cache = new Map();
 
-function search(key, name, pick, fetchFn) {
+function search(key, url, name, pick, fetchFn) {
   if (!cache.has(key)) {
-    const params = new URLSearchParams({ q: name, source: "itunes", limit: String(SEARCH_LIMIT) });
-    const request = fetchFn(`${API}/search?${params}`)
+    const request = fetchFn(url)
       .then(async (r) => {
         if (!r.ok) throw new Error(`search: HTTP ${r.status}`);
         const d = await r.json();
@@ -97,11 +127,13 @@ function search(key, name, pick, fetchFn) {
 export function fetchSamples(genre, { fetchFn = (...a) => fetch(...a) } = {}) {
   const name = String(genre || "").trim();
   if (!name) return Promise.resolve([]);
-  return search(`genre:${name}`, name, pickSamples, fetchFn);
+  const params = new URLSearchParams({ genre: name, limit: String(SEARCH_LIMIT) });
+  return search(`genre:${name}`, `${API}/genre-samples?${params}`, name, pickSamples, fetchFn);
 }
 
 export function fetchArtistSamples(artist, { fetchFn = (...a) => fetch(...a) } = {}) {
   const name = String(artist || "").trim();
   if (!name) return Promise.resolve([]);
-  return search(`artist:${name}`, name, pickArtistSamples, fetchFn);
+  const params = new URLSearchParams({ q: name, source: "itunes", limit: String(SEARCH_LIMIT) });
+  return search(`artist:${name}`, `${API}/search?${params}`, name, pickArtistSamples, fetchFn);
 }

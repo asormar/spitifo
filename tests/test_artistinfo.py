@@ -279,6 +279,42 @@ def test_genres_ordena_recorta_y_descarta_count_cero():
     assert "cero" not in [name for name, _ in out]
 
 
+def test_artists_by_tag_pide_la_etiqueta_y_ordena_por_score():
+    calls: list[httpx.Request] = []
+    artists = [
+        {"name": "Blur", "score": 87},
+        {"name": "Slowdive", "score": 95},
+        {"name": "slowdive", "score": 90},  # mismo plegado: no se repite
+        {"name": "  ", "score": 100},
+        {"name": "My Bloody Valentine", "score": 98},
+        {"name": "Oasis", "score": None},
+    ]
+    out = _mb(artists, calls=calls).artists_by_tag("shoegaze", limit=3)
+    assert out == ["My Bloody Valentine", "Slowdive", "Blur"]
+    request = calls[0]
+    assert request.url.params["query"] == 'tag:"shoegaze"'
+    assert request.url.params["limit"] == "3"
+    assert request.url.params["fmt"] == "json"
+
+
+def test_artists_by_tag_escapa_comillas_y_no_pide_una_etiqueta_vacia():
+    calls: list[httpx.Request] = []
+    client = _mb([{"name": "A", "score": 100}], calls=calls)
+    assert client.artists_by_tag('  rhythm "and" blues  ') == ["A"]
+    assert calls[0].url.params["query"] == 'tag:"rhythm \\"and\\" blues"'
+    assert client.artists_by_tag("   ") == []
+    assert client.artists_by_tag(None) == []
+    assert len(calls) == 1
+
+
+def test_artists_by_tag_acota_el_limite_entre_uno_y_diez():
+    calls: list[httpx.Request] = []
+    client = _mb([{"name": "A", "score": 100}], calls=calls)
+    client.artists_by_tag("rock", limit=50)
+    client.artists_by_tag("rock", limit=0)
+    assert [r.url.params["limit"] for r in calls] == ["10", "1"]
+
+
 # --------------------------------------------------------------- ListenBrainz
 def test_similar_parsea_los_campos_y_descarta_los_invalidos():
     rows = [
