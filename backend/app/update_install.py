@@ -4,7 +4,8 @@ El aviso de la interfaz (E3) pide `POST /api/update/install` con la version que
 ofrece `GET /api/update`; aqui se baja el instalador de esa release, se
 comprueba y se lanza en modo actualizacion. El instalador cierra la app (y con
 ella este backend, que es su sidecar), copia la version nueva encima sin tocar
-datos ni musica y la vuelve a abrir.
+datos ni musica y la vuelve a abrir. Si el instalador termina (o pasan
+`INSTALL_TIMEOUT_S`) y la app sigue viva, es un error y se puede reintentar.
 
 Lo que se cumple siempre, sea lo que sea que mande el cliente:
 
@@ -39,7 +40,7 @@ import sys
 import tempfile
 import threading
 import time
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
@@ -69,6 +70,9 @@ TIMEOUT_S = 30.0
 WORKDIR_PREFIX = "spitifo-update-"
 #: Una carpeta de actualizacion mas vieja que esto es un resto.
 STALE_AFTER_S = 2 * 3600
+#: El instalador cierra la app nada mas empezar (segundos; el margen es para un
+#: antivirus que lo retenga). Si al pasar esto seguimos vivos, no la va a cerrar.
+INSTALL_TIMEOUT_S = 120.0
 
 _SEMVER = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 _SUMS_LINE = re.compile(r"([0-9a-fA-F]{64}) [ *](\S.*)")
@@ -94,6 +98,8 @@ class _Fail(Exception):
 # ------------------------------------------------------------------ estado
 _lock = threading.Lock()
 _state: dict = {"phase": "idle", "progress": 0.0, "error": None}
+#: Un instalador que caduco sin cerrar la app y puede seguir vivo.
+_stuck: subprocess.Popen | None = None
 
 
 def _set(phase: str, progress: float = 0.0, error: str | None = None) -> None:
@@ -265,7 +271,7 @@ def _sha256_file(path: Path) -> str:
 
 
 # ------------------------------------------------------------- lanzamiento
-def _launch(installer: Path) -> None:
+def _launch(installer: Path) -> subprocess.Popen:
     """Lanza el instalador en modo actualizacion, por ruta absoluta y sin shell.
 
     `/UPDATE` no pregunta nada y no desinstala antes, `/P` (pasivo) enseña una
@@ -287,15 +293,28 @@ def _launch(installer: Path) -> None:
                     | subprocess.CREATE_NEW_PROCESS_GROUP)
         breakaway = 0x01000000  # CREATE_BREAKAWAY_FROM_JOB
         try:
-            subprocess.Popen(args, creationflags=detached | breakaway, **kwargs)
-            return
+            return subprocess.Popen(args, creationflags=detached | breakaway,
+                                    **kwargs)
         except OSError as exc:
             # El trabajo del shell no admite salirse (shell antiguo o
             # contenedor ajeno): se lanza igual, pero sin garantia.
             log.warning("update: sin CREATE_BREAKAWAY_FROM_JOB (%s)", exc)
         subprocess.Popen(args, creationflags=detached, **kwargs)
         return
-    subprocess.Popen(args, **kwargs)  # pragma: no cover - solo Windows en uso
+    return subprocess.Popen(args, **kwargs)  # pragma: no cover - solo Windows en uso
+
+
+def _kill_stuck() -> None:
+    """Antes de lanzar otro: nunca dos instaladores a la vez. Si este proceso
+    sigue vivo, el anterior no llego a cerrar la app ni a tocar sus archivos."""
+    global _stuck
+    if _stuck is None:
+        return
+    with suppress(OSError, subprocess.TimeoutExpired):
+        if _stuck.poll() is None:
+            _stuck.kill()
+            _stuck.wait(timeout=5)
+    _stuck = None
 
 
 def _new_workdir() -> Path:
@@ -329,6 +348,7 @@ def cleanup_stale(root: Path | None = None, max_age_s: float = STALE_AFTER_S,
 
 # ---------------------------------------------------------------- el flujo
 def _run(version: str, offered_sha: str | None, offered_size: int | None) -> None:
+    global _stuck
     workdir: Path | None = None
     keep = False
     try:
@@ -350,9 +370,18 @@ def _run(version: str, offered_sha: str | None, offered_size: int | None) -> Non
         if actual != expected:
             raise _Fail(ERR_CHECKSUM, f"SHA-256 distinto: {actual} != {expected}")
         _set("install", 1.0)
-        _launch(dest)
+        _kill_stuck()
+        installer = _launch(dest)
         keep = True  # el instalador esta corriendo desde ahi: lo barre cleanup_stale
         log.info("update: instalador %s lanzado", version)
+        # Si todo va bien, la app (y este backend) se cierra durante la espera.
+        try:
+            code = installer.wait(timeout=INSTALL_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            _stuck = installer
+            raise _Fail(ERR_OTHER, "el instalador sigue sin cerrar la app") from None
+        keep = False
+        raise _Fail(ERR_OTHER, f"el instalador termino ({code}) sin cerrar la app")
     except _Fail as exc:
         log.warning("update: %s (%s)", exc.detail, exc.code)
         _set("error", 0.0, exc.code)

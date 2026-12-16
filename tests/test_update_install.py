@@ -20,6 +20,8 @@ from __future__ import annotations
 
 import hashlib
 import os
+import subprocess
+import threading
 import time
 from pathlib import Path
 
@@ -70,6 +72,35 @@ class Github:
         return httpx.Response(404)
 
 
+class Instalador:
+    """El proceso del instalador: sigue vivo hasta que se le hace salir."""
+
+    def __init__(self):
+        self.fin = threading.Event()
+        self.matado = False
+
+    def wait(self, timeout=None):
+        if not self.fin.wait(timeout):
+            raise subprocess.TimeoutExpired("instalador", timeout)
+        return 0
+
+    def poll(self):
+        return 0 if self.fin.is_set() else None
+
+    def salir(self):
+        self.fin.set()
+
+    def kill(self):
+        self.matado = True
+        self.fin.set()
+
+
+def _terminar_hilos():
+    for hilo in threading.enumerate():
+        if hilo.name == "spitifo-update":
+            hilo.join(5)
+
+
 @pytest.fixture(autouse=True)
 def entorno(monkeypatch, tmp_path):
     """Windows, 0.13.0 instalada, oferta de 0.14.0, carpetas en tmp_path."""
@@ -89,9 +120,21 @@ def entorno(monkeypatch, tmp_path):
     monkeypatch.setattr(ui, "_new_workdir", nueva)
     monkeypatch.setattr(ui, "cleanup_stale", lambda *a, **k: 0)
     lanzados: list[Path] = []
-    monkeypatch.setattr(ui, "_launch", lambda ruta: lanzados.append(Path(ruta)))
-    entorno_ = type("E", (), {"trabajo": trabajo, "lanzados": lanzados})
+    procesos: list[Instalador] = []
+
+    def lanzar(ruta):
+        lanzados.append(Path(ruta))
+        procesos.append(Instalador())
+        return procesos[-1]
+
+    monkeypatch.setattr(ui, "_launch", lanzar)
+    monkeypatch.setattr(ui, "_stuck", None, raising=False)
+    entorno_ = type("E", (), {"trabajo": trabajo, "lanzados": lanzados,
+                              "procesos": procesos})
     yield entorno_
+    for proceso in procesos:
+        proceso.salir()
+    _terminar_hilos()
     ui.reset()
 
 
@@ -110,6 +153,16 @@ def _esperar_fin(timeout=10.0) -> dict:
             return ui.status()
         time.sleep(0.01)
     raise AssertionError(f"la actualizacion no termino: {ui.status()}")
+
+
+def _esperar_error(timeout=5.0) -> dict:
+    limite = time.monotonic() + timeout
+    while time.monotonic() < limite:
+        if ui.status()["phase"] == "error":
+            _terminar_hilos()
+            return ui.status()
+        time.sleep(0.01)
+    raise AssertionError(f"no paso a error: {ui.status()}")
 
 
 def _carpetas(entorno) -> list[Path]:
@@ -331,6 +384,34 @@ def test_tras_un_error_se_puede_reintentar(monkeypatch, entorno):
     _con_github(monkeypatch, Github())
     assert ui.begin(VERSION)[0] == 202
     assert _esperar_fin()["phase"] == "install"
+
+
+def test_si_el_instalador_sale_sin_cerrar_la_app_es_un_error(monkeypatch, entorno):
+    _con_github(monkeypatch, Github())
+    assert ui.begin(VERSION)[0] == 202
+    assert _esperar_fin()["phase"] == "install"
+    entorno.procesos[0].salir()  # la app (y esta prueba) sigue viva
+    assert _esperar_error() == {"phase": "error", "progress": 0.0, "error": "other"}
+    assert _carpetas(entorno) == []
+    assert ui.begin(VERSION)[0] == 202
+    assert _esperar_fin()["phase"] == "install"
+    assert len(entorno.lanzados) == 2
+
+
+def test_un_instalador_colgado_caduca_y_se_puede_reintentar(monkeypatch, entorno):
+    monkeypatch.setattr(ui, "INSTALL_TIMEOUT_S", 0.3, raising=False)
+    _con_github(monkeypatch, Github())
+    assert ui.begin(VERSION)[0] == 202
+    assert _esperar_error()["error"] == "other"
+    colgado = entorno.procesos[0]
+    assert not colgado.matado  # si solo va lento, aun puede terminar
+    assert len(_carpetas(entorno)) == 1  # esta corriendo desde ahi
+
+    monkeypatch.setattr(ui, "INSTALL_TIMEOUT_S", 60.0, raising=False)
+    assert ui.begin(VERSION)[0] == 202
+    assert _esperar_fin()["phase"] == "install"
+    assert colgado.matado  # nunca dos instaladores a la vez
+    assert len(entorno.lanzados) == 2
 
 
 def test_la_version_del_repositorio_no_instala(monkeypatch, entorno):
