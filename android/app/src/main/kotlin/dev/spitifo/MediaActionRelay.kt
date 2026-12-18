@@ -26,12 +26,18 @@ object MediaActionRelay {
 
     /** [handler] receives (action, seek time in seconds, or null). */
     fun register(handler: (String, Double?) -> Unit) {
-        main.post { receiver = handler }
+        // At once on the main thread: a widget tap that lands while the
+        // Activity starts must find the page instead of a "closed" widget.
+        onMain { receiver = handler }
     }
 
     /** Only clears [handler], so a late destroy cannot unregister a new Activity. */
     fun unregister(handler: (String, Double?) -> Unit) {
-        main.post { if (receiver === handler) receiver = null }
+        onMain { if (receiver === handler) receiver = null }
+    }
+
+    private fun onMain(block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) block() else main.post(block)
     }
 
     fun dispatch(action: String, time: Double? = null) {

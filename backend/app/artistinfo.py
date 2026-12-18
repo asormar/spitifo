@@ -374,10 +374,14 @@ class Throttle:
         self._lock = threading.Lock()
         self._next = 0.0
 
-    def wait(self) -> float:
+    def wait(self, until: float | None = None) -> float:
+        """Con `until` (en el reloj del throttle), si el turno llega tarde no
+        lo reserva y devuelve -1: la peticion no se hara."""
         with self._lock:
             now = self._clock()
             delay = max(0.0, self._next - now)
+            if until is not None and now + delay >= until:
+                return -1.0
             if delay > 0:
                 self._sleep(delay)
                 now = self._clock()
@@ -444,11 +448,14 @@ class MusicBrainz:
     def _get(self, path: str, params: dict,
              timeout: float | None = None) -> dict:
         started = time.monotonic()
-        self._throttle.wait()
+        until = None if timeout is None else started + timeout
+        # La espera del throttle cuenta contra el plazo pedido; sin tiempo, no
+        # se gasta el turno del limite compartido.
+        if self._throttle.wait(until) < 0:
+            return {}
         extra: dict = {}
-        if timeout is not None:
-            # La espera del throttle cuenta contra el plazo pedido.
-            left = timeout - (time.monotonic() - started)
+        if until is not None:
+            left = until - time.monotonic()
             if left <= 0:
                 return {}
             extra["timeout"] = left

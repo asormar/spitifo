@@ -393,6 +393,24 @@ def test_throttle_usa_el_reloj_y_el_sleep_inyectados():
     assert sleeps == [pytest.approx(1.1), pytest.approx(1.1)]
 
 
+def test_el_throttle_con_plazo_vencido_no_gasta_el_turno():
+    now = [0.0]
+    sleeps: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+        now[0] += seconds
+
+    throttle = Throttle(1.0, clock=lambda: now[0], sleep=sleep)
+    assert throttle.wait() == 0.0
+    # El turno llega en 1 s y el plazo vence antes: ni espera ni reserva.
+    assert throttle.wait(until=0.5) == -1.0
+    assert sleeps == []
+    # La siguiente sin plazo espera solo lo que faltaba del primer turno.
+    assert throttle.wait() == pytest.approx(1.0)
+    assert throttle.wait(until=now[0] + 5) == pytest.approx(1.0)
+
+
 def test_el_throttle_de_musicbrainz_espacia_las_requests():
     calls: list[httpx.Request] = []
     now = [0.0]

@@ -165,10 +165,12 @@ object PlayerWidgets {
             Log.w(TAG, "could not keep the widget cover", e)
             false
         }
+        var kept = false
         ifCurrent {
             memoryArt = small
-            if (written) file.renameTo(File(context.filesDir, ART_FILE))
+            if (written) kept = file.renameTo(File(context.filesDir, ART_FILE))
         }
+        if (!kept) file.delete()
     }
 
     fun updateAll(context: Context) {
