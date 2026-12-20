@@ -725,7 +725,7 @@ def parse_upload(name: str, path_or_bytes) -> ImportData:
             is_zip = fh.read(4) == b"PK\x03\x04"
         source = path_or_bytes
         data = None
-    if is_zip or name.lower().endswith(".zip"):
+    if is_zip:
         try:
             zf = zipfile.ZipFile(source)
         except (zipfile.BadZipFile, OSError) as exc:

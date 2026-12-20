@@ -28,14 +28,14 @@ from dataclasses import asdict, dataclass, field, replace
 from functools import partial
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote, urljoin
+from urllib.parse import quote, urlencode, urljoin
 
 from starlette.applications import Starlette
 from starlette.exceptions import HTTPException
 from starlette.middleware import Middleware
 from starlette.middleware.cors import CORSMiddleware
 from starlette.requests import Request
-from starlette.responses import JSONResponse, Response, StreamingResponse
+from starlette.responses import JSONResponse, RedirectResponse, Response, StreamingResponse
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
@@ -3765,7 +3765,8 @@ def _saved_payload(song: SavedSong) -> dict:
             "artwork_url": song.artwork_url, "source": song.source,
             "source_id": song.source_id, "itunes": dict(song.itunes),
             "file_key": song.file_key, "added_at": song.added_at,
-            "updated_at": song.updated_at}
+            "updated_at": song.updated_at,
+            **({"imp": dict(song.imp)} if song.imp is not None else {})}
 
 
 def _next_saved_updated_at(old: SavedSong | None, now: float) -> float:
@@ -3858,6 +3859,10 @@ def link_saved_download(track: dict, key: str | None, storage=None) -> bool:
 async def saved_list(request: Request):
     """GET /api/saved: las vigentes, de la mas reciente a la mas vieja."""
     book = await asyncio.to_thread(get_storage().load_saved)
+    # Una importacion a medias (la app se cerro) sigue sola al volver.
+    if any(s.imp and not s.deleted and "pending" in (s.imp.get("meta"), s.imp.get("src"))
+           for s in book.songs.values()):
+        _import_worker()
     return JSONResponse(_saved_list_payload(book))
 
 
@@ -3879,6 +3884,14 @@ async def saved_save(request: Request):
             # Volver a guardar algo quitado cuenta como nuevo: vuelve arriba de
             # "Añadido hace poco".
             kept = old is not None and not old.deleted
+            if rec["source"] == "import":
+                # Una importada que el usuario vuelve a guardar es suya: lo
+                # que ya se sabia de ella se conserva, pero deja el lote (borrar
+                # la importacion ya no se la lleva).
+                imp = dict((old.imp if kept and old.imp else rec.get("imp")) or
+                           {"meta": "none", "src": "pending"})
+                imp.pop("batch", None)
+                rec = {**rec, "imp": imp}
             built.append(SavedSong(
                 **rec, added_at=old.added_at if kept else now,
                 updated_at=_next_saved_updated_at(old, now)))
@@ -3922,6 +3935,271 @@ async def saved_remove(request: Request):
         return result
 
     return JSONResponse(await asyncio.to_thread(_remove))
+
+
+# -------------------------------------------------------- traer musica (T115)
+# El usuario trae SUS datos de otra app (el archivo que descargo de su web
+# oficial). spitifo nunca entra en ese servicio. El archivo subido se escribe en
+# una carpeta temporal propia, se lee y se borra en el acto, pase lo que pase.
+def _import_error(exc) -> JSONResponse:
+    detail = {"danado": "No se pudo abrir el archivo",
+              "grande": "El archivo es demasiado grande",
+              "otro": "El archivo es de otro servicio",
+              "incompleto": "El archivo no trae biblioteca ni listas",
+              "nada": "No hay nada nuevo que traer",
+              "desconocido": "No se reconoce el archivo"}.get(exc.code, "Archivo no valido")
+    log.info("importacion rechazada (%s): %s", exc.code, exc)
+    return JSONResponse({"detail": detail, "code": exc.code,
+                         "detected": exc.detected}, status_code=422)
+
+
+async def _import_find_source(song, priority: bool):
+    """`yt:<id>` para una cancion importada, como un resultado de Buscar.
+
+    `False` si no se pudo intentar (YouTube apagado u ocupado, red): la cancion
+    no pasa a «no encontrada» por eso.
+    """
+    if not song.title:
+        return None
+    _register_ytdlp()
+    ysrc = BY_NAME.get("ytdlp")
+    if not (ysrc and ysrc.available()):
+        return False
+    raw = {"trackId": song.id, "kind": "song", "trackName": song.title,
+           "artistName": song.artist, "collectionName": song.album or "",
+           "trackTimeMillis": int(song.duration * 1000) if song.duration else 0}
+    if _track_match_cache_get(song.id) is None and _breaker_abierto():
+        return False
+    res = await _buscar_pista_suelta(
+        raw, ysrc, priority=priority,
+        sem=None if priority else _search_single_sem())
+    if song.id not in res:
+        return False
+    vid = ((res[song.id] or {}).get("video") or {}).get("id")
+    if isinstance(vid, str) and re.match(r"^[A-Za-z0-9_-]{11}$", vid):
+        return f"yt:{vid}"
+    return None
+
+
+def _import_worker():
+    from . import importing
+    importing.WORKER.ensure(get_storage, _import_find_source)
+    return importing.WORKER
+
+
+async def import_read(request: Request):
+    """POST /api/import/read?service=&name=&session=: lee un archivo subido.
+
+    El cuerpo es el archivo tal cual. Devuelve la vista previa; con `session`
+    suma el archivo a una lectura anterior (varios CSV o M3U a la vez).
+    """
+    from . import importers, importing
+    service = _query_str(request, "service", required=True, max_length=20)
+    name = _query_str(request, "name", default="archivo", max_length=300) or "archivo"
+    session = _query_str(request, "session", default=None, max_length=40)
+    if service not in importers.SERVICES:
+        raise _invalid(["query", "service"], "servicio desconocido")
+    folder = Path(tempfile.mkdtemp(prefix="spitifo-import-"))
+    try:
+        path = folder / "subida"
+        size = 0
+        with open(path, "wb") as fh:
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > importers.MAX_UPLOAD_BYTES:
+                    return _import_error(importers.ImportFileError("grande"))
+                fh.write(chunk)
+        if size == 0:
+            return _import_error(importers.ImportFileError("danado", "vacio"))
+        storage = get_storage()
+
+        def _work():
+            s = importing.read_upload(service, name, path, session)
+            book = storage.load_saved()
+            names = {p.name for p in storage.load_playlists().live()}
+            return importing.preview(s, book, names)
+
+        try:
+            return JSONResponse(await asyncio.to_thread(_work))
+        except importers.ImportFileError as exc:
+            return _import_error(exc)
+    finally:
+        # El archivo del usuario no se queda en el disco.
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+async def import_commit(request: Request):
+    """POST /api/import/commit: todo entra ya en la biblioteca."""
+    from . import importers, importing
+    body = await _json_body(request)
+    s = importing.get_session(str(body.get("session") or ""))
+    if s is None:
+        raise HTTPException(404, "la lectura del archivo caduco; vuelve a elegirlo")
+    lists = body.get("lists")
+    if lists is not None and (not isinstance(lists, list)
+                              or not all(isinstance(i, int) for i in lists)):
+        raise _invalid(["body", "lists"], "lists tiene que ser una lista de numeros")
+    flags = {k: body.get(k, True) is True for k in ("likes", "albums", "artists")}
+    storage = get_storage()
+    try:
+        out = await asyncio.to_thread(
+            importing.commit, s, storage, lists=lists, **flags)
+    except importers.ImportFileError as exc:
+        return _import_error(exc)
+    _import_worker().kick()
+    book = await asyncio.to_thread(storage.load_saved)
+    out["songs"] = [_saved_payload(book.songs[i]) for i in out.pop("new_ids")
+                    if i in book.songs]
+    return JSONResponse(out)
+
+
+def _import_batches_payload(worker) -> list[dict]:
+    from . import importing
+    out = []
+    for b in reversed(importing.REGISTRY.load()):
+        p = worker.progress.get(b["id"]) if worker else None
+        out.append({"id": b["id"], "service": b.get("service"),
+                    "created_at": b.get("created_at"), "counts": b.get("counts") or {},
+                    "seen": bool(b.get("seen")),
+                    "albums_missing": sum(1 for a in b.get("albums") or []
+                                          if a.get("state") == "none"),
+                    "progress": dict(p) if p else None})
+    return out
+
+
+async def import_status(request: Request):
+    """GET /api/import/status?since=: lotes, progreso y canciones cambiadas."""
+    from . import importing
+    since = _query_int(request, "since", -1, -1, 10**12)
+    worker = importing.WORKER
+    if any(p["done"] < p["total"] or p.get("albums") for p in worker.progress.values()):
+        _import_worker()
+    payload = {"rev": worker.rev, "running": worker.running(),
+               "offline": worker.offline,
+               "batches": _import_batches_payload(worker)}
+    if since >= 0:
+        ids = worker.changed_since(since)
+        if ids is None or len(ids) > 400:
+            payload["reload"] = True
+        elif ids:
+            book = await asyncio.to_thread(get_storage().load_saved)
+            payload["songs"] = [_saved_payload(book.songs[i]) for i in ids
+                                if i in book.songs and not book.songs[i].deleted]
+            payload["removed"] = [i for i in ids
+                                  if i not in book.songs or book.songs[i].deleted]
+    return JSONResponse(payload)
+
+
+async def import_delete(request: Request):
+    """POST /api/import/delete {batch}: quita lo que trajo esa importacion."""
+    from . import importing
+    body = await _json_body(request)
+    batch = body.get("batch")
+    if not isinstance(batch, str) or not batch:
+        raise _invalid(["body", "batch"], "batch tiene que ser texto")
+    try:
+        out = await asyncio.to_thread(
+            importing.delete_batch, batch, get_storage(), _drop_playlist_keys)
+    except KeyError:
+        raise HTTPException(404, "importacion desconocida")
+    return JSONResponse(out)
+
+
+async def import_seen(request: Request):
+    """POST /api/import/seen {batch}: el resultado ya se vio."""
+    from . import importing
+    body = await _json_body(request)
+    batch = body.get("batch")
+
+    def mark(bs):
+        for b in bs:
+            if b.get("id") == batch:
+                b["seen"] = True
+    await asyncio.to_thread(importing.REGISTRY.change, mark)
+    return JSONResponse({"ok": True})
+
+
+def _import_ids(body: dict, field: str = "ids") -> list[str]:
+    ids = body.get(field)
+    if not isinstance(ids, list) or len(ids) > 500 or not all(
+            isinstance(i, str) and i.startswith("imp:") for i in ids):
+        raise _invalid(["body", field], "ids de canciones importadas")
+    for i in ids:
+        try:
+            validate_song_id(i)
+        except ValueError as exc:
+            raise _invalid(["body", field], str(exc))
+    return ids
+
+
+async def import_prioritize(request: Request):
+    """POST /api/import/prioritize {ids, sources}: lo que esta a la vista o en
+    la cola va primero (datos y, con `sources`, la fuente para escuchar)."""
+    body = await _json_body(request)
+    ids = _import_ids(body)
+    worker = _import_worker()
+    worker.prioritize(ids, sources=body.get("sources") is True)
+    return JSONResponse({"ok": True})
+
+
+async def import_answer(request: Request):
+    """POST /api/import/answer {id, yes}: respuesta a «¿Es esta?»."""
+    from . import importing
+    body = await _json_body(request)
+    sid = _import_ids({"ids": [body.get("id")]})[0]
+    yes = body.get("yes")
+    if not isinstance(yes, bool):
+        raise _invalid(["body", "yes"], "yes tiene que ser booleano")
+    song = await asyncio.to_thread(importing.answer_doubt, sid, yes, get_storage())
+    if song is None:
+        raise HTTPException(404, "no hay nada que revisar en esa cancion")
+    return JSONResponse({"song": _saved_payload(song)})
+
+
+async def import_retry(request: Request):
+    """POST /api/import/retry {batch?}: las no encontradas vuelven a buscarse."""
+    from . import importing
+    body = await _json_body(request)
+    batch = body.get("batch")
+    if batch is not None and not isinstance(batch, str):
+        raise _invalid(["body", "batch"], "batch tiene que ser texto")
+    _import_worker()
+    n = await asyncio.to_thread(importing.retry_missing, get_storage(), batch)
+    return JSONResponse({"songs": n})
+
+
+async def import_artists(request: Request):
+    """GET /api/import/artists: artistas seguidos traidos de otras apps."""
+    from . import importing
+    return JSONResponse({"artists": await asyncio.to_thread(importing.followed_artists)})
+
+
+async def import_stream(request: Request):
+    """GET /api/import/stream/{hash}: suena una cancion importada.
+
+    Si aun no se sabe donde escucharla se busca en el momento (como al tocar
+    un resultado de Buscar) y se guarda; luego se redirige al stream de
+    siempre. Sin fuente: 404 con `code: not_found` (la fila pasa a gris).
+    """
+    from . import importing
+    sid = "imp:" + str(request.path_params["hash"])
+    try:
+        validate_song_id(sid)
+    except ValueError:
+        raise _invalid(["path", "hash"], "id invalido")
+    _import_worker()
+    try:
+        found = await importing.find_stream(sid, get_storage(), priority=True)
+    except importing.Offline:
+        return JSONResponse({"detail": "sin conexion", "code": "offline"},
+                            status_code=503)
+    if not found:
+        return JSONResponse({"detail": "no encontrada", "code": "not_found"},
+                            status_code=404)
+    watch = f"https://www.youtube.com/watch?v={found[3:]}"
+    qs = [("url", watch)] + [(k, v) for k, v in request.query_params.multi_items()
+                             if k != "url"]
+    return RedirectResponse(f"/api/stream?{urlencode(qs)}", status_code=307)
 
 
 # ------------------------------------------------ imagenes personalizadas (ADR 0005)
@@ -5280,6 +5558,16 @@ routes = [
     Route("/api/saved", saved_list),
     Route("/api/saved", saved_save, methods=["PUT"]),
     Route("/api/saved/remove", saved_remove, methods=["POST"]),
+    Route("/api/import/read", import_read, methods=["POST"]),
+    Route("/api/import/commit", import_commit, methods=["POST"]),
+    Route("/api/import/status", import_status),
+    Route("/api/import/delete", import_delete, methods=["POST"]),
+    Route("/api/import/seen", import_seen, methods=["POST"]),
+    Route("/api/import/prioritize", import_prioritize, methods=["POST"]),
+    Route("/api/import/answer", import_answer, methods=["POST"]),
+    Route("/api/import/retry", import_retry, methods=["POST"]),
+    Route("/api/import/artists", import_artists),
+    Route("/api/import/stream/{hash}", import_stream),
     Route("/api/art", art_list),
     Route("/api/art/upload", art_upload, methods=["POST"]),
     Route("/api/art/from-url", art_from_url, methods=["POST"]),
