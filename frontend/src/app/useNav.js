@@ -242,12 +242,22 @@ export default function useNavController({ leaveNp, warm, onNavigate } = {}) {
         unwind(k, (lost) => (lost ? restamp(next) : mirror(next)));
       });
 
-    /* Borrado en otra parte: no cambia nada a la vista. */
+    /* Algo borrado: sale de todas las pilas. Si estaba debajo en la activa, sus
+       entradas del historial se rehacen; si no, no cambia nada a la vista. */
     const forget = (page) =>
       act(() => {
-        const next = forgetPage(ref.current, page);
-        ref.current = next;
-        setNav(next);
+        const cur = ref.current;
+        const next = forgetPage(cur, page);
+        if (next.stack === cur.stack) {
+          ref.current = next;
+          setNav(next);
+          return;
+        }
+        /* Como goTo: con Ahora suena abierto, primero se cierra su entrada. */
+        if (hooks.current.leaveNp?.(() => forget(page))) return;
+        remember();
+        commitScreen(next);
+        unwind(cur.stack.length, (lost) => (lost ? restamp(next) : layEntries(next)));
       });
 
     /* Sin argumentos porque se cablea como onClick. */
