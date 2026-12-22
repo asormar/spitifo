@@ -11,7 +11,7 @@ const SLOP = 8;
 
 /* El boton de mas opciones mas cercano: fila de biblioteca, cola o reproductor. */
 export function menuAnchorFor(el) {
-  const host = el?.closest?.(".srow, .qrow, .np__cover, .fy-card, .card");
+  const host = el?.closest?.(".srow, .qrow, .np__cover, .card");
   /* Solo el boton «⋯» lleva aria-haspopup: la X de «Quitar de la lista» tambien
      es .srow__more y no debe dispararse con un gesto largo. */
   return host?.querySelector?.('[aria-haspopup="menu"], .np__more') ?? null;

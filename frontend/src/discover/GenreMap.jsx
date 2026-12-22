@@ -1,327 +1,195 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { flushSync } from "react-dom";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { cx } from "../shared/ui.jsx";
+import { coverTone } from "../shared/cover.js";
+import { Cover } from "../listen/cards.jsx";
+import { useListen } from "../listen/ListenProvider.jsx";
+import { useList } from "../made/lists.js";
+import { playSongs } from "../made/play.js";
+import { cap, genreMeta, sourceOf } from "../made/meta.js";
 import { Icon } from "./icons.jsx";
-import { normalize, placeCard, related, searchGenres } from "./map.js";
-import { clusterLegend, createMapCanvas } from "./mapCanvas.js";
+import { genreVar } from "./GenreArt.jsx";
+import { nearGenres } from "./constellation.js";
+import { related } from "./map.js";
+import { createMapCanvas } from "./mapCanvas.js";
+import GenreField from "./GenreField.jsx";
+import { mapSpot } from "./spots.js";
 
-/* Por debajo de este ancho la tarjeta pasa a hoja inferior. */
+/* Por debajo de este ancho la ficha del genero es una hoja al pie. */
 const NARROW = 560;
-const NO_HIGHLIGHT = new Set();
-/* La guia del mapa se muestra una vez; guardar el visto sobrevive a abrir y
-   cerrar Descubrir (y a recargar), pero no cambia ningun dato del usuario. */
-const GUIDE_KEY = "spitifo.map.guide.v1";
+/* La ficha a la derecha: 380 px y su aire. */
+const CARD_ROOM = 404;
+const SONGS = 5;
 
-const guideSeen = () => {
-  try {
-    return globalThis.localStorage?.getItem(GUIDE_KEY) === "1";
-  } catch {
-    return false;
-  }
+/* La ficha de la derecha tapa parte del lienzo: la camara lo respeta. */
+const room = (i, narrow) => ({ right: i >= 0 && !narrow ? CARD_ROOM : 0 });
+
+/* Lo que flota sobre el lienzo, en sus pixeles. */
+const floats = (root) => {
+  const o = root.getBoundingClientRect();
+  return [...root.querySelectorAll(".gmap__top > *, .gmap__zoom, .gmap__coach, .gcard")].map((el) => {
+    const r = el.getBoundingClientRect();
+    return [r.left - o.left, r.top - o.top, r.right - o.left, r.bottom - o.top];
+  });
 };
 
-const guideRemember = () => {
-  try {
-    globalThis.localStorage?.setItem(GUIDE_KEY, "1");
-  } catch {
-    /* Modo privado: la guia se cierra igual, solo no se recuerda. */
-  }
+const META = {
+  ready: genreMeta,
+  loading: () => "Buscando canciones…",
+  building: () => "Buscando canciones…",
+  empty: () => "Sin canciones",
+  offline: () => "Sin conexión",
 };
 
-/* Lo que tapa el panel, siempre con las dos claves. */
-const clean = (o) => ({ right: Math.max(0, o.right || 0), bottom: Math.max(0, o.bottom || 0) });
-
-/* El color de un genero, para las muestras del buscador, la leyenda y la tarjeta. */
-const genreBg = (c) => ({ background: `var(--genre-${c})` });
-
-/* Controles y buscador se corren a la izquierda del panel con esta variable
-   del CSS. Se escribe en el nodo y no por estado de React: asi ya esta puesta
-   en el primer cuadro y nada salta cuando el panel llega. */
-function paintRoom(el, o) {
-  if (!el) return;
-  for (const k of ["right", "bottom"]) {
-    if (o[k]) el.style.setProperty(`--fy-${k}`, `${o[k]}px`);
-    else el.style.removeProperty(`--fy-${k}`);
-  }
+/* La ficha de un genero: cuantas canciones tiene, a que se parece y como
+   entrar. En ancho ensena ademas las cinco primeras. */
+function GenreCard({ data, i, narrow, active, onGo, onOpen, onFlip, onClose }) {
+  const { model, show } = useListen();
+  const name = data.names[i];
+  const state = useList(`genre:${name}`, active);
+  const songs = narrow ? [] : state.songs.slice(0, SONGS);
+  return (
+    <section className={cx("gcard", narrow && "gcard--sheet")} aria-label={`Género: ${name}`} style={genreVar(data, i)}>
+      <div className="gcard__t">
+        <i aria-hidden="true" />
+        <h2>{cap(name)}</h2>
+        <button type="button" className="mib" aria-label="Cerrar" onClick={onClose}><Icon name="X" size="md" /></button>
+      </div>
+      <p className="gcard__s" role="status">{META[state.status]?.(state) ?? "No se pudieron cargar las canciones."}</p>
+      {songs.length > 0 && (
+        <ul className="gcard__l">
+          {songs.map((t, n) => (
+            <li key={t.source_id ?? n}>
+              <button type="button" className="gcard__song" aria-label={`Reproducir ${t.title}, ${t.artist}`}
+                onClick={() => playSongs(state.songs, { at: n, source: sourceOf(cap(name)), lib: model, show })}>
+                <Cover size={44} tone={coverTone(t.artist, t.album)} label={t.artist} src={t.artwork_url} />
+                <span><b>{t.title}</b><small>{t.artist}</small></span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="gcard__near" role="group" aria-label="Géneros cercanos">
+        {nearGenres(data, i).map((j) => (
+          <button key={j} type="button" className="chip mgchip" style={genreVar(data, j)} onClick={() => onGo(j)}>
+            <i aria-hidden="true" />{cap(data.names[j])}
+          </button>
+        ))}
+      </div>
+      <div className="gcard__a">
+        <button type="button" className="btn btn--acc" onClick={() => onOpen(name)}>Ver canciones</button>
+        <button type="button" className="btn btn--ghost" disabled={state.status === "empty"} onClick={() => onFlip(name)}><Icon name="Cards" size="md" />Pasar avances</button>
+      </div>
+    </section>
+  );
 }
 
-/* El mapa: lienzo + buscador + zoom + tarjeta del genero elegido.
-   - `highlight`: Set de indices de genero a resaltar con un anillo ("Tus
-     generos"). `focus` los marca con un anillo grueso (la fila elegida de "Para
-     ti") y `preview` con uno suave (la fila bajo el puntero).
-   - `want` ({ name }): un genero pedido desde fuera (un atajo de Buscar). En
-     cuanto el mapa tiene tamano vuela a el y lo elige; `onWanted()` avisa de
-     que ya se atendio, para que no se repita al volver a la pantalla.
-   - `onSearchGenre(nombre)`: lleva el genero a Buscar.
-   - `onPlaySample(nombre)`: hace sonar una muestra; devuelve una promesa con
-     cuantas pistas puso en la cola (0 = no habia previews).
-   - `panel(ctx)`: pinta el panel "Para ti" dentro del mapa. Recibe el tamano
-     del mapa, si es estrecho, si hay un genero abierto y las llamadas para
-     volar a un genero, abrir/cerrar su tarjeta y avisar de cuanto tapa.
-   - `initialObstacle({ w, h, narrow })`: lo que el panel va a tapar nada mas
-     nacer, para que la camara encuadre bien desde el primer cuadro aunque el
-     panel llegue despues. */
-export default function GenreMap({
-  data,
-  highlight = NO_HIGHLIGHT,
-  focus = NO_HIGHLIGHT,
-  preview = NO_HIGHLIGHT,
-  want,
-  onWanted,
-  onSearchGenre,
-  onPlaySample,
-  panel,
-  initialObstacle,
-}) {
+/* El mapa: lienzo, buscador, zoom y la ficha del genero elegido. `highlight`:
+   Set con los generos propios, que llevan un anillo. La camara y el elegido se
+   guardan en spots.js: volver de una lista o girar el telefono no los pierde. */
+export default function GenreMap({ data, highlight, active, back, onOpen, onFlip }) {
   const rootRef = useRef(null);
   const viewRef = useRef(null);
   const canvasRef = useRef(null);
-  const cardRef = useRef(null);
-  const inputRef = useRef(null);
   const engineRef = useRef(null);
-  const pickRef = useRef(null);
-  const mapSize = useRef({ w: 0, h: 0 });
-  const cardSize = useRef({ w: 272, h: 220 });
-  const narrowRef = useRef(false);
-  /* Lo que tapa el panel por la derecha y por abajo; el lienzo y la tarjeta lo
-     respetan. */
-  const obstacleRef = useRef({ right: 0, bottom: 0 });
-  /* Los anillos de "Para ti" tambien los lee el efecto que crea el lienzo. */
-  const focusRef = useRef(focus);
-  const previewRef = useRef(preview);
-  focusRef.current = focus;
-  previewRef.current = preview;
-  const startRef = useRef(initialObstacle);
-  startRef.current = initialObstacle;
-  const hasPanel = useRef(Boolean(panel));
-  hasPanel.current = Boolean(panel);
+  const narrowRef = useRef(true);
+  const [sel, setSel] = useState(mapSpot.sel);
+  const [narrow, setNarrow] = useState(true);
+  const id = useId();
 
-  const [sel, setSel] = useState(-1);
-  const [narrow, setNarrow] = useState(false);
-  const [box, setBox] = useState({ w: 0, h: 0 });
-  const [obstacle, setObstacleState] = useState(obstacleRef.current);
-  const [query, setQuery] = useState("");
-  const [open, setOpen] = useState(false);
-  const [active, setActive] = useState(0);
-  /* Estado de la muestra del genero elegido: idle | loading | empty | error. */
-  const [sample, setSample] = useState({ name: "", status: "idle" });
-  const [guide, setGuide] = useState(() => !guideSeen());
-  const listId = useId();
-
-  const results = useMemo(() => searchGenres(data, query, 8), [data, query]);
-  const legend = useMemo(() => clusterLegend(data, 16), [data]);
-
-  /* La tarjeta sigue al punto con un transform que pone el lienzo en cada
-     fotograma; en hoja inferior la fija el CSS. */
-  const placeCardAt = useCallback((a) => {
-    const el = cardRef.current;
-    if (!el) return;
-    if (!a || narrowRef.current) {
-      el.style.transform = "";
-      return;
-    }
-    /* La tarjeta nunca va bajo el panel: se coloca en el ancho que queda. */
-    const room = { w: mapSize.current.w - obstacleRef.current.right, h: mapSize.current.h };
-    const p = placeCard(a.x, a.y, cardSize.current, room, a.r);
-    el.style.transform = `translate3d(${p.x}px, ${p.y}px, 0)`;
-  }, []);
-
-  /* `how`: "fly" vuela al genero, "tap" solo lo sube si la hoja lo taparia. */
+  /* `how`: "fly" vuela al genero; "tap" solo lo sube si la hoja lo taparia. */
   const choose = useCallback((i, how) => {
+    mapSpot.sel = i;
     setSel(i);
-    const engine = engineRef.current;
-    if (!engine) return;
-    engine.setSelected(i);
-    if (i >= 0 && how === "fly") engine.flyTo(i);
-    if (i >= 0 && how === "tap") engine.reveal(i);
-  }, []);
-  pickRef.current = (i) => choose(i, "tap");
-
-  /* Un genero pedido desde fuera: se espera a que el mapa tenga tamano (la
-     primera visita) y se vuela a el, igual que al elegirlo en el buscador. */
-  useEffect(() => {
-    if (!want || box.w <= 0) return;
-    const i = data.norm.indexOf(normalize(want.name));
-    if (i >= 0) choose(i, "fly");
-    onWanted?.();
-  }, [want, box.w, data, choose, onWanted]);
-
-  const setObstacle = useCallback((o) => {
-    const next = clean(o);
-    const prev = obstacleRef.current;
-    if (next.right === prev.right && next.bottom === prev.bottom) return;
-    obstacleRef.current = next;
-    paintRoom(rootRef.current, next);
-    setObstacleState(next);
-    engineRef.current?.setObstacle(next);
+    const map = engineRef.current;
+    if (!map) return;
+    map.setSelected(i);
+    map.setObstacle(room(i, narrowRef.current));
+    if (i < 0) return;
+    if (how === "fly" || !narrowRef.current) map.flyTo(i);
+    else map.reveal(i);
   }, []);
 
-  /* Layout y no un efecto normal: asi el ResizeObserver queda armado antes del
-     primer cuadro y su primera medida llega en ese mismo cuadro, antes de
-     pintar. */
+  /* Layout: el primer cuadro del mapa sale en el mismo pintado que la pagina. */
   useLayoutEffect(() => {
     const root = rootRef.current;
-    const engine = createMapCanvas({
+    const map = createMapCanvas({
       canvas: canvasRef.current,
       host: root,
       data,
-      onPick: (i) => pickRef.current(i),
-      onAnchor: placeCardAt,
+      onPick: (i) => choose(i, "tap"),
+      start: mapSpot.camera,
     });
-    engineRef.current = engine;
-    engine.setHighlight(highlight);
-    engine.setFocusSet(focusRef.current);
-    engine.setPreviewSet(previewRef.current);
-    engine.setObstacle(obstacleRef.current);
-
-    /* Medir y dibujar. `early`: el mapa nace ya con tamano (dentro del commit
-       de React) y no hay que esperar al ResizeObserver, que llega con el
-       siguiente cuadro; ahi React no admite flushSync y el marco del panel
-       sale igual, en cuanto termina el commit. */
-    let sized = false;
-    let hidden = false;
-    const measure = (width, height, early) => {
-      /* Pantalla oculta (display:none): no hay nada que medir ni dibujar. */
-      if (!width || !height) {
-        hidden = true;
-        return;
-      }
-      const first = !sized;
-      /* El mismo tamano que ya se dibujo (el ResizeObserver repite lo que
-         midio el commit): nada que hacer, salvo al volver de oculta. */
-      if (!first && !hidden && width === mapSize.current.w && height === mapSize.current.h) return;
-      hidden = false;
-      sized = true;
-      mapSize.current = { w: width, h: height };
-      narrowRef.current = width < NARROW;
-      engine.setNarrow(narrowRef.current);
-      root.classList.toggle("has-sheet", hasPanel.current && narrowRef.current);
-      /* Lo que el panel va a tapar se sabe antes de dibujar: el primer cuadro
-         ya encuadra bien y no se mueve cuando el panel llega. */
-      let start = null;
-      if (first && startRef.current) {
-        start = clean(startRef.current({ w: width, h: height, narrow: narrowRef.current }));
-        obstacleRef.current = start;
-        paintRoom(root, start);
-        engine.setObstacle(start);
-      }
-      /* Dibuja ya: el primer cuadro del mapa no espera a React. */
-      engine.resize(width, height, Math.min(window.devicePixelRatio || 1, 2));
-      const commit = () => {
-        setNarrow(narrowRef.current);
-        setBox((b) => (b.w === width && b.h === height ? b : { w: width, h: height }));
-        if (start) setObstacleState(start);
-      };
-      /* El callback del ResizeObserver corre antes de pintar: el marco del
-         panel sale en ese mismo cuadro. */
-      if (first && !early) flushSync(commit);
-      else commit();
+    engineRef.current = map;
+    map.setHighlight(highlight);
+    map.setSelected(mapSpot.sel);
+    let last = "";
+    const measure = (w, h) => {
+      /* Oculta (display:none) o sin cambios: nada que dibujar. */
+      if (!w || !h || last === `${w}x${h}`) return;
+      last = `${w}x${h}`;
+      narrowRef.current = w < NARROW;
+      map.setNarrow(narrowRef.current);
+      map.setObstacle(room(mapSpot.sel, narrowRef.current));
+      map.setAvoid(floats(root));
+      map.resize(w, h, Math.min(window.devicePixelRatio || 1, 2));
+      setNarrow(narrowRef.current);
     };
-    const ro = new ResizeObserver(([entry]) => {
-      measure(entry.contentRect.width, entry.contentRect.height, false);
-    });
+    measure(root.clientWidth, root.clientHeight);
+    const ro = new ResizeObserver(([{ contentRect: r }]) => measure(r.width, r.height));
     ro.observe(root);
-    measure(root.clientWidth, root.clientHeight, true);
 
-    /* El tema vive en data-theme de <html>; la paleta y la tinta cambian con el. */
-    const mo = new MutationObserver(() => engine.refreshTheme());
+    /* El tema vive en data-theme de <html>. */
+    const mo = new MutationObserver(() => map.refreshTheme());
     mo.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
-    /* Las fuentes de las etiquetas se piden aca: sin esto el lienzo mide con la
-       de respaldo hasta que otra cosa de la pagina las cargue. */
+    /* El lienzo no pide las fuentes de las etiquetas: sin esto mide con otra. */
     let alive = true;
-    engine.loadFonts().then(() => alive && engine.refreshTheme());
+    map.loadFonts().then(() => alive && map.refreshTheme(), () => {});
 
     return () => {
       alive = false;
       ro.disconnect();
       mo.disconnect();
-      engine.destroy();
+      mapSpot.camera = map.camera();
+      map.destroy();
       engineRef.current = null;
     };
     // `highlight` se aplica en su propio efecto.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, placeCardAt]);
+  }, [data, choose]);
 
   useEffect(() => {
     engineRef.current?.setHighlight(highlight);
   }, [highlight, data]);
 
-  useEffect(() => {
-    engineRef.current?.setFocusSet(focus);
-  }, [focus, data]);
-  useEffect(() => {
-    engineRef.current?.setPreviewSet(preview);
-  }, [preview, data]);
-
-  /* La tarjeta se mide y se coloca antes de pintar: sin esto aparece un
-     fotograma en la esquina. */
   useLayoutEffect(() => {
-    const el = cardRef.current;
-    if (!el || sel < 0) return;
-    cardSize.current = { w: el.offsetWidth, h: el.offsetHeight };
-    placeCardAt(engineRef.current?.anchor(sel));
-  }, [sel, narrow, obstacle, placeCardAt]);
+    const root = rootRef.current;
+    const measure = () => engineRef.current?.setAvoid(floats(root));
+    measure();
+    /* La ficha crece al llegar sus canciones. */
+    const card = root.querySelector(".gcard");
+    if (!card) return undefined;
+    const ro = new ResizeObserver(measure);
+    ro.observe(card);
+    return () => ro.disconnect();
+  }, [sel, narrow]);
 
-  const name = sel >= 0 ? data.names[sel] : "";
-  const rel = sel >= 0 ? Array.from(related(data, sel)) : [];
-  /* El estado guardado es de otro genero: para este todavia no se pidio nada. */
-  const sampleStatus = sample.name === name ? sample.status : "idle";
-
-  const playSample = () => {
-    if (!onPlaySample || sampleStatus === "loading") return;
-    const asked = name;
-    setSample({ name: asked, status: "loading" });
-    Promise.resolve(onPlaySample(asked)).then(
-      (count) => setSample((s) => (s.name === asked ? { name: asked, status: count > 0 ? "idle" : "empty" } : s)),
-      () => setSample((s) => (s.name === asked ? { name: asked, status: "error" } : s))
-    );
+  const close = () => {
+    choose(-1);
+    viewRef.current?.focus({ preventScroll: true });
   };
-
-  const goTo = (i) => {
-    choose(i, "fly");
-    setQuery("");
-    setOpen(false);
-    if (window.matchMedia("(pointer: coarse)").matches) inputRef.current?.blur();
-  };
-
-  const onSearchKey = (e) => {
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      if (!results.length) return;
-      e.preventDefault();
-      setOpen(true);
-      const step = e.key === "ArrowDown" ? 1 : -1;
-      setActive((a) => (a + step + results.length) % results.length);
-    } else if (e.key === "Enter") {
-      if (!results.length) return;
-      e.preventDefault();
-      goTo(results[Math.min(active, results.length - 1)]);
-    } else if (e.key === "Escape" && (open || query)) {
-      /* Primero cierra la lista; la tarjeta se queda. */
-      e.stopPropagation();
-      setQuery("");
-      setOpen(false);
-    }
-  };
-
-  const onRootKey = (e) => {
-    if (e.key === "Escape" && sel >= 0) {
-      choose(-1);
-      viewRef.current?.focus({ preventScroll: true });
-    }
-  };
-
-  const onViewKey = (e) => {
-    if (engineRef.current?.key(e.nativeEvent)) e.preventDefault();
-  };
-
-  const showList = open && results.length > 0;
+  const near = sel >= 0 ? related(data, sel).length : 0;
 
   return (
     <div
-      className={cx("gmap", panel && narrow && "has-sheet")}
+      className={cx("gmap", !narrow && "gmap--wide")}
       data-no-swipe
       ref={rootRef}
-      onKeyDown={onRootKey}
+      onKeyDown={(e) => {
+        if (e.key !== "Escape" || sel < 0 || e.defaultPrevented) return;
+        e.preventDefault();
+        e.stopPropagation();
+        close();
+      }}
     >
       {/* El foco del teclado vive aca: flechas mueven, +/- acercan, 0 encuadra. */}
       <div
@@ -330,57 +198,16 @@ export default function GenreMap({
         tabIndex={0}
         role="group"
         aria-label="Mapa de géneros"
-        aria-describedby={`${listId}-desc`}
-        onKeyDown={onViewKey}
+        aria-describedby={id}
+        onKeyDown={(e) => engineRef.current?.key(e.nativeEvent ?? e) && e.preventDefault()}
       >
         <canvas ref={canvasRef} role="img" aria-label="Mapa de géneros" />
       </div>
+      <p className="sr-only" id={id}>Flechas: mover. Más y menos: acercar y alejar. Cero: ver todo el mapa.</p>
 
-      <div className="gmap__search" role="search">
-        <Icon name="MagnifyingGlass" size="md" className="gmap__lupa" />
-        <input
-          ref={inputRef}
-          className="gmap__input"
-          type="text"
-          role="combobox"
-          aria-expanded={showList}
-          aria-controls={listId}
-          aria-autocomplete="list"
-          aria-activedescendant={showList ? `${listId}-${active}` : undefined}
-          aria-label="Buscar un género"
-          placeholder="Buscar un género"
-          autoComplete="off"
-          autoCorrect="off"
-          spellCheck={false}
-          value={query}
-          onChange={(e) => {
-            setQuery(e.target.value);
-            setActive(0);
-            setOpen(true);
-          }}
-          onFocus={() => setOpen(true)}
-          onBlur={() => setOpen(false)}
-          onKeyDown={onSearchKey}
-        />
-        {showList && (
-          <ul className="gmap__sugs" id={listId} role="listbox" aria-label="Géneros encontrados">
-            {results.map((i, n) => (
-              <li
-                key={i}
-                id={`${listId}-${n}`}
-                className="gmap__sug"
-                role="option"
-                aria-selected={n === active}
-                /* mousedown no debe quitarle el foco al input antes del click */
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => goTo(i)}
-              >
-                <i style={genreBg(data.c[i])} aria-hidden="true" />
-                {data.names[i]}
-              </li>
-            ))}
-          </ul>
-        )}
+      <div className="gmap__top">
+        {back}
+        <GenreField data={data} placeholder="Buscar un género" className="gf--float" onPick={(i) => choose(i, "fly")} />
       </div>
 
       <div className="gmap__zoom" role="group" aria-label="Zoom del mapa">
@@ -389,145 +216,20 @@ export default function GenreMap({
           ["Alejar", "Minus", () => engineRef.current?.zoomBy(1 / 1.6)],
           ["Ver todo el mapa", "CornersOut", () => engineRef.current?.fit()],
         ].map(([label, icon, go]) => (
-          <button key={label} type="button" className="gmap__btn" aria-label={label} onClick={go}>
+          <button key={label} type="button" className="mib gmap__btn" aria-label={label} title={label} onClick={go}>
             <Icon name={icon} size="md" />
           </button>
         ))}
       </div>
 
-      {/* Con la ficha abierta (telefono) la guia espera: van en el mismo sitio. */}
-      {guide && !(narrow && sel >= 0) && (
-        <div className="gmap__coach" role="note" aria-label="Guía del mapa">
-          <p>
-            {"Cada punto es un género; los que están cerca comparten artistas."}
-            {narrow ? (
-              " Pellizca para acercar."
-            ) : (
-              <>
-                {" Busca un género para ir a él."}
-                <span className="gmap__coach-keys">Con el teclado: flechas para moverte, + y − para acercar, 0 para verlo todo.</span>
-              </>
-            )}
-          </p>
-          <button
-            type="button"
-            className="gmap__coach-x"
-            aria-label="Cerrar la guía"
-            onClick={() => {
-              setGuide(false);
-              guideRemember();
-            }}
-          >
-            <Icon name="X" size="sm" />
-          </button>
-        </div>
+      {sel < 0 ? (
+        <p className="gmap__coach">Cada punto es un género. Los que están cerca comparten artistas. Toca uno para ver sus canciones.</p>
+      ) : (
+        <GenreCard key={sel} data={data} i={sel} narrow={narrow} active={active}
+          onGo={(j) => choose(j, "fly")} onOpen={onOpen} onFlip={onFlip} onClose={close} />
       )}
-      {!narrow && legend.shown.length > 0 && (
-        <details className="gmap__colors">
-          <summary>Colores de los géneros</summary>
-          <div className="gmap__legend" role="list">
-            {legend.shown.map(({ c, name }) => (
-              <span key={c} className="gmap__legend-i" role="listitem">
-                <i style={genreBg(c)} aria-hidden="true" />
-                {name}
-              </span>
-            ))}
-            {legend.more > 0 && (
-              <span className="gmap__legend-i gmap__legend--more" role="listitem">
-                +{legend.more} más
-              </span>
-            )}
-          </div>
-        </details>
-      )}
-      {!(narrow && sel >= 0) && (
-        <p className="gmap__note sr-only" id={`${listId}-desc`}>
-          Los géneros cercanos comparten artistas. Busca un género para ir a él.
-          Flechas: mover. Más y menos: acercar. Cero: ver todo.
-        </p>
-      )}
-
-      {sel >= 0 && (
-        <div
-          className={cx("gmap__card", narrow && "is-sheet")}
-          ref={cardRef}
-          role="region"
-          aria-label={`Género: ${name}`}
-        >
-          <div className="gmap__cardin">
-            <div className="gmap__head">
-              <span className="gmap__dot" style={genreBg(data.c[sel])} aria-hidden="true" />
-              <h2 className="gmap__name">{name}</h2>
-              <button
-                type="button"
-                className="gmap__btn gmap__close"
-                aria-label="Cerrar"
-                onClick={() => {
-                  choose(-1);
-                  viewRef.current?.focus({ preventScroll: true });
-                }}
-              >
-                <Icon name="X" size="sm" />
-              </button>
-            </div>
-            {rel.length > 0 && (
-              <>
-                <p className="gmap__sub" id={`${listId}-rel`}>
-                  Géneros cercanos
-                </p>
-                <ul className="gmap__chips" aria-labelledby={`${listId}-rel`}>
-                  {rel.map((j) => (
-                    <li key={j}>
-                      <button type="button" className="gmap__chip" onClick={() => choose(j, "fly")}>
-                        <i style={genreBg(data.c[j])} aria-hidden="true" />
-                        {data.names[j]}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              </>
-            )}
-            <div className="gmap__acts">
-              {onPlaySample && (
-                <button
-                  type="button"
-                  className="gmap__go gmap__sample"
-                  onClick={playSample}
-                  disabled={sampleStatus === "loading" || sampleStatus === "empty"}
-                  aria-busy={sampleStatus === "loading"}
-                >
-                  <Icon name="Play" size="sm" weight="fill" />
-                  {sampleStatus === "loading"
-                    ? "Buscando…"
-                    : sampleStatus === "empty"
-                      ? "Sin avances"
-                      : sampleStatus === "error"
-                        ? "Reintentar avance"
-                        : "Escuchar avance"}
-                </button>
-              )}
-              <button type="button" className="gmap__go gmap__go--quiet" onClick={() => onSearchGenre?.(name)}>
-                Buscar para descargar
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {panel?.({
-        box,
-        narrow,
-        genreOpen: sel >= 0,
-        setObstacle,
-        flyTo: (i) => engineRef.current?.flyTo(i),
-        openGenre: (i) => choose(i, "fly"),
-        closeGenre: () => choose(-1),
-      })}
-
       <p className="sr-only" aria-live="polite">
-        {sel >= 0
-          ? `${name}, seleccionado. ${rel.length} ${rel.length === 1 ? "género cercano" : "géneros cercanos"}.`
-          : ""}
+        {sel >= 0 ? `${data.names[sel]}, seleccionado. ${near} ${near === 1 ? "género cercano" : "géneros cercanos"}.` : ""}
       </p>
     </div>
   );

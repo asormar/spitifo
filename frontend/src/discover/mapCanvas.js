@@ -9,14 +9,13 @@ import {
   inertiaStep,
   limits,
   panBy,
-  parseMs,
   placeLabels,
-  withTop,
   related,
   releaseVelocity,
   zoomAt,
 } from "./map.js";
-import { labelInk } from "./mapInk.js";
+import { readTheme } from "./mapInk.js";
+import { cap } from "../made/meta.js";
 
 /* ---------------------------------------------------------------------------
    LIENZO DEL MAPA
@@ -26,7 +25,7 @@ import { labelInk } from "./mapInk.js";
    por segundo y no debe renderizar nada. Se redibuja solo cuando algo cambia,
    con un requestAnimationFrame que junta todos los avisos del fotograma.
 
-   OBSTACULO. Un panel puede tapar un lado del lienzo (el panel "Para ti"). La
+   OBSTACULO. La ficha de un genero puede tapar un lado del lienzo. La
    camara trabaja en el rectangulo que queda a la vista (`vsz`) y su centro cae
    en (cx, cy): encuadrar, volar a un genero, hacer zoom con los botones y el
    limite del paneo usan ese rectangulo, no el lienzo entero. Los puntos
@@ -35,63 +34,18 @@ import { labelInk } from "./mapInk.js";
 
 const TAU = Math.PI * 2;
 const TAP_SLOP = 6;
-/* Etiquetas según la importancia del género: tamaño (px) y peso. La mayor va
-   en la fuente de títulos (ver readTheme y fonts). */
-const TIERS = [12, 13, 14];
-const WEIGHTS = [700, 800, 800];
-const tierOf = (w) => (w >= 66 ? 2 : w >= 33 ? 1 : 0);
+/* Nombres: tinta sobre un halo del fondo; los propios y el elegido, un punto
+   mas grandes. */
+const LABEL = 12.5;
+const LABEL_MAIN = 14;
 /* Al volar a un género no se aleja: se acerca al menos hasta aquí (veces el
    encuadre completo). */
 const FLY_ZOOM = 7;
 const NO_HIGHLIGHT = new Set();
 
-/* La leyenda de colores: por cada cluster, el genero con mas peso lo nombra.
-   Se ordenan por ese peso y el resto se resume en "+N más", para que los 16
-   colores tengan explicacion sin llenar la pantalla. */
-export function clusterLegend(data, limit = 7) {
-  if (!data?.names?.length) return { shown: [], more: 0 };
-  const best = new Array(CLUSTERS).fill(-1);
-  for (const i of data.order || []) {
-    const c = data.c[i];
-    if (best[c] < 0) best[c] = i;
-  }
-  const rows = best
-    .map((i, c) => (i >= 0 ? { c, i, name: data.names[i], w: data.w[i] || 0 } : null))
-    .filter(Boolean)
-    .sort((a, b) => b.w - a.w || a.c - b.c);
-  return { shown: rows.slice(0, Math.max(0, limit)), more: Math.max(0, rows.length - limit) };
-}
-
 const reduced = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-/* Colores, fuente y duración del movimiento salen de los tokens de la app. Se
-   leen al montar y cuando cambia el tema (el atributo data-theme de <html>). */
-export function readTheme(el) {
-  const cs = getComputedStyle(el);
-  const v = (name, fallback) => cs.getPropertyValue(name).trim() || fallback;
-  return {
-    palette: Array.from({ length: CLUSTERS }, (_, i) => v(`--genre-${i}`, "#6182f8")),
-    ink: v("--ink", "#11111c"),
-    halo: v("--s1", "#ffffff"),
-    /* Fondo opaco del lienzo: el contexto se crea con alpha:false, asi que
-       hay que pintarlo aqui en vez de dejar ver el --s1 del .gmap a traves. */
-    bg: v("--s1", "#ffffff"),
-    font: v("--font-body", "system-ui, sans-serif"),
-    display: v("--font-display", "system-ui, sans-serif"),
-    /* color-scheme del tema: claro u oscuro (ver tokens.css). */
-    scheme: cs.colorScheme.includes("dark") ? "dark" : "light",
-    moveMs: parseMs(v("--t-move", "360ms")),
-  };
-}
-
-/* Cuantos cuadros se saltan entre recalculos de etiquetas mientras el gesto
-   sigue activo (arrastre, pellizco, vuelo o inercia). Al soltar, el siguiente
-   cuadro siempre recalcula a pleno detalle. */
-const LABEL_RELAYOUT_EVERY = 3;
-/* Géneros de más peso cuya etiqueta se intenta primero con el mapa entero. */
-const TOP_LABELS = 24;
-
-export function createMapCanvas({ canvas, host, data, onPick, onAnchor }) {
+export function createMapCanvas({ canvas, host, data, onPick, start = null }) {
   /* Lienzo opaco (draw() pinta el fondo del tema) y sin esperar al hilo
      principal para presentar: mas barato de componer en Android. */
   const ctx = canvas.getContext("2d", { alpha: false, desynchronized: true });
@@ -105,15 +59,10 @@ export function createMapCanvas({ canvas, host, data, onPick, onAnchor }) {
   let cx = 0;
   let cy = 0;
   let theme = readTheme(host);
-  let fonts = [];
-  let inks = [];
+  let avoid = [];
   let sel = -1;
   let hov = -1;
   let highlight = NO_HIGHLIGHT;
-  /* Generos de la fila elegida (anillo fuerte) y de la fila bajo el puntero
-     (anillo suave). */
-  let focusSet = NO_HIGHLIGHT;
-  let previewSet = NO_HIGHLIGHT;
   let narrow = false;
   let raf = 0;
   let last = 0;
@@ -128,40 +77,31 @@ export function createMapCanvas({ canvas, host, data, onPick, onAnchor }) {
   let labelAlpha = 1;
   let fade = null;
   let layout = null;
-  let labelTick = 0;
   let deferRaf = 0;
   let deferTimer = 0;
-  const widths = new Float32Array(data.count).fill(-1);
+  const widths = new Map();
   /* Radio base por peso; el zoom lo agranda despacio (ver dotR). */
   const baseR = Float32Array.from(data.w, (w) => 1.4 + w * 0.026);
   const dotR = (i) => Math.min(16, baseR[i] * zf);
 
   const applyTheme = (next) => {
     theme = next;
-    fonts = TIERS.map((px, t) => `${WEIGHTS[t]} ${px}px ${t === 2 ? theme.display : theme.font}`);
-    /* Tinta de la etiqueta de cada grupo de colores. */
-    inks = theme.palette.map((hex) => labelInk(hex, theme.scheme));
-    widths.fill(-1);
+    widths.clear();
     layout = null;
   };
   applyTheme(theme);
 
-  /* Ancho del texto, medido una vez por género con la fuente de su nivel. */
-  const measure = (i) => {
-    if (widths[i] < 0) {
-      ctx.font = fonts[tierOf(data.w[i])];
-      widths[i] = ctx.measureText(data.names[i]).width;
-    }
-    return widths[i];
-  };
+  const px = (i) => (i === sel || highlight.has(i) ? LABEL_MAIN : LABEL);
+  const font = (i) => `700 ${px(i)}px ${theme.font}`;
 
-  /* Cuanto puede medir el texto de un genero sin medirlo: ya medido, exacto;
-     si no, entre 0.18 y 1.25 veces el tamano de la letra por caracter. Con eso
-     placeLabels descarta sin medir lo que ya choca (medir es lo caro). */
-  const span = (i) => {
-    if (widths[i] >= 0) return [widths[i], widths[i]];
-    const em = data.names[i].length * TIERS[tierOf(data.w[i])];
-    return [em * 0.18, em * 1.25];
+  /* Ancho del texto, medido una vez por género y tamaño. */
+  const measure = (i) => {
+    const key = `${i}:${px(i)}`;
+    if (!widths.has(key)) {
+      ctx.font = font(i);
+      widths.set(key, ctx.measureText(cap(data.names[i])).width);
+    }
+    return widths.get(key);
   };
 
   /* Rectangulo visible y centro de la vista: se recalculan al cambiar el
@@ -212,70 +152,31 @@ export function createMapCanvas({ canvas, host, data, onPick, onAnchor }) {
     }
     ctx.globalAlpha = 1;
 
-    /* Anillos en el color de cada genero: un trazo por color, con un aro de la
-       superficie alrededor (el halo del diseno). Solo los visibles. */
-    const ring = (set, off, line, halo) => {
-      const marked = [];
+    /* Los generos propios y el elegido, rodeados con la tinta. */
+    const ring = (set, line) => {
+      const seen = [];
+      ctx.lineWidth = line;
+      ctx.strokeStyle = theme.ink;
+      ctx.beginPath();
       for (const i of set) {
         const sx = xs[i] * k + ox;
         const sy = ys[i] * k + oy;
         if (sx < 0 || sx > w || sy < 0 || sy > h) continue;
-        marked.push([sx, sy, dotR(i) + off, data.c[i], i]);
+        seen.push(i);
+        ctx.moveTo(sx + dotR(i) + 4, sy);
+        ctx.arc(sx, sy, dotR(i) + 4, 0, TAU);
       }
-      if (!marked.length) return marked;
-      if (halo) {
-        ctx.lineWidth = line + 2 * halo;
-        ctx.strokeStyle = theme.halo;
-        ctx.beginPath();
-        for (const [sx, sy, r] of marked) {
-          ctx.moveTo(sx + r, sy);
-          ctx.arc(sx, sy, r, 0, TAU);
-        }
-        ctx.stroke();
-      }
-      ctx.lineWidth = line;
-      for (let c = 0; c < CLUSTERS; c++) {
-        ctx.beginPath();
-        let any = false;
-        for (const [sx, sy, r, rc] of marked) {
-          if (rc !== c) continue;
-          any = true;
-          ctx.moveTo(sx + r, sy);
-          ctx.arc(sx, sy, r, 0, TAU);
-        }
-        if (!any) continue;
-        ctx.strokeStyle = theme.palette[c];
-        ctx.stroke();
-      }
-      return marked;
+      ctx.stroke();
+      return seen;
     };
-
-    /* "Tus géneros" (sesión 23): anillo de 3 px. */
-    const first = [];
-    const priority = new Set();
-    if (highlight.size) {
-      for (const m of ring(highlight, 6, 3, 3)) if (first.length < 40) first.push(m[4]);
-    }
-
-    /* Vista previa (puntero sobre una fila): anillo suave, sin etiquetas. */
-    if (previewSet.size) {
-      ctx.globalAlpha = 0.6;
-      ring(previewSet, 6, 3, 0);
-      ctx.globalAlpha = 1;
-    }
-
-    /* Fila elegida: anillo grueso con su halo, como el resaltado del diseno;
-       sus etiquetas compiten primero. */
-    if (focusSet.size) {
-      for (const m of ring(focusSet, 7, 4, 3)) if (first.length < 40) first.unshift(m[4]);
-    }
+    const first = highlight.size ? ring(highlight, 2) : [];
 
     /* Foco: aristas a sus relacionados y los puntos a plena opacidad. */
     if (focus >= 0) {
       const fx = xs[focus] * k + ox;
       const fy = ys[focus] * k + oy;
-      ctx.globalAlpha = 0.45;
-      ctx.lineWidth = 1.25;
+      ctx.globalAlpha = 0.35;
+      ctx.lineWidth = 1;
       ctx.strokeStyle = theme.ink;
       ctx.beginPath();
       for (const j of rel) {
@@ -300,76 +201,39 @@ export function createMapCanvas({ canvas, host, data, onPick, onAnchor }) {
       ctx.lineWidth = 2;
       ctx.strokeStyle = theme.ink;
       ctx.stroke();
-      if (sel >= 0) ring([sel], 8, 4, 3);
+      if (sel >= 0) ring([sel], 4);
       first.unshift(focus, ...rel);
     }
-    first.forEach((i) => priority.add(i));
 
     if (labelsOn && labelAlpha > 0) {
-      /* Etiquetas: tope de ~200 y nivel de detalle por colisión (ver placeLabels). */
-      const key = [view.x, view.y, view.k, w, h, cx, cy, lim.min, first.join(",")].join("|");
-      if (!layout || layout.key !== key) {
-        /* Mientras el gesto sigue activo (arrastre, pellizco, vuelo o inercia)
-           la vista cambia en cada cuadro: recalcular la disposicion completa
-           cada vez es la reasignacion costosa que este ajuste evita. Se
-           recalcula cada LABEL_RELAYOUT_EVERY cuadros durante el gesto y
-           siempre en el primer cuadro quieto (soltar, cambiar de foco, etc). */
-        const moving = !!anim || !!glide || !!(gesture && (gesture.kind === "pinch" || gesture.moved));
-        labelTick++;
-        if (!layout || !moving || labelTick % LABEL_RELAYOUT_EVERY === 0) {
-          /* Con el mapa entero a la vista, los TOP_LABELS de más peso van
-             también primero y, si su sitio choca, prueban otros lados. */
-          const lead = view.k <= lim.min * 1.001 ? withTop(first, data.order, TOP_LABELS) : first;
-          const placed = placeLabels({
-            order: data.order,
-            xs,
-            ys,
-            view,
-            size,
-            measure,
-            span,
+      const key = [view.x, view.y, view.k, w, h, cx, cy, first.join(",")].join("|");
+      if (layout?.key !== key) {
+        layout = {
+          key,
+          labels: placeLabels({
+            order: data.order, xs, ys, view, size, measure, avoid,
             radius: dotR,
-            first: lead,
-            fallback: lead === first ? 0 : lead.length,
+            first: [...new Set(first)],
             center: { x: cx, y: cy },
-          });
-          /* Guardar el desplazamiento respecto al punto, no la posicion de
-             pantalla: asi, mientras el gesto sigue y no recalculamos colisiones,
-             la etiqueta sigue pegada a su punto en vez de quedarse quieta y
-             dar un salto cada LABEL_RELAYOUT_EVERY cuadros. */
-          const boxOx = cx - view.x * view.k;
-          const boxOy = cy - view.y * view.k;
-          layout = {
-            key,
-            labels: placed.map((l) => ({
-              ...l,
-              dx: l.x - (xs[l.i] * view.k + boxOx),
-              dy: l.y - (ys[l.i] * view.k + boxOy),
-            })),
-          };
-        }
+          }),
+        };
       }
+      ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.lineJoin = "round";
-      ctx.lineWidth = 3;
+      ctx.lineWidth = 4;
       ctx.strokeStyle = theme.halo;
+      ctx.fillStyle = theme.ink;
+      const main = new Set(first);
       for (const l of layout.labels) {
-        const text = data.names[l.i];
-        const lx = xs[l.i] * k + ox + l.dx;
-        const ly = ys[l.i] * k + oy + l.dy;
-        ctx.font = fonts[tierOf(data.w[l.i])];
-        ctx.textAlign = l.left ? "right" : "left";
-        const main = priority.has(l.i);
-        ctx.globalAlpha = 0.85 * labelAlpha;
-        ctx.strokeText(text, lx, ly);
-        ctx.globalAlpha = (focus >= 0 && !main ? 0.5 : 1) * labelAlpha;
-        ctx.fillStyle = main ? theme.ink : inks[data.c[l.i]];
-        ctx.fillText(text, lx, ly);
+        const text = cap(data.names[l.i]);
+        ctx.font = font(l.i);
+        ctx.globalAlpha = (focus >= 0 && !main.has(l.i) ? 0.5 : 1) * labelAlpha;
+        ctx.strokeText(text, l.x, l.y);
+        ctx.fillText(text, l.x, l.y);
       }
       ctx.globalAlpha = 1;
     }
-
-    onAnchor(sel >= 0 ? anchor(sel) : null);
   }
 
   /* El primer cuadro es solo los puntos: colocar las etiquetas (medir y
@@ -453,10 +317,8 @@ export function createMapCanvas({ canvas, host, data, onPick, onAnchor }) {
   /* Las cajas de los nombres dibujados, en pixeles. */
   const labelBoxes = () =>
     (labelsOn && layout ? layout.labels : []).map((l) => {
-      const a = anchor(l.i);
-      const x = a.x + l.dx;
-      const w = measure(l.i);
-      return { i: l.i, x0: l.left ? x - w : x, x1: l.left ? x : x + w, y: a.y + l.dy };
+      const half = measure(l.i) / 2;
+      return { i: l.i, x0: l.x - half, x1: l.x + half, y: l.y };
     });
 
   /* Lo que se toca es lo que se lee: primero el nombre bajo el dedo, aunque
@@ -648,7 +510,9 @@ export function createMapCanvas({ canvas, host, data, onPick, onAnchor }) {
     resize(w, h, ratio) {
       if (!w || !h) return;
       const firstSize = !size.w;
-      const atFit = firstSize || view.k <= lim.min * 1.001;
+      const back = firstSize && start;
+      if (back) view = start;
+      const atFit = !back && (firstSize || view.k <= lim.min * 1.001);
       size = { w, h };
       dpr = ratio;
       syncFrame();
@@ -680,14 +544,6 @@ export function createMapCanvas({ canvas, host, data, onPick, onAnchor }) {
       if (fitted) animateTo({ x: 0.5, y: 0.5, k: lim.min });
       schedule();
     },
-    setFocusSet(set) {
-      focusSet = set || NO_HIGHLIGHT;
-      schedule();
-    },
-    setPreviewSet(set) {
-      previewSet = set || NO_HIGHLIGHT;
-      schedule();
-    },
     /* Sincrono: la cortina del tema captura la pagina nueva sin esperar al
        siguiente fotograma. */
     refreshTheme() {
@@ -696,6 +552,12 @@ export function createMapCanvas({ canvas, host, data, onPick, onAnchor }) {
     },
     setHighlight(set) {
       highlight = set || NO_HIGHLIGHT;
+      schedule();
+    },
+    /* Los controles flotantes: ningun nombre va debajo. */
+    setAvoid(rects) {
+      avoid = rects;
+      layout = null;
       schedule();
     },
     setNarrow(value) {
@@ -722,7 +584,7 @@ export function createMapCanvas({ canvas, host, data, onPick, onAnchor }) {
       );
     },
     /* Pide las fuentes de las etiquetas: el lienzo no las dispara solo. */
-    loadFonts: () => Promise.all(fonts.map((f) => document.fonts.load(f))),
+    loadFonts: () => Promise.all([LABEL, LABEL_MAIN].map((n) => document.fonts.load(`700 ${n}px ${theme.font}`))),
     zoomBy,
     fit,
     /* Teclado: flechas mueven, +/- acercan, 0 encuadra todo. true = lo atendió. */
@@ -762,7 +624,8 @@ export function createMapCanvas({ canvas, host, data, onPick, onAnchor }) {
           return false;
       }
     },
-    anchor,
+    /* Donde se quedo la camara, para volver a ella (`start`). */
+    camera: () => goal(),
     destroy() {
       cancelAnimationFrame(raf);
       cancelAnimationFrame(deferRaf);

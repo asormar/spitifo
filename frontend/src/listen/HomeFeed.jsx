@@ -19,6 +19,7 @@ import {
   coverOf,
 } from "./cards.jsx";
 import Mezcla from "./Mezcla.jsx";
+import MadeSlot from "../made/MadeSlot.jsx";
 import { Thead } from "./rows.jsx";
 import {
   TOP_ALL,
@@ -195,6 +196,8 @@ export default memo(function HomeFeed({ index, byKey, lists, listsReady, ctx, ac
   return (
     <div className="hfeed" ref={feed}>
       <Mezcla entries={entries} byKey={byKey} ctx={ctx} top={top} recent={added} />
+
+      <MadeSlot tab="home" />
 
       {cont.length > 0 && (
         <section className="sec sec--cont" aria-labelledby="h-cont">

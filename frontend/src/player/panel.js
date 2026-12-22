@@ -9,7 +9,7 @@ import { useSyncExternalStore } from "react";
      tab    0 Ahora suena, 1 Cola, 2 Ficha
      wide   ampliado (escritorio: la pestana 0 ocupa el sitio de las paginas)
      at     viewKey de la vista en que se abrio o se amplio: la ampliacion se
-            suelta al navegar, y en Descubrir solo flota donde se abrio
+            suelta al navegar, y en el mapa solo flota si se abrio alli
 
    `panelMode` decide como se pinta ese estado; es pura y se prueba en Node.
    ------------------------------------------------------------------------- */
@@ -67,7 +67,7 @@ export function usePanel(select = (s) => s) {
    full    pantalla completa (por debajo de 960 px, sea cual sea el estado)
    docked  columna al lado de las paginas
    wide    ampliado sobre las paginas (solo si sigue en la vista que lo amplio)
-   over    en Descubrir flota encima, solo si se abrio alli: ahi no hay sitio
+   over    en el mapa de generos flota encima, solo si se abrio alli: ahi no hay sitio
            para la columna */
 export function panelMode(s, { key, discover, pc, track }) {
   if (!track || !s.open) return "off";

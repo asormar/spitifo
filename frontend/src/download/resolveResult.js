@@ -26,6 +26,8 @@ export function needsResolve(t) {
    /api/resolve. `downloadable` lo decide el servidor: no viaja de vuelta. */
 export async function resolveResult(t, query = "", fetchFn = (...a) => fetch(...a)) {
   if (!needsResolve(t)) return t;
+  /* Las canciones de las listas tienen su propia busqueda (made/match.js). */
+  if (t.source === "listenbrainz") return (await import("../made/match.js")).matchSong(t);
   const r = await fetchFn(`${API}/resolve?query=${encodeURIComponent(query || "")}`, {
     method: "POST",
     headers: JSON_HEADERS,

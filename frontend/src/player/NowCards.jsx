@@ -3,7 +3,6 @@ import { useNav } from "../app/useNav.js";
 import { crossGo } from "../app/crossMode.js";
 import { artistView } from "../listen/entityLinks.js";
 import { Icon } from "../listen/icons.jsx";
-import { requestGenre } from "../discover/genreRequest.js";
 import { requestSearch } from "../download/searchRequest.js";
 import { VerdictPill } from "../shared/Verdict.jsx";
 import { coverTone, toneVars } from "../shared/cover.js";
@@ -196,10 +195,7 @@ export function GenresCard({ artist }) {
             className="gchip"
             style={{ "--gc": `var(--genre-${cluster})` }}
             aria-label={`${name}. Abrir en Descubrir`}
-            onClick={() => {
-              requestGenre(name);
-              nav.goTab("discover");
-            }}
+            onClick={() => nav.goTo("discover", { type: "genre", id: name })}
           >
             <span className="gd" aria-hidden="true" />
             <span className="gchip__t">{name}</span>

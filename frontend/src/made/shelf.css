@@ -1,0 +1,186 @@
+/* «Hechas para ti» en Inicio y en Tu biblioteca, y las piezas que comparte con
+   Descubrir y las listas: portada, etiqueta, nota y esqueleto. */
+
+.mcv,
+.mcv.cv {
+  position: relative;
+  display: grid;
+  flex: none;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+  overflow: hidden;
+  border-radius: var(--r-cover);
+}
+
+.mcv > svg { display: block; width: 100%; height: 100%; }
+
+.mtag {
+  flex: none;
+  padding: var(--sp-1) var(--sp-2);
+  border-radius: var(--r-pill);
+  background: var(--near-bg);
+  color: var(--near-t);
+  font: 700 var(--fs-micro) / 1.1 var(--font-body);
+  white-space: nowrap;
+}
+
+/* Va sobre la portada, que no cambia con el tema. */
+.mtag--new { background: var(--discover-tile-ink); box-shadow: var(--shadow-sm); color: var(--discover-tile-base); }
+
+.mbtn { flex: none; min-height: var(--hit); padding: var(--sp-1) var(--sp-5); text-align: center; }
+
+.mspin { flex: none; animation: spin var(--discover-busy-dur) var(--ease-linear) infinite; }
+
+.mnote {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+  margin-top: var(--sp-4);
+  padding: var(--sp-3) var(--sp-4);
+  border-radius: var(--r-inner);
+  background: var(--near-bg);
+  color: var(--near-t);
+  font-size: var(--fs-ui);
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.mnote > svg { flex: none; }
+.mnote > span { flex: 1; min-width: min(160px, 60%); }
+.mnote__btn { flex: none; background: var(--s1); color: var(--ink); }
+
+.msk {
+  display: block;
+  border-radius: var(--r-md);
+  background: var(--s2);
+  animation: breathe var(--listen-breathe-period) var(--ease-in-out) infinite;
+  animation-delay: calc(var(--i, 0) * -1 * var(--listen-breathe-lag));
+}
+
+/* La portada de un genero: su trozo del mapa sobre su color. */
+.gcv { background: color-mix(in oklab, var(--gc) var(--discover-tile-mix), var(--discover-tile-base)); }
+.con { position: absolute; inset: 0; width: 100%; height: 100%; }
+
+/* Boton de icono de 48 px. */
+.mib {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--hit);
+  height: var(--hit);
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--ink);
+  cursor: pointer;
+  transition: var(--tr-btnc);
+}
+
+.mib:active { transform: scale(0.94); }
+.mib:disabled { opacity: 0.35; cursor: default; }
+
+.mgchip i { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--gc); }
+
+.mskr { display: flex; align-items: center; gap: var(--sp-3); height: var(--row-h); }
+.mskr > span:last-child { display: grid; flex: 1; gap: var(--sp-2); }
+.mskr .msk { height: 13px; }
+.mskr .msk--cv { flex: none; width: var(--row-cover); height: var(--row-cover); }
+
+.mblank {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-2);
+  max-width: 420px;
+  margin: var(--sp-8) auto;
+  text-align: center;
+}
+
+.mblank > svg { color: var(--mut); }
+.mblank h2 { margin: var(--sp-1) 0 0; font: 700 var(--fs-title) / 1.25 var(--font-display); letter-spacing: -0.02em; overflow-wrap: anywhere; }
+.mblank p { margin: 0; color: var(--mut); line-height: 1.45; }
+.mblank .mbtn { margin-top: var(--sp-2); }
+.mblank__chips { justify-content: center; margin-top: var(--sp-2); }
+
+@media (hover: hover) and (pointer: fine) {
+  .mib:hover:not(:disabled) { background: var(--hover); }
+}
+
+/* --- El estante ------------------------------------------------------------- */
+
+.made__shelf {
+  display: flex;
+  gap: var(--sp-3);
+  margin: 0 calc(var(--gutter) * -1);
+  padding: var(--sp-1) var(--gutter);
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+  scroll-padding-inline: var(--gutter);
+  scrollbar-width: none;
+}
+
+.made__card { position: relative; flex: none; width: 158px; min-width: 0; scroll-snap-align: start; }
+
+.made__open {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-cover);
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: var(--tr-press);
+}
+
+.made__open:active { transform: scale(var(--press)); }
+.made__open b { display: block; margin-top: var(--sp-2); font-size: var(--fs-ui); line-height: 1.25; }
+.made__open small { display: block; color: var(--mut); font-size: var(--fs-caption); line-height: 1.35; }
+.made__card .mtag { position: absolute; top: var(--sp-2); left: var(--sp-2); pointer-events: none; }
+
+/* La caja del boton es la portada: asi queda en su esquina con cualquier ancho. */
+.made__play { position: absolute; top: 0; right: 0; left: 0; aspect-ratio: 1; pointer-events: none; }
+.made__play .pk { position: absolute; right: var(--sp-2); bottom: var(--sp-2); width: 44px; height: 44px; box-shadow: var(--shadow-sm); pointer-events: auto; }
+
+.made__sk { display: grid; gap: var(--sp-2); }
+.made__sk .msk:first-child { aspect-ratio: 1; border-radius: var(--r-cover); }
+.made__sk .msk:nth-child(2) { width: 80%; height: 14px; }
+.made__sk .msk:nth-child(3) { width: 60%; height: 12px; margin-bottom: var(--sp-4); }
+
+.made__few {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-4);
+  padding: var(--sp-4);
+  border-radius: var(--r-lg);
+  background: var(--s1);
+  box-shadow: var(--shadow-sm);
+}
+
+.made__few > .mcv { width: 84px; }
+.made__few > div { flex: 1; min-width: min(190px, 100%); }
+.made__few b { display: block; line-height: 1.3; }
+.made__few p { margin: var(--sp-1) 0 0; color: var(--mut); font-size: var(--fs-caption); line-height: 1.4; }
+.made__few .mbtn { margin-top: var(--sp-3); }
+.made__prog { height: 8px; margin-top: var(--sp-3); overflow: hidden; border-radius: var(--r-pill); background: var(--s3); }
+.made__prog i { display: block; height: 100%; border-radius: var(--r-pill); background: var(--acc); }
+.made .mnote { margin: 0 0 var(--sp-3); }
+
+.made__shelf--after { margin-top: var(--sp-4); }
+
+@media (--pc) {
+  .made__shelf { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: var(--sp-5); margin-inline: 0; padding: 0; }
+  .made__card { width: auto; }
+}
+
+/* Con raton, el boton sale al pasar por la tarjeta. */
+@media (--pc) and (hover: hover) and (pointer: fine) {
+  .made__play .pk { opacity: 0; transform: translateY(var(--sp-1)); transition: opacity var(--t-quick) var(--ease), transform var(--t-quick) var(--ease); }
+  .made__card:hover .pk, .made__play .pk:focus-visible, .made__play .pk[aria-busy] { opacity: 1; transform: none; }
+}

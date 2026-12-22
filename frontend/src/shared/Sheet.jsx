@@ -141,7 +141,7 @@ export default function Sheet({ title, onClose, anchor, sm, children }) {
   const onPointerDown = (e) => {
     if (pc || closing || !e.isPrimary || e.pointerType === "mouse") return;
     if (e.target.closest("button, a, input")) return;
-    if (!e.target.closest(".sh__grab, .sh__bar, .als__top, .qsh__top, .dsh__top, .fy__top, .fy__grab")) return;
+    if (!e.target.closest(".sh__grab, .sh__bar, .als__top, .qsh__top, .dsh__top")) return;
     /* Interrumpe la entrada: una animacion CSS con `both` ganaria al transform
        en linea y el dedo no veria seguir al cuerpo. */
     if (box.current) box.current.style.animation = "none";

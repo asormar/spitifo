@@ -17,9 +17,7 @@ import {
   normalize,
   panBy,
   parseMs,
-  placeCard,
   placeLabels,
-  withTop,
   related,
   releaseVelocity,
   searchGenres,
@@ -331,141 +329,26 @@ describe("hitLabel", () => {
 });
 
 describe("placeLabels", () => {
-  const d = decodeMap(fake(2000, 11));
   const base = {
-    order: d.order,
-    xs: d.x,
-    ys: d.y,
-    size: SIZE,
-    measure: () => 70,
-    radius: () => 3,
+    order: [0, 1, 2], xs: [0.5, 0.52, 0.8], ys: [0.5, 0.5, 0.5], view: { x: 0.5, y: 0.5, k: 200 },
+    size: { w: 200, h: 200 }, center: { x: 100, y: 100 }, measure: () => 40, radius: () => 2,
   };
-  const fit = { x: 0.5, y: 0.5, k: limits(SIZE).min };
+  const ids = (o) => placeLabels({ ...base, ...o }).map((l) => l.i);
 
-  it("caps the count and never overlaps", () => {
-    const out = placeLabels({ ...base, view: fit });
-    expect(out.length).toBeGreaterThan(20);
-    expect(out.length).toBeLessThanOrEqual(200);
-    const box = (l) => {
-      const x0 = l.left ? l.x - 70 : l.x;
-      return [x0, l.y - 7, x0 + 70, l.y + 7];
-    };
-    for (let a = 0; a < out.length; a++) {
-      for (let b = a + 1; b < out.length; b++) {
-        const p = box(out[a]);
-        const q = box(out[b]);
-        const apart = p[2] <= q[0] || q[2] <= p[0] || p[3] <= q[1] || q[3] <= p[1];
-        expect(apart).toBe(true);
-      }
-    }
+  it("centra el nombre bajo su punto y descarta el que toca a otro", () => {
+    const out = placeLabels(base);
+    expect(out[0]).toEqual({ i: 0, x: 100, y: 115 });
+    expect(out.map((l) => l.i)).toEqual([0, 2]);
   });
-
-  it("keeps the most central genres first", () => {
-    const out = placeLabels({ ...base, view: fit });
-    expect(out[0].i).toBe(d.order[0]);
+  it("los de `first` van antes y no se repiten", () => expect(ids({ first: [1] })).toEqual([1, 2]));
+  it("al acercar caben mas", () => expect(ids({ view: { x: 0.51, y: 0.5, k: 2600 } })).toEqual([0, 1]));
+  it("no pasa del tope, ni sale del lienzo, ni va bajo los controles", () => {
+    expect(ids({ max: 1 })).toEqual([0]);
+    expect(ids({ measure: () => 90 })).toEqual([0]);
+    expect(ids({ avoid: [[0, 90, 130, 130]] })).toEqual([2]);
   });
-
-  it("places the same labels with or without the width span, measuring less", () => {
-    /* Anchos variables entre el minimo y el maximo que declara `span`. */
-    const width = (i) => 30 + ((i * 37) % 90);
-    const span = () => [30, 120];
-    let plain = 0;
-    let pruned = 0;
-    for (const view of [fit, { x: 0.5, y: 0.5, k: fit.k * 3 }, { x: 0.9, y: 0.2, k: fit.k * 8 }]) {
-      const args = { ...base, view, max: 400, first: [d.order[5], d.order[9]] };
-      const a = placeLabels({
-        ...args,
-        measure: (i) => (plain++, width(i)),
-      });
-      const b = placeLabels({
-        ...args,
-        measure: (i) => (pruned++, width(i)),
-        span,
-      });
-      expect(b).toEqual(a);
-    }
-    expect(pruned).toBeLessThan(plain);
-  });
-
-  it("shows more detail when zoomed in", () => {
-    const wide = placeLabels({ ...base, view: fit, max: 1000 });
-    const near = placeLabels({
-      ...base,
-      view: { x: 0.5, y: 0.5, k: fit.k * 6 },
-      max: 1000,
-    });
-    const share = (labels, view) =>
-      labels.length /
-      Math.max(
-        1,
-        Array.from(d.x).filter((x, i) => {
-          const s = toScreen(view, SIZE, x, d.y[i]);
-          return s.x >= 0 && s.x <= SIZE.w && s.y >= 0 && s.y <= SIZE.h;
-        }).length
-      );
-    expect(share(near, { x: 0.5, y: 0.5, k: fit.k * 6 })).toBeGreaterThan(share(wide, fit));
-  });
-
-  it("places priority labels first and skips offscreen genres", () => {
-    const last = d.order[d.order.length - 1];
-    const out = placeLabels({ ...base, view: fit, first: [last] });
-    expect(out[0].i).toBe(last);
-    expect(out.filter((l) => l.i === last).length).toBe(1);
-    const away = placeLabels({ ...base, view: { x: 5, y: 5, k: fit.k * 4 } });
-    expect(away.length).toBe(0);
-  });
-
-  it("lets the fallback labels try left, above and below before giving up", () => {
-    const top = d.order.slice(0, 24);
-    const args = { ...base, view: fit, first: top, measure: () => 70 };
-    const plain = placeLabels(args);
-    const wide = placeLabels({ ...args, fallback: top.length });
-    const count = (out) => out.filter((l) => top.includes(l.i)).length;
-    expect(count(wide)).toBeGreaterThan(count(plain));
-    expect(wide.length).toBeLessThanOrEqual(200);
-    const box = (l) => {
-      const x0 = l.left ? l.x - 70 : l.x;
-      return [x0, l.y - 7, x0 + 70, l.y + 7];
-    };
-    for (let a = 0; a < wide.length; a++) {
-      const p = box(wide[a]);
-      expect(p[0]).toBeGreaterThanOrEqual(2);
-      expect(p[2]).toBeLessThanOrEqual(SIZE.w - 2);
-      for (let b = a + 1; b < wide.length; b++) {
-        const q = box(wide[b]);
-        const apart = p[2] <= q[0] || q[2] <= p[0] || p[3] <= q[1] || q[3] <= p[1];
-        expect(apart).toBe(true);
-      }
-    }
-    /* Los demás géneros siguen el camino de siempre: con fallback 0 nada cambia. */
-    expect(placeLabels({ ...args, fallback: 0 })).toEqual(plain);
-  });
-
-  it("places a crowded fallback label above or below its dot", () => {
-    /* Cuatro puntos en el mismo sitio: derecha, izquierda, encima y debajo. */
-    const xs = new Float32Array([0.5, 0.5, 0.5, 0.5]);
-    const ys = new Float32Array([0.5, 0.5, 0.5, 0.5]);
-    const args = { ...base, xs, ys, order: [0, 1, 2, 3], first: [0, 1, 2, 3], view: { x: 0.5, y: 0.5, k: 1000 } };
-    expect(placeLabels(args)).toHaveLength(1);
-    const out = placeLabels({ ...args, fallback: 4 });
-    expect(out.map((l) => l.i)).toEqual([0, 1, 2, 3]);
-    expect(out[1].left).toBe(true);
-    expect(out[2].y).toBeLessThan(out[0].y);
-    expect(out[3].y).toBeGreaterThan(out[0].y);
-  });
-
-  it("flips a label to the left at the right edge", () => {
-    const xs = new Float32Array([0.5]);
-    const ys = new Float32Array([0.5]);
-    const out = placeLabels({
-      ...base,
-      xs,
-      ys,
-      order: [0],
-      view: { x: 0.5 - 380 / 1000, y: 0.5, k: 1000 },
-    });
-    expect(out).toHaveLength(1);
-    expect(out[0].left).toBe(true);
+  it("con el centro desplazado, los nombres siguen a sus puntos", () => {
+    expect(placeLabels({ ...base, center: { x: 60, y: 80 } })[0]).toEqual({ i: 0, x: 60, y: 95 });
   });
 });
 
@@ -496,61 +379,6 @@ describe("searchGenres", () => {
     expect(searchGenres(d, "")).toEqual([]);
     expect(searchGenres(d, "   ")).toEqual([]);
     expect(searchGenres(d, "zzz")).toEqual([]);
-  });
-});
-
-describe("placeCard", () => {
-  const card = { w: 240, h: 180 };
-
-  it("sits to the right of the point when there is room", () => {
-    const p = placeCard(100, 200, card, SIZE);
-    expect(p.x).toBeGreaterThan(100);
-  });
-
-  it("flips left near the right edge and stays inside", () => {
-    const p = placeCard(760, 590, card, SIZE);
-    expect(p.x + card.w).toBeLessThanOrEqual(SIZE.w);
-    expect(p.x).toBeLessThan(760);
-    expect(p.y + card.h).toBeLessThanOrEqual(SIZE.h);
-  });
-
-  it("stays inside when the point is offscreen", () => {
-    const p = placeCard(-500, -500, card, SIZE);
-    expect(p.x).toBeGreaterThanOrEqual(0);
-    expect(p.y).toBeGreaterThanOrEqual(0);
-  });
-
-  /* La tarjeta del genero mide 380 px; el panel de "Para ti" le quita 372 px al mapa. */
-  it("keeps a 380 px card inside the room the panel leaves", () => {
-    const wide = { w: 380, h: 250 };
-    const room = { w: 934 - 372, h: 698 };
-    const right = placeCard(100, 300, wide, room);
-    expect(right.x).toBeGreaterThan(100);
-    expect(right.x + wide.w).toBeLessThanOrEqual(room.w);
-    const left = placeCard(400, 300, wide, room);
-    expect(left.x).toBeLessThan(400);
-    expect(left.x).toBeGreaterThanOrEqual(0);
-    expect(left.x + wide.w).toBeLessThanOrEqual(room.w);
-  });
-
-  it("goes below the point when neither side has room, above when below does not fit", () => {
-    const wide = { w: 380, h: 250 };
-    const room = { w: 562, h: 698 };
-    const below = placeCard(281, 349, wide, room, 8);
-    expect(below.y).toBeGreaterThan(349 + 8);
-    expect(below.x).toBeGreaterThanOrEqual(8);
-    expect(below.x + wide.w).toBeLessThanOrEqual(room.w - 8);
-    const above = placeCard(281, 600, wide, room, 8);
-    expect(above.y + wide.h).toBeLessThan(600 - 8);
-  });
-
-  it("flips left of the point once less than 380 px remain to its right", () => {
-    const wide = { w: 380, h: 250 };
-    const room = { w: 640, h: 698 };
-    const fits = placeCard(230, 300, wide, room);
-    expect(fits.x).toBeGreaterThan(230);
-    const flips = placeCard(400, 300, wide, room);
-    expect(flips.x + wide.w).toBeLessThanOrEqual(400);
   });
 });
 
@@ -610,28 +438,5 @@ describe("exploreGenres", () => {
     const shared = decodeMap({ ...fake(4), w: [50, 50, 40, 30], r: [[1, 2, 3], [0, 2, 3], [], []] });
     const out = exploreGenres(shared, [0, 1], 6);
     expect(out.map((x) => x.i).sort()).toEqual([2, 3]);
-  });
-});
-
-describe("withTop", () => {
-  it("appends the heaviest genres from a typed order, once each and after the priority ones", () => {
-    const order = Uint32Array.from([7, 3, 9, 1, 4]);
-    const lead = withTop([3, 5], order, 4);
-    expect(lead).toEqual([3, 5, 7, 9, 1]);
-    expect(lead.every((i) => typeof i === "number")).toBe(true);
-    expect(withTop([], order, 24)).toEqual([7, 3, 9, 1, 4]);
-  });
-});
-
-describe("placeLabels with a shifted centre", () => {
-  it("lays labels out around the given centre instead of the canvas middle", () => {
-    const xs = new Float32Array([0.5]);
-    const ys = new Float32Array([0.5]);
-    const view = { x: 0.5, y: 0.5, k: 400 };
-    const base = { order: [0], xs, ys, view, size: SIZE, measure: () => 40, radius: () => 3 };
-    const [middle] = placeLabels(base);
-    const [shifted] = placeLabels({ ...base, center: { x: SIZE.w / 2 - 150, y: SIZE.h / 2 + 30 } });
-    expect(shifted.x).toBeCloseTo(middle.x - 150);
-    expect(shifted.y).toBeCloseTo(middle.y + 30);
   });
 });

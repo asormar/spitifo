@@ -1,12 +1,10 @@
-import { readFileSync } from "node:fs";
 import { render } from "preact";
 import { act } from "preact/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AlbumMenu, ArtistMenu, ListMenu, listMenuItems } from "./Overlays.jsx";
-import { ArtistRow } from "../discover/ForYouLists.jsx";
 import { fakeDom, tap } from "../shared/fakeDom.testkit.js";
 
-/* R61: los menús de álbum, de lista y de un artista en «Para ti» usan las mismas
+/* R61: los menús de álbum, y de lista usan las mismas
    filas que los de canción, y con teclado Inicio y Fin llevan al primero y al
    último. Sin navegador: el documento falso solo sabe buscar los items. */
 vi.mock("../shared/Sheet.jsx", () => ({
@@ -16,7 +14,6 @@ vi.mock("../shared/Sheet.jsx", () => ({
 }));
 
 let dom;
-let menuBottom;
 const items = (root) => root.find((n) => n.attrs.role === "menuitem" && !n.attrs.disabled);
 const press = (menu, key) => {
   const { type, fn } = menu.listeners.keydown;
@@ -27,7 +24,6 @@ const labels = () => items(dom.root).map((b) => b.textContent.trim());
 
 beforeEach(() => {
   dom = fakeDom();
-  menuBottom = 0;
   const proto = Object.getPrototypeOf(dom.root);
   proto.querySelectorAll = function (selector) {
     return selector === "button" ? this.tags("button") : items(this);
@@ -39,7 +35,7 @@ beforeEach(() => {
     dom.document.activeElement = this;
   };
   proto.getBoundingClientRect = function () {
-    return { top: 0, height: 0, bottom: this.has("fy-menu") ? menuBottom : 100 };
+    return { top: 0, height: 0, bottom: 100 };
   };
   Object.defineProperty(proto, "dataset", { configurable: true, get() { return (this._ds ??= {}); } });
   dom.document.querySelector = () => null;
@@ -51,20 +47,12 @@ afterEach(async () => {
 });
 
 const mount = (vnode) => act(() => render(vnode, dom.root));
-const rowProps = (extra) => ({
-  row: { name: "Rosalía", because: null, genres: ["pop"], gidx: [0] },
-  data: { c: [1] },
-  listRef: { current: { getBoundingClientRect: () => ({ bottom: 100 }) } },
-  onSelect() {}, onPlay() {}, onToggleMenu() {}, onMenuPick() {}, onHide() {}, onPreview() {},
-  ...extra,
-});
 
 /* Dos teclas, en cada menú: Inicio al primero y Fin al último, también desde
    una fila intermedia. */
 const cases = {
   "álbum": () => <AlbumMenu name="Motomami" anchor={null} onClose={() => {}} onPick={() => {}} onPhoto={() => {}} />,
   "lista": () => <ListMenu name="Verano" anchor={null} onClose={() => {}} onPick={() => {}} />,
-  "artista de Para ti": () => <ArtistRow {...rowProps({ menuOpen: true })} />,
 };
 
 describe("Inicio y Fin en los menús", () => {
@@ -143,42 +131,5 @@ describe("las mismas filas que el resto", () => {
     expect(labels()).toEqual(["Cambiar foto"]);
     await act(() => tap(items(dom.root)[0]));
     expect(onPhoto).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe("el menú de un artista en «Para ti»", () => {
-  it("sigue haciendo «Buscar para descargar» y «No me interesa», con la fila de siempre", async () => {
-    const onMenuPick = vi.fn();
-    await mount(<ArtistRow {...rowProps({ menuOpen: true, onMenuPick })} />);
-    expect(labels()).toEqual(["Buscar para descargar", "No me interesa"]);
-    expect(items(dom.root).every((b) => b.has("rm__i"))).toBe(true);
-    expect(items(dom.root).map((b) => b.has("rm__i--bad"))).toEqual([false, true]);
-    await act(() => tap(items(dom.root)[0]));
-    expect(onMenuPick).toHaveBeenLastCalledWith("search");
-    await act(() => tap(items(dom.root)[1]));
-    expect(onMenuPick).toHaveBeenLastCalledWith("hide");
-  });
-
-  it("se abre hacia arriba solo si abajo no cabe", async () => {
-    menuBottom = 50;
-    await mount(<ArtistRow {...rowProps({ menuOpen: true })} />);
-    const menu = () => dom.root.find((n) => n.has("fy-menu"))[0];
-    expect(menu().dataset.up).toBeUndefined();
-    await mount(null);
-    menuBottom = 500;
-    await mount(<ArtistRow {...rowProps({ menuOpen: true })} />);
-    expect(menu().dataset.up).toBe("");
-  });
-
-  it("lleva el foco a la primera opción al abrirse", async () => {
-    await mount(<ArtistRow {...rowProps({ menuOpen: true })} />);
-    expect(dom.document.activeElement).toBe(items(dom.root)[0]);
-  });
-});
-
-describe("CSS", () => {
-  it("foryou.css ya no define las filas del menú", () => {
-    const css = readFileSync(new URL("../discover/foryou.css", import.meta.url), "utf8");
-    expect(css).not.toMatch(/\.fy-menu\s+button/);
   });
 });

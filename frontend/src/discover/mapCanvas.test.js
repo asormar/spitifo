@@ -1,47 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { decodeMap } from "./map.js";
-import { clusterLegend, createMapCanvas } from "./mapCanvas.js";
+import { createMapCanvas } from "./mapCanvas.js";
 
-/* `order` va de mas a menos peso, como en decodeMap. */
-const data = {
-  names: ["Pop", "Urbano", "Electro", "Latino", "Indie", "J-pop", "Clásica", "Metal", "Folk"],
-  c: [0, 1, 2, 3, 4, 5, 6, 0, 1],
-  w: [9, 8, 7, 6, 5, 4, 3, 2, 1],
-  order: [0, 1, 2, 3, 4, 5, 6, 7, 8],
-};
-
-describe("clusterLegend", () => {
-  it("names each color with its heaviest genre, in weight order", () => {
-    const { shown, more } = clusterLegend(data, 7);
-    expect(shown.map((r) => r.name)).toEqual([
-      "Pop",
-      "Urbano",
-      "Electro",
-      "Latino",
-      "Indie",
-      "J-pop",
-      "Clásica",
-    ]);
-    expect(shown[0]).toMatchObject({ c: 0, i: 0, w: 9 });
-    expect(more).toBe(0);
-  });
-
-  it("collapses the remaining colors into a count", () => {
-    expect(clusterLegend(data, 2)).toEqual({
-      shown: [
-        { c: 0, i: 0, name: "Pop", w: 9 },
-        { c: 1, i: 1, name: "Urbano", w: 8 },
-      ],
-      more: 5,
-    });
-  });
-
-  it("is empty without map data", () => {
-    expect(clusterLegend(undefined)).toEqual({ shown: [], more: 0 });
-    expect(clusterLegend({ names: [] })).toEqual({ shown: [], more: 0 });
-  });
-});
+const cap = (s) => s[0].toUpperCase() + s.slice(1);
 
 /* Un lienzo de mentira: eventos de verdad, sin dibujo (no hay tamano, asi que
    draw() no corre) y sin datos. */
@@ -71,7 +33,7 @@ describe("createMapCanvas · perder la captura del puntero", () => {
     vi.stubGlobal("requestAnimationFrame", () => 1);
     vi.stubGlobal("cancelAnimationFrame", () => {});
     const canvas = fakeCanvas();
-    const map = createMapCanvas({ canvas, host: {}, data: empty, onPick: vi.fn(), onAnchor: vi.fn() });
+    const map = createMapCanvas({ canvas, host: {}, data: empty, onPick: vi.fn() });
     return { canvas, map };
   }
 
@@ -133,7 +95,7 @@ describe("tocar el nombre de un genero", () => {
     });
     canvas.getContext = () => ctx;
     const onPick = vi.fn();
-    const map = createMapCanvas({ canvas, host: {}, data: real, onPick, onAnchor: () => {} });
+    const map = createMapCanvas({ canvas, host: {}, data: real, onPick });
     map.resize(SIZE.w, SIZE.h, 1);
     run();
     vi.advanceTimersByTime(1);
@@ -150,7 +112,7 @@ describe("tocar el nombre de un genero", () => {
       const t = n * 1000;
       touch(canvas, "pointerdown", x, y, t);
       touch(canvas, "pointerup", x, y, t + 50);
-      return real.names[onPick.mock.lastCall[0]] !== text;
+      return cap(real.names[onPick.mock.lastCall[0]]) !== text;
     });
     expect(wrong).toEqual([]);
   });
@@ -165,7 +127,7 @@ describe("tocar el nombre de un genero", () => {
         canvas.dispatchEvent(e);
         run();
       }
-      expect(real.names[onPick.mock.lastCall[0]]).toBe(text);
+      expect(cap(real.names[onPick.mock.lastCall[0]])).toBe(text);
       canvas.dispatchEvent(new Event("pointerleave"));
       run();
     }

@@ -2,6 +2,7 @@ import { ownedEntries, trackSlot } from "../download/albumText.js";
 import { trackState } from "../download/constants.js";
 import { needsResolve } from "../download/resolveResult.js";
 import { songIdOf } from "../shared/songId.js";
+import { isMade, ownedMade } from "../made/owned.js";
 
 /* ---------------------------------------------------------------------------
    LOGICA DE GUARDAR
@@ -29,11 +30,13 @@ export function heartState({ kind = null, full = false, saved = false, owned = f
 
 /* La fila de la biblioteca que ya es esta cancion, si la hay: por el id
    guardado (con archivo vivo, la fila es la del archivo) o por el hueco del
-   disco de iTunes. NO por titulo y artista: el corazon lleno quita la cancion
+   disco de iTunes. NO por titulo y artista (salvo las de las listas, que no
+   traen otra cosa: made/owned.js pide ademas la misma duracion): el corazon lleno quita la cancion
    y borra su archivo, y «Creep» en directo no es «Creep». Con `byKey` (el mapa
    de la biblioteca) el id se busca sin recorrer todas las filas. */
 export function ownedEntryFor(t, entries = [], savedById = null, byKey = null) {
   if (!t) return null;
+  if (isMade(t)) return ownedMade(t, entries, savedById, byKey);
   const id = songIdOf(t);
   if (id) {
     const record = savedById?.get?.(id);

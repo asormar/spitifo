@@ -22,7 +22,6 @@ function rel(file) {
 // Classes used in JSX but intentionally without a CSS rule.
 const ALLOWED_NO_CSS = new Set([
   // JS hooks / queried by code, not styled.
-  "fy-more",        // ForYou.jsx: closest(".fy-menu, .fy-more")
   "is-multi",       // progress.test.jsx asserts it; state marker on .progstack
   // Test fixtures only (no production style needed).
   "dacts",          // DetailHero.test.jsx slot placeholder
@@ -32,8 +31,6 @@ const ALLOWED_NO_CSS = new Set([
   "appop",          // ArtistPopulares section marker alongside .aps
   "cf__end",        // CoverFinder end-state wrapper; inner elements carry the layout
   "dpage--artist",  // detail page modifier (no artist-specific rule)
-  "fy-card__t--s",  // ForYou fallback title modifier; no visual spec // TODO decisión
-  "fy-gen--off",    // non-clickable genre row; layout comes from .fy-gen
   "hempty",         // home empty-state container; .hempty__note is styled
   "hfeed",          // home feed container/ref target
   "lyr__spacer",    // lyrics header grid placeholder (3rd grid column)
