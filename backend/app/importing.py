@@ -460,6 +460,16 @@ def delete_batch(batch_id: str, storage, drop_playlist_keys) -> dict:
     # Desde ya, nada suyo que espere en el trabajador se escribe (un album que
     # se esta expandiendo dejaria canciones sin lote que las borre).
     WORKER.discard_batch(batch_id)
+    try:
+        return _delete_batch(rec, storage, drop_playlist_keys)
+    except Exception:
+        # Sigue en el registro: el trabajo de sus albumes tiene que seguir.
+        WORKER._gone.discard(batch_id)
+        raise
+
+
+def _delete_batch(rec: dict, storage, drop_playlist_keys) -> dict:
+    batch_id = rec["id"]
     now = time.time()
     created = {p["id"]: p.get("updated_at", 0) for p in rec.get("playlists") or []
                if isinstance(p, dict) and isinstance(p.get("id"), str)}
@@ -820,6 +830,13 @@ def _own_book(storage) -> SavedBook:
     return fn() if fn else storage.load_saved()
 
 
+def _local_batches() -> set[str]:
+    """Lotes de este dispositivo. Una cancion copiada de otro (al tocarla) no
+    se completa aqui: si ese dispositivo borra el lote, la escritura de este
+    la resucitaria."""
+    return {b["id"] for b in REGISTRY.load()}
+
+
 def _flush_interval(storage) -> float:
     return FLUSH_EVERY_CLOUD_S if getattr(storage, "costly_writes", False) else FLUSH_EVERY_S
 
@@ -838,6 +855,10 @@ class _Backoff:
 
     def reset(self) -> None:
         self.n = 0
+
+    def maxed(self) -> bool:
+        """La ultima espera ya fue la maxima: sigue sin poder."""
+        return self.n > 0 and self._first() * (2 ** (self.n - 1)) >= BACKOFF_MAX_S
 
 
 def _meta_apply(title: str, artist: str, state: str, cand: dict | None):
@@ -1065,10 +1086,14 @@ class Worker:
         return any(p["done"] < p["total"] or p.get("albums") for p in self.progress.values())
 
     def sources_pending(self) -> bool:
-        """Hay fuentes por buscar o por escribir: el cliente sigue atento."""
-        return self.find_source is not None and (
-            bool(self.src_priority) or bool(self._pending_src)
-            or (self.background_sources and self._src_rest))
+        """Hay fuentes por buscar o por escribir: el cliente sigue atento.
+
+        Con el buscador sin poder en la espera maxima solo cuenta lo que falta
+        por escribir: el cliente no pregunta cada 6 s para siempre."""
+        if self.find_source is None:
+            return False
+        return bool(self._pending_src) or (not self._bo_src.maxed() and (
+            bool(self.src_priority) or (self.background_sources and self._src_rest)))
 
     async def _nap(self, delay: float, ev: "asyncio.Event | None") -> None:
         """Espera `delay` s, o menos si `ev` se activa (el usuario hizo algo)."""
@@ -1088,9 +1113,10 @@ class Worker:
             return
         self._resumed = True
         counts: dict[str, list[int]] = {}
+        mine = _local_batches()
         for s in book.songs.values():
             b = (s.imp or {}).get("batch")
-            if s.deleted or not b or b in self._gone:
+            if s.deleted or not b or b in self._gone or b not in mine:
                 continue
             c = counts.setdefault(b, [0, 0])
             c[0] += 1
@@ -1107,16 +1133,19 @@ class Worker:
     def _todo(self, book: SavedBook, limit: int) -> list[SavedSong]:
         out: list[SavedSong] = []
         seen: set[str] = set()
+        mine = _local_batches()
         for sid in list(self.priority):
             s = book.songs.get(sid)
             self.priority.pop(sid, None)
-            if s and not s.deleted and s.imp and s.imp.get("meta") == "pending":
+            if s and not s.deleted and s.imp and s.imp.get("meta") == "pending" \
+                    and s.imp.get("batch") in mine and sid not in self._pending:
                 out.append(s)
                 seen.add(sid)
             if len(out) >= limit:
                 return out
         pend = [s for s in book.songs.values()
                 if not s.deleted and s.imp and s.imp.get("meta") == "pending"
+                and s.imp.get("batch") in mine
                 and s.id not in seen and s.id not in self._pending]
         pend.sort(key=lambda s: -s.added_at)
         return out + pend[:limit - len(out)]
@@ -1132,7 +1161,11 @@ class Worker:
                     todo = self._todo(book, DEEZER_CONCURRENCY * 4)
                     albums_done = await self._albums(storage)
                     if not todo and not albums_done:
-                        await self._flush(storage, force=True)
+                        # Se termina: se escribe ya lo de datos. Las fuentes
+                        # solas esperan su turno (no se vuelca el libro entero
+                        # cada vez que el usuario se desplaza).
+                        await self._flush(storage, force=bool(
+                            self._pending or self._new_songs or self._staged_albums))
                         for p in self.progress.values():
                             p["done"] = p["total"]
                         self.offline = False
@@ -1160,8 +1193,8 @@ class Worker:
 
     def _digest(self, todo: list[SavedSong], results: list) -> None:
         """Mira lo que dio cada cancion. Si algo fallo, levanta el primer error
-        (el bucle se pausa); una cancion que falla mientras las demas salen
-        bien, o por algo que no es de red, se cuenta y se deja «sin datos» al
+        (el bucle se pausa); una cancion que falla por algo que no es de red
+        (nunca `Offline`, `Busy` incluido) se cuenta y se deja «sin datos» al
         tercer intento, para que no bloquee a las demas."""
         failed = [(s, r) for s, r in zip(todo, results) if isinstance(r, BaseException)]
         for s, r in zip(todo, results):
@@ -1169,9 +1202,8 @@ class Worker:
                 self._fails.pop(s.id, None)
         if not failed:
             return
-        worked = len(results) > len(failed)
         for s, r in failed:
-            if worked or not isinstance(r, Offline):
+            if not isinstance(r, Offline):
                 n = self._fails[s.id] = self._fails.get(s.id, 0) + 1
                 if n >= MAX_SONG_FAILS:
                     log.warning("no se pudo completar %s (%s): se deja sin datos", s.id, r)
@@ -1182,7 +1214,7 @@ class Worker:
     async def _pause(self, storage, exc: Exception) -> None:
         """Un fallo pasajero: se escribe lo que haya y se espera cada vez mas."""
         if isinstance(exc, Offline):
-            self.offline = True
+            self.offline = not isinstance(exc, Busy)   # Busy: hay red
             log.info("el completado de importaciones espera: %s", exc)
         else:
             log.warning("el completado de importaciones fallo, se reintenta: %r", exc,
@@ -1369,12 +1401,14 @@ class Worker:
     # -- fuentes ----------------------------------------------------------
     async def _pick_sources(self, storage, busy: set[str]) -> list[tuple[SavedSong, bool]]:
         picked: list[tuple[SavedSong, bool]] = []
+        mine = _local_batches()
         if self.src_priority:
             book = await asyncio.to_thread(_own_book, storage)
             for sid in list(self.src_priority):
                 self.src_priority.pop(sid, None)
                 s = book.songs.get(sid)
                 if s and not s.deleted and s.imp and s.imp.get("src") == "pending" \
+                        and s.imp.get("batch") in mine \
                         and not s.imp.get("stream") and sid not in busy \
                         and sid not in self._pending_src:
                     picked.append((s, True))
@@ -1389,7 +1423,7 @@ class Worker:
             book = await asyncio.to_thread(_own_book, storage)
             rest = [s for s in book.songs.values()
                     if not s.deleted and s.imp and s.imp.get("src") == "pending"
-                    and not s.imp.get("stream")
+                    and s.imp.get("batch") in mine and not s.imp.get("stream")
                     and s.imp.get("meta") != "pending" and s.id not in busy
                     and s.id not in self._pending_src]
             rest.sort(key=lambda s: -s.added_at)
@@ -1424,6 +1458,8 @@ class Worker:
         async def one(song: SavedSong, priority: bool) -> None:
             async with sem:
                 try:
+                    if (song.imp or {}).get("batch") in self._gone:
+                        return               # su lote se borro mientras esperaba
                     await find_stream(song.id, self.storage_fn(), priority=priority,
                                       background=True, song=song)
                 except Offline as exc:  # sin red o YouTube ocupado: se espera
@@ -1449,13 +1485,13 @@ class Worker:
                         self.background_sources and self._src_rest and not self.running())
                     if self.find_source is None or idle:
                         if self._pending_src and self.storage_fn:
-                            await self._flush(self.storage_fn(), force=True)
+                            await self._flush(self.storage_fn())
                         await asyncio.sleep(1)
                         continue
                     storage = self.storage_fn()
                     picked = await self._pick_sources(storage, busy)
                     if not picked:
-                        await self._flush(storage, force=True)
+                        await self._flush(storage)
                         await asyncio.sleep(1)
                         continue
                     tasks = []
@@ -1507,6 +1543,8 @@ async def find_stream(sid: str, storage, *, priority: bool, background: bool = F
         if song.imp.get("src") != "ok":
             WORKER.stage_source(sid, _heal_source)
         return song.imp["stream"]
+    if song.imp.get("src") == "none":    # ya se busco y no esta: no se repite
+        return None
     if WORKER.find_source is None:
         raise SourceUnavailable("el buscador de fuentes no esta listo")
     found = await WORKER.find_source(song, priority)
@@ -1534,6 +1572,7 @@ async def find_stream(sid: str, storage, *, priority: bool, background: bool = F
         log.warning("no se pudo guardar la fuente de %s: %s", sid, exc)
         return found or None
     WORKER._bump(sid)
+    WORKER._src_queue = deque(q for q in WORKER._src_queue if q.id != sid)
     return found or None
 
 

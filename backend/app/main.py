@@ -4081,11 +4081,12 @@ async def import_status(request: Request):
     worker = importing.WORKER
     if any(p["done"] < p["total"] or p.get("albums") for p in worker.progress.values()):
         _import_worker()
+    rev = worker.rev    # antes que los ids: lo que cambie en medio vuelve en la proxima
     ids = worker.changed_since(since, epoch) if since >= 0 else []
     if ids is None:
         # Otro arranque: el trabajador tiene que volver a ponerse en marcha.
         _import_worker()
-    payload = {"rev": worker.rev, "epoch": worker.epoch,
+    payload = {"rev": rev, "epoch": worker.epoch,
                "running": worker.running(), "sources": worker.sources_pending(),
                "offline": worker.offline,
                "batches": _import_batches_payload(worker)}
@@ -4213,7 +4214,7 @@ async def import_stream(request: Request):
     _import_worker()
     try:
         found = await importing.find_stream(sid, get_storage(), priority=True)
-    except importing.SourceUnavailable:
+    except (importing.SourceUnavailable, importing.Busy):
         # No es «no encontrada»: ahora no se pudo buscar y se puede reintentar.
         return JSONResponse({"detail": "no se pudo buscar ahora", "code": "busy"},
                             status_code=503)

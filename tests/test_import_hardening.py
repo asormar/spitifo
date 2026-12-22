@@ -211,7 +211,11 @@ def test_2_muchas_fuentes_son_pocas_escrituras_con_nube(tmp_path, monkeypatch):
     try:
         with TestClient(create_app()) as c:
             _commit(c, _csv_zip(40))
-            _wait(c, lambda s: not s["running"] and not s["sources"], timeout=20)
+            _wait(c, lambda s: not s["running"], timeout=20)
+            time.sleep(1.5)
+            # Las fuentes esperan su turno (30 s con nube): se deja pasar.
+            importing.WORKER._last_flush -= 31
+            _wait(c, lambda s: not s["sources"], timeout=20)
             songs = _saved(c)
             assert len(songs) == 40
             assert all(s["imp"]["stream"] == "yt:abcdefghijk" for s in songs.values())
@@ -532,3 +536,215 @@ def test_14_la_entrada_se_devuelve_sin_copiarla():
         got = im._read_entry(zf, info, im._Budget())
     assert isinstance(got, bytearray)                      # sin `bytes(out)`
     assert len(im.parse_upload("x.zip", buf.getvalue()).likes) == 1
+
+
+# ======================== segunda revision (hallazgos 1-10) ========================
+def _own(tmp_path, monkeypatch, costly=True, n=3, batch="b1", meta="ok"):
+    """Worker + almacen propio con `n` canciones del lote `batch` (registrado)."""
+    w = _worker_with(tmp_path, monkeypatch)
+    root = tmp_path / "lib"
+    root.mkdir()
+    st = _CountStorage(root, costly)
+    ids = _seed(st, n)
+
+    def fix(b):
+        for sid in ids:
+            cur = b.songs[sid]
+            b.upsert(importing.replace(cur, imp={**cur.imp, "batch": batch, "meta": meta}))
+    st.save_saved(fix)
+    st.writes = 0
+    importing.REGISTRY.change(lambda bs: bs.append({"id": batch, "service": "spotify"}))
+    return w, st, ids
+
+
+async def _stop(w):
+    for t in (w.task, w.src_task):
+        t.cancel()
+        try:
+            await t
+        except asyncio.CancelledError:
+            pass
+
+
+def test_r1_priorizar_fuentes_no_fuerza_el_volcado_con_nube(tmp_path, monkeypatch):
+    w, st, ids = _own(tmp_path, monkeypatch)
+    monkeypatch.setattr(importing, "WORKER", w)
+    monkeypatch.setattr(importing, "SRC_PAUSE_S", 0.0)
+    monkeypatch.setattr(importing, "SRC_PAUSE_PRIORITY_S", 0.0)
+
+    async def finder(song, priority):
+        return "yt:abcdefghijk"
+
+    async def go():
+        w.ensure(lambda: st, finder)
+        for _ in range(4):                       # el usuario recorre la lista
+            w.prioritize(ids, sources=True)
+            await asyncio.sleep(0.6)
+        assert st.writes == 0 and len(w._pending_src) == 3   # esperan su turno
+        w._last_flush -= 31
+        await asyncio.sleep(1.5)
+        got = (st.writes, len(w._pending_src))
+        await _stop(w)
+        return got
+
+    assert asyncio.run(go()) == (1, 0)
+
+
+def test_r1_reproducir_si_guarda_al_momento_solo_esa_fuente(tmp_path, monkeypatch):
+    w, st, ids = _own(tmp_path, monkeypatch)
+    monkeypatch.setattr(importing, "WORKER", w)
+
+    async def finder(song, priority):
+        return "yt:abcdefghijk"
+    w.find_source = finder
+    assert asyncio.run(importing.find_stream(ids[0], st, priority=True)) == "yt:abcdefghijk"
+    assert st.writes == 1
+    book = st.load_saved()
+    assert book.songs[ids[0]].imp["stream"] and not book.songs[ids[1]].imp.get("stream")
+
+
+def test_r2_la_red_intermitente_no_deja_canciones_sin_datos(tmp_path, monkeypatch):
+    w, st, ids = _own(tmp_path, monkeypatch, meta="pending")
+    songs = list(st.load_saved().songs.values())[:2]
+    for _ in range(6):                           # una sale bien, la otra falla por red
+        for err in (Offline("corte"), Busy("5xx")):
+            with pytest.raises(Offline):
+                w._digest(songs, [None, err])
+    assert w._pending == {} and w._fails == {}
+    for _ in range(3):                           # un error de formato propio si cuenta
+        with pytest.raises(ValueError):
+            w._digest(songs, [None, ValueError("rara")])
+    assert songs[1].id in w._pending
+
+
+def test_r3_si_borrar_falla_el_lote_no_queda_en_gone(tmp_path, monkeypatch):
+    w, st, _ = _own(tmp_path, monkeypatch, batch="b9")
+    monkeypatch.setattr(importing, "WORKER", w)
+    importing.REGISTRY.change(lambda bs: bs[0].update(albums=[{"state": "pending"}]))
+
+    def boom(change):
+        raise OSError("sin red")
+    monkeypatch.setattr(st, "save_saved", boom)
+    with pytest.raises(OSError):
+        importing.delete_batch("b9", st, lambda *a: None)
+    assert "b9" not in w._gone                   # sus albumes siguen su curso
+    assert any(b["id"] == "b9" for b in importing.REGISTRY.load())
+
+
+def test_r4_busy_no_es_sin_conexion(tmp_path, monkeypatch):
+    monkeypatch.setattr(importing, "BACKOFF_FIRST_S", 0.01)
+    w = _worker_with(tmp_path, monkeypatch)
+    asyncio.run(w._pause(None, Busy("limita")))
+    assert w.offline is False
+    asyncio.run(w._pause(None, Offline("sin red")))
+    assert w.offline is True
+    asyncio.run(w._pause(None, Busy("limita")))   # volvio la red
+    assert w.offline is False
+
+
+def test_r4_el_stream_con_busy_responde_busy(device):
+    c, _, finder, _ = device
+    sid = _commit(c, albums=False)["songs"][0]["id"]
+    finder.mode = Busy("limita")
+    r = c.get(f"/api/import/stream/{sid[4:]}", follow_redirects=False)
+    assert r.status_code == 503 and r.json()["code"] == "busy"
+
+
+def test_r5_el_rev_no_incluye_lo_que_cambia_a_mitad(device, monkeypatch):
+    c, _, _, _ = device
+    w = importing.WORKER
+    st0 = c.get("/api/import/status").json()
+    real = w.changed_since
+
+    def racing(rev, epoch=None):
+        out = real(rev, epoch)
+        w._bump("imp:zz")                         # cambia justo despues de calcular los ids
+        return out
+    monkeypatch.setattr(w, "changed_since", racing)
+    st = c.get("/api/import/status", params={"since": st0["rev"], "epoch": st0["epoch"]}).json()
+    assert st["rev"] < w.changed["imp:zz"]
+    assert "imp:zz" in real(st["rev"])            # la proxima vez se manda
+
+
+def test_r6_una_no_encontrada_no_se_vuelve_a_buscar(device):
+    c, _, finder, _ = device
+    sid = _commit(c, albums=False)["songs"][0]["id"]
+    _wait(c, lambda s: not s["sources"], timeout=15)    # el buscador no halla nada: src none
+    assert _saved(c)[sid]["imp"]["src"] == "none"
+    n = len(finder.calls)
+    for _ in range(2):
+        r = c.get(f"/api/import/stream/{sid[4:]}", follow_redirects=False)
+        assert r.status_code == 404 and r.json()["code"] == "not_found"
+    assert len(finder.calls) == n
+
+
+def test_r7_no_se_busca_de_un_lote_borrado_ni_de_una_ya_tocada(tmp_path, monkeypatch):
+    w, st, ids = _own(tmp_path, monkeypatch)
+    monkeypatch.setattr(importing, "WORKER", w)
+    calls = []
+
+    async def finder(song, priority):
+        calls.append(song.id)
+        return "yt:abcdefghijk"
+
+    async def go():
+        w._gone.add("b1")                         # el lote se esta borrando
+        w.ensure(lambda: st, finder)
+        w.prioritize(ids, sources=True)
+        await asyncio.sleep(1.5)
+        await _stop(w)
+    asyncio.run(go())
+    assert calls == []
+    # Al tocar una cancion, sale de la cola de fondo (su foto ya no vale).
+    w.find_source = finder
+    w._src_queue = importing.deque(st.load_saved().songs.values())
+    asyncio.run(importing.find_stream(ids[0], st, priority=True))
+    assert ids[0] not in {s.id for s in w._src_queue} and len(w._src_queue) == 2
+
+
+def test_r8_la_prioritaria_que_espera_volcado_no_se_repite(tmp_path, monkeypatch):
+    w, st, ids = _own(tmp_path, monkeypatch, meta="pending")
+    book = st.load_saved()
+    w._pending[ids[0]] = importing._meta_apply("", "", "none", None)
+    w.priority[ids[0]] = None
+    got = {s.id for s in w._todo(book, 10)}
+    assert ids[0] not in got and got == set(ids[1:])
+
+
+def test_r9_una_copia_de_otro_dispositivo_no_se_completa_aqui(tmp_path, monkeypatch):
+    w, st, ids = _own(tmp_path, monkeypatch, batch="bajeno", meta="pending")  # sin registrar aqui
+    importing.REGISTRY.change(lambda bs: bs.clear())
+    book = st.load_saved()
+    w.priority[ids[0]] = None
+    assert w._todo(book, 10) == []
+    w.src_priority[ids[0]] = None
+    w.background_sources = True
+
+    def meta_ok(b):
+        for sid in ids:
+            b.upsert(importing.replace(b.songs[sid], imp={**b.songs[sid].imp, "meta": "ok"}))
+    st.save_saved(meta_ok)
+    assert asyncio.run(w._pick_sources(st, set())) == []
+    w._resumed = False
+    w._resume(st.load_saved())
+    assert w.progress == {}                       # ni un progreso de un lote ajeno
+    # Con el lote registrado aqui, si se hace.
+    importing.REGISTRY.change(lambda bs: bs.append({"id": "bajeno", "service": "spotify"}))
+    w._src_queue_at = float("-inf")
+    assert len(asyncio.run(w._pick_sources(st, set()))) == importing.SOURCE_CONCURRENCY
+
+
+def test_r10_el_sondeo_para_con_el_buscador_en_su_espera_maxima():
+    w = importing.Worker()
+    w.find_source = lambda *a: None
+    assert w.sources_pending()
+    w._bo_src.next()
+    assert w.sources_pending()                    # una primera espera: aun se mira
+    for _ in range(12):
+        w._bo_src.next()
+    assert not w.sources_pending()                # YouTube sigue sin poder: no se pregunta
+    w._pending_src["imp:x"] = lambda s: s
+    assert w.sources_pending()                    # pero lo que falta por escribir si cuenta
+    w._pending_src.clear()
+    w.poke_sources()                              # «Buscarlas otra vez» lo reactiva
+    assert w.sources_pending()
