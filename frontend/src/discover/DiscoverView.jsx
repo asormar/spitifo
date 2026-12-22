@@ -74,7 +74,7 @@ export default function DiscoverView({ active = true }) {
     case "genres":
       return <section className="listen" aria-label="Todos los géneros"><AllGenres map={map} /></section>;
     case undefined:
-      return <section className="listen" aria-label="Descubrir"><DiscoverHome map={map} /></section>;
+      return <section className="listen" aria-label="Descubrir"><DiscoverHome map={map} active={active} /></section>;
     default:
       return <PageHost view={page} tab="discover" active={active} />;
   }

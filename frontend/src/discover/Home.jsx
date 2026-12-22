@@ -35,6 +35,8 @@ const NEAR = 6;
 const ARTISTS = 12;
 /* Los artistas que hacen falta para recomendar otros (en el servidor, igual). */
 const NEED = 5;
+/* Lo que se espera a tus generos antes de ofrecer los conocidos. */
+const PATIENCE_MS = 2500;
 
 /* El boton rosa de un genero: pide su lista y la pone a sonar. */
 function PlayGenre({ name, className, size, disabled }) {
@@ -123,7 +125,7 @@ function Artists({ rec }) {
   );
 }
 
-export default function DiscoverHome({ map }) {
+export default function DiscoverHome({ map, active = true }) {
   const pc = usePc();
   const online = useOnline();
   const nav = useNav();
@@ -136,8 +138,18 @@ export default function DiscoverHome({ map }) {
   );
   const own = useMemo(() => new Set(mine.map((g) => g.i)), [mine]);
   const near = useMemo(() => (data && own.size ? exploreGenres(data, [...own], NEAR) : []), [data, own]);
-  /* Sin escuchas no hay generos propios: se ofrecen seis conocidos. */
-  const starting = !mine.length && !rec.status.running && (rec.ready || rec.error);
+  /* Sin escuchas no hay generos propios: se ofrecen seis conocidos. Tambien si
+     se estan calculando y tardan; entonces se quedan hasta que salgas de
+     Descubrir, para que nada cambie bajo el dedo. */
+  const [late, setLate] = useState(false);
+  const pending = !mine.length && !late;
+  useEffect(() => {
+    if (!active) setLate(false);
+    if (!active || !pending) return undefined;
+    const timer = setTimeout(() => setLate(true), PATIENCE_MS);
+    return () => clearTimeout(timer);
+  }, [active, pending]);
+  const starting = late || (!mine.length && !rec.status.running && (rec.ready || rec.error));
   const tiles = starting ? START.map((name) => ({ name, i: find(name) })) : mine.slice(0, TILES);
   const waiting = (!data && !map.error) || (!mine.length && !starting);
   const openGenre = (name) => nav.open({ type: "genre", id: name });

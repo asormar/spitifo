@@ -85,6 +85,29 @@ describe("la portada", () => {
     expect(root.textContent).not.toContain("Empieza por un género");
     expect(root.tags("button").some((b) => b.has("dtile"))).toBe(false);
   });
+  it("si tus géneros tardan ofrece los conocidos, y no los cambia mientras miras", async () => {
+    vi.useFakeTimers();
+    try {
+      const { genres } = w.reco;
+      w.reco = { ...w.reco, genres: [], status: { running: true } };
+      const paint = async (active, ms) => {
+        await act(() => render(<DiscoverView active={active} />, root));
+        await act(() => vi.advanceTimersByTimeAsync(ms));
+      };
+      await paint(true, 2000);
+      expect(root.textContent).not.toContain("Empieza por un género");
+      await paint(true, 1000);
+      expect(root.textContent).toContain("Empieza por un género");
+      w.reco = { ...w.reco, genres };
+      await paint(true, 0);
+      expect(root.textContent).toContain("Empieza por un género");
+      await paint(false, 0);
+      await paint(true, 0);
+      expect(root.textContent).toContain("Tus géneros");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it("abrir el mapa empieza sin género elegido", async () => {
     mapSpot.sel = 3;
     await mount();
