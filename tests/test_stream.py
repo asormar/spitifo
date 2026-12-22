@@ -929,3 +929,22 @@ def test_un_403_de_un_visitor_anterior_no_tira_el_actual(monkeypatch):
     assert stream.discard_visitor(viejo)
     assert stream.cached_visitor() == "bueno"
     assert asyncio.run(stream.resolve(URL)) is nuevo
+
+
+def test_info_dice_el_formato_ya_resuelto_sin_salir_a_la_red(api, monkeypatch):
+    async def nunca(*a, **k):
+        raise AssertionError("info no puede resolver")
+    monkeypatch.setattr(stream, "resolve", nunca)
+    assert api.get("/api/stream/info", params={"url": URL}).json() == {}
+
+    crudo = {**format_info(), "acodec": "opus", "tbr": 129.4}
+    stream._cache[VID] = stream._from_info(crudo, "fast")
+    assert api.get("/api/stream/info", params={"url": URL}).json() == {
+        "codec": "opus", "ext": "webm", "bitrate": 129.4, "size": TOTAL, "duration": 180.0}
+    # Otra calidad es otra resolucion.
+    assert api.get("/api/stream/info", params={"url": URL, "quality": "saver"}).json() == {}
+
+
+def test_info_sin_codec_ni_bitrate_no_inventa():
+    info = stream._from_info(format_info(), "full")
+    assert info.codec is None and info.bitrate is None

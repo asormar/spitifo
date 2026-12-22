@@ -2611,6 +2611,22 @@ async def stream_audio(request: Request):
                              headers=_range_headers(start, end, partial, up.total))
 
 
+async def stream_info(request: Request):
+    """GET /api/stream/info?url=&quality=: formato de lo que ya esta sonando.
+
+    Solo mira lo que el reproductor resolvio (memoria): nunca sale a la red ni
+    compite con el audio. Sin nada resuelto, `{}`.
+    """
+    url = _query_str(request, "url", required=True, min_length=1, max_length=500)
+    from . import stream as stream_mod
+    info = stream_mod.known(url, **_stream_quality_opts(
+        _query_str(request, "quality", default=None, max_length=16)))
+    if info is None:
+        return JSONResponse({})
+    return JSONResponse({"codec": info.codec, "ext": info.ext, "bitrate": info.bitrate,
+                         "size": info.filesize, "duration": info.duration})
+
+
 async def stream_prepare(request: Request):
     """POST /api/stream/prepare: adelanta la resolucion, contesta 202 ya."""
     body = await _json_body(request)
@@ -5627,6 +5643,7 @@ routes = [
     Route("/api/silence", silence_route),
     Route("/api/stream", stream_audio),
     Route("/api/stream/prepare", stream_prepare, methods=["POST"]),
+    Route("/api/stream/info", stream_info),
     Route("/api/prefetch", prefetch, methods=["POST"]),
     Route("/api/covers/missing", covers_missing),
     Route("/api/covers/candidates", covers_candidates),

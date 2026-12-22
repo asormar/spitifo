@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fileFacts, queueNote, readReco, relatedTo, sourceCaption, splitMeta } from "./nowInfo.js";
+import { fileFacts, queueNote, readReco, relatedTo, sourceCaption, splitMeta, streamAsk, streamFacts } from "./nowInfo.js";
 
 const track = { kind: "library", meta: "Nick Cave · Skeleton Tree" };
 const head = "Sonando desde";
@@ -301,5 +301,57 @@ describe("readReco", () => {
       })
     ).toBeNull();
     expect(readReco(null)).toBeNull();
+  });
+});
+
+describe("streamFacts: los datos de una cancion en streaming", () => {
+  const now = new Date(2026, 11, 22);
+  const result = {
+    source: "itunes", title: "Tema", artist: "Alguien", album: "Disco", year: "2019", duration_s: 215.4,
+    extra: { genre: "Pop", track_number: 3, track_count: 12, collection_id: 77, channel: "Alguien - Topic",
+      real_title: "Tema (Audio oficial)", webpage_url: "https://www.youtube.com/watch?v=abcdefghijk" },
+  };
+  const track = { key: "k", sid: "yt:abcdefghijk", kind: "stream", title: "Tema", src: "/api/stream?url=x&quality=high", result };
+  const of = (rows) => Object.fromEntries(rows.map((r) => [r.k, r.v]));
+
+  it("sin pedir nada ya dice lo que trae el resultado", () => {
+    expect(of(streamFacts(track, { now }))).toEqual({
+      Álbum: "Disco", Pista: "3 de 12", Género: "Pop", Duración: "3:35", Datos: "iTunes",
+      Canal: "Alguien - Topic", Vídeo: "Tema (Audio oficial)", Año: "2019",
+    });
+  });
+
+  it("el formato y las escuchas se suman cuando se saben", () => {
+    const audio = { codec: "opus", ext: "webm", bitrate: 129.4, size: 3.4 * 1024 * 1024 };
+    const rows = streamFacts(track, { now, audio, plays: 2 });
+    expect(rows.at(-1)).toEqual({ k: "Audio", v: "Opus · 129 kb/s · 3.4 MB" });
+    expect(of(rows).Escuchada).toBe("2 reproducciones");
+    expect(of(streamFacts(track, { audio: { codec: "mp4a.40.2", ext: "m4a" } })).Audio).toBe("AAC");
+  });
+
+  it("una guardada usa su registro y el año del disco cuando llega", () => {
+    const song = { title: "Tema", album: "Disco", duration: 200, added_at: new Date(2026, 10, 7).getTime() / 1000,
+      itunes: { track_id: 5, collection_id: 77, track_no: 4 }, imp: { svc: "spotify" } };
+    const saved = { ...track, result: { source: "ytdlp", title: "Tema", extra: {} } };
+    expect(of(streamFacts(saved, { song, album: { year: "2020" }, now }))).toEqual({
+      Álbum: "Disco", Pista: "4", Duración: "3:20", "Traída de": "Spotify", Datos: "iTunes",
+      Guardada: "el 7 de noviembre", Año: "2020",
+    });
+  });
+
+  it("lo que no se sabe no se pinta", () => {
+    expect(streamFacts({ kind: "stream", title: "X" })).toEqual([]);
+    expect(streamFacts(null)).toEqual([]);
+  });
+
+  it("pregunta por la misma calidad que suena, y por el disco solo si falta el año", () => {
+    expect(streamAsk(track)).toEqual({
+      audio: "/stream/info?url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3Dabcdefghijk&quality=high", album: null,
+    });
+    const song = { itunes: { collection_id: 77 }, imp: { stream: "yt:abcdefghijk" } };
+    expect(streamAsk({ sid: "imp:x", src: "/api/import/stream/x" }, song)).toEqual({
+      audio: "/stream/info?url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3Dabcdefghijk", album: "/album/77",
+    });
+    expect(streamAsk({ sid: "ia:x/y.mp3", result: { extra: {} } })).toEqual({ audio: null, album: null });
   });
 });

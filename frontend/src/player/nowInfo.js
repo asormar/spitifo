@@ -109,6 +109,63 @@ export function fileFacts(entry, { plays = 0, storage = "", now = new Date(), fu
   return rows;
 }
 
+/* --- Ficha de una cancion en streaming --------------------------------------- */
+
+const CODECS = [[/^opus/i, "Opus"], [/^mp4a|^aac/i, "AAC"], [/^vorbis/i, "Vorbis"], [/^mp3/i, "MP3"], [/^flac/i, "FLAC"]];
+const codecName = (raw) => CODECS.find(([re]) => re.test(raw || ""))?.[1] || String(raw || "").toUpperCase();
+
+/* El servicio del que vino una cancion importada (T115). */
+const IMPORTED = { spotify: "Spotify", youtube: "YouTube Music", apple: "Apple Music" };
+
+/* Las filas de una pista en streaming, con la misma regla que fileFacts: lo
+   que falta se omite. Todo sale de lo que la pista ya trae; `audio`
+   (GET /api/stream/info, lo que el reproductor ya resolvio) y `album` (el año
+   del disco) llegan despues y van al final, para que nada salte al llegar. */
+export function streamFacts(track, { song = null, audio = null, album = null, plays = 0, now = new Date() } = {}) {
+  if (!track) return [];
+  const t = track.result || {};
+  const x = t.extra || {};
+  const rows = [];
+  const add = (k, v) => v && rows.push({ k, v: String(v) });
+  const title = song?.title || t.title || track.title;
+  const disc = song?.album || t.album;
+  if (disc && disc !== title) add("Álbum", disc);
+  const n = song?.itunes?.track_no ?? x.track_number;
+  const of = song?.itunes?.track_count ?? x.track_count;
+  if (n > 0) add("Pista", of >= n ? `${n} de ${of}` : n);
+  add("Género", x.genre);
+  const secs = song?.duration || t.duration_s || track.duration || audio?.duration;
+  if (secs > 0) add("Duración", clock(Math.round(secs)));
+  add("Traída de", IMPORTED[song?.imp?.svc]);
+  if (t.source === "itunes" || song?.itunes?.track_id) add("Datos", "iTunes");
+  add("Canal", x.channel);
+  if (x.real_title && fold(x.real_title) !== fold(title)) add("Vídeo", x.real_title);
+  add("Guardada", downloadedOn(song?.added_at, now));
+  if (plays > 0) add("Escuchada", plural(plays, "reproducción", "reproducciones"));
+  add("Año", t.year || album?.year);
+  const mb = audio?.size > 0 ? audio.size / (1024 * 1024) : x.size_mb;
+  add("Audio", [
+    codecName(audio?.codec || audio?.ext || x.format),
+    audio?.bitrate > 0 ? `${Math.round(audio.bitrate)} kb/s` : "",
+    mb > 0 ? fmtSize(mb) : "",
+  ].filter(Boolean).join(" · "));
+  return rows;
+}
+
+/* Que preguntar para completar la ficha, o null: el formato que suena (la
+   misma URL y calidad que /api/stream) y el disco de una guardada sin año. */
+export function streamAsk(track, song = null) {
+  const id = track?.sid?.startsWith("yt:") ? track.sid.slice(3)
+    : song?.imp?.stream?.startsWith("yt:") ? song.imp.stream.slice(3) : null;
+  const url = id ? `https://www.youtube.com/watch?v=${id}` : track?.result?.extra?.webpage_url;
+  const quality = /[?&]quality=(\w+)/.exec(track?.src || "")?.[1];
+  const disc = song?.itunes?.collection_id ?? track?.result?.extra?.collection_id;
+  return {
+    audio: url ? `/stream/info?url=${encodeURIComponent(url)}${quality ? `&quality=${quality}` : ""}` : null,
+    album: disc && !track?.result?.year ? `/album/${disc}` : null,
+  };
+}
+
 /* --- Si te gusta, prueba ---------------------------------------------------- */
 
 /* La foto de "Para ti" que Descubrir dejo en el dispositivo

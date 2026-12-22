@@ -18,7 +18,7 @@ import { useEngine } from "./useEngine.js";
 import { useVideoHost } from "./videoStore.js";
 import { Controls } from "./controls.jsx";
 import Scrub from "./Scrub.jsx";
-import NowCards, { FichaCard } from "./NowCards.jsx";
+import NowCards, { FichaCard, StreamCard } from "./NowCards.jsx";
 import LyricsView, { LyricsCard } from "../lyrics/LyricsView.jsx";
 import { sourceCaption, splitMeta } from "./nowInfo.js";
 import { npLinks } from "./npLinks.js";
@@ -354,20 +354,7 @@ export default function NowPlaying({ mode, onClose, onReveal, onWide, onGo }) {
         ) : ficha?.note ? (
           <p className="lnote np__lnote">{ficha.note}</p>
         ) : ficha ? (
-          <section className="ncard" aria-label="Datos del audio">
-            <h3 className="ncard__h">Datos del audio</h3>
-            <p className="ncard__p">{ficha.where}</p>
-            <p className="ncard__p">{ficha.saved}</p>
-            {ficha.link && (
-              <button
-                type="button"
-                className="ncard__go"
-                onClick={() => onReveal(track.sid || track.key)}
-              >
-                Ver en tu biblioteca
-              </button>
-            )}
-          </section>
+          <StreamCard track={track} ficha={ficha} onReveal={onReveal} />
         ) : null}
         <button type="button" className="np__back" onClick={() => panel.show(0)}>
           Volver a la portada

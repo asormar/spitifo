@@ -100,6 +100,9 @@ class StreamInfo:
     path: str
     #: El visitor_data con que se resolvio (None por el camino completo).
     visitor: str | None = None
+    #: Para la pestana Datos: codec del formato y kb/s medios, si se saben.
+    codec: str | None = None
+    bitrate: float | None = None
 
 
 # ---------------------------------------------------------------- visitor data
@@ -593,6 +596,8 @@ def _from_info(info: dict, path: str) -> StreamInfo:
     filesize = int(size) if isinstance(size, (int, float)) and size > 0 else None
     dur = info.get("duration")
     duration = float(dur) if isinstance(dur, (int, float)) and not isinstance(dur, bool) else None
+    rate = info.get("tbr") or info.get("abr")
+    codec = info.get("acodec")
     return StreamInfo(
         url=url,
         headers={str(k): str(v) for k, v in (info.get("http_headers") or {}).items()},
@@ -602,6 +607,8 @@ def _from_info(info: dict, path: str) -> StreamInfo:
         duration=duration,
         expires_at=expires_of(url),
         path=path,
+        codec=codec if isinstance(codec, str) and codec not in ("none", "unknown") else None,
+        bitrate=float(rate) if isinstance(rate, (int, float)) and rate > 0 else None,
     )
 
 
@@ -616,6 +623,12 @@ def cache_key(video_key: str, quality: str | None = None) -> str:
     """Dos calidades del mismo video son dos resoluciones: no se pisa una a
     otra. `auto` comparte la clave sin calidad, que es la que siempre hubo."""
     return video_key if quality in (None, QUALITY_AUTO) else f"{video_key}:{quality}"
+
+
+def known(url: str, quality: str | None = None) -> StreamInfo | None:
+    """Lo ya resuelto de un video, aunque su URL haya vencido. Nunca resuelve."""
+    with _lock:
+        return _cache.get(cache_key(video_id(url) or url, quality))
 
 
 def fresh_for(video_key: str, older_than: float,
