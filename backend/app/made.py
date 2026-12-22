@@ -34,7 +34,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 
-from .artistinfo import fold, shared_musicbrainz, split_artists
+from .artistinfo import MB_RETRY_S, fold, shared_musicbrainz, split_artists
 from .importing import Busy, Offline, RateLimiter, _read_json, _write_json
 from .made_book import MadeBook
 from .models import Track
@@ -49,6 +49,7 @@ CAA = "https://coverartarchive.org"
 LB_WINDOW_S, LB_MAX, LB_MAX_BACKGROUND = 10.0, 27, 12
 LB_CONCURRENCY = 5
 LB_TIMEOUT_S = 15.0
+LB_RETRY_S = 1.0
 
 GENRE_ARTISTS = 14
 GENRE_PER_ARTIST = 10
@@ -62,11 +63,15 @@ WEEK_SONGS = 30
 WEEK_MIN = 8
 WEEK_SEEDS = 7
 WEEK_POOL = 120
+#: Con tantos artistas ya mirados no se espera al resto del perfil.
+WEEK_KNOWN = 15
 
 NEWS_DAYS = 30
 NEWS_ARTISTS = 120
 NEWS_BATCH = 40
 NEWS_TTL_S = 20 * 3600
+#: Con artistas nuevos en la biblioteca se mira antes, pero no a cada rato.
+NEWS_AGAIN_S = 600
 NEWS_MAX = 60
 MB_TRIES = 7
 #: Lanzamientos a los que se les cuentan las canciones de fondo.
@@ -85,7 +90,7 @@ MBID_RE = re.compile(r"^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
 #: Lo que no se quiere en una lista para escuchar.
 _JUNK = re.compile(
     r"\b(?:intro|outro|interlude|skit|commentary|karaoke|a cappella|acapella|"
-    r"instrumental|live|remix|demo|edit|en vivo|en directo)\b", re.IGNORECASE)
+    r"instrumental|live|remix|mix|demo|edit|en vivo|en directo)\b", re.IGNORECASE)
 MIN_SONG_S, MAX_SONG_S = 75, 12 * 60
 
 VERSION = 1
@@ -124,6 +129,8 @@ class ListenBrainzApi:
                 r = await self._client.get(LB_API + path, params=params)
             else:
                 r = await self._client.post(LB_API + path, json=body)
+        except httpx.ReadTimeout:
+            return 504, {}, None  # hay red: es el servicio, que no contesta
         except httpx.HTTPError as exc:
             raise Offline(str(exc)) from exc
         try:
@@ -135,6 +142,7 @@ class ListenBrainzApi:
     async def call(self, path: str, params: dict | None = None,
                    body: dict | None = None, *, background: bool = False):
         """JSON de la respuesta, o None si ListenBrainz no tiene eso."""
+        broken = False
         for _ in range(3):
             if background:
                 await self.background.wait()
@@ -149,6 +157,11 @@ class ListenBrainzApi:
                 await asyncio.sleep(min(max(wait, 0.5), LB_WINDOW_S))
                 continue
             if status >= 500 or (status == 200 and data is None):
+                # Falla a ratos: una lista son ~20 peticiones y basta una.
+                if not broken:
+                    broken = True
+                    await asyncio.sleep(LB_RETRY_S)
+                    continue
                 raise Busy(f"ListenBrainz respondio {status}")
             return data if status == 200 else None
         raise Busy("ListenBrainz limita")
@@ -458,6 +471,26 @@ class Inputs:
     dismissed: set
     profiling: bool = False
 
+    def waiting(self) -> bool:
+        """True si conviene esperar al perfilador: van pocos y faltan mas."""
+        known = sum(1 for key in self.library if key in self.records)
+        return self.profiling and known < min(WEEK_KNOWN, len(self.library))
+
+    def unknown(self) -> bool:
+        """True si faltan fichas por un fallo y no hay artistas para una lista.
+
+        MusicBrainz responde 503 a menudo. Sin esto, «no pude mirar» pareceria
+        «no hay nada» y se daria por bueno.
+        """
+        found = failed = 0
+        for key in self.library:
+            record = self.records.get(key) or {}
+            if record.get("mbid"):
+                found += 1
+            elif record.get("status") != "unknown":
+                failed += 1
+        return failed > 0 and found < NEED_ARTISTS
+
 
 def pick_artists(pool: list[dict], used: set[str]) -> list[tuple[str, dict]]:
     """`(semilla, candidato)` alternando semillas; los ya vistos, al final."""
@@ -543,7 +576,7 @@ async def _mb(path: str, params: dict) -> dict:
                 return {}
             if exc.response.status_code not in (429, 503) or attempt == MB_TRIES - 1:
                 raise Busy(str(exc)) from exc
-            await asyncio.sleep(min(1.5 * (attempt + 1), 6))
+            await asyncio.sleep(MB_RETRY_S)
         except httpx.HTTPError as exc:
             raise Offline(str(exc)) from exc
         except ValueError as exc:
@@ -748,7 +781,8 @@ class Maker:
                     self.failed[key] = (time.monotonic(), "empty")
             except Offline as exc:
                 log.info("lista %s: %s", key[0], exc)
-                self.failed[key] = (time.monotonic(), "offline")
+                self.failed[key] = (time.monotonic(),
+                                    "busy" if isinstance(exc, Busy) else "offline")
             except Exception:
                 log.exception("lista %s", key[0])
                 self.failed[key] = (time.monotonic(), "offline")
@@ -782,14 +816,16 @@ class Maker:
         job_key = ("weekly", id(data.storage), key)
 
         async def job() -> bool:
+            if data.unknown():
+                raise Busy("faltan fichas de artistas")
             made = await build_week(data, book, key)
             if made is None:
                 return False
             await asyncio.to_thread(data.storage.save_made_week, key, made)
             return True
 
-        # Con el perfil a medias saldria una semana con pocos artistas.
-        if data.profiling or self.start(job_key, job):
+        # Con el perfil recien empezado saldria una semana con pocos artistas.
+        if data.waiting() or self.start(job_key, job):
             return {**out, "state": "building"}
         return {**out, "state": self.why(job_key)}
 
@@ -813,20 +849,26 @@ class Maker:
         out = {"checked_at": at, "releases": rows}
         key = ("news", owner)
         busy = False
-        if at is None or not 0 <= time.time() - at < NEWS_TTL_S:
+        age = -1 if at is None else time.time() - at
+        if age >= NEWS_AGAIN_S and not (
+                set(news_artists(data)) <= set(saved.get("artists") or ())):
+            age = -1
+        if not 0 <= age < NEWS_TTL_S:
             if not data.library:
                 return {**out, "state": "empty"}
 
             async def job() -> bool:
                 await self._find_news(data, owner, today)
                 return True
-            busy = data.profiling and at is None or self.start(key, job)
+            busy = data.waiting() and at is None or self.start(key, job)
         if at is not None:
             return {**out, "state": "ready"}
         return {**out, "state": "building" if busy else self.why(key)}
 
     async def _find_news(self, data: Inputs, owner: str, today: date) -> None:
         ids = news_artists(data)
+        if not ids and data.unknown():
+            raise Busy("faltan fichas de artistas")
         saved = self.news if (self.news or {}).get("owner") == owner else {}
         old = {r["id"]: r.get("tracks") for r in saved.get("releases") or []}
         links_path = _data_dir() / "apple-ids.json"
@@ -837,7 +879,9 @@ class Maker:
             rows = merge_releases(*parts)
             for row in rows:
                 row["tracks"] = row["tracks"] or old.get(row["id"])
-            self.news = {"owner": owner, "checked_at": time.time(), "releases": rows}
+            self.news = {"owner": owner, "checked_at": time.time(),
+                         "artists": [i for i in ids if i in links],
+                         "releases": rows}
             await asyncio.to_thread(_write_json, self._news_path(), self.news)
             return rows
 
@@ -857,9 +901,12 @@ class Maker:
             if fresh is None:
                 raise  # nadie contesto: se conserva lo que habia
             base = []
-        rows = await publish(fresh or [], base)
         # Primera vez con un artista: su enlace, uno por segundo y para siempre.
         missing = [i for i in ids if i not in links]
+        rows: list[dict] = []
+        # Con enlaces por mirar, «nada nuevo» aun no se puede decir.
+        if fresh or base or not missing:
+            rows = await publish(fresh or [], base)
         for i, mbid in enumerate(missing):
             try:
                 links[mbid] = await apple_id(mbid)

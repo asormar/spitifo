@@ -105,6 +105,53 @@ async def settle() -> None:
         await asyncio.gather(*made.MAKER.tasks.values())
 
 
+@pytest.mark.parametrize("answers, calls, ok", [
+    ([(503, None), (200, [1])], 2, True),
+    ([(504, None), (504, None)], 2, False),
+    ([(200, None), (200, [1])], 2, True),
+])
+def test_listenbrainz_reintenta_una_vez(monkeypatch, answers, calls, ok):
+    monkeypatch.setattr(made, "LB_RETRY_S", 0)
+    seen = []
+
+    async def send(path, params, body):
+        seen.append(path)
+        status, data = answers[len(seen) - 1]
+        return status, {}, data
+
+    async def go():
+        client = made.ListenBrainzApi()
+        monkeypatch.setattr(client, "_send", send)
+        return await client.call("/x")
+    if ok:
+        assert asyncio.run(go()) == [1]
+    else:
+        with pytest.raises(Busy):
+            asyncio.run(go())
+    assert len(seen) == calls
+
+
+def test_musicbrainz_ocupado_se_reintenta(monkeypatch):
+    import httpx
+    codes, naps = [503, 503, 200], []
+
+    class Fake:
+        def _get(self, path, params):
+            code = codes.pop(0)
+            if code != 200:
+                request = httpx.Request("GET", "https://x")
+                raise httpx.HTTPStatusError("busy", request=request,
+                                            response=httpx.Response(code))
+            return {"ok": True}
+
+    async def nap(s):
+        naps.append(s)
+    monkeypatch.setattr(made, "shared_musicbrainz", Fake)
+    monkeypatch.setattr(made.asyncio, "sleep", nap)
+    assert asyncio.run(made._mb("artist/x", {})) == {"ok": True}
+    assert naps == [made.MB_RETRY_S] * 2
+
+
 # ------------------------------------------------------------------- genero
 def test_genero_mezcla_artistas_y_pagina_sin_repetir(lb):
     async def go():
@@ -214,8 +261,67 @@ def test_semana_con_pocos_artistas(lb, tmp_path):
 def test_semana_espera_al_perfil(lb, tmp_path):
     data = inputs(store(tmp_path))
     data.profiling = True
-    assert asyncio.run(made.MAKER.weekly(data))["state"] == "building"
-    assert not lb.calls
+    records, data.records = data.records, {}
+
+    async def go():
+        assert (await made.MAKER.weekly(data))["state"] == "building"
+        assert not lb.calls
+        data.records = records  # ya estan los de la biblioteca; el hilo sigue
+        await made.MAKER.weekly(data)
+        await settle()
+        return await made.MAKER.weekly(data)
+    assert asyncio.run(go())["state"] == "ready"
+
+
+def test_sin_fichas_por_un_fallo_no_dice_que_no_hay_nada(news, tmp_path):
+    data = inputs(store(tmp_path))
+    records, data.records = data.records, {}
+
+    async def go():
+        async def both():
+            return ((await made.MAKER.weekly(data))["state"],
+                    (await made.MAKER.news_now(data))["state"])
+        await both()
+        await settle()
+        failed = await both()
+        data.records = records  # MusicBrainz ya contesta
+        made.MAKER.failed.clear()
+        await both()
+        await settle()
+        return failed, await both()
+    assert asyncio.run(go()) == (("busy", "busy"), ("ready", "ready"))
+
+
+def test_artistas_que_no_existen_en_el_catalogo_si_es_no_hay_nada(lb, tmp_path):
+    data = inputs(store(tmp_path))
+    data.records = {k: {"mbid": None, "status": "unknown"} for k in data.library}
+
+    async def go():
+        await made.MAKER.weekly(data)
+        await settle()
+        return await made.MAKER.weekly(data)
+    assert asyncio.run(go())["state"] == "empty"
+
+
+def test_novedades_con_un_artista_nuevo_se_miran_antes(news, tmp_path, monkeypatch):
+    few, more = inputs(store(tmp_path), seeds=1), inputs(store(tmp_path), seeds=2)
+
+    async def go():
+        await made.MAKER.news_now(few)
+        await settle()
+        calls = len(news["mb"])
+        await made.MAKER.news_now(more)  # recien mirado: espera
+        assert len(news["mb"]) == calls and not made.MAKER.running(
+            next(iter(made.MAKER.tasks)))
+        monkeypatch.setattr(made, "NEWS_AGAIN_S", 0)
+        await made.MAKER.news_now(more)
+        await settle()
+        again = len(news["mb"])
+        await made.MAKER.news_now(more)
+        await settle()
+        return calls, again, len(news["mb"])
+    calls, again, last = asyncio.run(go())
+    assert again > calls and last == again
 
 
 def test_semana_sin_red_no_guarda_nada_y_no_insiste(lb, tmp_path):
@@ -357,6 +463,33 @@ def test_novedades_una_revision_al_dia(news, tmp_path):
         ("De iTunes", 3), ("De MB", 1)]
     assert again["releases"] == ready["releases"]
     assert news["apple"][0]["id"] == "77"
+
+
+def test_novedades_no_dice_que_no_hay_nada_antes_de_mirar_itunes(
+        news, tmp_path, monkeypatch):
+    data = inputs(store(tmp_path), seeds=1)
+    real, gate, seen = made._mb, asyncio.Event(), []
+
+    async def slow(path, params):
+        if path == "release-group":
+            return {"release-groups": []}
+        if path.startswith("artist/"):
+            seen.append(path)
+            await gate.wait()
+        return await real(path, params)
+    monkeypatch.setattr(made, "_mb", slow)
+
+    async def go():
+        await made.MAKER.news_now(data)
+        while not seen:
+            await asyncio.sleep(0)
+        half = await made.MAKER.news_now(data)
+        gate.set()
+        await settle()
+        return half, await made.MAKER.news_now(data)
+    half, done = asyncio.run(go())
+    assert half["state"] == "building"
+    assert [r["title"] for r in done["releases"]] == ["De iTunes"]
 
 
 def test_novedades_sin_red_conserva_las_ultimas(news, tmp_path, monkeypatch):
