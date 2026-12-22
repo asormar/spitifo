@@ -77,11 +77,20 @@ CI), and the resulting artifacts are named `spitifo-<version>-windows-setup.exe`
 and `spitifo-<version>-android.apk` — each name says what it installs, since the
 README's install guide points non-technical users straight at them.
 
-When both builds pass, the `release` job writes `SHA256SUMS.txt`, prepends
+The test suite and both builds run at the same time. When all three pass, the
+`release` job writes `SHA256SUMS.txt`, prepends
 `docs/release-notes-header.md` to the auto-generated notes (`--notes-file`, in
 place of `--generate-notes`) and creates a draft release at
-`https://github.com/<owner>/<repo>/releases`. Review the notes and the assets,
-then publish the draft.
+`https://github.com/<owner>/<repo>/releases`. Review the notes, then
+check the files and publish:
+
+```bash
+python scripts/publish_release.py 0.1.0                             # check only
+python scripts/publish_release.py 0.1.0 --publish --notes notes.md  # and publish
+```
+
+It checks the checksums and the APK's version, publishes, and waits until
+`releases/latest` and the landing page serve the new version.
 
 ## Dry run
 
