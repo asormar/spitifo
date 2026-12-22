@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The waves around the record of widget_2x2, tinted by PlayerWidgets with a colour of the
+     cover. Rings are drawn as paths: no bitmap in the launcher. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:width="112dp" android:height="92dp" android:gravity="left|top">
+        <shape android:innerRadius="76.5dp" android:shape="ring" android:thickness="13dp" android:useLevel="false">
+            <solid android:color="#FFFFFFFF" />
+        </shape>
+    </item>
+    <item android:width="112dp" android:height="92dp" android:gravity="left|top">
+        <shape android:innerRadius="103.5dp" android:shape="ring" android:thickness="13dp" android:useLevel="false">
+            <solid android:color="#E8FFFFFF" />
+        </shape>
+    </item>
+    <item android:width="112dp" android:height="92dp" android:gravity="left|top">
+        <shape android:innerRadius="130.5dp" android:shape="ring" android:thickness="13dp" android:useLevel="false">
+            <solid android:color="#D1FFFFFF" />
+        </shape>
+    </item>
+    <item android:width="112dp" android:height="92dp" android:gravity="left|top">
+        <shape android:innerRadius="157.5dp" android:shape="ring" android:thickness="13dp" android:useLevel="false">
+            <solid android:color="#BAFFFFFF" />
+        </shape>
+    </item>
+    <item android:width="112dp" android:height="92dp" android:gravity="left|top">
+        <shape android:innerRadius="184.5dp" android:shape="ring" android:thickness="13dp" android:useLevel="false">
+            <solid android:color="#A3FFFFFF" />
+        </shape>
+    </item>
+    <item android:width="112dp" android:height="92dp" android:gravity="left|top">
+        <shape android:innerRadius="211.5dp" android:shape="ring" android:thickness="13dp" android:useLevel="false">
+            <solid android:color="#8CFFFFFF" />
+        </shape>
+    </item>
+    <item android:width="112dp" android:height="92dp" android:gravity="left|top">
+        <shape android:innerRadius="238.5dp" android:shape="ring" android:thickness="13dp" android:useLevel="false">
+            <solid android:color="#75FFFFFF" />
+        </shape>
+    </item>
+    <item android:width="112dp" android:height="92dp" android:gravity="left|top">
+        <shape android:innerRadius="265.5dp" android:shape="ring" android:thickness="13dp" android:useLevel="false">
+            <solid android:color="#5EFFFFFF" />
+        </shape>
+    </item>
+    <item android:width="112dp" android:height="92dp" android:gravity="left|top">
+        <shape android:innerRadius="292.5dp" android:shape="ring" android:thickness="13dp" android:useLevel="false">
+            <solid android:color="#47FFFFFF" />
+        </shape>
+    </item>
+</layer-list>

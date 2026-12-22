@@ -93,42 +93,133 @@ object MediaControls {
 
     // ------------------------------------------------------------- widgets
 
-    enum class WidgetMode { PLAYING, PAUSED, EMPTY, CLOSED }
+    enum class WidgetMode { PLAYING, PAUSED, LOADING, RECENT, FIRST, CLOSED }
 
     /**
      * What a widget shows. With the service gone (Android killed the app, or
      * the user closed it) the last track stays on screen as CLOSED: only play
-     * remains and it reopens the app.
+     * remains and it reopens the app. With no track at all it offers the last
+     * song ([hasRecent]), or invites to pick the first one ever.
      */
-    fun widgetMode(hasTrack: Boolean, playing: Boolean, buffering: Boolean, alive: Boolean): WidgetMode =
-        when {
-            !hasTrack -> WidgetMode.EMPTY
-            !alive -> WidgetMode.CLOSED
-            playing || buffering -> WidgetMode.PLAYING
-            else -> WidgetMode.PAUSED
-        }
-
-    /** What each control of the widget does, so the view code only binds. */
-    data class WidgetControls(
-        val showTransport: Boolean,
-        val showToggles: Boolean,
-        val playOpensApp: Boolean,
-        val playLabel: String,
-        val showPause: Boolean,
-    )
-
-    fun widgetControls(mode: WidgetMode): WidgetControls = when (mode) {
-        WidgetMode.PLAYING -> WidgetControls(true, true, false, "Pausar", true)
-        WidgetMode.PAUSED -> WidgetControls(true, true, false, "Reproducir", false)
-        WidgetMode.CLOSED -> WidgetControls(false, false, true, "Abrir spitifo y seguir", false)
-        WidgetMode.EMPTY -> WidgetControls(false, false, true, "Abrir spitifo", false)
+    fun widgetMode(
+        hasTrack: Boolean, playing: Boolean, buffering: Boolean, alive: Boolean, hasRecent: Boolean,
+    ): WidgetMode = when {
+        !hasTrack -> if (hasRecent) WidgetMode.RECENT else WidgetMode.FIRST
+        !alive -> WidgetMode.CLOSED
+        buffering -> WidgetMode.LOADING
+        playing -> WidgetMode.PLAYING
+        else -> WidgetMode.PAUSED
     }
 
-    /** Second line: the artist, or the hint to continue once the app is gone. */
-    fun widgetSubtitle(mode: WidgetMode, artist: String, compact: Boolean): String = when (mode) {
-        WidgetMode.CLOSED -> if (compact) "Toca para seguir" else "Toca reproducir para seguir"
-        WidgetMode.EMPTY -> "Elige algo para escuchar"
-        else -> artist
+    /** The cover of the song on screen: here, still coming, or it has none. */
+    enum class Art { READY, PENDING, NONE }
+
+    /** How the record is drawn (WidgetDisc). STACK is the only wider one. */
+    enum class Disc { SPIN, STILL, BLANK, FIRST, SLEEVE, STACK }
+
+    /** Where the colour comes from; [quiet] turns it down, [waves] rings it. */
+    data class WidgetLook(val disc: Disc, val coloured: Boolean, val quiet: Boolean, val waves: Boolean)
+
+    /**
+     * The record and its colour. While the cover is on its way the vinyl stays
+     * black on grey: never the previous song's cover, never a wrong colour.
+     */
+    fun widgetLook(mode: WidgetMode, art: Art): WidgetLook = when {
+        mode == WidgetMode.FIRST -> WidgetLook(Disc.FIRST, coloured = false, quiet = true, waves = false)
+        mode == WidgetMode.RECENT -> WidgetLook(Disc.STACK, coloured = true, quiet = true, waves = false)
+        mode == WidgetMode.CLOSED ->
+            WidgetLook(if (art == Art.READY) Disc.SLEEVE else Disc.STILL, coloured = true, quiet = true, waves = false)
+        art == Art.PENDING -> WidgetLook(Disc.BLANK, coloured = false, quiet = true, waves = false)
+        mode == WidgetMode.PAUSED -> WidgetLook(Disc.STILL, coloured = true, quiet = true, waves = false)
+        else -> WidgetLook(Disc.SPIN, coloured = true, quiet = false, waves = true)
+    }
+
+    enum class Hub { PLAY, PAUSE, DOTS }
+
+    /** What the pink button does. */
+    enum class HubAction { PLAY, PAUSE, OPEN, OPEN_AND_PLAY, OPEN_AND_REPLAY }
+
+    data class WidgetHub(val icon: Hub, val label: String, val action: HubAction)
+
+    fun widgetHub(mode: WidgetMode): WidgetHub = when (mode) {
+        WidgetMode.PLAYING -> WidgetHub(Hub.PAUSE, "Pausar", HubAction.PAUSE)
+        WidgetMode.LOADING -> WidgetHub(Hub.DOTS, "Cargando. Pausar", HubAction.PAUSE)
+        WidgetMode.PAUSED -> WidgetHub(Hub.PLAY, "Reproducir", HubAction.PLAY)
+        WidgetMode.CLOSED -> WidgetHub(Hub.PLAY, "Abrir spitifo y seguir", HubAction.OPEN_AND_PLAY)
+        WidgetMode.RECENT -> WidgetHub(Hub.PLAY, "Volver a escuchar", HubAction.OPEN_AND_REPLAY)
+        WidgetMode.FIRST -> WidgetHub(Hub.PLAY, "Abrir spitifo", HubAction.OPEN)
+    }
+
+    /** Previous, next, progress and toggles need a page that answers. */
+    fun hasControls(mode: WidgetMode): Boolean =
+        mode == WidgetMode.PLAYING || mode == WidgetMode.PAUSED || mode == WidgetMode.LOADING
+
+    enum class WidgetSize { BAR, SQUARE, PANEL }
+
+    fun widgetTitle(mode: WidgetMode, size: WidgetSize, title: String): String = when {
+        mode != WidgetMode.FIRST -> title
+        size == WidgetSize.PANEL -> "Elige tu primera canción"
+        size == WidgetSize.BAR -> "Elige una canción"
+        else -> "Elige música"
+    }
+
+    /** Second line: the artist, or what a tap does when nothing plays. */
+    fun widgetSubtitle(mode: WidgetMode, size: WidgetSize, artist: String): String {
+        val panel = size == WidgetSize.PANEL
+        return when (mode) {
+            WidgetMode.LOADING -> "Cargando…"
+            WidgetMode.CLOSED -> if (panel) artist else "Toca para seguir"
+            WidgetMode.RECENT -> if (panel) artist else "Vuelve a escucharla"
+            WidgetMode.FIRST -> when (size) {
+                WidgetSize.PANEL -> "El widget tomará sus colores."
+                WidgetSize.BAR -> "Tomará sus colores"
+                WidgetSize.SQUARE -> "Toca para abrir"
+            }
+            else -> artist
+        }
+    }
+
+    /** What TalkBack reads for the widget itself, which opens the app. */
+    fun widgetDescription(mode: WidgetMode, title: String, artist: String): String {
+        val song = listOf(title, artist).filter { it.isNotEmpty() }.joinToString(", ")
+        return when (mode) {
+            WidgetMode.FIRST -> "Abrir spitifo"
+            WidgetMode.CLOSED -> "$song. Abrir spitifo y seguir"
+            WidgetMode.RECENT -> "Lo último que escuchaste: $song. Abrir spitifo"
+            else -> "$song. Abrir spitifo"
+        }
+    }
+
+    /** The disc's side in pixels; its cover is kept at the same size. */
+    const val DISC_PX = 460
+
+    /**
+     * Android refuses an update whose bitmaps weigh more than 1.5 screens. The
+     * disc stays under half of that: always 460 px but on a tiny screen.
+     */
+    fun bitmapLimit(screenWidth: Int, screenHeight: Int): Long = 6L * screenWidth * screenHeight
+
+    fun discSide(limitBytes: Long): Int {
+        // The stack is 208 units wide for 184 of height.
+        val most = kotlin.math.sqrt(limitBytes / 2.0 / 4.0 * 184 / 208)
+        return most.toInt().coerceIn(1, DISC_PX)
+    }
+
+    /** Below or above the usual cell, the disc and the text change size. */
+    enum class WidgetFit { SMALL, REGULAR, LARGE }
+
+    /** Sizes in dp; 0 when the launcher does not say. */
+    fun widgetFit(size: WidgetSize, widthDp: Int, heightDp: Int): WidgetFit = when {
+        widthDp <= 0 || heightDp <= 0 -> WidgetFit.REGULAR
+        size == WidgetSize.BAR -> if (widthDp < 300) WidgetFit.SMALL else WidgetFit.REGULAR
+        size == WidgetSize.SQUARE -> when {
+            widthDp < 145 || heightDp < 145 -> WidgetFit.SMALL
+            widthDp >= 190 && heightDp >= 196 -> WidgetFit.LARGE
+            else -> WidgetFit.REGULAR
+        }
+        widthDp < 300 || heightDp < 164 -> WidgetFit.SMALL
+        widthDp >= 356 && heightDp >= 196 -> WidgetFit.LARGE
+        else -> WidgetFit.REGULAR
     }
 
     /**
@@ -176,11 +267,12 @@ object MediaControls {
     const val WIDGET_TICK_MS = 15_000L
 
     /**
-     * Whether a snapshot is worth repainting the widgets for: anything but the
-     * position changes now, a position-only change waits for the next tick.
+     * Whether a snapshot is worth telling the widgets: anything but the position
+     * goes now, a position-only change waits for the next tick, and only while
+     * the song actually sounds.
      */
-    fun widgetDue(signatureChanged: Boolean, sinceLastMs: Long): Boolean =
-        signatureChanged || sinceLastMs >= WIDGET_TICK_MS
+    fun widgetDue(signatureChanged: Boolean, sounding: Boolean, sinceLastMs: Long): Boolean =
+        signatureChanged || (sounding && sinceLastMs >= WIDGET_TICK_MS)
 
     /**
      * The snapshot fields a widget repaint depends on. While playing the bar is
@@ -197,7 +289,6 @@ object MediaControls {
         liked: Boolean?,
         shuffle: Boolean,
         repeat: String,
-        hasArtwork: Boolean,
     ): String = listOf(
         title,
         artist,
@@ -207,7 +298,6 @@ object MediaControls {
         liked,
         shuffle,
         repeat,
-        hasArtwork,
         if (playing) "" else positionMs,
     ).joinToString("\u0000")
 
@@ -216,12 +306,14 @@ object MediaControls {
     /** Commands a widget may leave for the page when it has to open the app. */
     const val COMMAND_PLAY = "play"
     const val COMMAND_SHUFFLE_LIKES = "shuffle-likes"
+    /** Puts the last song on again (frontend/src/player/androidRecent.js). */
+    const val COMMAND_REPLAY = "replay"
 
     /** Intent extra of MainActivity that carries one of those commands. */
     const val EXTRA_COMMAND = "dev.spitifo.widget.command"
 
     fun launchCommand(raw: String?): String? = when (raw) {
-        COMMAND_PLAY, COMMAND_SHUFFLE_LIKES -> raw
+        COMMAND_PLAY, COMMAND_SHUFFLE_LIKES, COMMAND_REPLAY -> raw
         else -> null
     }
 
