@@ -105,6 +105,8 @@ describe("bindAndroidMedia", () => {
     bindAndroidMedia(engine);
     expect(bridge.mediaUpdate).toHaveBeenCalledTimes(1);
     expect(payloads()[0]).toEqual({
+      id: "a",
+      track: A,
       title: "Song A",
       artist: "Artist A",
       artwork: "/api/audio?key=a.jpg",
