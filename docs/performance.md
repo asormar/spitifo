@@ -370,7 +370,7 @@ open to DevTools); everything else comes from the published files.
   in the import store and the library index, «Dejar de seguir» with its undo,
   and one Phosphor icon. CSS and the entry chunk keep their limits (entry JS
   has 6.3 KiB of headroom left).
-- **2026-12-22 (T117/T121, 0.16 fixes)**: JS 649,500 → **654,000 B**. The bundle
+- **2026-12-22 (T117/T120, 0.16 fixes)**: JS 649,500 → **654,000 B**. The bundle
   measured 652,868 B with the real song and audio data in the "Datos" tab of a
   streamed song (about 3 kB, in the player chunk: nothing at start-up) and the
   hourly update check. The entry JS stays under its own budget.
