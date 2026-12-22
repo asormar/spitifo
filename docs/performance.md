@@ -593,6 +593,10 @@ node scripts/perf/ui.mjs --endpoint http://127.0.0.1:9333 --runs 3 --reload --pr
 | Discover pan / zoom | 59.6 fps / 58.8 fps, longest frame 32.8 / 33.4 ms |
 | "Para ti" panel (the narrow-viewport sheet here) open / close | 33.1 / 32.4 ms median frame |
 
+The library scroll depends on the machine and the Chrome version: on
+2026-12-22 the same profile gave 36 fps with v0.9.0's frontend (that week's)
+and 29-33 fps with v0.16.0's. Compare two builds measured on the same day.
+
 No warnings; `discoverOnStartup` confirms the map chunk was still preloaded
 (`chunkRequested: "at 1535 ms"`) and `genre-map.json` was not fetched before
 the first visit to Descubrir, same as on the default profile.
@@ -1863,7 +1867,7 @@ attaches to the page and reports, in this order:
   that content was already there at attach time the value is a lower bound
   (`usableBasis: "lower-bound"`: the latest of the library response, the mode's
   JS chunk and the first paint); otherwise it is observed. It also lists the
-  mode bar in use (`leftnav`, `tabbar` or `dots`) and the viewport;
+  mode bar in use (`leftnav` or `tabbar`) and the viewport;
 - **discoverOnStartup**: whether `genre-map.json`, `/api/discover` or the
   Discover JS chunk were requested before the first visit to Descubrir (taken
   4 s after start-up, once the idle preload has had its chance). Neither the
@@ -1871,14 +1875,13 @@ attaches to the page and reports, in this order:
   any mode (it is the one chunk with a canvas to draw, so its first visit is
   where milliseconds show); `genre-map.json` is not, and is requested in the
   same gesture that opens Descubrir, in parallel with the chunk when it was not
-  preloaded. `/api/discover` waits for the map to be drawn. The
-  `afterRun` part shows what the visits requested afterwards (`/api/discover`
-  once per visit to Descubrir, and again while the server is still working);
-- **tapFeedback**: `pointerdown` on a segment of Buscar's "Modo de
-  búsqueda" (a real control with `:active`; a mode bar button if it were gone)
-  to the end of the next frame, with the press held so `:active` is read at
-  that frame (`activeShown`, e.g. `3/3`; emulated touch never sets it, so check
-  it on the phone);
+  preloaded. The reading is taken on the opening mode, because Buscar asks
+  `/api/discover` for its own genre tiles. The `afterRun` part shows what the
+  visits requested afterwards;
+- **tapFeedback**: `pointerdown` on the mode bar's "Tu biblioteca" to the end
+  of the next frame, with the press held so `:active` is read at that frame
+  (`activeShown`, e.g. `3/3`; emulated touch never sets it, so check it on the
+  phone);
 - **modeSwitch**: a click on each button of the mode bar. `firstVisit` is the
   first, cold visit to Descubrir (straight from Buscar) and to Tu biblioteca;
   `toLibrary`, `toDiscover` and `toSearch` are `--runs` warm cycles
@@ -1886,7 +1889,7 @@ attaches to the page and reports, in this order:
   the end of the first frame), `shown` (the new screen is visible and its mode
   button is current, plus a frame: the View Transition has swapped the
   screens), `content` (the mode's own content painted: Tu biblioteca's
-  search box and feed, Descubrir's map canvas **drawn**) and the longest frame while the
+  search box and feed, Descubrir's genre tiles) and the longest frame while the
   switch settles;
 - **libraryScroll**: opens "Explorar la biblioteca" from Inicio (the virtual list), flings
   three times down and up it, then closes it with "Volver". Frame rate, median
@@ -1896,28 +1899,28 @@ attaches to the page and reports, in this order:
   Drive scroll 298 px in an 800 px window) there is not enough list to fling:
   the section is then `{ "skipped": "library scrolls less than one screen (N
   rows, P px)" }` instead of a warning;
-- **discover**: `cold` is the click on Descubrir to the map's first drawn frame
-  on the first visit, including the JS chunk (`chunkPreloaded`) and
+- **discover**: `cold` is the click on Descubrir to its genre tiles on the
+  first visit (`tilesMs`), including the JS chunk (`chunkPreloaded`) and
   `genre-map.json`: its fetch, transfer size, body read and JSON parse
-  (`jsonMs`), and the time from the response to the first draw
-  (`responseToFirstDrawMs`, which adds `decodeMap`, the React render and the
-  canvas). The first frame is the dots only: the label layout, the "Para ti"
-  panel (a separate chunk, shown as a static frame first) and the
-  recommendations request come after it. `warm` is the same click on later visits (the screen stays mounted,
-  so this is the redraw after showing it again). Then `pan` (2 s of mouse
-  drags in circles, or touch drags with `--touch`) and `zoom` (wheel, 1 s in
-  and 1 s out) with the frame rate, the longest frame and the number of map
-  redraws, and `panel`: closing and opening the "Para ti" panel (the side
-  panel, or the sheet on a narrow screen) with the first frame and the longest
-  frame while it moves.
+  (`jsonMs`), and the time from the response to the tiles
+  (`responseToTilesMs`). `warm` is the same click on later visits. `tiles` says
+  which tiles were timed: `own`, the user's genres, or `starter`, the
+  well-known ones the app offers after waiting up to 2.5 s for the user's
+  (`PATIENCE_MS` in `discover/Home.jsx`). With `starter` the tiles' times are
+  mostly that wait, so read `shownMs` instead; a seeded library always gives
+  `starter`, because its artists do not exist. Then `mapOpen` (a tap on the map
+  card to the map's first drawn frame), `pan` (2 s of mouse drags in circles,
+  or touch drags with `--touch`) and `zoom` (wheel, 1 s in and 1 s out) with
+  the frame rate, the longest frame and the number of map redraws.
 
 Everything is taken inside the page. The map's first draw is noticed by
 watching the full-canvas `fillRect(0, 0, …)` (or `clearRect`) on the canvases
 inside `.gmap__view` (the one such call each redraw makes), and `genre-map.json`'s parse by wrapping `Response.json()`; those
 read-only wrappers are all `ui.mjs` injects, and the frontend carries no
 measuring hook. A missing control stops the run with `ui.mjs: missing selector:
-…` (or `timed out after … waiting for …`); a gesture that did not move the page
-or the map is listed in `warnings` and the exit code is 2.
+…` (or `timed out after … waiting for …`), and the section being measured is
+printed on stderr as it starts; a gesture that did not move the page or the map
+is listed in `warnings` and the exit code is 2.
 
 Run it three times and keep the medians. The timings start at the input
 event's timestamp inside the page, so they leave out the operating system's
@@ -1945,7 +1948,7 @@ node scripts/perf/ui.mjs --endpoint http://127.0.0.1:9333 --runs 3 --reload
 start-up is observed and the chunks and `genre-map.json` are really fetched
 (the app keeps the current mode in the URL, and a page left on Descubrir would
 make the "cold" visit warm). With a narrow `--window-size` the same command
-measures the tab bar and the bottom sheet; add `--touch` for touch drags (the
+measures the tab bar; add `--touch` for touch drags (the
 library fling then falls back to the mouse wheel's gesture, which a desktop
 Chromium scrolls).
 

@@ -46,11 +46,11 @@
 //   end of the first frame produced after it (requestAnimationFrame, then a
 //   task), which is when the change is on its way to the screen. A mode switch
 //   also reports when the new screen is shown and when its own content is
-//   painted (Inicio: the home sections; Descubrir: the map canvas's first
-//   draw, noticed by watching the full-canvas fillRect (or clearRect) on the
-//   canvases inside .gmap__view);
+//   painted (Inicio: the home sections; Descubrir: the
+//   genre tiles). The map's first draw is noticed by watching the full-canvas
+//   fillRect (or clearRect) on the canvases inside .gmap__view;
 // - frame intervals come from requestAnimationFrame while the library page
-//   scrolls, the map is dragged and zoomed, and the panel animates.
+//   scrolls and the map is dragged and zoomed.
 // Nothing in the app is changed for it: the only thing injected into the page
 // is a read-only wrapper around CanvasRenderingContext2D.clearRect that counts
 // the map's redraws (one call per redraw).
@@ -68,6 +68,14 @@ const midRange = ["mid-range", "midrange", "mid_range"].includes(profileName);
 const cpuThrottle = Math.min(6, Math.max(4, Number(args["cpu-throttle"] ?? process.env.SPITIFO_PERF_CPU_THROTTLE ?? 4)));
 const touch = Boolean(args.touch) || Boolean(adb) || midRange;
 const PACKAGE = "dev.spitifo";
+// Over the longest wait inside the page (30 s, start-up) and every gesture.
+const CDP_TIMEOUT_MS = 45_000;
+let step = "start-up";
+/** Names what is being measured, on stderr: where a run stopped is then plain. */
+const measuring = (what) => {
+  step = what;
+  console.error(`ui.mjs: ${what}`);
+};
 
 /** Applies the mid-range phone profile through CDP: CPU throttle, a "Slow 4G"
  *  network (Lighthouse's preset: 150 ms RTT, 1.6 Mbps down, 750 Kbps up), and
@@ -123,7 +131,15 @@ class Cdp {
   send(method, params = {}) {
     const id = ++this.id;
     this.ws.send(JSON.stringify({ id, method, params }));
-    return new Promise((resolve, reject) => this.pending.set(id, { resolve, reject, method }));
+    return new Promise((resolve, reject) => {
+      // No answer (a probe whose event never came) must stop the run, not hang it.
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error(`timed out after ${CDP_TIMEOUT_MS} ms waiting for ${method} while measuring: ${step}`));
+      }, CDP_TIMEOUT_MS);
+      const settle = (f) => (v) => (clearTimeout(timer), f(v));
+      this.pending.set(id, { resolve: settle(resolve), reject: settle(reject), method });
+    });
   }
   async eval(fn, ...fnArgs) {
     const expression = `(${fn})(...${JSON.stringify(fnArgs)})`;
@@ -241,6 +257,10 @@ function pageKit() {
       if (!over) raf = requestAnimationFrame(poll);
     });
 
+  /** The app marks a running View Transition with data-vt on <html>. While it
+   *  lasts its snapshot covers the page and swallows every tap. */
+  k.settled = () => k.waitFor(() => !document.documentElement.hasAttribute("data-vt"), "the screen transition to end");
+
   k.q = (selector, what) => {
     const el = document.querySelector(selector);
     if (!el) throw new Error(`missing selector: ${selector}${what ? ` (${what})` : ""}`);
@@ -251,18 +271,18 @@ function pageKit() {
     return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
   };
 
-  // The mode bar: the left nav on a desktop, the tab bar (or the dots) on a phone.
-  // Both are in the DOM; the one CSS hides has no boxes.
+  // The mode bar: the left nav on a desktop, the tab bar on a phone. By class:
+  // their accessible names differ ("Modos", "Secciones"). One CSS hides has no boxes.
   k.nav = () => {
-    const nav = [...document.querySelectorAll('nav[aria-label="Modos"]')].find((n) => n.getClientRects().length > 0);
-    if (!nav) throw new Error('missing selector: nav[aria-label="Modos"] (a visible one)');
+    const nav = [...document.querySelectorAll("nav.leftnav, nav.tabbar")].find((n) => n.getClientRects().length > 0);
+    if (!nav) throw new Error("missing selector: nav.leftnav or nav.tabbar (a visible one)");
     return nav;
   };
   k.navButton = (label) => {
     const b = [...k.nav().querySelectorAll("button")].find(
       (x) => (x.getAttribute("aria-label") ?? x.textContent).trim() === label
     );
-    if (!b) throw new Error(`missing selector: nav[aria-label="Modos"] button named "${label}"`);
+    if (!b) throw new Error(`missing selector: mode bar button named "${label}"`);
     return b;
   };
   k.currentMode = () => {
@@ -276,7 +296,7 @@ function pageKit() {
   };
   k.navKind = () => {
     const nav = k.nav();
-    return nav.classList.contains("leftnav") ? "leftnav" : nav.classList.contains("tabbar") ? "tabbar" : "dots";
+    return nav.classList.contains("leftnav") ? "leftnav" : "tabbar";
   };
 
   // Each mode's "first content rendered". `base` (Descubrir): the draw count
@@ -284,17 +304,19 @@ function pageKit() {
   const screenOf = (id) => document.querySelector(`[data-screen="${id}"]:not([hidden])`);
   k.visible = (id) => !!screenOf(id);
   k.ready = {
-    home: () => !!screenOf("home")?.querySelector(".hfeed, .lnote:not([role=alert])"),
+    // The greeting comes with the feed (or the first steps of an empty library);
+    // .hfeed alone is also the loading skeleton's class.
+    home: () => !!screenOf("home")?.querySelector(".hm__greet"),
     // The hero form is hidden on a desktop (the top bar holds the field), so
     // the screen is ready with its first button.
     search: () => !!screenOf("search")?.querySelector("button"),
-    library: () => !!screenOf("library")?.querySelector(".lhome, .lnote:not([role=alert])"),
+    library: () => !!screenOf("library")?.querySelector(".lhome, .lempty"),
     discover: () => !!screenOf("discover")?.querySelector(".dhome button.dtile"),
   };
   k.WHAT = {
-    home: 'the Inicio feed ([data-screen="home"] .hfeed, or .lnote when the library is empty)',
+    home: 'the Inicio content ([data-screen="home"] .hm__greet)',
     search: 'the Buscar screen ([data-screen="search"] button)',
-    library: 'the Tu biblioteca list ([data-screen="library"] .lhome, or .lnote when the library is empty)',
+    library: 'the Tu biblioteca list ([data-screen="library"] .lhome, or .lempty when the library is empty)',
     discover: 'the genre tiles ([data-screen="discover"] .dhome button.dtile)',
   };
 
@@ -309,7 +331,7 @@ function pageStartup() {
   const find = (re) => performance.getEntriesByType("resource").filter((e) => re.test(e.name));
   return (async () => {
     // The mode bar marks the mode the app opened on.
-    await k.waitFor(() => k.currentMode(), 'the mode bar (nav[aria-label="Modos"] button[aria-current])', 30000);
+    await k.waitFor(() => k.currentMode(), 'the mode bar (nav.leftnav or nav.tabbar, button[aria-current])', 30000);
     const id = k.currentMode();
     const present = k.ready[id](-1);
     if (!present) await k.painted(await k.waitFor(() => k.ready[id](-1), `${k.WHAT[id]} to be rendered`, 30000));
@@ -372,11 +394,11 @@ function pageArmSwitch(label, id) {
   return k.center(btn);
 }
 
-/** Arms a one-shot probe on a control: pointerdown -> end of the next frame,
+/** Arms a one-shot probe on a mode button: pointerdown -> end of the next frame,
  *  and whether :active is on by then (the press feedback). */
-function pageArmTap(spec) {
+function pageArmTap(label) {
   const k = window.__k;
-  const el = spec.nav ? k.navButton(spec.nav) : k.q(spec.css, "tap target");
+  const el = k.navButton(label);
   window.__tapEl = el;
   window.__perf = new Promise((resolve) => {
     el.addEventListener(
@@ -565,6 +587,7 @@ async function wheel(cdp, { cx, cy }, deltaY, ms) {
 /** Taps the mode button and returns the probe's timings (ms) plus the longest
  *  frame while the screen change settles. */
 async function switchMode(cdp, label, id) {
+  await cdp.eval(() => window.__k.settled());
   await cdp.eval(pageFramesStart);
   const point = await cdp.eval(pageArmSwitch, label, id);
   await tapAt(cdp, point);
@@ -642,6 +665,21 @@ async function launchOnPhone() {
 /** Errors that mean "the page is not ready yet" (a navigation is under way). */
 const transient = (e) => !/missing selector|timed out after/.test(e.message);
 
+/** Waits until the first load (/?token=…) has been redirected and is complete.
+ *  DevTools lists the page with its URL while it is still about:blank. */
+async function waitForSession(cdp) {
+  const until = Date.now() + 30_000;
+  while (Date.now() < until) {
+    try {
+      if (await cdp.eval(() => location.protocol === "http:" && document.readyState === "complete" && !location.search.includes("token="))) return;
+    } catch (e) {
+      if (!transient(e)) throw e;
+    }
+    await sleep(50);
+  }
+  throw new Error("timed out after 30000 ms waiting for the app's first load");
+}
+
 async function main() {
   let launchedAt = args["launched-at"] ? Number(args["launched-at"]) : null;
   let child = null;
@@ -679,6 +717,8 @@ async function main() {
     // first load carries over.
     // The HTTP cache is off for the whole run, so the chunks and genre-map.json
     // are really fetched.
+    // Not before that first load is over: without its cookie "/" is "unauthorized".
+    await waitForSession(cdp);
     await cdp.send("Network.enable");
     await cdp.send("Network.setCacheDisabled", { cacheDisabled: true });
     launchedAt = Date.now();
@@ -704,28 +744,20 @@ async function main() {
   };
   delete result.startup.timeOrigin;
   result.startup.tracks = await cdp.eval(async () => (await (await fetch("/api/library")).json()).count);
-  await sleep(1500); // let the boot animations finish
-  await goTo(cdp, "search"); // everything below starts from Buscar (its mode segments are the tap target)
-
   // What Discover cost before the user opened it: after the idle preload had its
   // chance, neither genre-map.json nor /api/discover should have been requested.
-  await sleep(2500);
+  // Read on the opening mode: Buscar asks /api/discover for its own genre tiles.
+  await sleep(4000);
   const before = await cdp.eval(pageDiscoverResources);
+  await goTo(cdp, "search"); // everything below starts from Buscar
 
+  measuring("tap feedback");
   // Tap feedback: pointerdown on a real control that shows :active -> the frame
   // with it. The press is held until the frame ends so :active can be read.
-  const radio = '[aria-label="Modo de búsqueda"] [role=radio]';
-  const hasRadios = await cdp.eval((sel) => document.querySelectorAll(sel).length >= 2, radio);
-  const control = hasRadios ? 'Buscar "Modo de búsqueda" segments' : "mode bar button";
-  const startRadio = hasRadios
-    ? await cdp.eval((sel) => [...document.querySelectorAll(sel)].findIndex((b) => b.getAttribute("aria-checked") === "true"), radio)
-    : -1;
   const tap = [];
   for (let i = 0; i < runs; i++) {
-    const spec = hasRadios
-      ? { css: `${radio}:nth-child(${(i % 2) + 1})` }
-      : { nav: "Tu biblioteca" };
-    const point = await cdp.eval(pageArmTap, spec);
+    await cdp.eval(() => window.__k.settled());
+    const point = await cdp.eval(pageArmTap, "Tu biblioteca");
     await press(cdp, point);
     const t = await cdp.eval(() => window.__perf);
     // Chromium sets :active on a touch only after its show-press delay (~150 ms).
@@ -735,15 +767,12 @@ async function main() {
     }
     tap.push(t);
     await release(cdp, point);
+    // The release switched mode: let that transition start, then come back.
     await sleep(250);
-    // With the mode bar as the control, the release switched mode: come back.
-    if (!hasRadios) await goTo(cdp, "search");
-  }
-  if (hasRadios && startRadio >= 0) {
-    await cdp.eval((sel, i) => document.querySelectorAll(sel)[i].click(), radio, startRadio);
+    await goTo(cdp, "search");
   }
   result.tapFeedback = {
-    control,
+    control: "mode bar button",
     medianMs: median(tap.map((t) => t.frame)),
     maxMs: max(tap.map((t) => t.frame)),
     activeShown: `${tap.filter((t) => t.active).length}/${tap.length}`,
@@ -751,17 +780,22 @@ async function main() {
     runs: tap.length,
   };
 
+  measuring("first visits");
   // First visits (cold). Descubrir goes first, straight from Buscar, so its
   // JS chunk (not preloaded by the idle callback, which only guesses the next
   // mode) and genre-map.json are both fetched inside the measurement.
   const cold = await switchMode(cdp, "Descubrir", "discover");
   const afterCold = await cdp.eval(pageDiscoverResources);
+  // "Empieza por un género": the user's own genres were not ready, so the app
+  // waited for them (PATIENCE_MS in discover/Home.jsx) before offering these.
+  const starters = await cdp.eval(() => /Empieza/.test(document.querySelector("#d-gen")?.textContent ?? ""));
   const clickAt = cold.t0;
   const map = afterCold.genreMap[0];
   const chunk = afterCold.chunk[0];
   const coldLibrary = await switchMode(cdp, "Tu biblioteca", "library");
   await goTo(cdp, "search");
 
+  measuring("mode switches");
   // Mode switch, warm: Buscar -> Tu biblioteca -> Descubrir -> Buscar.
   const toLibrary = [];
   const toDiscover = [];
@@ -781,6 +815,7 @@ async function main() {
     toSearch: summarize(toSearch),
   };
 
+  measuring("library scroll");
   // Library scroll: open "Explorar la biblioteca" (the virtual list) from
   // Inicio, fling through it and back, close it.
   await goTo(cdp, "home");
@@ -840,6 +875,7 @@ async function main() {
   await goTo(cdp, "search");
   await sleep(300);
 
+  measuring("genre map");
   // Discover: open the map from its home (first draw), then pan and zoom.
   await goTo(cdp, "discover");
   await sleep(500);
@@ -892,6 +928,9 @@ async function main() {
   const afterAll = await cdp.eval(pageDiscoverResources);
 
   result.discover = {
+    // "starter": the tiles' times include the app's own wait of up to 2.5 s for
+    // the user's genres (always so with a seeded library). Read shownMs instead.
+    tiles: starters ? "starter" : "own",
     cold: {
       tilesMs: round(cold.content),
       shownMs: round(cold.shown),
@@ -922,7 +961,7 @@ async function main() {
     zoom: { gesture: "wheel, 1 s in then 1 s out", ...zoom },
   };
   result.discoverOnStartup = {
-    // Requests made before the first visit to Descubrir (after 1.5 + 2.5 s idle).
+    // Requests made before the first visit to Descubrir (after 4 s idle).
     genreMapRequested: before.genreMap.length > 0,
     apiDiscoverRequested: before.api.length > 0,
     chunkRequested: before.chunk.length > 0 ? `at ${before.chunk[0].startMs} ms` : false,
