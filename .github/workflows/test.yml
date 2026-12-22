@@ -14,8 +14,14 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Four machines, each running its files in order: many tests assert on elapsed
+  # time and would fail at random next to others (scripts/test_shard.py).
   python:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -49,7 +55,9 @@ jobs:
         run: pip install -r requirements.txt
       # Offline only: -m "not integration" skips the tests that hit the network.
       - name: Run the test suite
-        run: python -m pytest -m "not integration"
+        run: |
+          files="$(python scripts/test_shard.py ${{ matrix.part }} 4)"
+          python -m pytest -m "not integration" $files
 
   frontend:
     runs-on: ubuntu-latest
