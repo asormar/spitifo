@@ -125,6 +125,8 @@ object PlayerWidgets {
     // Only the worker touches these.
     private var state: State? = null
     private var alive = false
+    private var seenScale = 0f
+    private var seenNight = -1
     private var art: Bitmap? = null
     /** The artwork [art] answers for (also when it failed); null: none yet. */
     private var artFor: String? = null
@@ -293,15 +295,27 @@ object PlayerWidgets {
         }
     }
 
-    /** Android 11 has no colours for both modes in one update. */
-    fun nightModeChanged(context: Context) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S || !mayBePlaced) return
+    /**
+     * The text size changed: titles go to one line or back. On Android 11, also
+     * the dark mode, which has no colours for both modes in one update.
+     */
+    fun configurationChanged(context: Context, config: Configuration) {
+        if (!mayBePlaced) return
         val app = context.applicationContext
-        post("follow the dark mode") {
-            painted.clear()
+        val scale = config.fontScale
+        val night = config.uiMode and Configuration.UI_MODE_NIGHT_MASK
+        post("follow the system settings") {
+            val rescaled = scale != seenScale
+            val recoloured = night != seenNight && Build.VERSION.SDK_INT < Build.VERSION_CODES.S
+            seenScale = scale
+            seenNight = night
+            if (!rescaled && !recoloured) return@post
+            if (recoloured) painted.clear()
             paintAll(app)
         }
     }
+
+    private fun largeText(context: Context) = context.resources.configuration.fontScale > 1.3f
 
     // --------------------------------------------- the page's side (WebView)
 
@@ -363,7 +377,7 @@ object PlayerWidgets {
         val views = RemoteViews(context.packageName, layout(size, fit))
         if (repaint) {
             val started = SystemClock.elapsedRealtimeNanos()
-            val bitmap = disc(context, discKey, look.disc, s, recent, size, fit)
+            val bitmap = disc(context, discKey, look.disc, s, recent, artState, size, fit)
             views.setImageViewBitmap(R.id.widget_disc, bitmap)
             if (BuildConfig.DEBUG) {
                 val ms = (SystemClock.elapsedRealtimeNanos() - started) / 1_000_000.0
@@ -383,7 +397,7 @@ object PlayerWidgets {
 
     private fun disc(
         context: Context, key: String, kind: Disc, s: State, recent: List<RecentSongs.Song>,
-        size: WidgetSize, fit: WidgetFit,
+        artState: Art, size: WidgetSize, fit: WidgetFit,
     ): Bitmap {
         val clip = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) corner(context, size, fit) else null
         disc?.let { (known, bitmap) -> if (known == key && clip == null) return bitmap }
@@ -392,7 +406,8 @@ object PlayerWidgets {
             Disc.STACK -> recent.map { song ->
                 WidgetDisc.Face(recentArt(context, song.id), WidgetColors.bands(song.title, song.artist))
             }
-            else -> listOf(WidgetDisc.Face(art, WidgetColors.bands(s.title, s.artist)))
+            // [art] may still be the previous song's when this one has none.
+            else -> listOf(WidgetDisc.Face(art.takeIf { artState == Art.READY }, WidgetColors.bands(s.title, s.artist)))
         }
         val bitmap = WidgetDisc.draw(kind, faces, MediaControls.discSide(bitmapLimit(context)), clip)
         disc = key to bitmap
@@ -580,8 +595,8 @@ object PlayerWidgets {
                 // the hint's when it does not fit in a narrow cell.
                 val tall = fit == WidgetFit.TALL
                 val hint = mode == WidgetMode.RECENT
-                v.setInt(R.id.widget_title, "setMaxLines", if (tall && !hint) 2 else 1)
-                v.setInt(R.id.widget_subtitle, "setMaxLines", if (tall && hint) 2 else 1)
+                v.setInt(R.id.widget_title, "setMaxLines", if (tall && !hint && !largeText(context)) 2 else 1)
+                v.setInt(R.id.widget_subtitle, "setMaxLines", if (tall && hint && !largeText(context)) 2 else 1)
             }
             WidgetSize.PANEL -> panel(context, v, fit, height, mode, s)
         }
@@ -608,7 +623,7 @@ object PlayerWidgets {
         val small = fit == WidgetFit.SMALL
         val low = height in 1 until MediaControls.PANEL_LOW_DP
         val lowest = height in 1 until MediaControls.PANEL_LOWEST_DP
-        val large = context.resources.configuration.fontScale > 1.3f
+        val large = largeText(context)
         val controls = MediaControls.hasControls(mode)
         val closed = mode == WidgetMode.CLOSED
         val recent = mode == WidgetMode.RECENT

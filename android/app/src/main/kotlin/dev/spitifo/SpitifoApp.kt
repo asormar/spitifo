@@ -29,6 +29,6 @@ class SpitifoApp : Application() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        PlayerWidgets.nightModeChanged(this)
+        PlayerWidgets.configurationChanged(this, newConfig)
     }
 }
