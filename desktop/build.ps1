@@ -89,6 +89,24 @@ function Get-QuickJs {
     return $exe
 }
 
+# The Rust shell takes longer than everything else together and needs none of it
+# to compile, so it builds in the background while the rest runs. The bundled
+# resources do not exist yet: they are left out of this step (tauri-build stops
+# if they are missing) and `tauri bundle` adds them at the end.
+$shell = $null
+$shellLog = Join-Path $desktop "src-tauri\target\shell-build.log"
+if (-not $Dev) {
+    Step "desktop packages" { Push-Location $desktop; try { npm ci } finally { Pop-Location } }
+    New-Item -ItemType Directory -Force (Split-Path $shellLog) | Out-Null
+    $noResources = Join-Path $desktop "src-tauri\target\no-resources.json"
+    [IO.File]::WriteAllText($noResources, '{"bundle":{"resources":null}}')
+    Write-Host "==> tauri shell (in the background)"
+    $shell = Start-Process cmd.exe -WorkingDirectory $desktop -NoNewWindow -PassThru -ArgumentList `
+        "/d /c npx tauri build --no-bundle --config src-tauri\target\no-resources.json > `"$shellLog`" 2>&1"
+    $null = $shell.Handle  # without it ExitCode is empty once the process ends
+}
+
+try {
 Step "frontend" { Push-Location "$root\frontend"; try { npm ci; npm run build } finally { Pop-Location } }
 
 Step "backend sidecar" {
@@ -124,12 +142,18 @@ Step "quickjs" {
     Copy-Item $qjs (Join-Path $target "qjs.exe") -Force
 }
 
-Step "tauri" {
-    Push-Location $desktop
-    try {
-        npm ci
-        if ($Dev) { npx tauri dev } else { npx tauri build }
-    } finally { Pop-Location }
+if ($Dev) {
+    Step "tauri" { Push-Location $desktop; try { npm ci; npx tauri dev } finally { Pop-Location } }
+} else {
+    Write-Host "==> waiting for the tauri shell"
+    $shell.WaitForExit()
+    Get-Content $shellLog | Write-Host
+    if ($shell.ExitCode) { throw "tauri shell failed (exit $($shell.ExitCode))" }
+    Step "installer" { Push-Location $desktop; try { npx tauri bundle } finally { Pop-Location } }
+}
+} finally {
+    # Another step failed: do not leave cargo running behind.
+    if ($shell -and -not $shell.HasExited) { taskkill /T /F /PID $shell.Id | Out-Null }
 }
 
 if (-not $Dev) {
