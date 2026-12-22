@@ -9,9 +9,10 @@ Flujo:
 3. `commit` lo mete TODO en la biblioteca en el acto: cada cancion es una
    guardada `imp:<hash>` pendiente, con los textos del archivo; las listas se
    crean en su orden. Se registra el lote para poder borrarlo.
-4. Un trabajador en segundo plano completa datos y caratula con la API publica
-   de Deezer (sin cuenta ni clave), con un limitador compartido y una cache, y
-   expande los albumes guardados en sus canciones.
+4. Un trabajador en segundo plano completa datos y caratula sin cuenta ni
+   clave: primero con ListenBrainz (datos abiertos, muchas canciones de una
+   vez) y lo que falte, con iTunes, que va despacio. Con iTunes expande tambien
+   los albumes guardados en sus canciones.
 5. La fuente para escuchar se busca al reproducir (`find_stream`) o, con poca
    concurrencia, en segundo plano empezando por lo que el usuario tiene a la
    vista o en la cola.
@@ -43,11 +44,14 @@ from .saved import SOURCE_IMPORT, SavedBook, SavedSong
 log = logging.getLogger("spitifo.importing")
 
 # ------------------------------------------------------------------ ajustes
-#: Deezer admite 50 peticiones cada 5 s por IP: se deja margen.
-DEEZER_WINDOW_S = 5.0
-DEEZER_MAX_PER_WINDOW = 45
-#: Peticiones a Deezer a la vez.
-DEEZER_CONCURRENCY = 8
+#: Canciones por peticion a ListenBrainz y las que se le preguntan por tanda.
+OPEN_BATCH = 50
+OPEN_AHEAD = 200
+#: iTunes admite unas 20 peticiones por minuto e IP, y Buscar tambien las usa.
+ITUNES_WINDOW_S = 60.0
+ITUNES_MAX_PER_WINDOW = 15
+#: Canciones por tanda de las que solo quedan en iTunes: asi se escriben pronto.
+ITUNES_AT_ONCE = 4
 #: Fuentes (YouTube) que se buscan a la vez en segundo plano.
 SOURCE_CONCURRENCY = 2
 #: Cada cuanto se escriben los resultados acumulados (una escritura del libro).
@@ -57,14 +61,14 @@ FLUSH_EVERY_S = 3.0
 FLUSH_EVERY_CLOUD_S = 30.0
 #: Tope de resultados sin escribir (solo memoria), pase lo que pase.
 FLUSH_EVERY_N = 2000
-#: Espera creciente cuando falla la red, Deezer o YouTube: la primera y el tope.
+#: Espera creciente cuando falla la red, un catalogo o YouTube: la primera y el tope.
 BACKOFF_FIRST_S = 10.0
 BACKOFF_MAX_S = 300.0
 SRC_BACKOFF_FIRST_S = 15.0
 #: Una cancion que falla por algo que no es de red se deja «sin datos» tras
 #: estos intentos, para que no bloquee a las demas.
 MAX_SONG_FAILS = 3
-#: Una busqueda sin coincidencia en Deezer vale esto (despues se vuelve a buscar).
+#: Una busqueda sin coincidencia vale esto (despues se vuelve a buscar).
 NONE_TTL_S = 7 * 24 * 3600
 #: Pausa entre tandas de fuentes: sin prisa (no compite con la cancion que
 #: suena) y mas corta si es lo que el usuario tiene a la vista.
@@ -86,10 +90,12 @@ MAX_SESSIONS = 4
 OK_TITLE, OK_ARTIST = 0.90, 0.85
 DOUBT_MIN = 0.70
 OK_DURATION_S = 3.0
-#: Entradas de la cache de Deezer en disco.
+#: Entradas de la cache en disco, y artistas de iTunes en memoria.
 MAX_CACHE = 50000
+MAX_POOLS = 200
 
-DEEZER_API = "https://api.deezer.com"
+OPEN_API = "https://labs.api.listenbrainz.org/acr-lookup/json"
+ITUNES_API = "https://itunes.apple.com"
 OEMBED = "https://www.youtube.com/oembed"
 
 
@@ -99,7 +105,7 @@ class Offline(Exception):
 
 
 class Busy(Offline):
-    """Deezer o YouTube respondieron con un limite o un error: reintentable."""
+    """Un catalogo o YouTube respondieron con un limite o un error: reintentable."""
 
 
 class SourceUnavailable(Offline):
@@ -577,7 +583,7 @@ def unfollow_artist(name: str) -> int:
     return n
 
 
-# ------------------------------------------------------------------- Deezer
+# ---------------------------------------------------------------- catalogos
 class RateLimiter:
     """Ventana deslizante compartida: N peticiones cada W segundos."""
 
@@ -606,8 +612,8 @@ async def _http_get_json(url: str, params: dict | None = None) -> dict:
       cautivo, una pagina de error) son un fallo pasajero: `{"error": ...}`,
       que quien llama reintenta.
     - Cualquier otro 4xx (oEmbed responde 401 a un video sin insercion o 403 a
-      uno privado) y un 404 son «no hay nada»: `{}`. Un 403 de Deezer, en
-      cambio, es un bloqueo pasajero.
+      uno privado) y un 404 son «no hay nada»: `{}`. Un 403 de iTunes, en
+      cambio, es su limite.
     """
     import httpx
     client = _client()
@@ -616,7 +622,7 @@ async def _http_get_json(url: str, params: dict | None = None) -> dict:
     except httpx.HTTPError as exc:
         raise Offline(str(exc)) from exc
     if r.status_code == 429 or r.status_code >= 500 or (
-            r.status_code == 403 and url.startswith(DEEZER_API)):
+            r.status_code == 403 and url.startswith(ITUNES_API)):
         return {"error": {"code": 4, "status": r.status_code}}
     if r.status_code >= 400:
         return {}
@@ -641,7 +647,7 @@ def _client():
         _CLIENT = httpx.AsyncClient(
             timeout=httpx.Timeout(15.0, connect=8.0),
             headers={"User-Agent": USER_AGENT},
-            limits=httpx.Limits(max_connections=DEEZER_CONCURRENCY + 2))
+            limits=httpx.Limits(max_connections=10))
     return _CLIENT
 
 
@@ -649,24 +655,59 @@ def _client():
 HTTP_GET: Callable[[str, dict | None], Awaitable[dict]] = _http_get_json
 
 
-def _q(text: str) -> str:
-    return text.replace('"', " ").strip()
+async def _open_lookup(songs: list[tuple[str, str]]) -> list[dict | None]:
+    """Candidatos de ListenBrainz para `(artista, titulo)`, en el mismo orden.
+
+    Dos peticiones para todas: cual es cada una y, de esas, disco, duracion y
+    caratula.
+    """
+    import httpx
+    from . import made
+    try:
+        r = await _client().post(OPEN_API, json=[
+            {"artist_credit_name": a, "recording_name": t} for a, t in songs])
+    except httpx.HTTPError as exc:
+        raise Offline(str(exc)) from exc
+    try:
+        rows = r.json() if r.status_code == 200 else None
+    except ValueError:
+        rows = None
+    if not isinstance(rows, list):
+        raise Busy(f"ListenBrainz respondio {r.status_code}")
+    ids: dict[int, str] = {}
+    for row in rows:
+        i, mbid = (row.get("index"), row.get("recording_mbid")) if isinstance(row, dict) else (None, None)
+        if isinstance(i, int) and 0 <= i < len(songs) and isinstance(mbid, str):
+            ids[i] = mbid
+    data = await made._metadata(list(dict.fromkeys(ids.values())), "artist release", True)
+    out: list[dict | None] = [None] * len(songs)
+    for i, mbid in ids.items():
+        song = made.song_from_metadata(mbid, data.get(mbid))
+        if song:
+            out[i] = {"title": im.clean_title(song["title"])[:300], "artist": song["artist"][:300],
+                      "album": song["album"], "duration": song["duration_s"],
+                      "artwork_url": made.raw_of(song)["artworkUrl100"] or None}
+    return out
 
 
-def _candidate(item: dict) -> dict | None:
-    if not isinstance(item, dict):
+#: Punto de inyeccion para los tests: `[(artista, titulo)] -> [candidato | None]`.
+OPEN_LOOKUP: Callable[[list[tuple[str, str]]], Awaitable[list[dict | None]]] = _open_lookup
+
+
+def _candidate(item: object) -> dict | None:
+    """Una cancion de iTunes como candidato."""
+    if not isinstance(item, dict) or item.get("kind") != "song" or not item.get("trackName"):
         return None
-    artist = (item.get("artist") or {}).get("name") or ""
-    album = item.get("album") or {}
-    title = item.get("title_short") or item.get("title") or ""
-    if not title:
-        return None
-    dur = item.get("duration")
-    return {"title": im.clean_title(str(title))[:300], "artist": str(artist)[:300],
-            "album": str(album.get("title") or "")[:300] or None,
-            "duration": float(dur) if isinstance(dur, (int, float)) and dur > 0 else None,
-            "artwork_url": album.get("cover_xl") or album.get("cover_big") or None,
-            "deezer_album": album.get("id")}
+    ms = item.get("trackTimeMillis")
+    return {"title": im.clean_title(str(item["trackName"]))[:300],
+            "artist": str(item.get("artistName") or "")[:300],
+            "album": str(item.get("collectionName") or "")[:300] or None,
+            "duration": round(ms / 1000, 1) if isinstance(ms, (int, float)) and ms > 0 else None,
+            "artwork_url": _artwork(item)}
+
+
+def _artwork(item: dict) -> str | None:
+    return str(item.get("artworkUrl100") or "").replace("100x100", "600x600") or None
 
 
 def score(title: str, artist: str, duration: float | None, cand: dict) -> tuple[str, float]:
@@ -689,30 +730,41 @@ def score(title: str, artist: str, duration: float | None, cand: dict) -> tuple[
     return "none", total
 
 
-class Deezer:
-    """Busca datos y caratula. Comparte limitador, concurrencia y cache."""
+_RANK = {"ok": 2, "doubt": 1, "none": 0}
+
+
+class Catalog:
+    """Busca datos y caratula en ListenBrainz e iTunes, con cache en disco."""
 
     def __init__(self, clock: Callable[[], float] = time.time) -> None:
-        self.limiter = RateLimiter(DEEZER_MAX_PER_WINDOW, DEEZER_WINDOW_S)
-        self.sem = asyncio.Semaphore(DEEZER_CONCURRENCY)
+        self.limiter = RateLimiter(ITUNES_MAX_PER_WINDOW, ITUNES_WINDOW_S)
+        #: iTunes va de una en una: la segunda de un artista aprovecha la primera.
+        self.lock = asyncio.Lock()
         self.clock = clock
         #: Candidato (dict) o «sin coincidencia» (`{"none_at": epoch}`, caduca).
         self.cache: "OrderedDict[str, dict]" = OrderedDict()
+        #: Lo que ListenBrainz no resolvio del todo: su candidato dudoso o None.
+        self.asked: "OrderedDict[str, dict | None]" = OrderedDict()
+        #: Canciones de iTunes por artista: `[todas pedidas, filas]`.
+        self.pools: "OrderedDict[str, list]" = OrderedDict()
         self._loaded = False
         self._dirty = False
 
     def _cache_path(self) -> Path:
-        return _data_dir() / "deezer-cache.json"
+        return _data_dir() / "catalog-cache.json"
 
     def load_cache(self) -> None:
         if self._loaded:
             return
         self._loaded = True
+        # La cache de Deezer (0.15.0): sus condiciones no permiten guardarla.
+        try:
+            (_data_dir() / "deezer-cache.json").unlink(missing_ok=True)
+        except OSError as exc:
+            log.warning("no se pudo borrar la cache antigua: %s", exc)
         raw = _read_json(self._cache_path(), {})
         if isinstance(raw, dict):
             for k, v in list(raw.items())[-MAX_CACHE:]:
-                # Un `null` (el formato anterior) no se sabe si era «no hay» o
-                # un corte de Deezer: se vuelve a buscar.
                 if isinstance(k, str) and isinstance(v, dict):
                     self.cache[k] = v
 
@@ -723,119 +775,164 @@ class Deezer:
         try:
             _write_json(self._cache_path(), dict(self.cache))
         except OSError as exc:
-            log.warning("no se pudo guardar la cache de Deezer: %s", exc)
+            log.warning("no se pudo guardar la cache del catalogo: %s", exc)
 
     def _remember(self, key: str, value: dict | None) -> None:
         """Guarda un resultado DEFINITIVO. Un fallo de red o un limite no se
         guarda (levanta antes): «sin coincidencia» es `None` y caduca."""
         self.cache[key] = value if value is not None else {"none_at": self.clock()}
         self.cache.move_to_end(key)
+        self.asked.pop(key, None)
         while len(self.cache) > MAX_CACHE:
             self.cache.popitem(last=False)
         self._dirty = True
 
-    async def _get(self, path: str, params: dict | None = None) -> dict:
-        """Una peticion con limitador y reintentos ante el error de cuota.
+    @staticmethod
+    def _key(title: str, artist: str) -> str:
+        return f"{im.norm_artist(artist)}|{im.norm_title(title)}"
 
-        `{}` es «no hay nada» (una respuesta valida sin datos). Si Deezer sigue
-        limitando o fallando tras los reintentos, levanta `Busy`: no es «sin
-        coincidencia» y no se guarda como tal.
+    def _cached(self, key: str) -> dict | None:
+        hit = self.cache.get(key)
+        if hit and "none_at" in hit \
+                and self.clock() - float(hit.get("none_at") or 0) >= NONE_TTL_S:
+            return None
+        return hit
+
+    def known(self, title: str, artist: str) -> bool:
+        """True si `lookup` contestaria sin pedir nada."""
+        self.load_cache()
+        return self._cached(self._key(title, artist)) is not None
+
+    async def prepare(self, songs: list[tuple[str, str, float | None]]) -> None:
+        """Pregunta a ListenBrainz por muchas `(titulo, artista, duracion)`.
+
+        Si no contesta no pasa nada: queda iTunes. `Offline` sin red.
         """
-        for attempt in range(5):
-            await self.limiter.wait()
-            async with self.sem:
-                data = await HTTP_GET(f"{DEEZER_API}{path}", params)
-            err = data.get("error") if isinstance(data, dict) else None
-            if err:
-                if isinstance(err, dict) and err.get("code") in (4, 700):
-                    await asyncio.sleep(min(2 ** attempt, 16))
-                    continue
-                return {}
-            return data if isinstance(data, dict) else {}
-        raise Busy("Deezer limita o no responde")
+        self.load_cache()
+        todo = {}
+        for title, artist, duration in songs:
+            key = self._key(title, artist)
+            if title and artist and key not in self.asked and self._cached(key) is None:
+                todo.setdefault(key, (title, artist, duration))
+        rows = list(todo.items())
+        for i in range(0, len(rows), OPEN_BATCH):
+            part = rows[i:i + OPEN_BATCH]
+            try:
+                found = await OPEN_LOOKUP([(a, im.clean_title(t)) for _, (t, a, _) in part])
+            except Busy as exc:
+                log.info("ListenBrainz no contesta: %s", exc)
+                return
+            for (key, (title, artist, duration)), cand in zip(part, found):
+                state = score(title, artist, duration, cand)[0] if cand else "none"
+                # Sin caratula se mira tambien en iTunes.
+                if state == "ok" and cand["artwork_url"]:
+                    self._remember(key, cand)
+                else:
+                    self.asked[key] = cand
+                    while len(self.asked) > MAX_CACHE:
+                        self.asked.popitem(last=False)
 
-    async def lookup(self, title: str, artist: str, *, isrc: str = "",
+    async def _itunes(self, path: str, params: dict) -> list[dict]:
+        """Filas de iTunes; `[]` es «no hay nada». Si limita o falla, `Busy`: no
+        es «sin coincidencia» y no se guarda como tal."""
+        for attempt in range(3):
+            await self.limiter.wait()
+            data = await HTTP_GET(f"{ITUNES_API}/{path}", params)
+            if not isinstance(data, dict) or not data.get("error"):
+                rows = data.get("results") if isinstance(data, dict) else None
+                return [r for r in rows or [] if isinstance(r, dict)]
+            await asyncio.sleep(2 ** (attempt + 1))
+        raise Busy("iTunes limita o no responde")
+
+    async def lookup(self, title: str, artist: str, *,
                      duration: float | None = None) -> tuple[str, dict | None]:
         """(`ok`|`doubt`|`none`, candidato). Usa la cache. `Offline` sin red."""
         self.load_cache()
-        key = f"{im.norm_artist(artist)}|{im.norm_title(title)}|{isrc}"
-        hit = self.cache.get(key)
-        if hit is not None and "none_at" in hit:
-            if self.clock() - float(hit.get("none_at") or 0) < NONE_TTL_S:
-                return "none", None
-            hit = None
-        cand = hit
+        key = self._key(title, artist)
+        if self._cached(key) is None:
+            await self.prepare([(title, artist, duration)])
+        cand = self._cached(key)
         if cand is None:
-            cand = await self._search(title, artist, isrc, duration)
-            self._remember(key, cand)
-        if cand is None:
+            async with self.lock:
+                cand = self._cached(key)    # otra igual pudo llegar antes
+                if cand is None:
+                    cand = await self._search(title, artist, duration, self.asked.get(key))
+                    self._remember(key, cand)
+        if cand is None or "none_at" in cand:
             return "none", None
-        state, _ = score(title, artist, duration, cand)
-        if isrc and cand.get("isrc_hit"):
-            state = "ok"
-        return state, cand
+        return score(title, artist, duration, cand)[0], cand
 
-    async def _search(self, title: str, artist: str, isrc: str,
-                      duration: float | None) -> dict | None:
-        if isrc:
-            data = await self._get(f"/track/isrc:{isrc}")
-            cand = _candidate(data)
-            if cand:
-                cand["isrc_hit"] = True
-                return cand
-        clean = im.clean_title(title)
-        queries = []
-        if artist:
-            queries.append(f'artist:"{_q(im.main_artist(artist))}" track:"{_q(clean)}"')
-        queries.append(f"{_q(im.main_artist(artist))} {_q(clean)}".strip())
-        best: tuple[int, float, dict] | None = None
-        rank = {"ok": 2, "doubt": 1, "none": 0}
-        for q in queries:
-            data = await self._get("/search", {"q": q, "limit": 3})
-            for item in (data.get("data") or [])[:3]:
-                cand = _candidate(item)
-                if not cand:
-                    continue
+    async def _search(self, title: str, artist: str, duration: float | None,
+                      start: dict | None) -> dict | None:
+        """La mejor de iTunes, o `start` (lo de ListenBrainz) si no la mejora."""
+        best = (0, 0.0, None)
+
+        def consider(cands: list[dict]) -> bool:
+            nonlocal best
+            for cand in cands:
                 state, total = score(title, artist, duration, cand)
-                key = (rank[state], total)
-                if best is None or key > best[:2]:
-                    best = (key[0], key[1], cand)
-            if best and best[0] == 2:
-                break
-        if best is None or best[0] == 0:
-            return None
+                if _RANK[state] and (_RANK[state], total) > best[:2]:
+                    best = (_RANK[state], total, cand)
+            return best[0] == 2
+
+        async def ask(**params) -> list[dict]:
+            rows = await self._itunes("search", {"media": "music", "entity": "song", **params})
+            return [c for c in map(_candidate, rows) if c]
+
+        main = im.main_artist(artist)
+        name = im.norm_artist(artist)
+        pool = self.pools.get(name) if name else None
+        if pool:
+            self.pools.move_to_end(name)
+            if consider(pool[1]):
+                return best[2]
+            if not pool[0]:
+                # Segunda cancion suya que falta: todas las suyas de una vez.
+                pool[1] = await ask(term=main, attribute="artistTerm", limit=200)
+                pool[0] = True
+                if consider(pool[1]):
+                    return best[2]
+        term = f"{main} {im.clean_title(title)}".strip()
+        rows = await ask(term=term, limit=10)
+        if name and not pool:
+            self.pools[name] = [False, rows]
+            while len(self.pools) > MAX_POOLS:
+                self.pools.popitem(last=False)
+        # La tienda de Estados Unidos no tiene todo lo que se publica en español.
+        if consider(rows) or consider(await ask(term=term, limit=10, country="ES")):
+            return best[2]
+        if start:
+            consider([start])
         return best[2]
 
     async def album_tracks(self, artist: str, album: str) -> list[dict] | None:
         """Canciones de un album guardado, o None si no se encuentra."""
-        data = await self._get("/search/album", {
-            "q": f'artist:"{_q(im.main_artist(artist))}" album:"{_q(album)}"', "limit": 3})
-        best = None
-        for item in (data.get("data") or [])[:3]:
-            if not isinstance(item, dict):
+        term = f"{im.main_artist(artist)} {im.clean_title(album)}".strip()
+        wanted = im.fold(im.clean_title(album))
+        for store in ({}, {"country": "ES"}):
+            best: tuple[float, dict] | None = None
+            for item in await self._itunes("search", {
+                    "term": term, "media": "music", "entity": "album", "limit": 10, **store}):
+                name = str(item.get("collectionName") or "")
+                for tail in (" - Single", " - EP"):
+                    name = name.removesuffix(tail)
+                a = im.similarity(im.norm_artist(artist), im.norm_artist(item.get("artistName")))
+                t = im.similarity(wanted, im.fold(im.clean_title(name)))
+                if item.get("collectionId") and a >= OK_ARTIST and t >= OK_ARTIST \
+                        and (best is None or a + t > best[0]):
+                    best = (a + t, {**item, "name": name})
+            if best is None:
                 continue
-            a = im.similarity(im.norm_artist(artist),
-                              im.norm_artist((item.get("artist") or {}).get("name")))
-            t = im.similarity(im.fold(im.clean_title(album)),
-                              im.fold(im.clean_title(item.get("title"))))
-            if a >= OK_ARTIST and t >= OK_ARTIST and (best is None or a + t > best[0]):
-                best = (a + t, item)
-        if best is None:
-            return None
-        alb = best[1]
-        tracks = await self._get(f"/album/{int(alb['id'])}/tracks", {"limit": 200})
-        out = []
-        for item in (tracks.get("data") or []):
-            item = dict(item)
-            item.setdefault("album", {"title": alb.get("title"),
-                                      "cover_xl": alb.get("cover_xl"),
-                                      "cover_big": alb.get("cover_big")})
-            cand = _candidate(item)
-            if cand:
-                cand["album"] = alb.get("title") or cand["album"]
-                cand["artwork_url"] = alb.get("cover_xl") or alb.get("cover_big") or cand["artwork_url"]
-                out.append(cand)
-        return out
+            found = best[1]
+            rows = await self._itunes("lookup", {
+                "id": int(found["collectionId"]), "entity": "song", "limit": 200, **store})
+            out = [c for c in map(_candidate, rows) if c]
+            for cand in out:
+                cand["album"] = found["name"]
+                cand["artwork_url"] = _artwork(found) or cand["artwork_url"]
+            if out:
+                return out
+        return None
 
 
 async def youtube_title(video_id: str) -> tuple[str, str] | None:
@@ -999,12 +1096,12 @@ class Worker:
     Vive en el bucle del servidor. Los resultados se acumulan y se escriben
     juntos (una escritura del libro cada pocos segundos, o cada ~30 con nube,
     no una por cancion). Solo trabaja sobre lo que este dispositivo puede
-    guardar (`_own_book`). Cualquier fallo de red, de formato o de YouTube o
-    Deezer es pasajero: pausa con espera creciente y sigue; nunca cae.
+    guardar (`_own_book`). Cualquier fallo de red, de formato, de YouTube o
+    de un catalogo es pasajero: pausa con espera creciente y sigue; nunca cae.
     """
 
     def __init__(self) -> None:
-        self.deezer: Deezer | None = None
+        self.catalog: Catalog | None = None
         self.task: asyncio.Task | None = None
         self.src_task: asyncio.Task | None = None
         self.storage_fn: Callable[[], object] | None = None
@@ -1152,12 +1249,12 @@ class Worker:
         loop = asyncio.get_running_loop()
         if self._loop is not loop:
             # Otro bucle (un reinicio del servidor o un test): lo atado al
-            # bucle viejo se rehace; la cache de Deezer se conserva.
+            # bucle viejo se rehace; la cache del catalogo se conserva.
             self._loop = loop
-            old = self.deezer
-            self.deezer = Deezer()
+            old = self.catalog
+            self.catalog = Catalog()
             if old is not None:
-                self.deezer.cache, self.deezer._loaded = old.cache, old._loaded
+                self.catalog.cache, self.catalog._loaded = old.cache, old._loaded
             self._wake = asyncio.Event()
             self._retry_data = asyncio.Event()
             self._retry_src = asyncio.Event()
@@ -1189,7 +1286,7 @@ class Worker:
     # -- ocupados -------------------------------------------------------
     def _defer(self, key: str, others_ok: bool) -> None:
         """`key` respondio «ocupado». Si lo demas sale bien es cosa suya y
-        descansa; si nada sale (Deezer limita a todos) solo descansa a la
+        descansa; si nada sale (el catalogo limita a todos) solo descansa a la
         tercera, para que no sean siempre las mismas las que se prueban."""
         counts = self._busy_tries if others_ok else self._busy_all
         n = counts[key] = counts.get(key, 0) + 1
@@ -1290,6 +1387,22 @@ class Worker:
         pend.sort(key=lambda s: -s.added_at)
         return out + pend[:limit - len(out)]
 
+    async def _ready(self, book: SavedBook) -> list[SavedSong]:
+        """La siguiente tanda: todas las que ListenBrainz ya resolvio o, si no
+        queda ninguna, unas pocas de las que van a iTunes."""
+        first = list(self.priority)
+        songs = self._todo(book, OPEN_AHEAD)
+        await self.catalog.prepare([(s.title, s.artist, s.duration) for s in songs])
+        out = [s for s in songs if s.title and self.catalog.known(s.title, s.artist)]
+        out = out or songs[:ITUNES_AT_ONCE]
+        # `_todo` saca de la cola lo que el usuario mira: lo que espera, vuelve.
+        taken = {s.id for s in out}
+        waiting = {s.id for s in songs} - taken
+        for sid in first:
+            if sid in waiting:
+                self.priority[sid] = None
+        return out
+
     async def _run(self) -> None:
         try:
             while True:
@@ -1303,8 +1416,8 @@ class Worker:
                             self._more_sources()
                     book = await self._read_book(storage)
                     self._resume(book)
-                    todo = self._todo(book, DEEZER_CONCURRENCY * 4)
-                    # Las canciones antes que el album: uno que Deezer no quiere
+                    todo = await self._ready(book)
+                    # Las canciones antes que el album: uno que iTunes no quiere
                     # dar no las frena.
                     results = await asyncio.gather(
                         *(self._complete(s) for s in todo), return_exceptions=True)
@@ -1412,8 +1525,7 @@ class Worker:
                     title = t
         state, cand = ("none", None)
         if title:
-            state, cand = await self.deezer.lookup(
-                title, artist, isrc=imp.get("isrc", ""), duration=song.duration)
+            state, cand = await self.catalog.lookup(title, artist, duration=song.duration)
         self._pending[song.id] = _meta_apply(title, artist, state, cand)
 
     async def _albums(self, storage) -> bool:
@@ -1432,7 +1544,7 @@ class Worker:
                         or self._resting(key):
                     continue
                 try:
-                    tracks = await self.deezer.album_tracks(al.get("artist", ""), al.get("album", ""))
+                    tracks = await self.catalog.album_tracks(al.get("artist", ""), al.get("album", ""))
                 except Busy:
                     self._defer(key, True)      # el siguiente album no espera
                     raise
@@ -1574,8 +1686,8 @@ class Worker:
                     if p and p.get("albums"):
                         p["albums"] -= 1
                 self._tick()
-            if self.deezer:
-                await asyncio.to_thread(self.deezer.save_cache)
+            if self.catalog:
+                await asyncio.to_thread(self.catalog.save_cache)
 
     def stage_source(self, sid: str, fn) -> None:
         """Un resultado de fuente que se escribe con el proximo `_flush`."""

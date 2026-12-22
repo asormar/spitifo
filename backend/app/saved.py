@@ -192,7 +192,7 @@ def _valid_itunes(raw: object) -> dict:
     return out
 
 
-#: Estados del completado de datos (Deezer) y de la fuente para escuchar.
+#: Estados del completado de datos (catalogo) y de la fuente para escuchar.
 IMP_META = frozenset({"pending", "ok", "doubt", "none"})
 IMP_SRC = frozenset({"pending", "ok", "none"})
 _BATCH_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")

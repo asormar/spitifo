@@ -1,6 +1,6 @@
 """Importar musica (T115): las 14 correcciones de la revision.
 
-Cada prueba lleva el numero del hallazgo. OFFLINE: Deezer y YouTube son falsos.
+Cada prueba lleva el numero del hallazgo. OFFLINE: los catalogos y YouTube son falsos.
 """
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ from backend.app.storage import set_storage
 from backend.app.storage.local import LocalStorage
 
 from tests.test_import_api import (  # noqa: F401  (api es un fixture)
-    SPOTIFY_ZIP, FakeNet, _read, _saved, _wait, _zip, api)
+    SPOTIFY_ZIP, FakeNet, _itunes_item, open_none, _read, _saved, _wait, _zip, api)
 
 
 # ------------------------------------------------------------------ ayudas
@@ -69,9 +69,10 @@ def device(tmp_path, monkeypatch):
     monkeypatch.setattr(importing, "_data_dir", lambda: tmp_path / "imports")
     monkeypatch.setattr(importing, "WORKER", importing.Worker())
     monkeypatch.setattr(importing, "BACKOFF_FIRST_S", 0.05)
-    monkeypatch.setattr(importing, "DEEZER_MAX_PER_WINDOW", 100000)
+    monkeypatch.setattr(importing, "ITUNES_MAX_PER_WINDOW", 100000)
     net = FakeNet()
     monkeypatch.setattr(importing, "HTTP_GET", net)
+    monkeypatch.setattr(importing, "OPEN_LOOKUP", open_none)
 
     class Finder:
         mode = None
@@ -117,7 +118,7 @@ def test_1_el_trabajo_ajeno_no_se_procesa_ni_hace_bucle(device):
     assert any(s["imp"]["meta"] == "pending" for s in c.get("/api/saved").json()["songs"])
     assert c.post("/api/import/prioritize", json={"ids": ids, "sources": True}).status_code == 200
     time.sleep(1.6)
-    assert net.calls == []          # ni Deezer
+    assert net.calls == []          # ni los catalogos
     assert finder.calls == []       # ni YouTube
     assert st.writes == 0           # nada que escribir
     assert st.own_loads <= 8        # sin bucle caliente sobre el libro
@@ -201,9 +202,10 @@ def test_2_muchas_fuentes_son_pocas_escrituras_con_nube(tmp_path, monkeypatch):
     set_storage(st)
     monkeypatch.setattr(importing, "_data_dir", lambda: tmp_path / "imports")
     monkeypatch.setattr(importing, "WORKER", importing.Worker())
-    monkeypatch.setattr(importing, "DEEZER_MAX_PER_WINDOW", 100000)
+    monkeypatch.setattr(importing, "ITUNES_MAX_PER_WINDOW", 100000)
     monkeypatch.setattr(importing, "SRC_PAUSE_S", 0.0)
     monkeypatch.setattr(importing, "HTTP_GET", FakeNet())
+    monkeypatch.setattr(importing, "OPEN_LOOKUP", open_none)
 
     async def finder(song, priority):
         return "yt:abcdefghijk"
@@ -246,9 +248,9 @@ def test_3_oembed_que_no_es_json_no_rompe(monkeypatch):
     assert _http(monkeypatch, lambda r: httpx.Response(200, text="<html>portal</html>"),
                  oembed)["error"]
     assert _http(monkeypatch, lambda r: httpx.Response(503, text="x"), oembed)["error"]
-    # Un 403 de Deezer es un bloqueo pasajero, no «no hay».
+    # Un 403 de iTunes es su limite, no «no hay».
     assert _http(monkeypatch, lambda r: httpx.Response(403, text="x"),
-                 importing.DEEZER_API + "/search")["error"]
+                 importing.ITUNES_API + "/search")["error"]
 
 
 @pytest.mark.parametrize("exc", [httpx.RemoteProtocolError("corte"), httpx.PoolTimeout("pool"),
@@ -275,7 +277,7 @@ def test_3_una_cancion_rara_no_tumba_el_completado(device):
 
     class Picky(FakeNet):
         async def __call__(self, url, params=None):
-            if "Luz de octubre" in (params or {}).get("q", ""):
+            if "Luz de octubre" in (params or {}).get("term", ""):
                 raise ValueError("respuesta rara")
             return await orig(url, params)
 
@@ -292,18 +294,19 @@ def test_3_una_cancion_rara_no_tumba_el_completado(device):
 
 
 # ---------------------------------------------- 4. un corte no es «sin coincidencia»
-def _deezer(tmp_path, monkeypatch, clock):
+def _catalog(tmp_path, monkeypatch, clock):
     monkeypatch.setattr(importing, "_data_dir", lambda: tmp_path)
     real = asyncio.sleep
 
     async def fast(delay, *a, **k):
         await real(0)
     monkeypatch.setattr(importing.asyncio, "sleep", fast)
-    return importing.Deezer(clock=clock)
+    monkeypatch.setattr(importing, "OPEN_LOOKUP", open_none)
+    return importing.Catalog(clock=clock)
 
 
-def test_4_un_corte_de_deezer_no_se_guarda(tmp_path, monkeypatch):
-    d = _deezer(tmp_path, monkeypatch, time.time)
+def test_4_un_corte_del_catalogo_no_se_guarda(tmp_path, monkeypatch):
+    d = _catalog(tmp_path, monkeypatch, time.time)
 
     async def down(url, params=None):
         return {"error": {"code": 4, "status": 503}}
@@ -318,12 +321,12 @@ def test_4_un_corte_de_deezer_no_se_guarda(tmp_path, monkeypatch):
 
 def test_4_sin_coincidencia_se_guarda_pero_caduca(tmp_path, monkeypatch):
     now = [1_000_000.0]
-    d = _deezer(tmp_path, monkeypatch, lambda: now[0])
+    d = _catalog(tmp_path, monkeypatch, lambda: now[0])
     calls = []
 
     async def empty(url, params=None):
         calls.append(url)
-        return {"data": []}
+        return {"results": []}
     monkeypatch.setattr(importing, "HTTP_GET", empty)
 
     async def go():
@@ -337,11 +340,11 @@ def test_4_sin_coincidencia_se_guarda_pero_caduca(tmp_path, monkeypatch):
     asyncio.run(go())
 
 
-def test_4_un_null_de_la_cache_vieja_se_vuelve_a_buscar(tmp_path, monkeypatch):
-    d = _deezer(tmp_path, monkeypatch, time.time)
-    (tmp_path / "deezer-cache.json").write_text(json.dumps({"a|t|": None}), encoding="utf-8")
+def test_4_la_cache_de_deezer_se_borra(tmp_path, monkeypatch):
+    d = _catalog(tmp_path, monkeypatch, time.time)
+    (tmp_path / "deezer-cache.json").write_text(json.dumps({"a|t|": {"title": "x"}}), encoding="utf-8")
     d.load_cache()
-    assert d.cache == {}
+    assert d.cache == {} and not (tmp_path / "deezer-cache.json").exists()
 
 
 # ------------------------------------------------ 5. el cliente sigue atento a fuentes
@@ -835,13 +838,13 @@ def test_t117_adoptar_no_revive_una_borrada_aqui(tmp_path, monkeypatch):
 
 def test_t117_una_cancion_ocupada_no_frena_a_las_demas(device, monkeypatch):
     c, _, _, _ = device
-    real = importing.Deezer.lookup
+    real = importing.Catalog.lookup
 
     async def lookup(self, title, artist, **kw):
         if title == "Tema 0":
             raise Busy("esta no la da")
         return await real(self, title, artist, **kw)
-    monkeypatch.setattr(importing.Deezer, "lookup", lookup)
+    monkeypatch.setattr(importing.Catalog, "lookup", lookup)
     monkeypatch.setattr(importing, "BACKOFF_FIRST_S", 5.0)   # una pausa se notaria
     _commit(c, _csv_zip(80), albums=False)
     t0 = time.time()
@@ -864,7 +867,7 @@ def test_t117_un_album_ocupado_no_frena_canciones_ni_albumes(tmp_path, monkeypat
             if album == "Malo":
                 raise Busy("no")
             return []
-    w.deezer = Fake()
+    w.catalog = Fake()
 
     async def go():
         with pytest.raises(Busy):
@@ -874,7 +877,7 @@ def test_t117_un_album_ocupado_no_frena_canciones_ni_albumes(tmp_path, monkeypat
     assert w._staged_albums == [("b1", 1, "none")]
 
 
-def test_t117_deezer_limitando_a_todas_si_pausa(tmp_path, monkeypatch):
+def test_t117_el_catalogo_limitando_a_todas_si_pausa(tmp_path, monkeypatch):
     w, st, _ = _own(tmp_path, monkeypatch, meta="pending")
     songs = list(st.load_saved().songs.values())
     for _ in range(3):
@@ -977,3 +980,120 @@ def test_t117_el_registro_no_se_relee_si_no_cambio(tmp_path, monkeypatch):
     assert len(reads) == 1
     reg.change(lambda bs: bs.append({"id": "b2"}))
     assert [b["id"] for b in reg.load()] == ["b1", "b2"]
+
+
+# --------------------------------------- T121. ListenBrainz e iTunes, sin Deezer
+def _cand(title, artist, cover="https://cdn.example/o.jpg", duration=200):
+    return {"title": title, "artist": artist, "album": "Disco",
+            "duration": duration, "artwork_url": cover}
+
+
+def _shop(monkeypatch, answer):
+    """iTunes falso: `answer(params) -> filas`. Devuelve lo que se le pide."""
+    asked = []
+
+    async def get(url, params=None):
+        asked.append(params)
+        return {"results": answer(params)}
+    monkeypatch.setattr(importing, "HTTP_GET", get)
+    return asked
+
+
+def test_t121_lo_que_sabe_listenbrainz_no_llega_a_itunes(tmp_path, monkeypatch):
+    d = _catalog(tmp_path, monkeypatch, time.time)
+    asked = _shop(monkeypatch, lambda p: [_itunes_item("Sin foto", "B", "Album", 200)])
+    batches = []
+
+    async def known(songs):
+        batches.append(len(songs))
+        return [_cand(t, a, None if t == "Sin foto" else "https://cdn.example/o.jpg")
+                for a, t in songs]
+    monkeypatch.setattr(importing, "OPEN_LOOKUP", known)
+
+    async def go():
+        await d.prepare([(f"Tema {i}", f"Artista {i}", 200) for i in range(70)])
+        assert d.known("Tema 3", "Artista 3")
+        state, cand = await d.lookup("Tema 3", "Artista 3", duration=200)
+        assert (state, cand["album"]) == ("ok", "Disco")
+        assert batches == [50, 20] and asked == []
+        # Sin caratula se completa con la de iTunes.
+        return await d.lookup("Sin foto", "B", duration=200)
+    state, cand = asyncio.run(go())
+    assert state == "ok" and cand["artwork_url"] and len(asked) == 1
+
+
+def test_t121_si_listenbrainz_no_contesta_queda_itunes(tmp_path, monkeypatch):
+    d = _catalog(tmp_path, monkeypatch, time.time)
+    _shop(monkeypatch, lambda p: [_itunes_item("Tema", "Artista", "Album", 200)])
+
+    async def busy(songs):
+        raise Busy("503")
+    monkeypatch.setattr(importing, "OPEN_LOOKUP", busy)
+    assert asyncio.run(d.lookup("Tema", "Artista"))[0] == "ok"
+
+
+def test_t121_varias_de_un_artista_gastan_pocas_peticiones(tmp_path, monkeypatch):
+    d = _catalog(tmp_path, monkeypatch, time.time)
+
+    def answer(p):
+        names = range(20) if p.get("attribute") else [int(p["term"].split()[-1])]
+        return [_itunes_item(f"Tema {i}", "Artista", "Album", 200) for i in names]
+    asked = _shop(monkeypatch, answer)
+
+    async def go():
+        return [(await d.lookup(f"Tema {i}", "Artista"))[0] for i in range(12)]
+    assert asyncio.run(go()) == ["ok"] * 12
+    assert len(asked) == 2          # la primera y, luego, todas las suyas
+
+
+def test_t121_busca_tambien_en_la_tienda_de_espana(tmp_path, monkeypatch):
+    d = _catalog(tmp_path, monkeypatch, time.time)
+    _shop(monkeypatch, lambda p: [_itunes_item("Tema", "Artista", "Album", 200)]
+          if p.get("country") == "ES" else [])
+    assert asyncio.run(d.lookup("Tema", "Artista"))[0] == "ok"
+
+
+def test_t121_open_lookup_conserva_el_orden(monkeypatch):
+    from backend.app import made
+    mbid = "00000000-0000-0000-0000-00000000000"
+
+    def handler(request):
+        assert len(json.loads(request.content)) == 3
+        return httpx.Response(200, json=[{"index": 2, "recording_mbid": mbid + "2"},
+                                         {"index": 0, "recording_mbid": mbid + "1"},
+                                         {"index": 9, "recording_mbid": mbid + "3"}])
+
+    async def metadata(ids, inc, background):
+        return {i: {"recording": {"name": f"T{i[-1]} (feat. X)", "length": 200_000},
+                    "artist": {"name": "A"}, "release": {
+                        "name": "D", "caa_id": 5, "caa_release_mbid": mbid + "9"}}
+                for i in ids}
+    monkeypatch.setattr(made, "_metadata", metadata)
+
+    async def go(h):
+        client = httpx.AsyncClient(transport=httpx.MockTransport(h))
+        monkeypatch.setattr(importing, "_client", lambda: client)
+        try:
+            return await importing._open_lookup([("A", "T1"), ("A", "no"), ("A", "T2")])
+        finally:
+            await client.aclose()
+    out = asyncio.run(go(handler))
+    assert [c and c["title"] for c in out] == ["T1", None, "T2"]
+    assert out[0]["duration"] == 200 and out[0]["artwork_url"].endswith("5-500.jpg")
+    with pytest.raises(Busy):
+        asyncio.run(go(lambda r: httpx.Response(503)))
+
+
+def test_t121_lo_que_mira_el_usuario_no_pierde_su_turno(tmp_path, monkeypatch):
+    w, st, ids = _own(tmp_path, monkeypatch, meta="pending")
+    book = st.load_saved()
+
+    class Fake:
+        async def prepare(self, songs): ...
+
+        def known(self, title, artist):
+            return title == book.songs[ids[0]].title
+    w.catalog = Fake()
+    w.priority = importing.OrderedDict.fromkeys([ids[2], ids[0]])
+    assert [s.id for s in asyncio.run(w._ready(book))] == [ids[0]]
+    assert list(w.priority) == [ids[2]]
