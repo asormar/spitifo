@@ -372,7 +372,7 @@ object PlayerWidgets {
         }
         val source = source(context, look, s, recent, artState)
         colours(context, views, size, look, source)
-        content(context, views, size, fit, mode, s, recent.firstOrNull())
+        content(context, views, size, fit, cell(context, manager, id).second, mode, s, recent.firstOrNull())
         if (repaint) {
             manager.updateAppWidget(id, views)
             painted[id] = key
@@ -433,11 +433,13 @@ object PlayerWidgets {
         WidgetSize.BAR -> Box(44f, 38f, 57f, 112, 0, 0)
         WidgetSize.SQUARE -> when (fit) {
             WidgetFit.SMALL -> Box(40f, 32f, 46f, 14, 0, 0)
+            WidgetFit.TALL -> Box(54f, 66f, 78f, 14, 0, 0)
             WidgetFit.REGULAR -> Box(56f, 46f, 66f, 14, 0, 0)
             WidgetFit.LARGE -> Box(68f, 56f, 82f, 14, 0, 0)
         }
         WidgetSize.PANEL -> when (fit) {
             WidgetFit.SMALL -> Box(46f, 46f, 58f, 116, 12, 63)
+            WidgetFit.TALL -> Box(50f, 60f, 78f, 140, 16, 66)
             WidgetFit.REGULAR -> Box(58f, 58f, 82f, 154, 14, 60)
             WidgetFit.LARGE -> Box(72f, 72f, 106f, 192, 20, 73)
         }
@@ -447,11 +449,13 @@ object PlayerWidgets {
         WidgetSize.BAR -> R.layout.widget_4x1
         WidgetSize.SQUARE -> when (fit) {
             WidgetFit.SMALL -> R.layout.widget_2x2_small
+            WidgetFit.TALL -> R.layout.widget_2x2_tall
             WidgetFit.REGULAR -> R.layout.widget_2x2
             WidgetFit.LARGE -> R.layout.widget_2x2_large
         }
         WidgetSize.PANEL -> when (fit) {
             WidgetFit.SMALL -> R.layout.widget_4x2_small
+            WidgetFit.TALL -> R.layout.widget_4x2_tall
             WidgetFit.REGULAR -> R.layout.widget_4x2
             WidgetFit.LARGE -> R.layout.widget_4x2_large
         }
@@ -537,7 +541,7 @@ object PlayerWidgets {
         v.setViewVisibility(id, if (visible) View.VISIBLE else View.GONE)
 
     private fun content(
-        context: Context, v: RemoteViews, size: WidgetSize, fit: WidgetFit, mode: WidgetMode,
+        context: Context, v: RemoteViews, size: WidgetSize, fit: WidgetFit, height: Int, mode: WidgetMode,
         s: State, recent: RecentSongs.Song?,
     ) {
         val title = recent?.title ?: s.title
@@ -571,8 +575,15 @@ object PlayerWidgets {
         )
         when (size) {
             WidgetSize.BAR -> bar(context, v, fit, mode)
-            WidgetSize.SQUARE -> {}
-            WidgetSize.PANEL -> panel(context, v, fit, mode, s)
+            WidgetSize.SQUARE -> {
+                // Only the tall one has room for a third line: the title's, or
+                // the hint's when it does not fit in a narrow cell.
+                val tall = fit == WidgetFit.TALL
+                val hint = mode == WidgetMode.RECENT
+                v.setInt(R.id.widget_title, "setMaxLines", if (tall && !hint) 2 else 1)
+                v.setInt(R.id.widget_subtitle, "setMaxLines", if (tall && hint) 2 else 1)
+            }
+            WidgetSize.PANEL -> panel(context, v, fit, height, mode, s)
         }
     }
 
@@ -592,9 +603,11 @@ object PlayerWidgets {
         padding(context, v, if (mode == WidgetMode.RECENT) 124 else 112, 0, if (controls) 4 else 14, 0)
     }
 
-    private fun panel(context: Context, v: RemoteViews, fit: WidgetFit, mode: WidgetMode, s: State) {
+    private fun panel(context: Context, v: RemoteViews, fit: WidgetFit, height: Int, mode: WidgetMode, s: State) {
         val b = box(WidgetSize.PANEL, fit)
         val small = fit == WidgetFit.SMALL
+        val low = height in 1 until MediaControls.PANEL_LOW_DP
+        val lowest = height in 1 until MediaControls.PANEL_LOWEST_DP
         val large = context.resources.configuration.fontScale > 1.3f
         val controls = MediaControls.hasControls(mode)
         val closed = mode == WidgetMode.CLOSED
@@ -602,19 +615,19 @@ object PlayerWidgets {
         val pill = recent || mode == WidgetMode.FIRST
 
         show(v, R.id.widget_eyebrow, recent)
-        v.setInt(R.id.widget_title, "setMaxLines", if (small || large) 1 else 2)
-        v.setInt(R.id.widget_subtitle, "setMaxLines", if (mode == WidgetMode.FIRST && !small) 2 else 1)
+        v.setInt(R.id.widget_title, "setMaxLines", if (low || large) 1 else 2)
+        v.setInt(R.id.widget_subtitle, "setMaxLines", if (mode == WidgetMode.FIRST && !low) 2 else 1)
         show(v, R.id.widget_message, closed)
         if (closed) v.setTextViewText(R.id.widget_message, MediaControls.closedMessage(s.positionMs))
-        show(v, R.id.widget_progress_row, controls)
+        show(v, R.id.widget_progress_row, controls && !lowest)
         show(v, R.id.widget_controls, controls)
         show(v, R.id.widget_pill_box, pill)
         padding(
             context, v,
-            left = if (recent) b.left + (if (small) 12 else if (fit == WidgetFit.LARGE) 24 else 22) else b.left,
+            left = if (recent) b.left + (if (small) 12 else if (fit == WidgetFit.LARGE) 24 else if (fit == WidgetFit.TALL) 16 else 22) else b.left,
             top = if (closed) b.top + 4 else if (recent && !small) b.top + 2 else b.top,
             right = 14,
-            bottom = if (controls) b.bottom else if (pill) 60 else if (small) 12 else 18,
+            bottom = if (controls && lowest) 52 else if (controls) b.bottom else if (pill) 60 else if (small) 12 else 18,
         )
         if (recent) {
             pill(v, "Mezclar Me gusta", mix = true, openApp(context, MediaControls.COMMAND_SHUFFLE_LIKES))
@@ -629,6 +642,9 @@ object PlayerWidgets {
         v.setContentDescription(R.id.widget_like, if (liked) "Quitar de Me gusta" else "Añadir a Me gusta")
         v.setOnClickPendingIntent(R.id.widget_like, PlaybackService.actionIntent(context, MediaControls.LIKE))
 
+        // In the lowest cell these two would sit on the record.
+        show(v, R.id.widget_shuffle_box, !lowest)
+        show(v, R.id.widget_repeat_box, !lowest)
         show(v, R.id.widget_shuffle_on, s.shuffle)
         v.setContentDescription(R.id.widget_shuffle, if (s.shuffle) "Desactivar aleatorio" else "Activar aleatorio")
         v.setOnClickPendingIntent(R.id.widget_shuffle, PlaybackService.actionIntent(context, MediaControls.SHUFFLE))
@@ -646,9 +662,11 @@ object PlayerWidgets {
     private fun progress(v: RemoteViews, s: State) {
         val position = currentPosition(s)
         v.setInt(R.id.widget_progress, "setImageLevel", MediaControls.progressPermille(position, s.durationMs) * 10)
-        v.setChronometer(
-            R.id.widget_elapsed, SystemClock.elapsedRealtime() - position, null, s.playing && !s.buffering,
-        )
+        val running = s.playing && !s.buffering
+        v.setChronometer(R.id.widget_elapsed, SystemClock.elapsedRealtime() - position, null, running)
+        // Stopped, the text goes after the clock: the launcher may apply this
+        // again much later (dark mode, a restart) and the clock would count it.
+        if (!running) v.setTextViewText(R.id.widget_elapsed, MediaControls.clock(position))
         v.setTextViewText(R.id.widget_duration, if (s.durationMs > 0) MediaControls.clock(s.durationMs) else "")
     }
 

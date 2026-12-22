@@ -190,6 +190,10 @@ class MediaControlsTest {
         assertEquals(WidgetFit.LARGE, MediaControls.widgetFit(WidgetSize.PANEL, 372, 206))
         assertEquals(WidgetFit.REGULAR, MediaControls.widgetFit(WidgetSize.SQUARE, 162, 162))
         assertEquals(WidgetFit.SMALL, MediaControls.widgetFit(WidgetSize.SQUARE, 110, 110))
+        // Five columns on a Pixel: narrow and tall.
+        assertEquals(WidgetFit.TALL, MediaControls.widgetFit(WidgetSize.SQUARE, 131, 220))
+        assertEquals(WidgetFit.TALL, MediaControls.widgetFit(WidgetSize.PANEL, 277, 220))
+        assertEquals(WidgetFit.LARGE, MediaControls.widgetFit(WidgetSize.PANEL, 350, 220))
         assertEquals(WidgetFit.SMALL, MediaControls.widgetFit(WidgetSize.BAR, 250, 60))
         // A launcher that says nothing.
         assertEquals(WidgetFit.REGULAR, MediaControls.widgetFit(WidgetSize.PANEL, 0, 0))

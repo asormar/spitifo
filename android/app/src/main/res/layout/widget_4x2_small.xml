@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Home screen widget 4x2 under 300 dp wide or 164 dp high.
+<!-- Home screen widget 4x2 under 164 dp high.
      The record keeps its size and the text takes what is left. PlayerWidgets
      tints every part; the values here are only the picker's preview. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
@@ -72,7 +72,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
-                android:maxLines="1"
+                android:maxLines="2"
                 android:text="Lo último que escuchaste"
                 android:textColor="@color/widget_ink"
                 android:textSize="12sp"
@@ -118,7 +118,8 @@
                     android:layout_height="match_parent"
                     android:importantForAccessibility="no"
                     android:scaleType="fitXY"
-                    android:src="@drawable/widget_track" />
+                    android:src="@drawable/widget_track"
+                    android:tint="@color/widget_ink" />
 
                 <ImageView
                     android:id="@+id/widget_progress"
@@ -126,7 +127,8 @@
                     android:layout_height="match_parent"
                     android:importantForAccessibility="no"
                     android:scaleType="fitXY"
-                    android:src="@drawable/widget_progress" />
+                    android:src="@drawable/widget_progress"
+                    android:tint="@color/widget_ink" />
             </FrameLayout>
 
             <LinearLayout

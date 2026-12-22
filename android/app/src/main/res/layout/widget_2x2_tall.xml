@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Home screen widget 2x2 on a narrow and tall cell.
+     The record keeps its size and the text takes what is left. PlayerWidgets
+     tints every part; the values here are only the picker's preview. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/bg_widget"
+    android:clipToOutline="true"
+    android:layoutDirection="ltr">
+
+    <ImageView
+        android:id="@+id/widget_field"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:importantForAccessibility="no"
+        android:scaleType="fitXY"
+        android:src="@drawable/bg_widget" />
+
+    <ImageView
+        android:id="@+id/widget_waves"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:importantForAccessibility="no"
+        android:scaleType="fitXY"
+        android:src="@drawable/widget_2x2_tall_waves"
+        android:tint="@color/widget_ring" />
+
+    <ImageView
+        android:id="@+id/widget_disc"
+        android:layout_width="184.4dp"
+        android:layout_height="163.1dp"
+        android:layout_gravity="top|left"
+        android:layout_marginLeft="-27.5dp"
+        android:layout_marginTop="-15.5dp"
+        android:importantForAccessibility="no"
+        android:scaleType="fitStart"
+        android:src="@drawable/widget_disc_preview" />
+
+    <ImageButton
+        android:id="@+id/widget_play"
+        android:layout_width="60dp"
+        android:layout_height="60dp"
+        android:layout_gravity="top|left"
+        android:layout_marginLeft="24dp"
+        android:layout_marginTop="36dp"
+        android:background="@drawable/bg_widget_play"
+        android:contentDescription="Pausar"
+        android:padding="19dp"
+        android:scaleType="fitCenter"
+        android:src="@drawable/ic_widget_pause" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:orientation="vertical"
+        android:paddingLeft="14dp"
+        android:paddingRight="12dp"
+        android:paddingBottom="10dp">
+
+        <TextView
+            android:id="@+id/widget_title"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="Ciudad de cristal"
+            android:textColor="@color/widget_ink"
+            android:textSize="15sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/widget_subtitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="Los Vientos del Sur"
+            android:textColor="@color/widget_ink"
+            android:textSize="13sp" />
+    </LinearLayout>
+</FrameLayout>

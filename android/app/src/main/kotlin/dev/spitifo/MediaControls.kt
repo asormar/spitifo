@@ -205,20 +205,29 @@ object MediaControls {
         return most.toInt().coerceIn(1, DISC_PX)
     }
 
+    /**
+     * A 4x2 cell under this height has no room for a second line of title nor,
+     * in the lowest ones, for the progress bar.
+     */
+    const val PANEL_LOW_DP = 164
+    const val PANEL_LOWEST_DP = 138
+
     /** Below or above the usual cell, the disc and the text change size. */
-    enum class WidgetFit { SMALL, REGULAR, LARGE }
+    enum class WidgetFit { SMALL, TALL, REGULAR, LARGE }
 
     /** Sizes in dp; 0 when the launcher does not say. */
     fun widgetFit(size: WidgetSize, widthDp: Int, heightDp: Int): WidgetFit = when {
         widthDp <= 0 || heightDp <= 0 -> WidgetFit.REGULAR
-        size == WidgetSize.BAR -> if (widthDp < 300) WidgetFit.SMALL else WidgetFit.REGULAR
+        size == WidgetSize.BAR -> if (widthDp < 290) WidgetFit.SMALL else WidgetFit.REGULAR
         size == WidgetSize.SQUARE -> when {
-            widthDp < 145 || heightDp < 145 -> WidgetFit.SMALL
-            widthDp >= 190 && heightDp >= 196 -> WidgetFit.LARGE
+            widthDp < 120 || heightDp < 150 -> WidgetFit.SMALL
+            heightDp >= 196 -> if (widthDp >= 165) WidgetFit.LARGE else WidgetFit.TALL
             else -> WidgetFit.REGULAR
         }
-        widthDp < 300 || heightDp < 164 -> WidgetFit.SMALL
-        widthDp >= 356 && heightDp >= 196 -> WidgetFit.LARGE
+        heightDp < PANEL_LOW_DP -> WidgetFit.SMALL
+        // Five columns on a Pixel: four of them are narrow, two rows are tall.
+        widthDp < 300 -> if (heightDp >= 196) WidgetFit.TALL else WidgetFit.SMALL
+        widthDp >= 345 && heightDp >= 196 -> WidgetFit.LARGE
         else -> WidgetFit.REGULAR
     }
 

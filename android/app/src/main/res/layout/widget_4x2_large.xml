@@ -72,7 +72,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
-                android:maxLines="1"
+                android:maxLines="2"
                 android:text="Lo último que escuchaste"
                 android:textColor="@color/widget_ink"
                 android:textSize="12sp"
@@ -118,7 +118,8 @@
                     android:layout_height="match_parent"
                     android:importantForAccessibility="no"
                     android:scaleType="fitXY"
-                    android:src="@drawable/widget_track" />
+                    android:src="@drawable/widget_track"
+                    android:tint="@color/widget_ink" />
 
                 <ImageView
                     android:id="@+id/widget_progress"
@@ -126,7 +127,8 @@
                     android:layout_height="match_parent"
                     android:importantForAccessibility="no"
                     android:scaleType="fitXY"
-                    android:src="@drawable/widget_progress" />
+                    android:src="@drawable/widget_progress"
+                    android:tint="@color/widget_ink" />
             </FrameLayout>
 
             <LinearLayout
