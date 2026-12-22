@@ -100,7 +100,7 @@ export default function Mezcla({ entries, byKey, ctx, top, recent }) {
             aria-disabled={n || mine ? undefined : true}
             onClick={press}
           >
-            <Icon name={on ? "Pause" : "Play"} weight="fill" size="md" className={on ? undefined : "mz__play-i"} />
+            <Icon name={on ? "Pause" : "Play"} weight="fill" size="md" />
           </button>
         </div>
         <div className="mz__rec" aria-hidden="true">
