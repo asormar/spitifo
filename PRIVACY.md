@@ -61,7 +61,9 @@ a track to download) and, like any website, your IP address:
 - **Imported music:** Deezer's public API and YouTube oEmbed, only to complete
   songs you imported (artist and title, or ISRC).
 - **Lyrics:** LRCLIB (title, artist, album and length of the song).
-- **Genres and similar artists:** MusicBrainz and ListenBrainz.
+- **Genres, similar artists and the lists made for you:** MusicBrainz and
+  ListenBrainz (artist names or their public identifiers, and genre names),
+  iTunes (new releases of those artists) and the Cover Art Archive (covers).
 - **Updates:** GitHub, to check for new versions of Spitifo and yt-dlp.
 - **Google Drive:** only if you connect it, as described below.
 

@@ -27,6 +27,7 @@ from contextlib import asynccontextmanager, contextmanager
 from dataclasses import asdict, dataclass, field, replace
 from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from urllib.parse import quote, urlencode, urljoin
 
@@ -4706,9 +4707,12 @@ def _get_enricher() -> Enricher:
         return _enricher
 
 
-def _discover_payload(enricher=None) -> dict:
-    """Generos y candidatos con lo que ya esta cacheado. Bloquea: va a un thread."""
-    from .recommend import artist_weights, candidates, user_genres
+def _discover_inputs(enricher=None) -> tuple:
+    """`(storage, library, records, weights, dismissed)` de lo ya cacheado.
+
+    La usan Descubrir y las listas hechas. Bloquea: va a un thread.
+    """
+    from .recommend import artist_weights
 
     storage = get_storage()
     if enricher is None:
@@ -4727,6 +4731,14 @@ def _discover_payload(enricher=None) -> dict:
     # Las guardadas van en `entries` con su artista: un id `yt:`/`ia:` del
     # historial se resuelve igual que la ruta de un archivo.
     weights = artist_weights(library, entries, summary.get("tracks", {}))
+    return storage, library, records, weights, dismissed
+
+
+def _discover_payload(enricher=None) -> dict:
+    """Generos y candidatos con lo que ya esta cacheado. Bloquea: va a un thread."""
+    from .recommend import candidates, user_genres
+
+    _, library, records, weights, dismissed = _discover_inputs(enricher)
     return {"genres": user_genres(library, records, weights),
             "artists": candidates(library, records, weights, dismissed)}
 
@@ -4771,6 +4783,161 @@ async def artist_genres_route(request: Request):
     genres = artist_genres(name, records)
     return JSONResponse({"name": name, "genres": [
         {"name": g["name"], "share": round(g["share"], 3)} for g in genres]})
+
+
+# ------------------------------------------------- listas hechas y de genero
+async def _made_inputs():
+    """Lo que las listas saben del usuario, con el perfilador en marcha."""
+    from . import made
+    enricher = _get_enricher()
+    parts = await asyncio.to_thread(_discover_inputs, enricher)
+    try:
+        enricher.ensure_started()
+    except Exception as exc:
+        log.warning("no se pudo arrancar el enricher: %s", exc)
+    return made.Inputs(*parts, profiling=bool(enricher.status().get("running")))
+
+
+def _mbid_param(request: Request) -> str:
+    from .made import ID_RE
+    mbid = str(request.path_params["mbid"]).lower()
+    if not ID_RE.match(mbid):
+        raise _invalid(["path", "mbid"], "Input should be a valid id")
+    return mbid
+
+
+def _made_retry(exc: Exception) -> JSONResponse:
+    """503: ahora no se pudo mirar (no es «no existe»)."""
+    from .importing import Busy
+    return JSONResponse({"detail": "no se pudo buscar ahora",
+                         "code": "busy" if isinstance(exc, Busy) else "offline"},
+                        status_code=503)
+
+
+async def genre_songs_route(request: Request):
+    """GET /api/genre-songs?genre=&offset=&limit=: la lista de un genero."""
+    from . import made
+    genre = _query_str(request, "genre", required=True, min_length=1,
+                       max_length=200)
+    if not genre.strip():
+        raise _invalid(["query", "genre"],
+                       "String should have at least 1 characters")
+    return JSONResponse(await made.genre_songs(
+        " ".join(genre.split()), _query_int(request, "offset", 0, 0, 10000),
+        _query_int(request, "limit", 50, 1, 200)))
+
+
+async def made_overview(request: Request):
+    """GET /api/made: resumen de las listas hechas, sin esperar a la red."""
+    from . import made
+    return JSONResponse(await made.overview(await _made_inputs()))
+
+
+async def made_weekly(request: Request):
+    """GET /api/made/weekly?week=current|previous."""
+    from . import made
+    week = _query_str(request, "week", default="current", max_length=20)
+    if week not in ("current", "previous"):
+        raise _invalid(["query", "week"], "week tiene que ser current o previous")
+    return JSONResponse(await made.MAKER.weekly(await _made_inputs(), week))
+
+
+async def made_news(request: Request):
+    """GET /api/made/news: lo publicado en 30 dias por tus artistas."""
+    from . import made
+    return JSONResponse(await made.MAKER.news_now(await _made_inputs()))
+
+
+async def made_release(request: Request):
+    """GET /api/made/release/{mbid}: las canciones de un lanzamiento."""
+    from . import made
+    from .importing import Busy, Offline
+    try:
+        songs = await made.MAKER.release(_mbid_param(request))
+    except Offline as exc:
+        return JSONResponse({"songs": [], "state": (
+            "busy" if isinstance(exc, Busy) else "offline")})
+    return JSONResponse({"state": "ready" if songs else "empty", "songs": songs})
+
+
+async def made_match(request: Request):
+    """GET /api/made/match/{mbid}: la cancion emparejada con su video.
+
+    Misma respuesta que `/api/search/match/{id}`: con ella se guarda, se
+    descarga y suena como cualquier resultado de Buscar.
+    """
+    from . import made
+    from .importing import Offline
+    mbid = _mbid_param(request)
+    priority = _query_bool(request, "priority", False)
+    try:
+        item = await made.song(mbid)
+    except Offline as exc:
+        return _made_retry(exc)
+    if item is None:
+        raise HTTPException(404, "cancion desconocida")
+    raw = made.raw_of(item)
+    _register_ytdlp()
+    ysrc = BY_NAME.get("ytdlp")
+    match = {}
+    if ysrc and ysrc.available():
+        res = await _buscar_pista_suelta(
+            raw, ysrc, priority=priority,
+            sem=None if priority else _search_single_sem())
+        if mbid not in res:
+            # Circuito abierto o busqueda fallida: no es «solo hay avance».
+            return JSONResponse({"detail": "YouTube ocupado, reintente en unos minutos",
+                                 "code": "youtube_busy"}, status_code=503)
+        match = res[mbid] or {}
+    track = _itunes_track(raw, match)
+    track.extra.update(item["extra"], needs_resolve=bool(match.get("video")),
+                       match_state="full" if match.get("video") else "none")
+    return JSONResponse({"track": track.to_dict()})
+
+
+async def made_stream(request: Request):
+    """GET /api/made/stream/{mbid}: busca la cancion entera y redirige."""
+    from . import made
+    from .importing import Offline
+    mbid = _mbid_param(request)
+    try:
+        item = await made.song(mbid)
+    except Offline as exc:
+        return _made_retry(exc)
+    found = None
+    _register_ytdlp()
+    ysrc = BY_NAME.get("ytdlp")
+    # Con YouTube apagado no hay version entera que esperar: solo el avance.
+    if item is not None and ysrc and ysrc.available():
+        found = await _import_find_source(SimpleNamespace(
+            id=mbid, title=item["title"], artist=item["artist"],
+            album=item["album"], duration=item["duration_s"]), True)
+        if found is False:
+            return JSONResponse({"detail": "no se pudo buscar ahora",
+                                 "code": "busy"}, status_code=503)
+    if not found:
+        return JSONResponse({"detail": "no encontrada", "code": "not_found"},
+                            status_code=404)
+    watch = f"https://www.youtube.com/watch?v={found[3:]}"
+    qs = [("url", watch)] + [(k, v) for k, v in request.query_params.multi_items()
+                             if k != "url"]
+    return RedirectResponse(f"/api/stream?{urlencode(qs)}", status_code=307)
+
+
+async def made_preview(request: Request):
+    """GET /api/made/preview/{mbid}: redirige al avance de 30 s de iTunes."""
+    from . import made
+    from .importing import Offline
+    try:
+        item = await made.song(_mbid_param(request))
+        url = item and await made.preview_url(
+            item, BY_NAME["itunes"]._raw_search)
+    except Offline as exc:
+        return _made_retry(exc)
+    if not url:
+        return JSONResponse({"detail": "sin avance", "code": "not_found"},
+                            status_code=404)
+    return RedirectResponse(url, status_code=307)
 
 
 def _dismiss_body(body: dict) -> tuple[str, bool]:
@@ -5621,6 +5788,14 @@ routes = [
     Route("/api/listens/summary", listens_summary),
     Route("/api/discover", discover),
     Route("/api/discover/dismiss", discover_dismiss, methods=["POST"]),
+    Route("/api/genre-songs", genre_songs_route),
+    Route("/api/made", made_overview),
+    Route("/api/made/weekly", made_weekly),
+    Route("/api/made/news", made_news),
+    Route("/api/made/release/{mbid}", made_release),
+    Route("/api/made/match/{mbid}", made_match),
+    Route("/api/made/stream/{mbid}", made_stream),
+    Route("/api/made/preview/{mbid}", made_preview),
     Route("/api/artist/genres", artist_genres_route),
     # /top va antes que la dinamica: asi "777/top" no se toma como id.
     Route("/api/artist/{id}/top", artist_top_songs),

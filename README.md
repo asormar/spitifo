@@ -449,6 +449,13 @@ account risks a ban; a secondary account is advisable.
 | `GET` | `/api/covers/candidates?key=&q=` | Up to six iTunes songs with artwork for one of those files; the server remembers what it offered |
 | `POST` | `/api/covers/apply` | Save the cover the user confirmed for one file (`key`, `artwork_url`, which must be one that was offered); never overwrites |
 | `GET` | `/api/artist/genres?name=` | The genres MusicBrainz gave an artist, from the stored profiles (no network; empty until the profiler reaches them) |
+| `GET` | `/api/genre-songs?genre=&offset=&limit=` | Songs of a genre: the best known ones of the artists tagged with it (ListenBrainz), mixed by artist and cached on disk for a week |
+| `GET` | `/api/made` | Summary of the lists made for you; answers at once and prepares in the background what is missing |
+| `GET` | `/api/made/weekly?week=current\|previous` | Weekly discovery: 30 songs by artists you do not have, grouped by the artist of yours they resemble; stored in your library, so every device shows the same one |
+| `GET` | `/api/made/news` | Singles, EPs and albums your artists released in the last 30 days (iTunes and MusicBrainz), checked once a day |
+| `GET` | `/api/made/release/{id}` | Songs of one of those releases |
+| `GET` | `/api/made/match/{id}` | One of those songs matched to its video, with the shape of `/api/search/match/{id}` |
+| `GET` | `/api/made/stream/{id}`, `/api/made/preview/{id}` | Redirect to the full song or to its 30-second iTunes preview |
 | `GET` | `/api/youtube/cookies` | Whether a `cookies.txt` is imported, and when |
 | `POST` | `/api/youtube/cookies` | Import a `cookies.txt` (multipart `file` or raw body) |
 | `DELETE` | `/api/youtube/cookies` | Forget the imported cookies |
