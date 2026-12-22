@@ -5,7 +5,7 @@ import { toneClass, toneVars } from "../shared/cover.js";
 import { Icon } from "./icons.jsx";
 import { Bars, initial } from "./rows.jsx";
 import { openNewList } from "./newList.js";
-import { albumTone, mosaicTones, plural, songs, toneOf } from "./home.js";
+import { albumTone, artistSub, mosaicTones, plural, songs, toneOf } from "./home.js";
 import { DOWNLOAD_FILTERS, albumSource, artistSource, rowArt, sameSource } from "./library.js";
 import { useMore } from "./useMore.js";
 import { useSaved } from "./saved.js";
@@ -271,7 +271,7 @@ export function Cards({ cards, byKey, ctx, tag }) {
             key={item.id}
             g={item}
             ctx={ctx}
-            sub={`${tag ? "Artista · " : ""}${songs(item.entries.length)}`}
+            sub={artistSub(item, tag)}
           />
         ) : (
           <AlbumCard key={item.id} g={item} ctx={ctx} sub={tag ? `Álbum · ${item.artist}` : undefined} />

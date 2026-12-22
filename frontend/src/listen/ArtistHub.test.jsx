@@ -141,6 +141,13 @@ describe("la ficha del artista de la biblioteca", () => {
     expect(root.text).toBe("Ficha local");
   });
 
+  it("al dejar de seguir a uno sin canciones, la página del catálogo se queda", async () => {
+    fake.link = { type: "itunesartist", id: 77 };
+    await mount();
+    await draw(null);
+    expect(root.text).toBe("Catalogo 77");
+  });
+
   it("si la biblioteca llega tarde, vuelve a resolver y abre el catalogo", async () => {
     await mount(null);
     expect(root.text).toBe("Ficha local");

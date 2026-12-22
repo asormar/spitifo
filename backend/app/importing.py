@@ -478,6 +478,24 @@ def followed_artists() -> list[dict]:
     return out
 
 
+def unfollow_artist(name: str) -> int:
+    """Deja de seguir a un artista: sale de todos los lotes que lo trajeron."""
+    k = im.fold(name)
+    n = 0
+
+    def drop(bs: list[dict]) -> None:
+        nonlocal n
+        for b in bs:
+            names = b.get("artists") or []
+            kept = [a for a in names if im.fold(a) != k]
+            n += len(names) - len(kept)
+            b["artists"] = kept
+
+    if k:
+        REGISTRY.change(drop)
+    return n
+
+
 # ------------------------------------------------------------------- Deezer
 class RateLimiter:
     """Ventana deslizante compartida: N peticiones cada W segundos."""

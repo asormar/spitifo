@@ -60,6 +60,8 @@ export default function LibraryGate({ ready, error, errorCode, onRetry, folder, 
        deshabilitada). Tu biblioteca dice que esta vacia, lleva a Buscar (F9)
        y da el primer paso que suena ya. */
     if (emptyView) return emptyView;
+    /* Solo artistas seguidos (importados): Tu biblioteca los ensena. */
+    if (model.index?.artists.length) return children;
     return (
       <>
         <ImportPromo songs={0} />

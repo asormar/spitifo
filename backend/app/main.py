@@ -4174,6 +4174,16 @@ async def import_artists(request: Request):
     return JSONResponse({"artists": await asyncio.to_thread(importing.followed_artists)})
 
 
+async def import_unfollow(request: Request):
+    """POST /api/import/unfollow {name}: deja de seguir a un artista importado."""
+    from . import importing
+    body = await _json_body(request)
+    name = body.get("name")
+    if not isinstance(name, str) or not name.strip():
+        raise _invalid(["body", "name"], "name tiene que ser texto")
+    return JSONResponse({"artists": await asyncio.to_thread(importing.unfollow_artist, name)})
+
+
 async def import_stream(request: Request):
     """GET /api/import/stream/{hash}: suena una cancion importada.
 
@@ -5567,6 +5577,7 @@ routes = [
     Route("/api/import/answer", import_answer, methods=["POST"]),
     Route("/api/import/retry", import_retry, methods=["POST"]),
     Route("/api/import/artists", import_artists),
+    Route("/api/import/unfollow", import_unfollow, methods=["POST"]),
     Route("/api/import/stream/{hash}", import_stream),
     Route("/api/art", art_list),
     Route("/api/art/upload", art_upload, methods=["POST"]),

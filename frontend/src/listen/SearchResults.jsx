@@ -5,7 +5,7 @@ import { engine } from "../player/engine.js";
 import { useEngine } from "../player/useEngine.js";
 import BestCard from "../download/BestCard.jsx";
 import { AlbumCard, ArtistCard, Mosaic, SectionHead, Shelf, coverOf } from "./cards.jsx";
-import { albumTone, entryTone, toneOf, minutes, mosaicTones, plural, songs } from "./home.js";
+import { albumTone, artistSub, entryTone, toneOf, minutes, mosaicTones, plural, songs } from "./home.js";
 import { membersOf, usePlaylists } from "./playlists.js";
 
 /* ---------------------------------------------------------------------------
@@ -31,7 +31,7 @@ function Best({ best, all, q, ctx }) {
   const name = song ? item.title : item.name;
   const entries = song ? [item] : item.entries;
   const sub = artist
-    ? songs(entries.length)
+    ? artistSub(item)
     : song
       ? item.album
         ? `${item.artist} · ${item.album}`
@@ -59,7 +59,7 @@ function Best({ best, all, q, ctx }) {
         label: song ? `Reproducir ${name}` : `Abrir ${TYPES[kind].toLowerCase()} ${name}`,
         onClick: (e) => (song ? play(e) : ctx.open({ type: kind, id: item.id })),
       }}
-      play={{ on, label: `${on ? "Pausar" : "Reproducir"} ${name}`, onClick: play }}
+      play={entries.length > 0 && { on, label: `${on ? "Pausar" : "Reproducir"} ${name}`, onClick: play }}
     />
   );
 }

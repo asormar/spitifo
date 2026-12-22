@@ -362,6 +362,23 @@ def test_borrar_la_importacion_respeta_lo_que_toco_el_usuario(api):
 
 
 # --------------------------------------------------------- modelo y Drive
+def test_dejar_de_seguir_a_un_artista(api):
+    c, _, _ = api
+    p = _read(c, SPOTIFY_ZIP).json()
+    c.post("/api/import/commit", json={"session": p["session"], "lists": []})
+    names = [a["name"] for a in c.get("/api/import/artists").json()["artists"]]
+    assert len(names) == 2
+    # Sin distinguir mayusculas; repetirlo no falla y el otro sigue.
+    r = c.post("/api/import/unfollow", json={"name": names[0].upper()})
+    assert r.json() == {"artists": 1}
+    assert c.post("/api/import/unfollow", json={"name": names[0]}).json() == {"artists": 0}
+    assert [a["name"] for a in c.get("/api/import/artists").json()["artists"]] == names[1:]
+    # Las canciones importadas no se tocan.
+    assert len(_saved(c)) >= 3
+    for bad in ({}, {"name": " "}, {"name": 3}):
+        assert c.post("/api/import/unfollow", json=bad).status_code == 422
+
+
 def test_libro_con_importadas_round_trip_merge_y_tombstone():
     from backend.app.saved import SavedSong
     imp = {"batch": "b1", "meta": "ok", "src": "ok", "stream": "yt:abcdefghijk",

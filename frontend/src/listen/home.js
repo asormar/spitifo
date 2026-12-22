@@ -1,6 +1,6 @@
 import { coverTone } from "../shared/cover.js";
 import { clock } from "../shared/format.js";
-import { collator, fold, groupAlbums, groupArtists } from "./library.js";
+import { artistId, collator, fold, groupAlbums, groupArtists } from "./library.js";
 import { mostPlayed } from "./history.js";
 
 /* ---------------------------------------------------------------------------
@@ -65,6 +65,24 @@ export function buildIndex(entries) {
     })),
   };
 }
+
+/* Los artistas que se siguen (importados de otra app) entre los de la
+   biblioteca: `followed` lleva el nombre con el que se siguen. Uno sin
+   canciones guardadas entra con `entries` vacio. */
+export function withFollowed(index, names = []) {
+  if (!names.length) return index;
+  const byId = new Map(index.artists.map((a) => [a.id, a]));
+  for (const name of names) {
+    const id = artistId({ artist: name });
+    const own = byId.get(id) || { id, name, entries: [], albumCount: 0, search: fold(name) };
+    byId.set(id, { ...own, followed: name });
+  }
+  return { ...index, artists: [...byId.values()].sort((a, b) => collator.compare(a.name, b.name)) };
+}
+
+/* El subtitulo de un artista; `tag` antepone el tipo. */
+export const artistSub = ({ entries }, tag) =>
+  entries.length ? `${tag ? "Artista · " : ""}${songs(entries.length)}` : "Artista que sigues";
 
 const hasAll = (text, terms) => terms.every((t) => text.includes(t));
 

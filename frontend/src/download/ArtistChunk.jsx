@@ -23,6 +23,7 @@ import { fetchArtist } from "./artistApi.js";
 import ArtistPopulares from "./ArtistPopulares.jsx";
 import ArtistMine from "../listen/ArtistMine.jsx";
 import SimilarArtists from "../listen/SimilarArtists.jsx";
+import { UNFOLLOW_TEXT, unfollowArtist } from "../import/unfollow.js";
 
 /* La ficha local de siempre (sin catalogo) los pide de aqui: asi no hacen un
    chunk aparte. */
@@ -255,6 +256,7 @@ export function ArtistPage({ view, active, localId, onUnavailable }) {
         { kind: "discography", icon: "DownloadSimple", text: "Descargar discografía…" },
         /* La foto de tu biblioteca: la de la portada de aqui y la de sus tarjetas. */
         ...(mine ? [{ kind: "photo", icon: "UploadSimple", text: "Cambiar foto" }] : []),
+        ...(mine?.followed ? [{ kind: "unfollow", icon: "UserMinus", text: UNFOLLOW_TEXT }] : []),
       ],
     },
   ];
@@ -263,6 +265,7 @@ export function ArtistPage({ view, active, localId, onUnavailable }) {
     /* La hoja de la foto sustituye al menu: atras vuelve a la pagina. */
     if (kind === "photo" && mine) return ctx.replaceArt(mine.id, "artist", mine.name, anchor, mine.name);
     nav.back();
+    if (kind === "unfollow") unfollowArtist(mine.followed, show);
     if (kind === "discography") nav.open({ type: "discsheet", anchor });
   };
 
@@ -362,7 +365,7 @@ export function ArtistPage({ view, active, localId, onUnavailable }) {
         onSongs={setPopulares}
       />
 
-      {mine && <ArtistMine key={mine.id} mine={mine} active={active} />}
+      {mine?.entries.length > 0 && <ArtistMine key={mine.id} mine={mine} active={active} />}
 
       {groups.filter((g) => g.items.length).map((g) => (
         <section className="aps" key={g.key} aria-labelledby={`aph-${g.key}`}>

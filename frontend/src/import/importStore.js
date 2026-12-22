@@ -14,7 +14,7 @@ import * as savedModule from "../listen/saved.js";
    ------------------------------------------------------------------------- */
 
 const POLL_MS = 1500;
-const EMPTY = { ready: false, batches: [], running: false, offline: false, rev: -1 };
+const EMPTY = { ready: false, batches: [], artists: [], running: false, offline: false, rev: -1 };
 
 export function createImports({ fetchFn = (...a) => fetch(...a), store = null, timers = globalThis } = {}) {
   let state = EMPTY;
@@ -31,6 +31,59 @@ export function createImports({ fetchFn = (...a) => fetch(...a), store = null, t
   const subscribe = (fn) => {
     listeners.add(fn);
     return () => listeners.delete(fn);
+  };
+
+  /* Artistas que se siguen: se piden al cambiar los lotes que los trajeron, no
+     en cada pregunta. `hidden`: los que se dejan de seguir y aun se pueden
+     deshacer. */
+  let followed = [];
+  let followedOf = "";
+  const hidden = new Set();
+  const paintArtists = () => emit({ artists: followed.filter((name) => !hidden.has(name)) });
+  const loadArtists = (batches) => {
+    const of = batches.filter((b) => b?.counts?.artists).map((b) => b.id).join();
+    if (of === followedOf) return undefined;
+    followedOf = of;
+    if (!of) {
+      followed = [];
+      return paintArtists();
+    }
+    return Promise.resolve()
+      .then(() => fetchFn(`${API}/import/artists`))
+      .then(async (r) => {
+        if (!r.ok) throw new Error("http");
+        const d = await r.json();
+        /* Si entre tanto cambiaron los lotes, vale la peticion nueva. */
+        if (followedOf !== of) return;
+        followed = (d.artists || []).map((a) => a.name);
+        paintArtists();
+      })
+      .catch(() => {
+        if (followedOf === of) followedOf = null;
+      });
+  };
+
+  /* Dejar de seguir: se oculta ya; se escribe con `commit` o vuelve con `undo`. */
+  const unfollow = (name) => {
+    hidden.add(name);
+    paintArtists();
+    const undo = () => {
+      hidden.delete(name);
+      paintArtists();
+    };
+    const commit = async () => {
+      const r = await Promise.resolve()
+        .then(() => fetchFn(`${API}/import/unfollow`, {
+          method: "POST",
+          headers: JSON_HEADERS,
+          body: JSON.stringify({ name }),
+        }))
+        .catch(() => null);
+      if (r?.ok) followed = followed.filter((n) => n !== name);
+      undo();
+      return Boolean(r?.ok);
+    };
+    return { undo, commit };
   };
 
   const schedule = () => {
@@ -62,6 +115,7 @@ export function createImports({ fetchFn = (...a) => fetch(...a), store = null, t
           offline: Boolean(d.offline),
           rev: Number.isInteger(d.rev) ? d.rev : state.rev,
         });
+        return loadArtists(state.batches);
       })
       .catch(() => emit({ ready: true }))
       .finally(() => {
@@ -109,6 +163,7 @@ export function createImports({ fetchFn = (...a) => fetch(...a), store = null, t
     refresh,
     started,
     prioritize,
+    unfollow,
     forget: (id) => asked.delete(id),
   };
 }

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createImports, progressOf } from "./importStore.js";
+import { unfollowArtist } from "./unfollow.js";
 import { countsText, errorText, nf, ofDate } from "./services.js";
 import { PROMO_MAX_SONGS, showPromo } from "./importPrefs.js";
 import { importMissing, resultOf, savedTrack, tracksFor } from "../player/savedTrack.js";
@@ -106,6 +107,74 @@ describe("almacén de importaciones", () => {
     timers.run();
     await Promise.resolve();
     expect(fetchFn.mock.calls[1][0]).toMatch(/since=4$/);
+  });
+
+  describe("artistas que se siguen", () => {
+    const setup = (artists = ["Kiko", "Marta Quiroga"]) => {
+      const net = { batches: [{ id: "b1", counts: { artists: 2 } }], fail: false, posts: [], asked: 0 };
+      const fetchFn = vi.fn(async (url, opts) => {
+        if (net.fail && !url.includes("/status")) return { ok: false };
+        if (url.endsWith("/import/artists")) {
+          net.asked += 1;
+          return { ok: true, json: async () => ({ artists: artists.map((name) => ({ name })) }) };
+        }
+        if (opts) net.posts.push([url, JSON.parse(opts.body)]);
+        return { ok: true, json: async () => ({ batches: net.batches, running: false, rev: 1 }) };
+      });
+      return { net, st: createImports({ fetchFn, timers: fakeTimers(), store: {} }) };
+    };
+
+    it("se piden una vez por importación y se van al borrarla", async () => {
+      const { net, st } = setup();
+      await st.refresh();
+      await st.refresh();
+      expect(net.asked).toBe(1);
+      expect(st.getState().artists).toEqual(["Kiko", "Marta Quiroga"]);
+      net.batches = [];
+      await st.refresh();
+      expect(st.getState().artists).toEqual([]);
+      expect(net.asked).toBe(1);
+    });
+
+    it("si fallan, se vuelven a pedir en la siguiente pregunta", async () => {
+      const { net, st } = setup();
+      net.fail = true;
+      await st.refresh();
+      expect(st.getState()).toMatchObject({ ready: true, artists: [] });
+      net.fail = false;
+      await st.refresh();
+      expect(st.getState().artists).toHaveLength(2);
+    });
+
+    it("dejar de seguir se deshace, o se escribe al irse el aviso", async () => {
+      const { net, st } = setup();
+      await st.refresh();
+      const show = vi.fn();
+      unfollowArtist("Kiko", show, st);
+      expect(st.getState().artists).toEqual(["Marta Quiroga"]);
+      const [text, action] = show.mock.calls[0];
+      expect(text).toBe("Ya no sigues a Kiko");
+      action.run();
+      expect(st.getState().artists).toEqual(["Kiko", "Marta Quiroga"]);
+      expect(net.posts).toEqual([]);
+
+      unfollowArtist("Kiko", show, st);
+      await show.mock.calls[1][1].commit();
+      expect(net.posts).toEqual([[expect.stringMatching(/\/import\/unfollow$/), { name: "Kiko" }]]);
+      expect(st.getState().artists).toEqual(["Marta Quiroga"]);
+      expect(show).toHaveBeenCalledTimes(2);
+    });
+
+    it("si no se pudo escribir, vuelve y se dice", async () => {
+      const { net, st } = setup();
+      await st.refresh();
+      const show = vi.fn();
+      unfollowArtist("Kiko", show, st);
+      net.fail = true;
+      await show.mock.calls[0][1].commit();
+      expect(st.getState().artists).toHaveLength(2);
+      expect(show.mock.calls[1][0]).toContain("No se pudo dejar de seguir a Kiko");
+    });
   });
 
   it("suma el avance de todas las importaciones", () => {
