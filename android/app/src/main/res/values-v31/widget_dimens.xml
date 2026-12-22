@@ -2,5 +2,4 @@
 <!-- Android 12+: the corners the launcher uses for every widget. -->
 <resources>
     <dimen name="widget_radius">@android:dimen/system_app_widget_background_radius</dimen>
-    <dimen name="widget_inner_radius">@android:dimen/system_app_widget_inner_radius</dimen>
 </resources>

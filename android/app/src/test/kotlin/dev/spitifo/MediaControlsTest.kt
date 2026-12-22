@@ -1,7 +1,12 @@
 package dev.spitifo
 
 import dev.spitifo.MediaControls.Icon
+import dev.spitifo.MediaControls.Art
+import dev.spitifo.MediaControls.Disc
+import dev.spitifo.MediaControls.HubAction
+import dev.spitifo.MediaControls.WidgetFit
 import dev.spitifo.MediaControls.WidgetMode
+import dev.spitifo.MediaControls.WidgetSize
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -80,39 +85,118 @@ class MediaControlsTest {
         for (u in urls) assertEquals(u, MediaControls.artworkUrl(u))
     }
 
+    private fun mode(
+        hasTrack: Boolean = true, playing: Boolean = false, buffering: Boolean = false,
+        alive: Boolean = true, hasRecent: Boolean = true,
+    ) = MediaControls.widgetMode(hasTrack, playing, buffering, alive, hasRecent)
+
     @Test
     fun widgetModes() {
-        assertEquals(WidgetMode.EMPTY, MediaControls.widgetMode(false, true, false, true))
-        assertEquals(WidgetMode.EMPTY, MediaControls.widgetMode(false, false, false, false))
-        assertEquals(WidgetMode.CLOSED, MediaControls.widgetMode(true, true, false, false))
-        assertEquals(WidgetMode.PLAYING, MediaControls.widgetMode(true, true, false, true))
-        assertEquals(WidgetMode.PLAYING, MediaControls.widgetMode(true, false, true, true))
-        assertEquals(WidgetMode.PAUSED, MediaControls.widgetMode(true, false, false, true))
+        assertEquals(WidgetMode.PLAYING, mode(playing = true))
+        assertEquals(WidgetMode.PAUSED, mode())
+        assertEquals(WidgetMode.LOADING, mode(buffering = true))
+        assertEquals(WidgetMode.LOADING, mode(playing = true, buffering = true))
+        assertEquals(WidgetMode.CLOSED, mode(playing = true, alive = false))
+        assertEquals(WidgetMode.CLOSED, mode(alive = false, hasRecent = false))
+        // Nothing loaded: the last song, or the very first time.
+        for (alive in listOf(true, false)) {
+            assertEquals(WidgetMode.RECENT, mode(hasTrack = false, alive = alive))
+            assertEquals(WidgetMode.FIRST, mode(hasTrack = false, alive = alive, hasRecent = false))
+        }
     }
 
     @Test
-    fun closedWidgetOnlyKeepsPlayAndItOpensTheApp() {
-        val closed = MediaControls.widgetControls(WidgetMode.CLOSED)
-        assertFalse(closed.showTransport)
-        assertFalse(closed.showToggles)
-        assertTrue(closed.playOpensApp)
-        assertEquals("Abrir spitifo y seguir", closed.playLabel)
+    fun theRecordFollowsTheState() {
+        fun disc(mode: WidgetMode, art: Art = Art.READY) = MediaControls.widgetLook(mode, art).disc
+        assertEquals(Disc.SPIN, disc(WidgetMode.PLAYING))
+        assertEquals(Disc.SPIN, disc(WidgetMode.LOADING))
+        assertEquals(Disc.STILL, disc(WidgetMode.PAUSED))
+        assertEquals(Disc.SLEEVE, disc(WidgetMode.CLOSED))
+        assertEquals(Disc.STILL, disc(WidgetMode.CLOSED, Art.NONE))
+        assertEquals(Disc.STACK, disc(WidgetMode.RECENT, Art.NONE))
+        assertEquals(Disc.FIRST, disc(WidgetMode.FIRST, Art.NONE))
+    }
 
-        val playing = MediaControls.widgetControls(WidgetMode.PLAYING)
-        assertTrue(playing.showTransport && playing.showToggles && playing.showPause)
-        assertFalse(playing.playOpensApp)
-        assertFalse(MediaControls.widgetControls(WidgetMode.PAUSED).showPause)
+    @Test
+    fun whileTheCoverIsComingTheVinylIsBlackAndGrey() {
+        for (mode in listOf(WidgetMode.PLAYING, WidgetMode.LOADING, WidgetMode.PAUSED)) {
+            val look = MediaControls.widgetLook(mode, Art.PENDING)
+            assertEquals(Disc.BLANK, look.disc)
+            assertFalse(look.coloured || look.waves)
+        }
+        // A song without a cover does not wait: its title gives the colour.
+        assertTrue(MediaControls.widgetLook(WidgetMode.PLAYING, Art.NONE).coloured)
+    }
+
+    @Test
+    fun onlyASoundingWidgetHasWavesAndFullColour() {
+        for (mode in WidgetMode.values()) {
+            val look = MediaControls.widgetLook(mode, Art.READY)
+            val sounding = mode == WidgetMode.PLAYING || mode == WidgetMode.LOADING
+            assertEquals(mode.name, sounding, look.waves)
+            assertEquals(mode.name, sounding, !look.quiet)
+        }
+    }
+
+    @Test
+    fun thePinkButtonAlwaysDoesSomething() {
+        fun hub(mode: WidgetMode) = MediaControls.widgetHub(mode).let { it.label to it.action }
+        assertEquals("Pausar" to HubAction.PAUSE, hub(WidgetMode.PLAYING))
+        assertEquals("Cargando. Pausar" to HubAction.PAUSE, hub(WidgetMode.LOADING))
+        assertEquals("Reproducir" to HubAction.PLAY, hub(WidgetMode.PAUSED))
+        assertEquals("Abrir spitifo y seguir" to HubAction.OPEN_AND_PLAY, hub(WidgetMode.CLOSED))
+        assertEquals("Volver a escuchar" to HubAction.OPEN_AND_REPLAY, hub(WidgetMode.RECENT))
+        assertEquals("Abrir spitifo" to HubAction.OPEN, hub(WidgetMode.FIRST))
+        // Without a page behind, nothing that needs it is offered.
+        for (mode in listOf(WidgetMode.CLOSED, WidgetMode.RECENT, WidgetMode.FIRST)) {
+            assertFalse(MediaControls.hasControls(mode))
+        }
     }
 
     @Test
     fun widgetTexts() {
-        assertEquals("Los Vientos", MediaControls.widgetSubtitle(WidgetMode.PAUSED, "Los Vientos", false))
-        assertEquals("Toca para seguir", MediaControls.widgetSubtitle(WidgetMode.CLOSED, "x", true))
-        assertEquals("Toca reproducir para seguir", MediaControls.widgetSubtitle(WidgetMode.CLOSED, "x", false))
+        fun second(mode: WidgetMode, size: WidgetSize) = MediaControls.widgetSubtitle(mode, size, "Los Vientos")
+        assertEquals("Los Vientos", second(WidgetMode.PAUSED, WidgetSize.BAR))
+        assertEquals("Cargando…", second(WidgetMode.LOADING, WidgetSize.PANEL))
+        assertEquals("Los Vientos", second(WidgetMode.CLOSED, WidgetSize.PANEL))
+        assertEquals("Toca para seguir", second(WidgetMode.CLOSED, WidgetSize.SQUARE))
+        assertEquals("Vuelve a escucharla", second(WidgetMode.RECENT, WidgetSize.BAR))
+        assertEquals("Tomará sus colores", second(WidgetMode.FIRST, WidgetSize.BAR))
+        assertEquals("Elige tu primera canción", MediaControls.widgetTitle(WidgetMode.FIRST, WidgetSize.PANEL, ""))
+        assertEquals("Tema", MediaControls.widgetTitle(WidgetMode.RECENT, WidgetSize.PANEL, "Tema"))
+        assertEquals("Tema, Ella. Abrir spitifo", MediaControls.widgetDescription(WidgetMode.PLAYING, "Tema", "Ella"))
+        assertEquals("Tema. Abrir spitifo y seguir", MediaControls.widgetDescription(WidgetMode.CLOSED, "Tema", ""))
         assertEquals(
             "Toca para seguir escuchando en 1:24.",
             MediaControls.closedMessage(84_900),
         )
+    }
+
+    @Test
+    fun theDiscNeverPassesTheSystemsBitmapLimit() {
+        for ((w, h) in listOf(240 to 320, 320 to 480, 480 to 800, 720 to 1600, 1080 to 2220, 1440 to 3120)) {
+            val limit = MediaControls.bitmapLimit(w, h)
+            val side = MediaControls.discSide(limit)
+            val widest = side.toLong() * (side * 208 / 184 + 1) * 4
+            assertTrue("$w×$h: $widest of $limit", widest <= limit / 2 + 4L * side)
+        }
+        assertEquals(460, MediaControls.discSide(MediaControls.bitmapLimit(720, 1600)))
+    }
+
+    @Test
+    fun theWidgetAdaptsToItsCell() {
+        assertEquals(WidgetFit.REGULAR, MediaControls.widgetFit(WidgetSize.PANEL, 336, 172))
+        assertEquals(WidgetFit.SMALL, MediaControls.widgetFit(WidgetSize.PANEL, 290, 146))
+        assertEquals(WidgetFit.LARGE, MediaControls.widgetFit(WidgetSize.PANEL, 372, 206))
+        assertEquals(WidgetFit.REGULAR, MediaControls.widgetFit(WidgetSize.SQUARE, 162, 162))
+        assertEquals(WidgetFit.SMALL, MediaControls.widgetFit(WidgetSize.SQUARE, 110, 110))
+        // Five columns on a Pixel: narrow and tall.
+        assertEquals(WidgetFit.TALL, MediaControls.widgetFit(WidgetSize.SQUARE, 131, 220))
+        assertEquals(WidgetFit.TALL, MediaControls.widgetFit(WidgetSize.PANEL, 277, 220))
+        assertEquals(WidgetFit.LARGE, MediaControls.widgetFit(WidgetSize.PANEL, 350, 220))
+        assertEquals(WidgetFit.SMALL, MediaControls.widgetFit(WidgetSize.BAR, 250, 60))
+        // A launcher that says nothing.
+        assertEquals(WidgetFit.REGULAR, MediaControls.widgetFit(WidgetSize.PANEL, 0, 0))
     }
 
     @Test
@@ -164,7 +248,6 @@ class MediaControlsTest {
             liked = false,
             shuffle = false,
             repeat = "off",
-            hasArtwork = true,
         )
         // Paused: jumping from 0:30 to 2:00 must repaint now.
         assertTrue(fingerprint(playing = false, positionMs = 30_000) != fingerprint(playing = false, positionMs = 120_000))
@@ -197,15 +280,18 @@ class MediaControlsTest {
 
     @Test
     fun widgetRepaintsAreThrottledForPositionOnly() {
-        assertTrue(MediaControls.widgetDue(signatureChanged = true, sinceLastMs = 0))
-        assertFalse(MediaControls.widgetDue(signatureChanged = false, sinceLastMs = 14_999))
-        assertTrue(MediaControls.widgetDue(signatureChanged = false, sinceLastMs = 15_000))
+        assertTrue(MediaControls.widgetDue(signatureChanged = true, sounding = false, sinceLastMs = 0))
+        assertFalse(MediaControls.widgetDue(signatureChanged = false, sounding = true, sinceLastMs = 14_999))
+        assertTrue(MediaControls.widgetDue(signatureChanged = false, sounding = true, sinceLastMs = 15_000))
+        // Paused, time passing is not news.
+        assertFalse(MediaControls.widgetDue(signatureChanged = false, sounding = false, sinceLastMs = 60_000))
     }
 
     @Test
     fun onlyKnownLaunchCommandsPass() {
         assertEquals("play", MediaControls.launchCommand("play"))
         assertEquals("shuffle-likes", MediaControls.launchCommand("shuffle-likes"))
+        assertEquals("replay", MediaControls.launchCommand("replay"))
         assertNull(MediaControls.launchCommand("next"))
         assertNull(MediaControls.launchCommand(null))
     }

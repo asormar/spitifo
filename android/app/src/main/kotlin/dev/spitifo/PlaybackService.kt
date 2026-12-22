@@ -59,6 +59,7 @@ class PlaybackService : Service() {
     private var foregrounded = false
     private var stopped = false
 
+    private var id = ""
     private var title = ""
     private var artist = ""
     private var artworkUrl = ""
@@ -73,6 +74,11 @@ class PlaybackService : Service() {
     private var shuffle = false
     private var repeat = "off"
     private var hasTrack = false
+
+    /** The page's own track, sent once per song, for the widgets to replay. */
+    private var track = ""
+    /** The song already kept as the last one played. */
+    private var playedId: String? = null
 
     /** Widgets repaint on any change but the position, which waits a tick. */
     private var widgetSignature = ""
@@ -169,6 +175,9 @@ class PlaybackService : Service() {
             val art = o.optString("artwork", "")
             val wasPlaying = playing
             val previousPosition = positionMs
+            val newId = o.optString("id", "")
+            o.optJSONObject("track").let { if (it != null) track = it.toString() else if (newId != id) track = "" }
+            id = newId
             title = o.optString("title", "")
             artist = o.optString("artist", "")
             album = o.optString("album", "")
@@ -183,20 +192,18 @@ class PlaybackService : Service() {
             durationMs = (number(o, "duration") * 1000).toLong().coerceAtLeast(0)
             hasNext = o.optBoolean("hasNext", false)
             hasPrev = o.optBoolean("hasPrev", false)
-            if (art != artworkUrl) {
+            // The new title must not sit next to the old cover while the new
+            // one downloads; the widgets know by the address that it changed.
+            val newArt = art != artworkUrl
+            if (newArt) {
                 artworkUrl = art
+                requestedArtwork = art
                 cachedBitmap = null
-                val app = applicationContext
-                synchronized(artworkLock) {
-                    requestedArtwork = art
-                    // The new title must not sit next to the old cover while
-                    // the new one downloads: drop memory and disk copy now.
-                    PlayerWidgets.clearArt(app)
-                }
-                if (art.isNotEmpty()) {
-                    artworkExecutor.execute { loadArtwork(art) }
-                }
                 widgetSignature = ""
+            }
+            if (playing && id.isNotEmpty() && id != playedId) {
+                playedId = id
+                PlayerWidgets.played(applicationContext, id, title, artist, track)
             }
             // The last known position is kept on disk at once on pause and on
             // a seek, not only on the next 15 s widget tick.
@@ -204,6 +211,8 @@ class PlaybackService : Service() {
             val seeked = !playing && positionMs != previousPosition
             if (paused || seeked) PlayerWidgets.remember(applicationContext, widgetState())
             refresh()
+            // After refresh: the widgets must know the song before its cover.
+            if (newArt && art.isNotEmpty()) artworkExecutor.execute { loadArtwork(art) }
         } catch (e: Exception) {
             Log.w(TAG, "ignored a malformed media update", e)
         }
@@ -226,13 +235,10 @@ class PlaybackService : Service() {
         } catch (e: Exception) {
             Log.w(TAG, "could not load artwork $url", e)
         }
-        PlayerWidgets.storeArt(applicationContext, bitmap) { commit ->
-            synchronized(artworkLock) { if (requestedArtwork == url) commit() }
-        }
+        if (requestedArtwork == url) PlayerWidgets.artwork(applicationContext, url, bitmap)
         main.post {
             if (stopped || requestedArtwork != url) return@post
             cachedBitmap = bitmap
-            widgetSignature = ""
             refresh()
         }
     }
@@ -379,8 +385,10 @@ class PlaybackService : Service() {
     }
 
     private fun widgetState(): PlayerWidgets.State = PlayerWidgets.State(
+        id = id,
         title = title,
         artist = artist,
+        artwork = artworkUrl,
         playing = playing,
         buffering = buffering,
         positionMs = positionMs,
@@ -392,8 +400,8 @@ class PlaybackService : Service() {
         hasTrack = hasTrack,
     )
 
-    /** D6-D10: the widgets follow every change, the bar at most every 15 s. */
-    private fun publishWidgets(force: Boolean = false) {
+    /** The widgets follow every change; the bar, at most every 15 s. */
+    private fun publishWidgets() {
         val sig = MediaControls.widgetFingerprint(
             title = title,
             artist = artist,
@@ -404,13 +412,13 @@ class PlaybackService : Service() {
             liked = liked,
             shuffle = shuffle,
             repeat = repeat,
-            hasArtwork = cachedBitmap != null,
         )
         val now = SystemClock.elapsedRealtime()
-        if (!force && !MediaControls.widgetDue(sig != widgetSignature, now - widgetPaintedAt)) return
+        val changed = sig != widgetSignature
+        if (!MediaControls.widgetDue(changed, playing && !buffering, now - widgetPaintedAt)) return
         widgetSignature = sig
         widgetPaintedAt = now
-        PlayerWidgets.publish(this, widgetState(), isAlive = true)
+        if (changed) PlayerWidgets.publish(this, widgetState()) else PlayerWidgets.tick(this, widgetState())
     }
 
     private fun buildNotification(): Notification {
@@ -547,9 +555,6 @@ class PlaybackService : Service() {
             "android.media.playback.ALWAYS_RESERVE_SPACE_FOR.ACTION_SKIP_TO_PREVIOUS"
 
         private val main = Handler(Looper.getMainLooper())
-        /* Serializes clearing the widget cover on a track change with a late
-           download of the previous track finishing, so old art cannot win. */
-        private val artworkLock = Any()
         private val artworkExecutor = Executors.newSingleThreadExecutor { r ->
             Thread(r, "spitifo-artwork").apply { isDaemon = true }
         }
@@ -599,6 +604,10 @@ class PlaybackService : Service() {
         }
 
         fun isAlive(): Boolean = instance?.stopped == false
+
+        /** What plays now and its cover, for a widget placed in the middle. */
+        fun snapshot(): Pair<PlayerWidgets.State, Bitmap?>? =
+            instance?.takeIf { !it.stopped && it.hasTrack }?.let { it.widgetState() to it.cachedBitmap }
 
         /** The page action behind one of this service's actions, or null. */
         fun pageAction(action: String?): String? = when (action) {

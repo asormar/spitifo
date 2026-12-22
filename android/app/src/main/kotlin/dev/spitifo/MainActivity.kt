@@ -104,8 +104,8 @@ class MainActivity : ComponentActivity() {
     private var pendingShare: String? = null
 
     /**
-     * What a widget asked for when it had to open the app (carry on, or mix
-     * Me gusta). The page takes it once its media bridge is up, through
+     * What a widget asked for when it had to open the app (carry on, put the
+     * last song on again, or mix Me gusta). The page takes it once its media bridge is up, through
      * `takeMediaCommand`, which runs on a WebView thread: hence atomic.
      */
     private val pendingMediaCommand = java.util.concurrent.atomic.AtomicReference<String?>(null)
@@ -306,6 +306,17 @@ class MainActivity : ComponentActivity() {
         /** The widget's command that opened the app, once; "" when none. */
         @JavascriptInterface
         fun takeMediaCommand(): String = pendingMediaCommand.getAndSet(null) ?: ""
+
+        /**
+         * The last songs that played, newest first, as a JSON array of the
+         * page's own tracks (frontend/src/player/androidRecent.js).
+         */
+        @JavascriptInterface
+        fun recentTracks(): String = PlayerWidgets.recentTracks(this@MainActivity)
+
+        /** A JSON array with the ids of the songs the library no longer has. */
+        @JavascriptInterface
+        fun forgetTracks(json: String) = PlayerWidgets.forgetTracks(this@MainActivity, json)
 
         /** The page has no track left: remove the notification entirely. */
         @JavascriptInterface

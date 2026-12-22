@@ -14,11 +14,12 @@
    Ademas de transporte, la pantalla de bloqueo y los widgets muestran Me
    gusta, aleatorio y repetir: el JSON lleva su estado y las ordenes vuelven
    por el mismo evento `spitifo-media`. Lo que el widget pide con la app
-   cerrada (seguir o «Mezclar Me gusta») lo guarda Kotlin y la pagina lo
+   cerrada (seguir, «Mezclar Me gusta» o volver a poner la ultima) lo guarda Kotlin y la pagina lo
    recoge con takeMediaCommand al enlazarse o al recibir «launch».
    ------------------------------------------------------------------------- */
 
 import { androidLikes } from "./androidLikes.js";
+import { replayLast } from "./androidRecent.js";
 
 const DEFAULT_THROTTLE_MS = 5_000;
 const DRIFT_MIN_SECONDS = 1;
@@ -53,6 +54,9 @@ export function bindAndroidMedia(
   let lastRunning = false;
   let cleared = false;
   let sent = false;
+  /* La pista entera (para que el widget pueda volver a ponerla) viaja solo al
+     cambiar, no en cada informe de posicion. */
+  let sentTrack = null;
   /* El seek avisa antes de emitir: el suscriptor marca esa vuelta como
      forzada para que llegue al primer informe, sin esperar al throttling. */
   let seekEpoch = 0;
@@ -65,6 +69,7 @@ export function bindAndroidMedia(
     const hasTrack = Boolean(track);
     const validDuration = hasTrack && Number.isFinite(duration) && duration > 0;
     return {
+      id: hasTrack ? String(track.key || "") : "",
       title: hasTrack ? track.title || "" : "",
       artist: artistOf(track),
       album: albumOf(track),
@@ -99,7 +104,9 @@ export function bindAndroidMedia(
     ].join("\u0000");
   };
 
-  const send = (payload, sig) => {
+  const send = (payload, sig, track) => {
+    if (track !== sentTrack) payload.track = track;
+    sentTrack = track;
     bridge.mediaUpdate(JSON.stringify(payload));
     lastSig = sig;
     lastAt = now();
@@ -114,6 +121,7 @@ export function bindAndroidMedia(
         if (typeof bridge.mediaClear === "function") bridge.mediaClear();
         cleared = true;
       }
+      sentTrack = null;
       lastSig = null;
       lastPos = -1;
       return;
@@ -134,7 +142,7 @@ export function bindAndroidMedia(
        motores que no exponen onSeek. */
     const expected = lastPos + (lastRunning ? (now() - lastAt) / 1000 : 0);
     const jump = Math.abs(pos - expected) > JUMP_SECONDS;
-    if (force || sig !== lastSig || jump || due) send(snapshot(s), sig);
+    if (force || sig !== lastSig || jump || due) send(snapshot(s), sig, s.track);
   };
 
   const offSeek =
@@ -181,6 +189,9 @@ export function bindAndroidMedia(
       case "shuffle-likes":
         likes.requestShuffle();
         break;
+      case "replay":
+        replayLast(engine, bridge);
+        break;
       case "launch":
         takeCommand();
         break;
@@ -190,11 +201,13 @@ export function bindAndroidMedia(
   };
 
   /* La orden que dejo el widget al abrir la app: «play» sigue la sesion
-     restaurada y «shuffle-likes» mezcla la biblioteca. Solo esas dos. */
+     restaurada (o, si se perdio, la ultima cancion), «replay» vuelve a poner
+     la ultima y «shuffle-likes» mezcla la biblioteca. Solo esas tres. */
   const takeCommand = () => {
     if (typeof bridge.takeMediaCommand !== "function") return;
     const command = bridge.takeMediaCommand();
-    if (command === "play" || command === "shuffle-likes") run(command);
+    if (command === "play" || command === "replay") run("replay");
+    else if (command === "shuffle-likes") run(command);
   };
 
   const onEvent = (e) => run(e?.detail?.action, e?.detail || {});

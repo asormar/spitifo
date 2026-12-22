@@ -542,6 +542,13 @@ export default function App() {
     })
   );
   const loadLib = loader.load;
+  /* Lo ultimo que sono, que guardan los widgets de Android, se olvida cuando su
+     archivo ya no esta (borrado, u otra cuenta). Nunca con una lista a medias:
+     cargando, con error o con un borrado que aun se puede deshacer. */
+  useEffect(() => {
+    if (!lib || libErr || libPending || pendingDeletes.current.size || !hasAndroidMedia()) return;
+    import("../player/androidRecent.js").then((m) => m.forgetMissing(lib));
+  }, [lib, libErr, libPending]);
   useEffect(() => {
     window.addEventListener("pagehide", flushLibCache);
     return () => {

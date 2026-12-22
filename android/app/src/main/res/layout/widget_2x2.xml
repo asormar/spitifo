@@ -1,111 +1,84 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Home screen widget, see .ux-sim/widgets/maqueta.html and PlayerWidgets.kt.
-     The text here doubles as the picker preview (previewLayout); the provider
-     replaces all of it on the first update. No animations anywhere. -->
+<!-- Home screen widget 2x2.
+     The record keeps its size and the text takes what is left. PlayerWidgets
+     tints every part; the values here are only the picker's preview. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@android:id/background"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@drawable/bg_widget"
-    android:clipToOutline="true">
+    android:clipToOutline="true"
+    android:layoutDirection="ltr">
 
     <ImageView
-        android:id="@+id/widget_art"
+        android:id="@+id/widget_field"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:contentDescription="@null"
-        android:scaleType="centerCrop"
-        android:src="@drawable/bg_widget_art" />
-
-    <ImageView
-        android:id="@+id/widget_shade"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:contentDescription="@null"
+        android:importantForAccessibility="no"
         android:scaleType="fitXY"
-        android:src="@drawable/bg_widget_shade" />
+        android:src="@drawable/bg_widget" />
 
-    <LinearLayout
-        android:id="@+id/widget_text"
+    <ImageView
+        android:id="@+id/widget_waves"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_gravity="bottom"
-        android:layout_margin="14dp"
-        android:orientation="vertical">
+        android:layout_height="match_parent"
+        android:importantForAccessibility="no"
+        android:scaleType="fitXY"
+        android:src="@drawable/widget_2x2_waves"
+        android:tint="@color/widget_ring" />
 
-        <TextView
-                android:id="@+id/widget_title"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:ellipsize="end"
-                android:maxLines="1"
-                android:text="Ciudad de cristal"
-                android:textColor="#FFFFFFFF"
-                android:textSize="15sp"
-                android:textStyle="bold" />
-
-        <TextView
-                android:id="@+id/widget_subtitle"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:ellipsize="end"
-                android:maxLines="1"
-                android:text="Los Vientos del Sur"
-                android:textColor="#D1FFFFFF"
-                android:textSize="13sp" />
-    </LinearLayout>
+    <ImageView
+        android:id="@+id/widget_disc"
+        android:layout_width="156dp"
+        android:layout_height="138dp"
+        android:layout_gravity="top|left"
+        android:layout_marginLeft="-13dp"
+        android:layout_marginTop="-23dp"
+        android:importantForAccessibility="no"
+        android:scaleType="fitStart"
+        android:src="@drawable/widget_disc_preview" />
 
     <ImageButton
         android:id="@+id/widget_play"
-        android:layout_width="48dp"
-        android:layout_height="48dp"
-        android:layout_gravity="top|end"
-        android:layout_margin="10dp"
+        android:layout_width="52dp"
+        android:layout_height="52dp"
+        android:layout_gravity="top|left"
+        android:layout_marginLeft="30dp"
+        android:layout_marginTop="20dp"
         android:background="@drawable/bg_widget_play"
         android:contentDescription="Pausar"
-        android:padding="12dp"
+        android:padding="15dp"
         android:scaleType="fitCenter"
         android:src="@drawable/ic_widget_pause" />
 
     <LinearLayout
-        android:id="@+id/widget_empty"
         android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:gravity="center"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
         android:orientation="vertical"
-        android:padding="12dp"
-        android:visibility="gone">
-
-        <ImageView
-            android:layout_width="52dp"
-            android:layout_height="52dp"
-            android:contentDescription="@null"
-            android:src="@drawable/bg_widget_disc" />
+        android:paddingLeft="14dp"
+        android:paddingRight="12dp"
+        android:paddingBottom="10dp">
 
         <TextView
-            android:layout_width="wrap_content"
+            android:id="@+id/widget_title"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:layout_marginBottom="8dp"
+            android:ellipsize="end"
             android:maxLines="1"
-            android:text="Nada suena ahora"
+            android:text="Ciudad de cristal"
             android:textColor="@color/widget_ink"
-            android:textSize="14sp"
+            android:textSize="15sp"
             android:textStyle="bold" />
 
         <TextView
-            android:id="@+id/widget_open"
-            android:layout_width="wrap_content"
-            android:layout_height="40dp"
-            android:background="@drawable/bg_widget_pill_act"
-            android:gravity="center"
+            android:id="@+id/widget_subtitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
             android:maxLines="1"
-            android:paddingStart="16dp"
-            android:paddingEnd="16dp"
-            android:text="Elegir música"
-            android:textColor="@color/widget_on_act"
-            android:textSize="14sp"
-            android:textStyle="bold"
-            android:visibility="visible" />
+            android:text="Los Vientos del Sur"
+            android:textColor="@color/widget_ink"
+            android:textSize="13sp" />
     </LinearLayout>
 </FrameLayout>

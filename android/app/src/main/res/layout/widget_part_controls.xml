@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The 4x2 widget's row of buttons, 48 dp each. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_controls"
+    android:layout_width="wrap_content"
+    android:layout_height="48dp"
+    android:orientation="horizontal">
+
+    <FrameLayout
+        android:id="@+id/widget_shuffle_box"
+        android:layout_width="48dp"
+        android:layout_height="48dp">
+
+        <ImageView
+            android:id="@+id/widget_shuffle_on"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:layout_gravity="center"
+            android:importantForAccessibility="no"
+            android:src="@drawable/bg_widget_circle"
+            android:visibility="gone" />
+
+        <ImageButton
+            android:id="@+id/widget_shuffle"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="Activar aleatorio"
+            android:padding="13.5dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_shuffle"
+            android:tint="@color/widget_ink" />
+    </FrameLayout>
+
+    <ImageButton
+        android:id="@+id/widget_prev"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:background="?android:attr/selectableItemBackgroundBorderless"
+        android:contentDescription="Anterior"
+        android:padding="12.5dp"
+        android:scaleType="fitCenter"
+        android:src="@drawable/ic_widget_prev"
+        android:tint="@color/widget_ink" />
+
+    <ImageButton
+        android:id="@+id/widget_next"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:background="?android:attr/selectableItemBackgroundBorderless"
+        android:contentDescription="Siguiente"
+        android:padding="12.5dp"
+        android:scaleType="fitCenter"
+        android:src="@drawable/ic_widget_next"
+        android:tint="@color/widget_ink" />
+
+    <FrameLayout
+        android:id="@+id/widget_repeat_box"
+        android:layout_width="48dp"
+        android:layout_height="48dp">
+
+        <ImageView
+            android:id="@+id/widget_repeat_on"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:layout_gravity="center"
+            android:importantForAccessibility="no"
+            android:src="@drawable/bg_widget_circle"
+            android:visibility="gone" />
+
+        <ImageButton
+            android:id="@+id/widget_repeat"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="Repetir: desactivado"
+            android:padding="13.5dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_repeat"
+            android:tint="@color/widget_ink" />
+    </FrameLayout>
+
+    <ImageButton
+        android:id="@+id/widget_like"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:background="?android:attr/selectableItemBackgroundBorderless"
+        android:contentDescription="Añadir a Me gusta"
+        android:padding="13.5dp"
+        android:scaleType="fitCenter"
+        android:src="@drawable/ic_heart"
+        android:tint="@color/widget_ink" />
+</LinearLayout>

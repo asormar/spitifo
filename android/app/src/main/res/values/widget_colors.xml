@@ -6,11 +6,10 @@
     <color name="widget_bg">#FFFFFF</color>
     <color name="widget_ink">#11111C</color>
     <color name="widget_muted">#585870</color>
-    <color name="widget_soft">#EBEBF3</color>
     <color name="widget_play">#FF4FA3</color>
     <color name="widget_on_play">#11111C</color>
     <color name="widget_act">#3045FF</color>
-    <color name="widget_on_act">#FFFFFF</color>
     <color name="widget_heart">#FF4FA3</color>
-    <color name="widget_track">#D8D8E6</color>
+    <!-- Only for the picker: placed, the cover decides these. -->
+    <color name="widget_ring">#EDEDF6</color>
 </resources>

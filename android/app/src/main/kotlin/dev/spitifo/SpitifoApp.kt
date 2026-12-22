@@ -1,6 +1,7 @@
 package dev.spitifo
 
 import android.app.Application
+import android.content.res.Configuration
 import android.webkit.WebView
 
 /**
@@ -24,5 +25,10 @@ class SpitifoApp : Application() {
         backend.start()
         // A download left behind by a process that died mid-update.
         updater.cleanUp()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        PlayerWidgets.configurationChanged(this, newConfig)
     }
 }
