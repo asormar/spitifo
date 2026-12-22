@@ -123,6 +123,13 @@
   text-align: center;
 }
 
+/* Nota al pie de una lista traída de otra app. */
+.lcap {
+  margin: var(--sp-3) var(--sp-4) 0;
+  color: var(--mut);
+  font: 400 var(--fs-caption) / 1.4 var(--font-body);
+}
+
 .llabel {
   margin: var(--sp-2) var(--sp-2) var(--sp-1);
   color: var(--mut);

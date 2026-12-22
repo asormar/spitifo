@@ -8,13 +8,22 @@ import * as savedModule from "../listen/saved.js";
    Lo pequeño que necesitan Ajustes, Tu biblioteca y la cola mientras se
    completa una importación: los lotes, el progreso y las canciones que el
    backend fue completando. Mientras hay algo en marcha pregunta cada poco
-   (`/api/import/status?since=`) y aplica al registro de guardadas solo lo que
-   cambió, sin recargar la biblioteca entera. La pantalla de importar va en su
-   propio chunk; esto no. Módulo sin window/document: se prueba en Node.
+   (`/api/import/status?since=&epoch=`) y aplica al registro de guardadas solo
+   lo que cambió, sin recargar la biblioteca entera. La pantalla de importar va
+   en su propio chunk; esto no. Módulo sin window/document: se prueba en Node.
+
+   Mientras se completan datos pregunta cada 1,5 s. Cuando solo quedan fuentes
+   por buscar en segundo plano (`sources`) pregunta más despacio, para que las
+   filas pasen a gris o a reproducibles sin recargar. Con nada en marcha no
+   pregunta. `epoch` identifica el arranque del backend: si cambia (se
+   reinició) el backend pide recargar la biblioteca entera.
    ------------------------------------------------------------------------- */
 
 const POLL_MS = 1500;
-const EMPTY = { ready: false, batches: [], artists: [], running: false, offline: false, rev: -1 };
+const SOURCES_POLL_MS = 6000;
+/* Tras recargar por un reinicio, una pregunta más para ver si hay trabajo. */
+const SETTLE_MS = 2500;
+const EMPTY = { ready: false, batches: [], artists: [], running: false, sources: false, offline: false, rev: -1, epoch: null };
 
 export function createImports({ fetchFn = (...a) => fetch(...a), store = null, timers = globalThis } = {}) {
   let state = EMPTY;
@@ -86,25 +95,31 @@ export function createImports({ fetchFn = (...a) => fetch(...a), store = null, t
     return { undo, commit };
   };
 
+  let settle = false;
   const schedule = () => {
     timers.clearTimeout(timer);
-    timer = state.running ? timers.setTimeout(refresh, POLL_MS) : null;
+    const wait = state.running ? POLL_MS : settle ? SETTLE_MS : state.sources ? SOURCES_POLL_MS : 0;
+    settle = false;
+    timer = wait ? timers.setTimeout(refresh, wait) : null;
   };
 
   /* Una sola petición a la vez; el resultado decide si se vuelve a preguntar. */
   function refresh() {
     if (flying) return flying;
     const since = state.rev;
+    const epoch = state.epoch ? `&epoch=${encodeURIComponent(state.epoch)}` : "";
     flying = Promise.resolve()
-      .then(() => fetchFn(`${API}/import/status?since=${since}`))
+      .then(() => fetchFn(`${API}/import/status?since=${since}${epoch}`))
       .then(async (r) => {
         if (!r.ok) throw new Error("http");
         const d = await r.json();
         /* El almacén se busca aquí y no al importar: los tests que simulan
            saved.js sin él siguen cargando este módulo. */
         const lib = store || savedModule.saved;
-        if (d.reload) lib.load(true);
-        else {
+        if (d.reload) {
+          lib.load(true);
+          settle = true;
+        } else {
           if (d.songs?.length) lib.restore(d.songs);
           if (d.removed?.length) lib.hide(d.removed);
         }
@@ -112,8 +127,10 @@ export function createImports({ fetchFn = (...a) => fetch(...a), store = null, t
           ready: true,
           batches: Array.isArray(d.batches) ? d.batches : [],
           running: Boolean(d.running),
+          sources: Boolean(d.sources),
           offline: Boolean(d.offline),
           rev: Number.isInteger(d.rev) ? d.rev : state.rev,
+          epoch: typeof d.epoch === "string" ? d.epoch : state.epoch,
         });
         return loadArtists(state.batches);
       })
@@ -147,7 +164,11 @@ export function createImports({ fetchFn = (...a) => fetch(...a), store = null, t
         method: "POST",
         headers: JSON_HEADERS,
         body: JSON.stringify({ ids: batch, sources: withSources }),
-      }).catch(() => {});
+      })
+        /* Buscar fuentes es trabajo nuevo: hay que enterarse del resultado
+           aunque no hubiera nada en marcha. */
+        .then(() => withSources && refresh())
+        .catch(() => {});
     }, 250);
   };
 
@@ -157,10 +178,29 @@ export function createImports({ fetchFn = (...a) => fetch(...a), store = null, t
     return refresh();
   };
 
+  /* Una canción importada que no suena: ¿no existe, o no se pudo buscar ahora?
+     Se vuelve a pedir su ruta sin seguir la redirección (el backend contesta
+     404 `not_found`, 503 `busy` u `offline`, o redirige si ya la tiene) y se
+     refresca el estado para que la fila pase a gris si no existe. */
+  const whyFailed = (src) =>
+    Promise.resolve()
+      .then(() => fetchFn(src, { redirect: "manual" }))
+      .then(async (r) => {
+        refresh();
+        if (r.status === 404) return "not_found";
+        if (r.status === 503) {
+          const d = await r.json().catch(() => ({}));
+          return d.code === "offline" ? "offline" : "busy";
+        }
+        return "ok";
+      })
+      .catch(() => "offline");
+
   return {
     subscribe,
     getState: () => state,
     refresh,
+    whyFailed,
     started,
     prioritize,
     unfollow,

@@ -42,6 +42,7 @@ import { queueStore } from "../download/queueStore.js";
 import { nudge } from "../shared/nudge.js";
 import { trackSpec } from "../download/albumText.js";
 import { resultOf } from "../player/savedTrack.js";
+import { IMPORT_LIST_NOTE } from "./offline.js";
 import { formatForQuality, readDownloadQuality } from "../settings/downloadPrefs.js";
 import "../shared/sheet.css";
 import "./libraryTools.css";
@@ -629,6 +630,9 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
         )}
         {loadingTracks && skeleton(pendingRows)}
       </div>
+      {isList && shownRows.some((r) => r.song?.imp) && (
+        <p className="lcap">{IMPORT_LIST_NOTE}</p>
+      )}
     </>
   );
 

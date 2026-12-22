@@ -12,7 +12,7 @@ import { useOnline } from "../shared/online.js";
 import { Icon } from "./icons.jsx";
 import { checkOf, rowPill } from "./fileCheck.js";
 import { rowArt } from "./library.js";
-import { rowState } from "./offline.js";
+import { SEARCHING_SOURCE, rowState } from "./offline.js";
 import { imports } from "../import/importStore.js";
 import { requestSearch } from "../download/searchRequest.js";
 import { useNav } from "../app/useNav.js";
@@ -270,6 +270,10 @@ export const SongRow = memo(function SongRow({
   const mine = (t) => t?.key === key || Boolean(entry.sid && (t?.sid === entry.sid || t?.sid === key));
   const isCurrent = useEngine((s) => mine(s.track));
   const playing = useEngine((s) => mine(s.track) && s.playing);
+  /* Una importada sin fuente que acaba de tocarse: el backend la busca en ese
+     momento y la fila lo dice mientras tanto. */
+  const looking = useEngine((s) => mine(s.track) && s.buffering && !s.playing)
+    && entry.song?.imp?.src === "pending" && !entry.song.imp.stream;
   const video = entry.kind === "video";
   /* Guardada sin archivo que suena en streaming: al verse, su stream queda
      preparado, asi el toque en el telefono suena sin esperar la red. */
@@ -293,6 +297,7 @@ export const SongRow = memo(function SongRow({
      nombre), sin duracion y con la portada gris. Se puede reproducir ya. */
   const wait = entry.unread;
   const meta = lib ? "" : state.missing ? `No encontrada · ${artist}`
+    : looking ? SEARCHING_SOURCE
     : wait ? `${artist} · ${READING}` : sub ?? (album ? `${artist} · ${album}` : artist);
   /* Los nombres de la fila son enlaces a una sola pagina por entidad. */
   const entityLink = (kind, name, cls) => linkProps(kind, name, () => onEntity?.(kind, name), cls);
@@ -324,7 +329,7 @@ export const SongRow = memo(function SongRow({
     <>
       {here}
       {videoTag}
-      {!lib && !sub && onEntity && !state.missing && (meta || video) ? (
+      {!lib && !sub && onEntity && !state.missing && !looking && (meta || video) ? (
         <>
           {artist && <span {...entityLink("artista", artist)}>{artist}</span>}
           {artist && album && <span aria-hidden="true"> · </span>}

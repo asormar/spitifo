@@ -214,3 +214,97 @@ describe("tarjeta «¿Vienes de otra app?»", () => {
     expect(showPromo({ songs: 3, batches: [], hidden: true })).toBe(false);
   });
 });
+
+
+describe("el almacén sigue atento a lo que llega después", () => {
+  const reply = (extra = {}) => ({ batches: [], running: false, sources: false, rev: 5, epoch: "e1", ...extra });
+  const mk = (replies, store = { restore: vi.fn(), hide: vi.fn(), load: vi.fn() }) => {
+    const timers = fakeTimers();
+    const fetchFn = vi.fn((url) => {
+      const next = typeof replies === "function" ? replies(url) : replies.shift();
+      return Promise.resolve({ ok: true, json: () => Promise.resolve(next) });
+    });
+    return { timers, fetchFn, store, st: createImports({ fetchFn, timers, store }) };
+  };
+
+  it("con solo fuentes por buscar sigue preguntando, más despacio", async () => {
+    const waits = [];
+    const timers = { setTimeout: (fn, ms) => (waits.push(ms), 1), clearTimeout: () => {} };
+    const fetchFn = vi.fn(() => Promise.resolve({ ok: true, json: () => Promise.resolve(reply({ sources: true })) }));
+    const st = createImports({ fetchFn, timers, store: {} });
+    await st.refresh();
+    expect(st.getState()).toMatchObject({ running: false, sources: true });
+    expect(waits.at(-1)).toBeGreaterThan(1500);
+  });
+
+  it("con nada en marcha no pregunta más", async () => {
+    const { st, timers } = mk([reply()]);
+    await st.refresh();
+    timers.run();
+    expect(st.getState().sources).toBe(false);
+  });
+
+  it("completando datos pregunta cada 1,5 s aunque haya fuentes", async () => {
+    const waits = [];
+    const timers = { setTimeout: (fn, ms) => (waits.push(ms), 1), clearTimeout: () => {} };
+    const fetchFn = vi.fn(() => Promise.resolve({ ok: true, json: () => Promise.resolve(reply({ running: true, sources: true })) }));
+    await createImports({ fetchFn, timers, store: {} }).refresh();
+    expect(waits.at(-1)).toBe(1500);
+  });
+
+  it("manda el arranque del backend y recarga todo si cambia (se reinició)", async () => {
+    const { st, fetchFn, store, timers } = mk([reply(), reply({ epoch: "e2", reload: true, rev: 0 }), reply({ epoch: "e2", rev: 0 })]);
+    await st.refresh();
+    expect(st.getState().epoch).toBe("e1");
+    await st.refresh();
+    expect(fetchFn.mock.calls[1][0]).toMatch(/since=5&epoch=e1$/);
+    expect(store.load).toHaveBeenCalledWith(true);
+    expect(st.getState()).toMatchObject({ epoch: "e2", rev: 0 });
+    /* Tras recargar se pregunta una vez más, por si ya hay trabajo. */
+    timers.run();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(fetchFn.mock.calls[2][0]).toMatch(/since=0&epoch=e2$/);
+  });
+
+  it("pedir fuentes con prioridad hace que se entere del resultado", async () => {
+    const { st, fetchFn, timers } = mk(() => reply({ sources: true }));
+    st.prioritize(["imp:a"], true);
+    timers.run();
+    await new Promise((r) => setTimeout(r, 0));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(fetchFn.mock.calls.map((c) => c[0]).some((u) => u.includes("/import/status"))).toBe(true);
+    st.prioritize(["imp:b"], false);
+    timers.run();
+    const before = fetchFn.mock.calls.length;
+    await new Promise((r) => setTimeout(r, 0));
+    expect(fetchFn.mock.calls.length).toBe(before + 1);   // solo el prioritize
+  });
+});
+
+describe("por qué no suena una importada", () => {
+  const http = (status, body) => vi.fn((url) =>
+    Promise.resolve(url.includes("/import/status")
+      ? { ok: true, json: () => Promise.resolve({ batches: [], rev: 1 }) }
+      : { status, json: () => Promise.resolve(body) }));
+
+  it("404 es «no encontrada» y refresca para que la fila pase a gris", async () => {
+    const fetchFn = http(404, { code: "not_found" });
+    const st = createImports({ fetchFn, timers: fakeTimers(), store: {} });
+    expect(await st.whyFailed("/api/import/stream/abc")).toBe("not_found");
+    expect(fetchFn.mock.calls[0][1]).toEqual({ redirect: "manual" });
+    expect(fetchFn.mock.calls.some((c) => c[0].includes("/import/status"))).toBe(true);
+  });
+
+  it("503 busy es «no se pudo buscar ahora» y 503 offline es sin red", async () => {
+    const mkSt = (f) => createImports({ fetchFn: f, timers: fakeTimers(), store: {} });
+    expect(await mkSt(http(503, { code: "busy" })).whyFailed("/x")).toBe("busy");
+    expect(await mkSt(http(503, { code: "offline" })).whyFailed("/x")).toBe("offline");
+  });
+
+  it("una redirección (ya tiene fuente) o un fallo de red", async () => {
+    const mkSt = (f) => createImports({ fetchFn: f, timers: fakeTimers(), store: {} });
+    expect(await mkSt(http(0, {})).whyFailed("/x")).toBe("ok");
+    expect(await mkSt(vi.fn(() => Promise.reject(new Error("net")))).whyFailed("/x")).toBe("offline");
+  });
+});

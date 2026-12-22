@@ -23,6 +23,12 @@ export const isMissing = (entry) => {
   return Boolean(imp) && imp.src === "none" && !imp.stream;
 };
 
+/* La segunda línea de una importada mientras se busca dónde escucharla, y la
+   nota al pie de una lista traída de otra app (textos de la maqueta). */
+export const SEARCHING_SOURCE = "Buscando dónde escucharla…";
+export const IMPORT_LIST_NOTE =
+  "Toca cualquier canción: si aún no sabemos dónde escucharla, la buscamos en ese momento.";
+
 export const missingNotice = (entry) =>
   `No encontramos «${entry.title}» para escucharla. Búscala a mano.`;
 

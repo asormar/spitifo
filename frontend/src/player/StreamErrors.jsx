@@ -1,9 +1,10 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Icon } from "../shared/icons.jsx";
 import { engine } from "./engine.js";
 import { useEngine } from "./useEngine.js";
 import { isOnline, netFail, useOnline } from "../shared/online.js";
-import { offlineNotice } from "../listen/offline.js";
+import { missingNotice, offlineNotice } from "../listen/offline.js";
+import { imports } from "../import/importStore.js";
 import { useNav } from "../app/useNav.js";
 import "./streamErrors.css";
 
@@ -51,6 +52,13 @@ function bindAutoRetry() {
   });
 }
 
+/* Una importada sin fuente suena por /api/import/stream, que busca al vuelo:
+   si falla, hay que saber si «no existe» o «no se pudo buscar ahora». */
+const importProbe = (track) =>
+  track?.sid?.startsWith("imp:") && typeof track.src === "string" && track.src.includes("/import/stream/")
+    ? track.src
+    : null;
+
 export default function StreamErrors() {
   useEffect(bindAutoRetry, []);
   const track = useEngine((s) => s.track);
@@ -58,6 +66,17 @@ export default function StreamErrors() {
   const failed = useEngine((s) => s.failed);
   const online = useOnline();
   const nav = useNav();
+  const [why, setWhy] = useState(null);
+  const probe = failed ? importProbe(track) : null;
+  useEffect(() => {
+    setWhy(null);
+    if (!probe) return undefined;
+    let live = true;
+    imports.whyFailed(probe).then((w) => live && setWhy(w));
+    return () => {
+      live = false;
+    };
+  }, [probe]);
 
   if (track?.kind !== "stream" || (!stalled && !failed)) return null;
 
@@ -69,7 +88,10 @@ export default function StreamErrors() {
   if (failed) {
     /* Un `alert` que entra en la pagina ya se lee, aunque dure un instante. */
     if (pending === track.key) return null;
-    const offline = !online;
+    const offline = !online || why === "offline";
+    const text = why === "not_found" ? missingNotice({ title })
+      : why === "busy" ? `No se pudo buscar dónde escuchar «${title}» ahora. Prueba otra vez en un momento.`
+        : "No se pudo seguir reproduciendo.";
     return (
       <div className="stream-note">
         <span className="stream-note__card is-err" role="alert">
@@ -84,10 +106,12 @@ export default function StreamErrors() {
             </>
           ) : (
             <>
-              <span>No se pudo seguir reproduciendo.</span>
-              <button type="button" className="stream-note__act" onClick={retry}>
-                Reintentar
-              </button>
+              <span>{text}</span>
+              {why !== "not_found" && (
+                <button type="button" className="stream-note__act" onClick={retry}>
+                  Reintentar
+                </button>
+              )}
             </>
           )}
         </span>
