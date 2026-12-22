@@ -56,19 +56,23 @@ EXACT_SCORE = 90
 
 MB_BASE = "https://musicbrainz.org/ws/2"
 MB_INTERVAL = 1.1
+#: MusicBrainz rechaza a ratos casi todo (503 «busy», para todo el mundo) aunque
+#: se respete el ritmo. Pide volver al segundo: de fondo se insiste.
+MB_TRIES = 8
+MB_RETRY_S = 1.0
 LB_URL = "https://labs.api.listenbrainz.org/similar-artists/json"
 LB_INTERVAL = 0.5
 SIMILAR_ALGORITHM = (
     "session_based_days_7500_session_300_contribution_5_threshold_10_limit_100"
     "_filter_True_skip_30")
 
-#: Un `ok`/`unknown` se refresca a los 30 dias; un `error`, al dia siguiente.
+#: Un `ok`/`unknown` se refresca a los 30 dias; un `error`, a la hora.
 STALE_OK_SECONDS = 30 * 86400
 #: Version de la regla que eligio al artista en MusicBrainz. Subirla vuelve
 #: vencidas las fichas viejas: la regla 1 aceptaba un candidato parecido y
 #: confundio un programa de radio con un artista de drum and bass.
 MATCH_RULE = 2
-STALE_ERROR_SECONDS = 86400
+STALE_ERROR_SECONDS = 3600
 
 #: El enricher guarda cada 5 fichas y no bloquea nunca una request.
 ENRICH_BATCH = 5
@@ -288,7 +292,7 @@ def error_record(name: str, when: float,
 
 
 def is_stale(record: object, now: float) -> bool:
-    """True si la ficha falta o vencio (30 dias ok/unknown, 1 dia error)."""
+    """True si la ficha falta o vencio (30 dias ok/unknown, 1 hora error)."""
     if not isinstance(record, dict):
         return True
     status = record.get("status")
@@ -434,9 +438,10 @@ class MusicBrainz:
     """Busqueda de artistas y sus generos (decision 2 del ADR)."""
 
     def __init__(self, client: httpx.Client | None = None, *,
-                 throttle: Throttle | None = None) -> None:
+                 throttle: Throttle | None = None, sleep=time.sleep) -> None:
         self._client = client
         self._throttle = throttle if throttle is not None else MB_THROTTLE
+        self._sleep = sleep
 
     @property
     def client(self) -> httpx.Client:
@@ -446,7 +451,15 @@ class MusicBrainz:
         return self._client
 
     def _get(self, path: str, params: dict,
-             timeout: float | None = None) -> dict:
+             timeout: float | None = None, tries: int = 1) -> dict:
+        for _ in range(1, tries):
+            try:
+                return self._get(path, params, timeout)
+            except Exception as exc:
+                answer = getattr(exc, "response", None)
+                if getattr(answer, "status_code", None) not in (429, 503):
+                    raise
+            self._sleep(MB_RETRY_S)
         started = time.monotonic()
         until = None if timeout is None else started + timeout
         # La espera del throttle cuenta contra el plazo pedido; sin tiempo, no
@@ -469,7 +482,8 @@ class MusicBrainz:
 
     def search(self, name: str) -> list[dict]:
         payload = self._get("artist",
-                            {"query": f"artist:{name}", "limit": SEARCH_LIMIT})
+                            {"query": f"artist:{name}", "limit": SEARCH_LIMIT},
+                            tries=MB_TRIES)
         artists = payload.get("artists")
         if not isinstance(artists, list):
             return []
@@ -534,7 +548,8 @@ class MusicBrainz:
 
     def genres(self, mbid: str) -> list[list]:
         """Generos del artista como `[[name, count], ...]`, de mas a menos."""
-        payload = self._get(f"artist/{mbid}", {"inc": "genres"})
+        payload = self._get(f"artist/{mbid}", {"inc": "genres"},
+                            tries=MB_TRIES)
         return _clean_genres(payload.get("genres"))
 
 
