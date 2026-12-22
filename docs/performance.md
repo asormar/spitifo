@@ -25,13 +25,13 @@ open to DevTools); everything else comes from the published files.
 | Launch to usable, local library of 300 tracks | 2 s | PC 3.5 s, Pixel 6 s | 3.2 s | 5.4 s | 1.15–1.3 s ✅ | `ui.mjs`, by hand |
 | Launch to usable, the user's own setup (Drive, 13 tracks) | 2 s | — (network-bound, for reference) | 5.5 s | 3.7 s | 1.7–1.8 s ✅ | `ui.mjs`, by hand |
 | View switch: tap to the first frame of the new view | 100 ms | 100 ms | mode 13 ms ✅, library 400 ms ❌ | mode 19 ms ✅, library 260 ms ❌ | mode 16–19 ms ✅, content 34–37 ms | `ui.mjs`, by hand |
-| First visit to Descubrir: tap to the map's first drawn frame | 100 ms | 100 ms | — | — | 44–57 ms ✅ | `ui.mjs`, by hand |
+| First visit to Descubrir: tap to its first content (the map's first frame until 0.15, the genre tiles since T118) | 100 ms | 100 ms | — | — | 44–57 ms ✅ | `ui.mjs`, by hand |
 | Tap feedback: tap to the first frame that shows it | 50 ms | 50 ms | 16 ms ✅ | 18 ms ✅ | 16 ms ✅ | `ui.mjs`, by hand |
 | Library scroll, 300 tracks | every refresh (60 Hz PC, 120 Hz Pixel) | 60 fps, under 5% dropped frames | 25–32 fps ❌ | 43–50 fps ❌ | 60 fps, 0% ✅ | `ui.mjs`, by hand |
 | Frames while the library drawer animates, 300 tracks | no frame over 2 refreshes | same | longest 50–67 ms ❌ | longest 125–150 ms ❌ | no drawer since session 17 | `ui.mjs`, by hand |
-| Frames while the map pans and zooms, and "Para ti" opens and closes | no frame over 2 refreshes | same | — | — | 60 fps, longest 17–33 ms ✅ | `ui.mjs`, by hand |
-| JavaScript bundle (raw, all `.js`) | — | 654,000 B | 314,126 B (gzip 88,464 B) | same file | 369,716 B | CI, `test.yml` |
-| CSS bundle (raw, all `.css`) | — | 224,000 B | 52,787 B (gzip 11,115 B) | same file | 102,395 B | CI, `test.yml` |
+| Frames while the map pans and zooms | no frame over 2 refreshes | same | — | — | 60 fps, longest 17–33 ms ✅ | `ui.mjs`, by hand |
+| JavaScript bundle (raw, all `.js`) | — | 699,000 B | 314,126 B (gzip 88,464 B) | same file | 369,716 B | CI, `test.yml` |
+| CSS bundle (raw, all `.css`) | — | 227,500 B | 52,787 B (gzip 11,115 B) | same file | 102,395 B | CI, `test.yml` |
 | Entry chunk JS (what `index.html` loads: its script and modulepreloads) | — | 191,000 B | — | — | 189,926 B (gzip 67,683 B, R65) | CI, `test.yml` |
 | Entry chunk CSS (the stylesheets `index.html` links) | — | 61,000 B | — | — | 59,854 B (gzip 13,157 B, R65) | CI, `test.yml` |
 | Windows installer | — | 24,000,000 B | 22,707,225 B | — | 19,952,579 B (local build) | CI, `release.yml` |
@@ -370,6 +370,15 @@ open to DevTools); everything else comes from the published files.
   in the import store and the library index, «Dejar de seguir» with its undo,
   and one Phosphor icon. CSS and the entry chunk keep their limits (entry JS
   has 6.3 KiB of headroom left).
+- **2026-12-22 (T118, Discover and the made-for-you lists)**: JS 654,000 →
+  **699,000 B** and CSS 224,000 → **227,500 B**. The bundle measures 697,022 B
+  of JS (+44,154 B over 652,868 B) and 226,638 B of CSS. The old "Para ti" panel
+  is gone; the new code is six pages (a genre's songs, all genres, the weekly
+  list, new releases, one release, "Vuelve a escucharlas"), choosing several
+  songs at once and going through previews. It lives in lazy chunks
+  (`MadePage-*.js` 25.2 KB, `MapPage-*.js` 15.4 KB, `MadeShelf-*.js` 4.0 KB)
+  that load when they are opened. The entry chunk grows 1.1 KB and stays under
+  its own limit, so launch does not pay for them.
 - **2026-12-22 (T117/T120, 0.16 fixes)**: JS 649,500 → **654,000 B**. The bundle
   measured 652,868 B with the real song and audio data in the "Datos" tab of a
   streamed song (about 3 kB, in the player chunk: nothing at start-up) and the

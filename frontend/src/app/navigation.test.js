@@ -839,3 +839,21 @@ describe("clic derecho en el riel", () => {
     expect(pageOf([menu])).toBeFalsy();
   });
 });
+
+describe("las páginas de Descubrir y de las listas", () => {
+  const open = (...views) => views.reduce((s, v) => withStack(s, [...stackAt(s, "discover"), v]), switchTab({ tab: "home", stack: [], stacks: new Map() }, "discover"));
+
+  it("cada una va y vuelve por la dirección", () => {
+    for (const view of [{ type: "map" }, { type: "genres" }, { type: "genre", id: "dream pop" }, { type: "made", id: "weekly" }, { type: "release", id: "a-1" }]) {
+      expect(readPage(writePage("", view))).toMatchObject(view);
+    }
+  });
+
+  it("Atrás deshace una a una: avances, lista, mapa", () => {
+    const stack = stackAt(open({ type: "map" }, { type: "genre", id: "cumbia" }, { type: "flip" }), "discover");
+    expect(pageOf(stack)).toMatchObject({ type: "genre", id: "cumbia" });
+    expect(isOverlay("flip") && isOverlay("mademenu")).toBe(true);
+    expect(pageOf(stack.slice(0, 1))).toMatchObject({ type: "map" });
+    expect(pageOf([])).toBeFalsy();
+  });
+});

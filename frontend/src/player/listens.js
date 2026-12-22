@@ -38,17 +38,22 @@ export function classify({ durationMs, listenedMs, reason, repeatOne = false } =
   return "partial";
 }
 
-/* Musica de la biblioteca y streams de canciones guardadas (tienen un sid,
-   su id estable). Videos, previews y resultados de busqueda no cuentan. */
+/* Musica de la biblioteca y streams con un sid, su id estable; o con `made`:
+   una cancion de las listas, que lo sabra al sonar (made/play.js). Videos, previews y resultados de busqueda no cuentan. */
 function trackable(track) {
   return Boolean(
     track &&
       typeof track.key === "string" &&
       track.key &&
       ((track.kind === "library" || track.kind === "audio") ||
-       (track.kind === "stream" && Boolean(track.sid)))
+       (track.kind === "stream" && Boolean(track.sid || track.made)))
   );
 }
+
+/* El id guardable de una cancion de las listas que se cerro sin saberlo. */
+const defaultIdentify = (t) =>
+  Promise.all([import("../made/match.js"), import("../shared/songId.js")])
+    .then(([m, s]) => m.matchSong(t).then(s.songIdOf));
 
 const defaultSend = async (events) => {
   const r = await fetch(`${API}/listens`, {
@@ -63,6 +68,7 @@ export function createListenTracker(engine, {
   send = defaultSend,
   now = () => Date.now(),
   record = (event) => history.record(event),
+  identify = defaultIdentify,
   flushEvery = FLUSH_EVERY,
   flushDelayMs = 5_000,
   windowRef = typeof window === "undefined" ? null : window,
@@ -118,6 +124,18 @@ export function createListenTracker(engine, {
     return flushing;
   };
 
+  const add = (event, sid, artist) => {
+    if (sid) {
+      event.k = sid;
+      if (artist) event.a = String(artist).trim().slice(0, 200);
+    }
+    record(event);
+    pending.push(event);
+    trim();
+    if (pending.length >= flushEvery) flush();
+    else schedule();
+  };
+
   const emit = (track, durationMs, listenedMs, positionMs, reason, repeatOne) => {
     const event = {
       t: Math.floor(now() / 1000),
@@ -136,14 +154,16 @@ export function createListenTracker(engine, {
     /* Un id guardado no es una ruta: el backend necesita el artista aparte.
        Los eventos de archivos no llevan `a` y mantienen su forma de siempre. */
     if (track.sid) {
-      event.k = track.sid;
-      if (track.artist) event.a = String(track.artist).trim().slice(0, 200);
+      add(event, track.sid, track.artist);
+      return;
     }
-    record(event);
-    pending.push(event);
-    trim();
-    if (pending.length >= flushEvery) flush();
-    else schedule();
+    /* Sin id todavia no se apunta nada (una clave provisional no seria la de la
+       cancion guardada): se pregunta, y si no existe entera, se deja. */
+    if (track.made) {
+      identify(track.made).then((sid) => sid && add(event, sid, track.artist), () => {});
+      return;
+    }
+    add(event);
   };
 
   const start = (state) => {
@@ -196,6 +216,8 @@ export function createListenTracker(engine, {
       if (state.playing && trackable(track)) start(state);
       return;
     }
+    /* Su id guardable llego mientras sonaba. */
+    if (track.sid && !session.track.sid) session.track = track;
     const at = Math.max(0, (state.time || 0) * 1000);
     if (state.playing) {
       const delta = at - session.lastMs;

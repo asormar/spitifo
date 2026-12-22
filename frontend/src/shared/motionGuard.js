@@ -38,9 +38,9 @@ export function watchMotion(el) {
   };
 }
 
-/* Los dos bucles de Descubrir (el boton ocupado y el pulso del mapa) entran y
-   salen del DOM: se registran solos, sin tocar sus componentes. */
-const BREATHE = ".fy-btn.is-busy svg, .gmap__pulse";
+/* El pulso del mapa entra y sale del DOM: se registra solo, sin tocar su
+   componente. */
+const BREATHE = ".gmap__pulse";
 
 export function installVisibilityGuard() {
   if (typeof document === "undefined") return () => {};

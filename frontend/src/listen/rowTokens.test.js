@@ -49,7 +49,6 @@ describe("cada fila lee los tokens", () => {
   const listen = read("./listen.css");
   const tools = read("./libraryTools.css");
   const rows = read("../download/rows.css");
-  const fy = read("../discover/foryou.css");
 
   it("biblioteca: .srow, .vrow, .lskel y .lrow", () => {
     expect(decl(rule(listen, ".srow"), "height")).toBe("var(--row-h)");
@@ -85,12 +84,5 @@ describe("cada fila lee los tokens", () => {
 
   it("Buscar: la miniatura de video es 16:9 a la altura de la caratula", () => {
     expect(decl(rule(rows, ".thumb--wide"), "width")).toBe("calc(var(--row-cover) * 16 / 9)");
-  });
-
-  it("«Para ti»: fila, avatar y presion", () => {
-    expect(decl(rule(fy, ".fy-row__in"), "min-height")).toBe("var(--row-h)");
-    expect(decl(rule(fy, ".fy-av"), "width")).toBe("var(--row-cover)");
-    expect(fy).not.toMatch(/\.fy--side \.fy-av\s*\{/);
-    expect(fy).toMatch(/\.fy-row__main:active[^{]*\{[^}]*scale\(var\(--press-row\)\)/);
   });
 });

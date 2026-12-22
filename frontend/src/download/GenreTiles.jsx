@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNav } from "../app/useNav.js";
 import { fetchMapFile } from "../discover/mapFile.js";
-import { requestGenre } from "../discover/genreRequest.js";
 import { genreTiles } from "../discover/genres.js";
 import { reco, useReco } from "../discover/reco.js";
 import { PATTERNS, hash32 } from "../shared/cover.js";
@@ -10,8 +9,8 @@ import { STARTER_GENRES } from "../shared/starters.js";
 /* ---------------------------------------------------------------------------
    EXPLORAR POR GENERO
 
-   Los generos que mas escuchas, como atajos a Descubrir con ese genero ya
-   elegido en el mapa. Los datos salen de /api/discover (ya guardados en el
+   Los generos que mas escuchas, como atajos a su lista de canciones en
+   Descubrir. Los datos salen de /api/discover (ya guardados en el
    dispositivo tras una visita a Descubrir) y el color de cada genero, del
    archivo del mapa.
 
@@ -70,10 +69,7 @@ export default function GenreTiles({ active, empty }) {
   const tiles = useMemo(() => (raw || mapFailed ? genreTiles(genres, raw) : []), [genres, raw, mapFailed]);
 
   const open = () => nav.goTab("discover");
-  const pick = (name) => {
-    requestGenre(name);
-    open();
-  };
+  const pick = (name) => nav.goTo("discover", { type: "genre", id: name });
 
   /* Biblioteca vacia: no hay generos propios todavia, pero el mapa funciona
      desde el primer dia. Se ofrecen los mismos generos semilla que Descubrir. */

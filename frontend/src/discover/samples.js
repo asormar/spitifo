@@ -100,18 +100,6 @@ export function pickSamples(results, genre, n = SAMPLE_COUNT, metaOf,
   }));
 }
 
-/* Muestra de UN artista: la busqueda es por texto y trae tambien canciones de
-   otros que se llaman parecido o lo nombran. Se queda con las del artista cuyo
-   nombre, sin acentos ni mayusculas, es el mismo; si ninguna lo es, con todo
-   lo que llego (mejor una muestra aproximada que ninguna). */
-export function pickArtistSamples(results, artist, n = SAMPLE_COUNT) {
-  const list = Array.isArray(results) ? results : [];
-  const want = normalize(artist);
-  const same = list.filter((t) => normalize(t?.artist) === want);
-  return pickSamples(same.length ? same : list, artist, n,
-    (t) => `${t.artist || artist} · avance`, { dropGenreTitles: false });
-}
-
 /* Una peticion por genero/artista y sesion: volver a pedir la muestra no
    repite la red. */
 const cache = new Map();
@@ -143,12 +131,4 @@ export function fetchSamples(genre, { fetchFn = (...a) => fetch(...a) } = {}) {
       /* Red de seguridad: la lista de éxitos y los artistas ya vienen filtrados. */
       dropGenreTitles: source !== "itunes-chart" && source !== "musicbrainz-artists",
     }), fetchFn);
-}
-
-export function fetchArtistSamples(artist, { fetchFn = (...a) => fetch(...a) } = {}) {
-  const name = String(artist || "").trim();
-  if (!name) return Promise.resolve([]);
-  const params = new URLSearchParams({ q: name, source: "itunes", limit: String(SEARCH_LIMIT) });
-  return search(`artist:${name}`, `${API}/search?${params}`, name,
-    (results, artist) => pickArtistSamples(results, artist), fetchFn);
 }

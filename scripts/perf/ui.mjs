@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Measures the running app's UI through the Chrome DevTools Protocol: start-up,
 // tap feedback, switching between the three modes, scrolling the library page,
-// and the Discover map (first draw, pan, zoom, the "Para ti" panel).
+// and the Discover map (first draw, pan, zoom).
 //
 //   node scripts/perf/ui.mjs --launch <Spitifo.exe> [--runs 10] [--json]
 //   node scripts/perf/ui.mjs --adb [<path to adb>] [--runs 10] [--json]
@@ -286,33 +286,18 @@ function pageKit() {
   k.ready = {
     home: () => !!screenOf("home")?.querySelector(".hfeed, .lnote:not([role=alert])"),
     // The hero form is hidden on a desktop (the top bar holds the field), so
-    // the screen is ready with its search-mode segments.
-    search: () => !!screenOf("search")?.querySelector('[aria-label="Modo de búsqueda"] [role=radio]'),
+    // the screen is ready with its first button.
+    search: () => !!screenOf("search")?.querySelector("button"),
     library: () => !!screenOf("library")?.querySelector(".lhome, .lnote:not([role=alert])"),
-    discover: (base = 0) => {
-      const c = screenOf("discover")?.querySelector(".gmap__view canvas");
-      return !!c && c.width > 0 && k.draws > base;
-    },
+    discover: () => !!screenOf("discover")?.querySelector(".dhome button.dtile"),
   };
   k.WHAT = {
     home: 'the Inicio feed ([data-screen="home"] .hfeed, or .lnote when the library is empty)',
-    search: 'the Buscar search modes ([data-screen="search"] [aria-label="Modo de búsqueda"] [role=radio])',
+    search: 'the Buscar screen ([data-screen="search"] button)',
     library: 'the Tu biblioteca list ([data-screen="library"] .lhome, or .lnote when the library is empty)',
-    discover: 'the genre map drawn ([data-screen="discover"] .gmap__view canvas, sized and drawn)',
+    discover: 'the genre tiles ([data-screen="discover"] .dhome button.dtile)',
   };
 
-  // The "Para ti" panel: the side panel's fold button or pill, or the sheet's
-  // peek bar on a narrow screen.
-  k.panel = () => {
-    const root = screenOf("discover");
-    const fold = root?.querySelector(".fy--side:not(.is-collapsed) .fy__fold");
-    if (fold) return { el: fold, open: true, kind: "side" };
-    const pill = root?.querySelector(".fy__pill");
-    if (pill) return { el: pill, open: false, kind: "side" };
-    const peek = root?.querySelector(".fy__peek");
-    if (peek) return { el: peek, open: peek.getAttribute("aria-expanded") === "true", kind: "sheet" };
-    return null;
-  };
   return true;
 }
 
@@ -408,31 +393,25 @@ function pageArmTap(spec) {
   return k.center(el);
 }
 
-/** Arms a probe on the "Para ti" panel's toggle: click -> first frame, and
- *  waits for the panel to reach the other state plus a moment for its motion. */
-function pageArmPanel() {
+/** Arms a probe on the map card: click -> the map's first drawn frame. */
+function pageArmMap() {
   const k = window.__k;
-  const p = k.panel();
-  if (!p) {
-    throw new Error(
-      'missing selector: [data-screen="discover"] .fy__fold, .fy__pill or .fy__peek (the "Para ti" panel control)'
-    );
-  }
+  const el = k.q('[data-screen="discover"] .dmap', "the map card");
+  el.scrollIntoView({ block: "center" });
+  const base = k.draws;
   window.__perf = new Promise((resolve, reject) => {
-    p.el.addEventListener(
+    el.addEventListener(
       "click",
       (e) => {
         const t0 = e.timeStamp;
-        const frame = k.frame().then(() => performance.now() - t0);
-        const flipped = k
-          .waitFor(() => k.panel()?.open === !p.open, `the "Para ti" panel to ${p.open ? "close" : "open"}`, 5000)
-          .then(() => new Promise((r) => setTimeout(r, 700)));
-        Promise.all([frame, flipped]).then(([f]) => resolve({ frame: f }), reject);
+        k.waitFor(() => k.draws > base, "the genre map to be drawn")
+          .then(k.painted)
+          .then(() => resolve(performance.now() - t0), reject);
       },
       { once: true, capture: true }
     );
   });
-  return { ...k.center(p.el), open: p.open, kind: p.kind };
+  return k.center(el);
 }
 
 /** Records requestAnimationFrame intervals until stopped. */
@@ -861,9 +840,19 @@ async function main() {
   await goTo(cdp, "search");
   await sleep(300);
 
-  // Discover: the map's first draw cold and warm (above), then pan and zoom.
+  // Discover: open the map from its home (first draw), then pan and zoom.
   await goTo(cdp, "discover");
   await sleep(500);
+  const opened = [];
+  for (let i = 0; i < runs; i++) {
+    await tapAt(cdp, await cdp.eval(pageArmMap));
+    opened.push(await cdp.eval(() => window.__perf));
+    await sleep(600);
+    if (i === runs - 1) break;
+    await cdp.eval(() => history.back());
+    await cdp.eval(() => window.__k.waitFor(() => window.__k.ready.discover(), window.__k.WHAT.discover));
+    await sleep(400);
+  }
   // Where to drag and zoom: a circle whose centre and four edges land on the
   // canvas itself, so the legend or a panel over the map (landscape phones,
   // narrow windows) does not swallow the gesture.
@@ -900,54 +889,37 @@ async function main() {
   await cdp.eval(() => window.__k.q('[data-screen="discover"] button[aria-label="Ver todo el mapa"]', "fit button").click());
   await sleep(600);
 
-  // The "Para ti" panel (side panel or bottom sheet): close and open.
-  const panel = { close: [], open: [] };
-  for (let i = 0; i < runs; i++) {
-    for (let step = 0; step < 2; step++) {
-      await cdp.eval(pageFramesStart);
-      const point = await cdp.eval(pageArmPanel);
-      await tapAt(cdp, point);
-      const r = await cdp.eval(() => window.__perf);
-      const frames = await cdp.eval(pageFramesStop);
-      panel[point.open ? "close" : "open"].push({ frame: r.frame, longestFrame: frames.longestMs });
-    }
-  }
   const afterAll = await cdp.eval(pageDiscoverResources);
 
   result.discover = {
     cold: {
-      firstDrawMs: round(cold.content),
+      tilesMs: round(cold.content),
       shownMs: round(cold.shown),
       chunkPreloaded: chunk ? chunk.startMs < clickAt : null,
       chunkMs: chunk ? { startAfterClick: round(chunk.startMs - clickAt), durationMs: chunk.durationMs, bodyBytes: chunk.bodyBytes } : null,
       genreMap: map && {
         startAfterClickMs: round(map.startMs - clickAt),
         fetchMs: map.durationMs,
-        // Reading the body and JSON.parse (Response.json()); decodeMap, the
-        // render and the draw follow inside responseToFirstDrawMs.
+        // Reading the body and JSON.parse (Response.json()); decodeMap and the
+        // render follow inside responseToTilesMs.
         jsonMs: afterCold.jsonMs,
         transferBytes: map.transferBytes,
         bodyBytes: map.bodyBytes,
         decodedBytes: map.decodedBytes,
-        // Response end -> first draw: JSON, decodeMap, React render, canvas.
-        responseToFirstDrawMs: round(clickAt + cold.content - map.responseEndMs),
+        // Response end -> genre tiles painted: JSON, decodeMap, render.
+        responseToTilesMs: round(clickAt + cold.content - map.responseEndMs),
       },
     },
     warm: {
-      firstDrawMedianMs: median(toDiscover.map((r) => r.content)),
-      firstDrawMaxMs: max(toDiscover.map((r) => r.content)),
+      tilesMedianMs: median(toDiscover.map((r) => r.content)),
+      tilesMaxMs: max(toDiscover.map((r) => r.content)),
       runs: toDiscover.length,
     },
+    // Tap on "Abrir el mapa" -> the map's first drawn frame. The first one also
+    // fetches the map page's own chunk.
+    mapOpen: { firstMs: round(opened[0]), medianMs: median(opened), maxMs: max(opened), runs: opened.length },
     pan: { gesture: touch ? "touch drag" : "mouse drag", ...pan },
     zoom: { gesture: "wheel, 1 s in then 1 s out", ...zoom },
-    panel: {
-      kind: await cdp.eval(() => window.__k.panel()?.kind ?? null),
-      closeFrameMedianMs: median(panel.close.map((p) => p.frame)),
-      closeLongestFrameMs: max(panel.close.map((p) => p.longestFrame)),
-      openFrameMedianMs: median(panel.open.map((p) => p.frame)),
-      openLongestFrameMs: max(panel.open.map((p) => p.longestFrame)),
-      runs: runs,
-    },
   };
   result.discoverOnStartup = {
     // Requests made before the first visit to Descubrir (after 1.5 + 2.5 s idle).

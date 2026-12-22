@@ -11,7 +11,6 @@ const ROOT = 'goTab("search", { root: true })';
 /* Como llega a Buscar cada llamador que no nombra goTab junto al pedido. */
 const THROUGH = {
   "app/TopBar.jsx": "showResults()",
-  "discover/DiscoverView.jsx": "onOpenDownload?.()",
 };
 
 const callers = readdirSync(SRC, { recursive: true })
@@ -29,9 +28,8 @@ describe("las busquedas abren Buscar en su raiz", () => {
     }
   });
 
-  it("la barra de PC y Descubrir pasan por la raiz", () => {
+  it("la barra de PC pasa por la raiz", () => {
     expect(read("app/TopBar.jsx")).toContain(`const showResults = () => nav.${ROOT};`);
-    expect(read("app/App.jsx")).toContain(`onOpenDownload={() => nav.${ROOT}}`);
   });
 
   /* «Ir a Buscar» promete el buscador: abre el campo, no la ficha que quedo

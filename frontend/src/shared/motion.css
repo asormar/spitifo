@@ -42,12 +42,12 @@
 
 /* Guardia compartida de fotogramas (§10): el JS pone `is-hidden` con la
    pestaña oculta y `is-offscreen` cuando el contenedor sale del viewport. */
-body.is-hidden :is(.eq i, .fy-btn.is-busy svg, .gmap__pulse, .breathe),
-:is(.fy-btn.is-busy svg, .gmap__pulse, .breathe).is-offscreen {
+body.is-hidden :is(.eq i, .gmap__pulse, .breathe),
+:is(.gmap__pulse, .breathe).is-offscreen {
   animation-play-state: paused;
 }
 
-/* Pull-to-refresh de Inicio y «Para ti» (§6). El indicador flota, no reserva
+/* Pull-to-refresh de Inicio y Descubrir (§6). El indicador flota, no reserva
    sitio; solo se ve mientras el dedo tira. */
 .pull-ind {
   position: fixed;

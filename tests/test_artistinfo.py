@@ -193,6 +193,25 @@ def _search(artists: list[dict], genres: list[dict] | None = None,
     return _mb(artists, genres, calls).match(name)
 
 
+@pytest.mark.parametrize("codes, calls, ok", [
+    ([503, 429, 200], 3, True), ([503] * 20, 8, False), ([500, 200], 1, False)])
+def test_musicbrainz_insiste_si_esta_ocupado(codes, calls, ok):
+    seen, naps = [], []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(codes[len(seen) - 1], json={"artists": [
+            {"id": "mbid-1", "name": "Rosalía", "score": 100}]})
+    client = MusicBrainz(_client(handler), throttle=_no_throttle(),
+                         sleep=naps.append)
+    if ok:
+        assert client.match("Rosalia")["id"] == "mbid-1"
+    else:
+        with pytest.raises(httpx.HTTPStatusError):
+            client.match("Rosalia")
+    assert (len(seen), len(naps)) == (calls, calls - 1)
+
+
 def test_match_elige_la_coincidencia_exacta_aunque_no_sea_la_primera():
     artists = [
         {"id": "otro", "name": "Otro Grupo", "score": 100},
@@ -435,9 +454,9 @@ def test_is_stale_respeta_los_plazos_por_estado():
     assert not is_stale(_record(at=T0 - 29 * 86400), T0)
     assert is_stale(_record(at=T0 - 31 * 86400), T0)
     assert not is_stale(_record(at=T0 - 3600, status="unknown"), T0)
-    # Un error se reintenta al dia siguiente.
-    assert not is_stale(_record(at=T0 - 3600, status="error"), T0)
-    assert is_stale(_record(at=T0 - 2 * 86400, status="error"), T0)
+    # Un error se reintenta a la hora.
+    assert not is_stale(_record(at=T0 - 1800, status="error"), T0)
+    assert is_stale(_record(at=T0 - 2 * 3600, status="error"), T0)
     assert is_stale({"status": "raro", "fetched_at": T0}, T0)
 
 

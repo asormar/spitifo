@@ -374,6 +374,8 @@ export default function Overlays({ top, byKey, entries, back, replace, goTo, goT
         query={top.query}
         entries={entries}
         title={top.title ?? entry?.title}
+        heading={top.heading}
+        onChoose={top.onChoose}
         byKey={byKey}
         anchor={top.anchor}
         onNotice={show}

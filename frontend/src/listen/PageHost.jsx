@@ -2,6 +2,7 @@ import { useListen } from "./ListenProvider.jsx";
 import DetailPage from "./Detail.jsx";
 import ArtistHub from "./ArtistHub.jsx";
 import { AllPage, LibraryPage } from "./Pages.jsx";
+import LazyMadePage from "../made/load.jsx";
 import { viewKey } from "../app/navigation.js";
 import "../shared/chips.css";
 import "./home.css";
@@ -26,6 +27,10 @@ export default function PageHost({ view, tab, active, results }) {
   const { ctx, model } = useListen();
 
   const key = viewKey(tab, [view]);
+  /* Las listas hechas para ti van en su chunk. */
+  if (view.type === "made" || view.type === "release" || view.type === "genre") {
+    return <LazyMadePage view={view} tab={tab} active={active} />;
+  }
   const common = {
     index: model.index,
     byKey: model.byKey,

@@ -22,6 +22,7 @@ from ..config import AUDIO_EXTS, IMAGE_EXTS, VIDEO_EXTS
 from ..discover import DISCOVER_PREFIX, DiscoverStorageMixin
 from ..fileinfo import FILEINFO_PREFIX, FileInfoStorageMixin
 from ..listens import ListensStorageMixin
+from ..made_book import MADE_PREFIX, MadeStorageMixin
 from ..playlists import PlaylistBook, PlaylistFormatError
 from ..saved import SavedBook, SavedFormatError
 from ..silence import SILENCE_PREFIX, SilenceStorageMixin
@@ -137,7 +138,7 @@ def _resolved(path: Path) -> Path:
 
 
 class LocalStorage(ListensStorageMixin, ArtistInfoStorageMixin,
-                   DiscoverStorageMixin, FileInfoStorageMixin,
+                   DiscoverStorageMixin, MadeStorageMixin, FileInfoStorageMixin,
                    SilenceStorageMixin):
     """`Storage` sobre una carpeta del disco (la biblioteca publica en Android)."""
 
@@ -962,6 +963,20 @@ class LocalStorage(ListensStorageMixin, ArtistInfoStorageMixin,
     def _discover_write(self, name: str, data: bytes,
                         ref: str | None = None) -> str:
         return self._write_state(name, data, "discover")
+
+    # ----------------------------------------------------------------- made
+    def _made_device(self) -> str:
+        return self.device_id
+
+    def _made_list(self) -> list[tuple[str, str]]:
+        return self._state_files(MADE_PREFIX)
+
+    def _made_read(self, ref: str) -> bytes:
+        return (self.root / STATE_DIR / ref).read_bytes()
+
+    def _made_write(self, name: str, data: bytes,
+                    ref: str | None = None) -> str:
+        return self._write_state(name, data, "made")
 
     # ------------------------------------------------------------- fileinfo
     def _fileinfo_device(self) -> str:

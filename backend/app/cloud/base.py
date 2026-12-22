@@ -36,6 +36,7 @@ from ..config import AUDIO_EXTS, IMAGE_EXTS, VIDEO_EXTS
 from ..discover import DISCOVER_PREFIX, DiscoverStorageMixin
 from ..fileinfo import FILEINFO_PREFIX, FileInfoStorageMixin
 from ..listens import AGG_PREFIX, MONTH_PREFIX, ListensStorageMixin
+from ..made_book import MADE_PREFIX, MadeStorageMixin
 from ..playlists import PlaylistBook, PlaylistFormatError
 from ..saved import SavedBook, SavedFormatError
 from ..runtime import MEDIA_MIME_TYPES
@@ -68,7 +69,7 @@ ART_PREFIX = "art-"
 #: no mezcla canciones guardadas con indice, listas ni escuchas.
 SMALL_PREFIXES = (INDEX_PREFIX, PLAYLIST_PREFIX, LIBRARY_PREFIX, ART_PREFIX,
                   MONTH_PREFIX, AGG_PREFIX, ARTISTINFO_PREFIX, DISCOVER_PREFIX,
-                  FILEINFO_PREFIX, SILENCE_PREFIX)
+                  FILEINFO_PREFIX, SILENCE_PREFIX, MADE_PREFIX)
 #: Cuantos archivos chicos se bajan a la vez al cargar el indice y compania.
 SMALL_FILE_WORKERS = 4
 
@@ -473,7 +474,7 @@ def upload_ranges(total: int, chunk: int) -> list[tuple[int, int]]:
 
 # ------------------------------------------------------------------- adapter
 class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
-                   DiscoverStorageMixin, FileInfoStorageMixin,
+                   DiscoverStorageMixin, MadeStorageMixin, FileInfoStorageMixin,
                    SilenceStorageMixin):
     """`Storage` sobre una nube. El proveedor concreto implementa los hooks.
 
@@ -1876,6 +1877,22 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
 
     def _discover_write(self, name: str, data: bytes,
                         ref: str | None = None) -> str:
+        return self._write_small(name, data, ref)
+
+    # --------------------------------------------------------------------- made
+    def _made_device(self) -> str:
+        return self.device_id
+
+    def _made_list(self) -> list[tuple[str, str]]:
+        """`(remote_id, name)` de las semanas de todos los dispositivos."""
+        return [(rf.remote_id, rf.name)
+                for rf in self._list_small(MADE_PREFIX)]
+
+    def _made_read(self, ref: str) -> bytes:
+        return self._read_small(ref)
+
+    def _made_write(self, name: str, data: bytes,
+                    ref: str | None = None) -> str:
         return self._write_small(name, data, ref)
 
     # ----------------------------------------------------------------- fileinfo

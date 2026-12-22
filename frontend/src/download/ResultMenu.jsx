@@ -18,7 +18,7 @@ import "./rows.css";
 
 /* `icon`: el componente de iconos de quien llama. Cada vista registra solo los
    glifos que usa (listen/icons.jsx, discover/icons.jsx): con el de aqui, los
-   menus de lista o de «Para ti» saldrian sin icono. */
+   menus de lista o de las listas hechas para ti saldrian sin icono. */
 export function MenuBody({ groups, title, onPick, icon: Glyph = Icon }) {
   const ref = useRef(null);
   const first = groups.flatMap((g) => g.items).find((it) => !it.disabled)?.kind;
@@ -67,12 +67,12 @@ export function MenuBody({ groups, title, onPick, icon: Glyph = Icon }) {
 /* La misma hoja/popover para cualquier menu en modo Descargar: el de una fila,
    el del album y el del artista, y el de una cancion de la biblioteca (que le
    anade una cabecera con la portada). Asi comparten foco, teclado y aspecto. */
-export function MenuSurface({ groups, title, anchor, point, onPick, onClose, head, width }) {
+export function MenuSurface({ groups, title, anchor, point, onPick, onClose, head, width, icon }) {
   const pc = usePc();
   const body = (
     <>
       {head}
-      <MenuBody groups={groups} title={title} onPick={onPick} />
+      <MenuBody groups={groups} title={title} onPick={onPick} icon={icon} />
     </>
   );
 

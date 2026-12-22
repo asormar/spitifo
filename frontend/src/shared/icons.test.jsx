@@ -59,8 +59,9 @@ const ICON_MODULES = [
   "download/icons.jsx",
   "settings/icons.jsx",
 ];
-/* El logo del disco es el unico icono que se dibuja a mano (DESIGN.md). */
-const SVG_ALLOWED = new Set(["shared/icons.jsx", "shared/Logo.jsx"]);
+/* El logo del disco es el unico icono que se dibuja a mano (DESIGN.md). Las
+   portadas de las listas y el trozo de mapa de un genero son dibujos, no iconos. */
+const SVG_ALLOWED = new Set(["shared/icons.jsx", "shared/Logo.jsx", "made/covers.jsx", "discover/GenreArt.jsx"]);
 
 function walk(dir, out = []) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {

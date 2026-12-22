@@ -83,8 +83,6 @@ body.has-mini .app {
    que ya traen un `font:` propio la declaran en su regla (el atajo la borra). */
 :is(
     .count,
-    .fy-card__n,
-    .fy-gen__pct,
     .num,
     .prog__state,
     .srow__d,

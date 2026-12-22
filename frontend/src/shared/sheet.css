@@ -58,7 +58,7 @@
 }
 
 /* La cabecera tambien arrastra (Sheet.jsx), sin robar el scroll del cuerpo. */
-:is(.sh__bar, .als__top, .qsh__top, .dsh__top, .fy__top, .fy__grab) {
+:is(.sh__bar, .als__top, .qsh__top, .dsh__top) {
   touch-action: none;
 }
 
