@@ -30,7 +30,7 @@ open to DevTools); everything else comes from the published files.
 | Library scroll, 300 tracks | every refresh (60 Hz PC, 120 Hz Pixel) | 60 fps, under 5% dropped frames | 25–32 fps ❌ | 43–50 fps ❌ | 60 fps, 0% ✅ | `ui.mjs`, by hand |
 | Frames while the library drawer animates, 300 tracks | no frame over 2 refreshes | same | longest 50–67 ms ❌ | longest 125–150 ms ❌ | no drawer since session 17 | `ui.mjs`, by hand |
 | Frames while the map pans and zooms, and "Para ti" opens and closes | no frame over 2 refreshes | same | — | — | 60 fps, longest 17–33 ms ✅ | `ui.mjs`, by hand |
-| JavaScript bundle (raw, all `.js`) | — | 649,500 B | 314,126 B (gzip 88,464 B) | same file | 369,716 B | CI, `test.yml` |
+| JavaScript bundle (raw, all `.js`) | — | 654,000 B | 314,126 B (gzip 88,464 B) | same file | 369,716 B | CI, `test.yml` |
 | CSS bundle (raw, all `.css`) | — | 224,000 B | 52,787 B (gzip 11,115 B) | same file | 102,395 B | CI, `test.yml` |
 | Entry chunk JS (what `index.html` loads: its script and modulepreloads) | — | 191,000 B | — | — | 189,926 B (gzip 67,683 B, R65) | CI, `test.yml` |
 | Entry chunk CSS (the stylesheets `index.html` links) | — | 61,000 B | — | — | 59,854 B (gzip 13,157 B, R65) | CI, `test.yml` |
@@ -370,6 +370,10 @@ open to DevTools); everything else comes from the published files.
   in the import store and the library index, «Dejar de seguir» with its undo,
   and one Phosphor icon. CSS and the entry chunk keep their limits (entry JS
   has 6.3 KiB of headroom left).
+- **2026-12-22 (T117/T121, 0.16 fixes)**: JS 649,500 → **654,000 B**. The bundle
+  measured 652,868 B with the real song and audio data in the "Datos" tab of a
+  streamed song (about 3 kB, in the player chunk: nothing at start-up) and the
+  hourly update check. The entry JS stays under its own budget.
 - **2026-12-22 (T115, review fixes)**: JS 648,000 → **649,500 B**. The bundle
   measures 649,024 B (+1,370 B): the import store follows source work (slow
   polling, backend epoch, reload after a restart), the stream error says
