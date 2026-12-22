@@ -1,6 +1,6 @@
 """«Traer tu musica de otra app» (T115): API, completado, fuentes y borrado.
 
-OFFLINE: Deezer y YouTube son falsos (`importing.HTTP_GET` y
+OFFLINE: los catalogos y YouTube son falsos (`importing.HTTP_GET`, `OPEN_LOOKUP` y
 `main._import_find_source`). La biblioteca es un `LocalStorage` temporal.
 """
 from __future__ import annotations
@@ -37,14 +37,19 @@ SPOTIFY_ZIP = _zip({"Spotify Account Data/YourLibrary.json": YOUR_LIBRARY,
                     "Spotify Account Data/Playlist1.json": PLAYLIST1})
 
 
-def _deezer_item(title, artist, album, dur, cover="https://cdn.example/c.jpg", aid=7):
-    return {"title": title, "title_short": title, "duration": dur,
-            "artist": {"name": artist},
-            "album": {"id": aid, "title": album, "cover_xl": cover}}
+def _itunes_item(title, artist, album, dur, cover="https://cdn.example/c.jpg"):
+    return {"kind": "song", "trackName": title, "artistName": artist,
+            "collectionName": album, "trackTimeMillis": dur * 1000,
+            "artworkUrl100": cover}
+
+
+async def open_none(songs):
+    """ListenBrainz no conoce ninguna: todas van a iTunes."""
+    return [None] * len(songs)
 
 
 class FakeNet:
-    """Deezer y oEmbed falsos. Cuenta las llamadas."""
+    """iTunes y oEmbed falsos. Cuenta las llamadas."""
 
     def __init__(self):
         self.calls: list[tuple[str, dict | None]] = []
@@ -54,28 +59,28 @@ class FakeNet:
         self.calls.append((url, params))
         if self.offline:
             raise importing.Offline("sin red")
-        if url.endswith("/search/album"):
-            return {"data": [{"id": 99, "title": "Sal y Ceniza",
-                              "artist": {"name": "Marta Quiroga"},
-                              "cover_xl": "https://cdn.example/sal.jpg"}]}
-        if url.endswith("/album/99/tracks"):
-            return {"data": [
-                {"title": "Faro", "duration": 180, "artist": {"name": "Marta Quiroga"}},
-                {"title": "Mar, sal y ceniza", "duration": 214,
-                 "artist": {"name": "Marta Quiroga"}}]}
+        if (params or {}).get("entity") == "album":
+            return {"results": [{"collectionId": 99, "collectionName": "Sal y Ceniza",
+                                 "artistName": "Marta Quiroga",
+                                 "artworkUrl100": "https://cdn.example/sal.jpg"}]}
+        if url.endswith("/lookup"):
+            assert params["id"] == 99
+            return {"results": [{"wrapperType": "collection"}] + [
+                _itunes_item(t, "Marta Quiroga", "Sal y Ceniza", d)
+                for t, d in (("Faro", 180), ("Mar, sal y ceniza", 214))]}
         if "oembed" in url:
             return {"title": "Tema de lista", "author_name": "Banda Rara - Topic"}
-        q = (params or {}).get("q", "")
+        q = (params or {}).get("term", "")
         if "Bailar sin ti" in q:
-            return {"data": [_deezer_item("Bailar sin ti", "The Paper Lanterns",
+            return {"results": [_itunes_item("Bailar sin ti", "The Paper Lanterns",
                                           "Paper Skies", 187)]}
         if "Luz de octubre" in q:
-            return {"data": [_deezer_item("Luz de octubre", "Los Faroles Azules",
+            return {"results": [_itunes_item("Luz de octubre", "Los Faroles Azules",
                                           "Noches de Cobre", 201)]}
         if "Mar, sal y ceniza" in q:
-            return {"data": [_deezer_item("Mar, sal y ceniza (en vivo)", "Marta Quiroga",
+            return {"results": [_itunes_item("Mar, sal y ceniza (en vivo)", "Marta Quiroga",
                                           "En vivo en Rosario", 230)]}
-        return {"data": []}
+        return {"results": []}
 
 
 @pytest.fixture
@@ -87,6 +92,8 @@ def api(tmp_path, monkeypatch):
     monkeypatch.setattr(importing, "WORKER", importing.Worker())
     net = FakeNet()
     monkeypatch.setattr(importing, "HTTP_GET", net)
+    monkeypatch.setattr(importing, "OPEN_LOOKUP", open_none)
+    monkeypatch.setattr(importing, "ITUNES_MAX_PER_WINDOW", 100000)
     found = {}
 
     async def finder(song, priority):

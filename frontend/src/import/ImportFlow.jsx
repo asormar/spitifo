@@ -446,7 +446,7 @@ function Preview({ svc, files, preview, pick, setPick, busy, onBack, onCommit, p
         <Icon name="Lightning" size="lg" />
         <div>
           <b>{any ? "Aparecerá todo al momento" : "Marca algo para traer"}</b>
-          <span>{any ? "Todo entra ya en tu biblioteca y puedes escuchar cualquier canción desde ahora. Las carátulas y los datos que falten se completan solos en un par de minutos." : "No has marcado nada todavía."}</span>
+          <span>{any ? "Todo entra ya en tu biblioteca y puedes escuchar cualquier canción desde ahora. Las carátulas y los datos que falten se completan solos después; con muchas canciones puede tardar un rato." : "No has marcado nada todavía."}</span>
         </div>
       </div>
       <div className={cx("imp__sticky", pc && "is-pc")}>

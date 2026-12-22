@@ -44,8 +44,9 @@ website (for example Spotify's "Download your data" or Google Takeout).
   import later. Deleting it removes what it brought, except what you added to
   another playlist or changed afterwards.
 - **To complete the details and covers**, Spitifo sends the artist and title
-  (or the song's ISRC code, when the file has it) of each imported song to
-  Deezer's public search API, without any account. For songs that came from
+  of each imported song to ListenBrainz and, when it is not found there, to
+  iTunes Search, without any account. Saved albums are looked up on iTunes by
+  artist and title. For songs that came from
   YouTube Music, it asks YouTube's public oEmbed service for the video title.
   To find something to play, it searches YouTube as it does when you play a
   search result.
@@ -58,8 +59,9 @@ a track to download) and, like any website, your IP address:
 
 - **Search, previews and downloads:** iTunes Search, YouTube, Internet Archive,
   Wikimedia Commons and, only with your own key, Jamendo.
-- **Imported music:** Deezer's public API and YouTube oEmbed, only to complete
-  songs you imported (artist and title, or ISRC).
+- **Imported music:** ListenBrainz, iTunes Search, the Cover Art Archive
+  (covers) and YouTube oEmbed, only to complete what you imported (artist and
+  title).
 - **Lyrics:** LRCLIB (title, artist, album and length of the song).
 - **Genres, similar artists and the lists made for you:** MusicBrainz and
   ListenBrainz (artist names or their public identifiers, and genre names),
