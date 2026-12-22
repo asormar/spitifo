@@ -2,7 +2,7 @@ import { render } from "preact";
 import { act } from "preact/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fakeDom, json, tap } from "../shared/fakeDom.testkit.js";
-import UpdateCard, { SKIP_KEY } from "./UpdateCard.jsx";
+import UpdateCard, { AGAIN_MS, SKIP_KEY } from "./UpdateCard.jsx";
 import { EVENT, install } from "./bridge.js";
 
 const INFO = {
@@ -153,6 +153,53 @@ describe("la tarjeta de version nueva", () => {
     await act(() => tap(button("Actualizar")));
     await progress({ phase: "error", progress: 0, error: "cancelled" });
     expect(text()).toContain("Hay una versión nueva");
+  });
+});
+
+describe("volver a mirar sin que nadie lo pida", () => {
+  let onVisible, now;
+  const comeBack = async () => {
+    await act(() => onVisible());
+    await settle();
+    await settle();
+  };
+
+  beforeEach(() => {
+    now = 1_000_000;
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    dom.document.addEventListener = (type, fn) => type === "visibilitychange" && (onVisible = fn);
+    reply = { available: false, current: "0.13.0" };
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it("al volver a la app encuentra la version que salio mientras tanto", async () => {
+    await mount();
+    expect(text()).toBe("");
+    reply = INFO;
+    now += AGAIN_MS;
+    await comeBack();
+    expect(text()).toContain("Hay una versión nueva");
+  });
+
+  it("no repite si se miro hace poco ni con la app en segundo plano", async () => {
+    await mount();
+    await comeBack();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    now += AGAIN_MS;
+    dom.document.visibilityState = "hidden";
+    await comeBack();
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("no cambia de version con una descarga en marcha", async () => {
+    reply = INFO;
+    await mount();
+    await act(() => tap(button("Actualizar")));
+    reply = { ...INFO, latest: "0.15.0" };
+    now += AGAIN_MS;
+    await comeBack();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(text()).toContain("Descargando la versión 0.14.0");
   });
 });
 

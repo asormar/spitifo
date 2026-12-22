@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { API } from "../shared/api.js";
 import { Icon } from "../settings/icons.jsx";
 import { EVENT, install } from "./bridge.js";
@@ -17,6 +17,11 @@ import "./update.css";
 export const SKIP_KEY = "spitifo.update.skip";
 /* Que no compita con lo que pinta el arranque. */
 const ASK_MS = 3000;
+/* La app puede quedar abierta dias: se vuelve a mirar cada hora y al volver a
+   ella, sin repetir antes de AGAIN_MS. A GitHub pregunta el backend, que
+   guarda la respuesta (update.py). */
+const EVERY_MS = 60 * 60 * 1000;
+export const AGAIN_MS = 10 * 60 * 1000;
 
 const mb = (bytes) => (bytes / 1e6).toFixed(1).replace(".", ",");
 const KEEP = "Tu música y tus ajustes se conservan.";
@@ -33,17 +38,35 @@ export default function UpdateCard({ delay = ASK_MS }) {
   const [info, setInfo] = useState(null);
   const [st, setSt] = useState(null);
 
+  /* Con una instalacion en marcha (o su error a la vista) la tarjeta sigue
+     hablando de esa version: no se cambia por otra. */
+  const busyRef = useRef(false);
+  busyRef.current = Boolean(st);
+
   useEffect(() => {
-    const t = setTimeout(() => {
+    let asked = -Infinity;
+    const ask = () => {
+      if (document.visibilityState === "hidden" || busyRef.current) return;
+      if (Date.now() - asked < AGAIN_MS) return;
+      asked = Date.now();
       fetch(`${API}/update`)
         .then((r) => r.json())
-        .then((d) => d?.available && !skipped(d.latest) && setInfo(d))
+        .then((d) => d?.available && !skipped(d.latest) && !busyRef.current && setInfo(d))
         .catch(() => {});
+    };
+    /* Antes de la primera consulta, volver a la app no la adelanta. */
+    let every;
+    const t = setTimeout(() => {
+      ask();
+      every = setInterval(ask, EVERY_MS);
+      document.addEventListener("visibilitychange", ask);
     }, delay);
     const on = (e) => setSt(e.detail?.error === "cancelled" ? null : e.detail);
     window.addEventListener(EVENT, on);
     return () => {
       clearTimeout(t);
+      clearInterval(every);
+      document.removeEventListener("visibilitychange", ask);
       window.removeEventListener(EVENT, on);
     };
   }, [delay]);

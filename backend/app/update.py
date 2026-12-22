@@ -9,10 +9,11 @@ Android); aqui solo se averigua que hay.
 - La version instalada la da `SPITIFO_VERSION`, que ponen los shells. Sin ella,
   o con la del repositorio (`DEV_VERSION`: una compilacion local), es modo
   desarrollo: nunca hay aviso y ni se pregunta a GitHub.
-- A GitHub se pregunta como mucho una vez cada 6 h, sin token (60 pedidos por
+- A GitHub se pregunta como mucho una vez por hora, sin token (60 pedidos por
   hora por IP), y la respuesta se guarda en disco: reabrir la app no vuelve a
-  preguntar. Un fallo (sin red, GitHub caido o lento) tambien se guarda: un
-  estado tranquilo, `{"available": false}`, nunca un error.
+  preguntar. Un fallo (sin red, GitHub caido o lento) se recuerda solo unos
+  minutos y no borra la release que ya se conocia; sin ninguna es un estado
+  tranquilo, `{"available": false}`, nunca un error.
 - Nunca se ofrece un recurso sin su linea en SHA256SUMS.txt, ni uno que no
   cuelgue de las descargas de releases de este repositorio.
 """
@@ -41,7 +42,9 @@ REPO = "asormar/spitifo"
 API_URL = f"https://api.github.com/repos/{REPO}/releases/latest"
 DOWNLOAD_PREFIX = f"https://github.com/{REPO}/releases/download/"
 SUMS_NAME = "SHA256SUMS.txt"
-CHECK_INTERVAL = 6 * 60 * 60
+CHECK_INTERVAL = 60 * 60
+#: Un fallo se recuerda poco: al volver la red se vuelve a mirar.
+FAIL_INTERVAL = 5 * 60
 TIMEOUT_S = 5.0
 #: SHA256SUMS.txt trae dos lineas; algo mucho mayor no es el archivo.
 MAX_SUMS_BYTES = 64 * 1024
@@ -104,7 +107,7 @@ def check(client: httpx.Client | None = None, *, now: float | None = None) -> di
 
 
 def latest(client: httpx.Client | None = None, *, now: float | None = None) -> dict | None:
-    """Ultima release, de la cache en disco si tiene menos de 6 h.
+    """Ultima release, de la cache en disco si aun vale (CHECK_INTERVAL).
 
     {"version", "notes_url", "assets": {nombre: {"url", "size"}},
     "sums": {nombre: sha256}} o None si no se pudo saber.
@@ -112,22 +115,26 @@ def latest(client: httpx.Client | None = None, *, now: float | None = None) -> d
     now = time.time() if now is None else now
     with _lock:
         cached = _read_cache()
-        if cached is not None and 0 <= now - cached.get("checked_at", 0) < CHECK_INTERVAL:
-            return cached.get("release")
+        known = cached.get("release") if cached is not None else None
+        if cached is not None:
+            ttl = FAIL_INTERVAL if cached.get("failed") or known is None else CHECK_INTERVAL
+            if 0 <= now - cached.get("checked_at", 0) < ttl:
+                return known
         propio = client is None
         if propio:
             import httpx  # perezoso: el aviso no es del arranque
             client = httpx.Client(timeout=TIMEOUT_S, follow_redirects=True,
                                   headers={"User-Agent": USER_AGENT})
+        failed = False
         try:
             release = _fetch(client)
         except Exception as exc:
             log.info("update: no se pudo consultar GitHub: %s", exc)
-            release = None
+            release, failed = known, True
         finally:
             if propio:
                 client.close()
-        _write_cache({"checked_at": now, "release": release})
+        _write_cache({"checked_at": now, "release": release, "failed": failed})
         return release
 
 
