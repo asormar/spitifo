@@ -205,22 +205,27 @@ export function popThroughPage(stack, page) {
   return at < 0 ? 1 : stack.length - at;
 }
 
-/* Una pagina que ya no existe (una lista borrada) sale de las pilas guardadas
-   de las otras pestanas, con las hojas que tuviera encima; las demas paginas
-   se quedan. La pila activa se cierra con popThroughPage, que mueve el
-   historial. */
+/* Una pagina que ya no existe (una lista borrada) sale de todas las pilas, con
+   las hojas que tuviera encima; las demas paginas se quedan. Si la activa
+   pierde entradas, quien llama ajusta el historial (`forget` en useNav). */
 export function forgetPage(state, { type, id }) {
+  const without = (stack) => {
+    let gone = false;
+    const kept = stack.filter((e) => !(gone = (e.type === type && e.id === id) || (gone && OVERLAYS.has(e.type))));
+    return kept.length === stack.length ? stack : kept;
+  };
   const stacks = new Map(state.stacks);
   let changed = false;
   for (const [tab, stack] of stacks) {
     if (tab === state.tab) continue;
-    let gone = false;
-    const kept = stack.filter((e) => !(gone = (e.type === type && e.id === id) || (gone && OVERLAYS.has(e.type))));
-    if (kept.length === stack.length) continue;
+    const kept = without(stack);
+    if (kept === stack) continue;
     stacks.set(tab, kept);
     changed = true;
   }
-  return changed ? { ...state, stacks } : state;
+  const next = changed ? { ...state, stacks } : state;
+  const active = without(state.stack);
+  return active === state.stack ? next : withStack(next, active);
 }
 
 /* La pila que ve la pestana `id`: la de la activa y ninguna en las demas. */

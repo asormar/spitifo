@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNav } from "../app/useNav.js";
 import { crossGo } from "../app/crossMode.js";
 import { artistView } from "../listen/entityLinks.js";
@@ -13,7 +13,9 @@ import { checkText } from "../listen/fileText.js";
 import { useHistory } from "../listen/history.js";
 import { initials } from "../shared/format.js";
 import { useArtistGenres } from "./genreChips.js";
-import { fileFacts, readReco, relatedTo } from "./nowInfo.js";
+import { API } from "../shared/api.js";
+import { useEngine } from "./useEngine.js";
+import { fileFacts, readReco, relatedTo, streamAsk, streamFacts } from "./nowInfo.js";
 
 /* ---------------------------------------------------------------------------
    TARJETAS DE "AHORA SUENA"
@@ -54,6 +56,72 @@ export function FichaCard({ track, full = false, onReveal }) {
       <button type="button" className="ncard__go" onClick={() => onReveal(track.key)}>
         Ver en tu biblioteca
       </button>
+    </section>
+  );
+}
+
+const getJson = (path) => fetch(`${API}${path}`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+/* El año de un disco no cambia: se pregunta una vez por sesion. */
+const albums = new Map();
+
+/* "Datos del audio" de una cancion en streaming. Pinta al momento lo que la
+   pista ya trae. Solo con esta pestana abierta pregunta lo que falta: el
+   formato (el servidor lo tiene en memoria, no sale a la red) y, si es de un
+   disco conocido, su año. Nada de esto toca lo que esta sonando. */
+export function StreamCard({ track, ficha, onReveal }) {
+  const { model } = useListen();
+  const song = model.savedById.get(track.sid) || track.song || null;
+  const plays = useHistory((s) => s.tracks[track.sid]?.plays ?? s.tracks[track.key]?.plays ?? s.plays?.get(track.sid) ?? 0);
+  /* Al abrir la ficha la pista puede estar aun resolviendose: al sonar, otra vez. */
+  const playing = useEngine((s) => s.playing);
+  const ask = streamAsk(track, song);
+  const [got, setGot] = useState({});
+  const audio = got.audioOf === ask.audio ? got.audio : null;
+  const album = albums.get(ask.album) || null;
+
+  useEffect(() => {
+    if (!ask.audio || audio) return undefined;
+    let on = true;
+    getJson(ask.audio).then((d) => on && d?.ext && setGot({ audioOf: ask.audio, audio: d }));
+    return () => {
+      on = false;
+    };
+  }, [ask.audio, playing]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!ask.album || albums.has(ask.album)) return undefined;
+    let on = true;
+    getJson(ask.album).then((d) => {
+      if (!d?.album) return;
+      albums.set(ask.album, { year: d.album.year });
+      if (on) setGot((g) => ({ ...g }));
+    });
+    return () => {
+      on = false;
+    };
+  }, [ask.album]);
+
+  const rows = streamFacts(track, { song, audio, album, plays });
+  return (
+    <section className="ncard" aria-label="Datos del audio">
+      <h3 className="ncard__h">Datos del audio</h3>
+      <p className="ncard__p">{ficha.where}</p>
+      <p className="ncard__p">{ficha.saved}</p>
+      {rows.length > 0 && (
+        <dl className="dfacts ncard__facts">
+          {rows.map((r) => (
+            <div key={r.k}>
+              <dt>{r.k}</dt>
+              <dd>{r.v}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {ficha.link && (
+        <button type="button" className="ncard__go" onClick={() => onReveal(track.sid || track.key)}>
+          Ver en tu biblioteca
+        </button>
+      )}
     </section>
   );
 }

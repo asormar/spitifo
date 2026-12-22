@@ -253,6 +253,36 @@ describe("volver a una pestana con paginas abiertas", () => {
     expectAligned(s, [artist]);
   });
 
+  it("olvidar una lista que esta debajo en la pestana activa: atras no vuelve a ella", () => {
+    const s = start("?view=library");
+    const list = { type: "list", id: "p1" };
+    s.run((nav) => nav.open(list));
+    s.run((nav) => nav.open(album));
+    s.run((nav) => nav.open(artist));
+    s.run((nav) => nav.forget(list));
+    expectAligned(s, [album, artist]);
+    s.systemBack();
+    expectAligned(s, [album]);
+    s.systemBack();
+    expectAligned(s, []);
+    expectResponsive(s);
+  });
+
+  it("borrar desde el menu del riel una lista que esta debajo de otra pagina", () => {
+    const s = start("?view=library");
+    const list = { type: "list", id: "p1" };
+    s.run((nav) => nav.open(list));
+    s.run((nav) => nav.open(album));
+    s.run((nav) => nav.open({ type: "rlmenu", key: "p1" }));
+    s.run((nav) => {
+      nav.pop(1);
+      nav.forget(list);
+    });
+    expectAligned(s, [album]);
+    s.systemBack();
+    expectAligned(s, []);
+  });
+
   it("cambiar a una pestana que no se habia abierto la monta", () => {
     const s = start("?view=library");
     expect(s.nav.visited.has("home")).toBe(false);

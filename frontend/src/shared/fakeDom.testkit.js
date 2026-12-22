@@ -50,6 +50,7 @@ export function fakeDom() {
     createTextNode: (data) => new Node(3, "", String(data)),
     addEventListener() {},
     removeEventListener() {},
+    removeEventListener() {},
   };
   const root = new Node(1, "div");
   body.appendChild(root);

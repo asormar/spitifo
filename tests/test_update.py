@@ -148,24 +148,36 @@ def test_github_responde_error_http():
         assert update.check(c)["available"] is False
 
 
-def test_cache_de_6_horas_en_disco():
+def test_cache_de_una_hora_en_disco():
     registro = []
     with _github(registro=registro) as c:
         update.check(c, now=1000.0)
         n = len(registro)
-        assert update.check(c, now=1000.0 + 6 * 3600 - 1)["available"] is True
+        assert update.check(c, now=1000.0 + 3600 - 1)["available"] is True
         assert len(registro) == n
-        update.check(c, now=1000.0 + 6 * 3600 + 1)
+        update.check(c, now=1000.0 + 3600 + 1)
         assert len(registro) == 2 * n
     assert json.loads(update.cache_path().read_text())["release"]["version"] == "0.14.0"
 
 
-def test_un_fallo_tambien_se_guarda_6_horas():
+def test_un_fallo_se_guarda_solo_unos_minutos():
     registro = []
     with _github(fail=httpx.ConnectError("caido"), registro=registro) as c:
         update.check(c, now=1000.0)
-        update.check(c, now=2000.0)
-    assert len(registro) == 1
+        update.check(c, now=1000.0 + 299)
+        assert len(registro) == 1
+        update.check(c, now=1000.0 + 301)
+        assert len(registro) == 2
+
+
+def test_un_fallo_no_borra_la_version_que_ya_se_conocia():
+    with _github() as c:
+        update.check(c, now=1000.0)
+    with _github(fail=httpx.ConnectError("caido")) as c:
+        assert update.check(c, now=1000.0 + 3601)["available"] is True
+        assert update.check(c, now=1000.0 + 3602)["available"] is True
+    with _github(tag="v0.13.0") as c:   # pasados unos minutos se vuelve a mirar
+        assert update.check(c, now=1000.0 + 3601 + 301)["available"] is False
 
 
 def test_cache_rota_se_ignora():

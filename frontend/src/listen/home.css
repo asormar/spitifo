@@ -180,10 +180,6 @@ button.allsongs__main:active {
   opacity: 0.55;
 }
 
-.mz__play-i {
-  margin-left: var(--sp-1);
-}
-
 /* El disco queda de adorno en la esquina; ya no manda en la primera pantalla. */
 .mz__rec {
   position: absolute;
