@@ -30,8 +30,8 @@ open to DevTools); everything else comes from the published files.
 | Library scroll, 300 tracks | every refresh (60 Hz PC, 120 Hz Pixel) | 60 fps, under 5% dropped frames | 25–32 fps ❌ | 43–50 fps ❌ | 60 fps, 0% ✅ | `ui.mjs`, by hand |
 | Frames while the library drawer animates, 300 tracks | no frame over 2 refreshes | same | longest 50–67 ms ❌ | longest 125–150 ms ❌ | no drawer since session 17 | `ui.mjs`, by hand |
 | Frames while the map pans and zooms, and "Para ti" opens and closes | no frame over 2 refreshes | same | — | — | 60 fps, longest 17–33 ms ✅ | `ui.mjs`, by hand |
-| JavaScript bundle (raw, all `.js`) | — | 602,000 B | 314,126 B (gzip 88,464 B) | same file | 369,716 B | CI, `test.yml` |
-| CSS bundle (raw, all `.css`) | — | 209,000 B | 52,787 B (gzip 11,115 B) | same file | 102,395 B | CI, `test.yml` |
+| JavaScript bundle (raw, all `.js`) | — | 647,000 B | 314,126 B (gzip 88,464 B) | same file | 369,716 B | CI, `test.yml` |
+| CSS bundle (raw, all `.css`) | — | 224,000 B | 52,787 B (gzip 11,115 B) | same file | 102,395 B | CI, `test.yml` |
 | Entry chunk JS (what `index.html` loads: its script and modulepreloads) | — | 191,000 B | — | — | 189,926 B (gzip 67,683 B, R65) | CI, `test.yml` |
 | Entry chunk CSS (the stylesheets `index.html` links) | — | 61,000 B | — | — | 59,854 B (gzip 13,157 B, R65) | CI, `test.yml` |
 | Windows installer | — | 24,000,000 B | 22,707,225 B | — | 19,952,579 B (local build) | CI, `release.yml` |
@@ -351,6 +351,20 @@ open to DevTools); everything else comes from the published files.
   bridge carries like, shuffle, repeat and «Mezclar Me gusta» for the lock
   screen and the home screen widgets (+~2.6 KB), and Descubrir asks the new
   /api/genre-samples endpoint. CSS and the entry chunk keep their limits.
+- **2026-12-22 (T115, bring your music from another app)**: JS 602,000 →
+  **647,000 B** and CSS 209,000 → **224,000 B**. `main` (9a121eba) measured
+  601,144 B of JS and 208,925 B of CSS; the branch measures 646,002 B
+  (+44,858 B) and 222,942 B (+14,017 B), each growth rounded up to the next
+  1,000 B. Almost all of it is the import screen, a lazy chunk that only loads
+  when it is opened: `ImportFlow-*.js` 29.2 KB (screens, texts and its 23
+  Phosphor icons) with its CSS 11.0 KB, plus `services.js` 6.0 KB of service
+  steps and error texts in the same lazy path. What every visit carries is
+  small: the entry chunk grows 1.5 KB (the «¿Vienes de otra app?» card and
+  «Completando N de M…» line with their store, 1.7 KB, and one icon, 1.9 KB,
+  split out of the lazy set), Ajustes 1.8 KB, rows 0.8 KB (gray «Buscar a
+  mano» rows, visible pending rows ask first) and the stream prefetch 0.5 KB
+  (queued pending songs ask first). Entry budgets are unchanged (JS 9.0 KiB
+  and CSS 1.8 KiB of headroom).
 - The speed numbers are medians of several runs (see each section). The PC
   figures were taken with nothing else running: a compile in the background
   made every start-up number about 20% worse.
