@@ -607,9 +607,9 @@ def test_r2_la_red_intermitente_no_deja_canciones_sin_datos(tmp_path, monkeypatc
     w, st, ids = _own(tmp_path, monkeypatch, meta="pending")
     songs = list(st.load_saved().songs.values())[:2]
     for _ in range(6):                           # una sale bien, la otra falla por red
-        for err in (Offline("corte"), Busy("5xx")):
-            with pytest.raises(Offline):
-                w._digest(songs, [None, err])
+        with pytest.raises(Offline):
+            w._digest(songs, [None, Offline("corte")])
+        w._digest(songs, [None, Busy("5xx")])    # «ocupada»: descansa, no para a las demas
     assert w._pending == {} and w._fails == {}
     for _ in range(3):                           # un error de formato propio si cuenta
         with pytest.raises(ValueError):
@@ -748,3 +748,232 @@ def test_r10_el_sondeo_para_con_el_buscador_en_su_espera_maxima():
     w._pending_src.clear()
     w.poke_sources()                              # «Buscarlas otra vez» lo reactiva
     assert w.sources_pending()
+
+
+# ------------------------------------------------- T117: restos de la revision 3
+def _book_of(n, batch, age, **imp):
+    """`n` canciones de un lote que nadie toca desde hace `age` segundos."""
+    book = SavedBook()
+    for i in range(n):
+        t = im.Track(title=f"Huerfana {i}", artist="Alguien", album="Disco")
+        sid = f"imp:{im.import_song_hash('spotify', t)}"
+        s = importing._song_for(sid, t, "spotify", batch, time.time() - age - i)
+        book.upsert(importing.replace(s, imp={**s.imp, **imp}))
+    return book
+
+
+def _device(tmp_path, monkeypatch, foreign=None):
+    monkeypatch.setattr(importing, "_data_dir", lambda: tmp_path / "imports")
+    root = tmp_path / "lib"
+    root.mkdir()
+    st = DeviceStorage(root)
+    if foreign is not None:
+        st.foreign = foreign
+    return st
+
+
+VIEJO = importing.ADOPT_AFTER_S + 3600
+
+
+def test_t117_un_lote_abandonado_se_adopta_y_se_completa(device):
+    c, net, finder, st = device
+    finder.mode = "yt:abcdefghijk"
+    st.foreign = _book_of(3, "bviejo", VIEJO)    # el movil de antes
+    importing.WORKER._adopt_at = float("-inf")
+    c.post("/api/import/prioritize", json={"ids": list(st.foreign.songs), "sources": True})
+    deadline = time.time() + 12
+    while time.time() < deadline:
+        songs = LocalStorage.load_saved(st).songs
+        if len(songs) == 3 and all(s.imp["meta"] != "pending" and s.imp["src"] != "pending"
+                                   for s in songs.values()):
+            break
+        time.sleep(0.1)
+    else:
+        raise AssertionError("no se completaron")
+    # Se ve asi tambien en la mezcla de todos los dispositivos.
+    assert all(s.imp["stream"] == "yt:abcdefghijk" for s in st.load_saved().songs.values())
+    assert importing.REGISTRY.load() == []       # no aparece como importacion de aqui
+
+
+@pytest.mark.parametrize("case", ["activo", "terminado", "propio", "borrandose"])
+def test_t117_no_se_adopta_lo_que_no_esta_abandonado(tmp_path, monkeypatch, case):
+    st = _device(tmp_path, monkeypatch, _book_of(3, "bx", VIEJO))
+    gone = set()
+    if case == "activo":        # una sola tocada hace poco: el otro sigue con el
+        s = next(iter(st.foreign.songs.values()))
+        st.foreign.upsert(importing.replace(s, updated_at=time.time()))
+    elif case == "terminado":
+        st.foreign = _book_of(3, "bx", VIEJO, meta="ok", src="ok", stream="yt:abcdefghijk")
+    elif case == "propio":
+        importing.REGISTRY.change(lambda bs: bs.append({"id": "bx"}))
+    else:
+        gone.add("bx")
+    assert importing._adopt_orphans(st, gone) == set()
+    assert st.writes == 0 and importing.ADOPTED.load() == []
+
+
+def test_t117_lo_adoptado_nunca_gana_a_un_cambio_de_su_dueno(tmp_path, monkeypatch):
+    st = _device(tmp_path, monkeypatch, _book_of(1, "bx", VIEJO))
+    sid, original = next(iter(st.foreign.songs.items()))
+    assert importing._adopt_orphans(st, set()) == {"bx"}
+    w = importing.Worker()
+    w._pending[sid] = importing._meta_apply("", "", "none", None)
+    # El dueño vuelve y borra el lote antes de que esto se escriba.
+    st.foreign.remove(sid, original.updated_at + 60)
+    asyncio.run(w._flush(st, force=True))
+    assert LocalStorage.load_saved(st).songs[sid].imp["meta"] == "none"
+    assert st.load_saved().songs[sid].deleted    # sigue borrada
+
+
+def test_t117_adoptar_no_revive_una_borrada_aqui(tmp_path, monkeypatch):
+    st = _device(tmp_path, monkeypatch, _book_of(2, "bx", VIEJO))
+    sid = next(iter(st.foreign.songs))
+    st.save_saved(lambda b: b.remove(sid, time.time()))
+    importing._adopt_orphans(st, set())
+    assert st.load_saved().songs[sid].deleted
+
+
+def test_t117_una_cancion_ocupada_no_frena_a_las_demas(device, monkeypatch):
+    c, _, _, _ = device
+    real = importing.Deezer.lookup
+
+    async def lookup(self, title, artist, **kw):
+        if title == "Tema 0":
+            raise Busy("esta no la da")
+        return await real(self, title, artist, **kw)
+    monkeypatch.setattr(importing.Deezer, "lookup", lookup)
+    monkeypatch.setattr(importing, "BACKOFF_FIRST_S", 5.0)   # una pausa se notaria
+    _commit(c, _csv_zip(80), albums=False)
+    t0 = time.time()
+    while time.time() - t0 < 4.5:
+        left = [s["title"] for s in _saved(c).values() if s["imp"]["meta"] == "pending"]
+        if left == ["Tema 0"]:
+            break
+        time.sleep(0.05)
+    assert left == ["Tema 0"]        # las otras 79, sin esperar ninguna pausa
+
+
+def test_t117_un_album_ocupado_no_frena_canciones_ni_albumes(tmp_path, monkeypatch):
+    w, st, ids = _own(tmp_path, monkeypatch, meta="pending")
+    importing.REGISTRY.change(lambda bs: bs[0].update(albums=[
+        {"artist": "A", "album": "Malo", "state": "pending"},
+        {"artist": "A", "album": "Bueno", "state": "pending"}]))
+
+    class Fake:
+        async def album_tracks(self, artist, album):
+            if album == "Malo":
+                raise Busy("no")
+            return []
+    w.deezer = Fake()
+
+    async def go():
+        with pytest.raises(Busy):
+            await w._albums(st)
+        return await w._albums(st)
+    assert asyncio.run(go()) is True
+    assert w._staged_albums == [("b1", 1, "none")]
+
+
+def test_t117_deezer_limitando_a_todas_si_pausa(tmp_path, monkeypatch):
+    w, st, _ = _own(tmp_path, monkeypatch, meta="pending")
+    songs = list(st.load_saved().songs.values())
+    for _ in range(3):
+        assert len(w._todo(st.load_saved(), 10)) == 3
+        with pytest.raises(Busy):
+            w._digest(songs, [Busy("x")] * 3)
+    assert w._todo(st.load_saved(), 10) == []    # a la tercera, turno para otras
+    assert not any(w._stuck(s.id) for s in songs)   # siguen contando como pendientes
+
+
+def test_t117_una_fuente_ocupada_no_frena_a_las_demas(tmp_path, monkeypatch):
+    w, st, ids = _own(tmp_path, monkeypatch)
+    monkeypatch.setattr(importing, "WORKER", w)
+    monkeypatch.setattr(importing, "SRC_PAUSE_S", 0.0)
+    naps = []
+
+    async def finder(song, priority):
+        return False if song.id == ids[0] else "yt:abcdefghijk"
+
+    async def nap(delay, ev):
+        naps.append(delay)
+        await asyncio.sleep(0.01)
+    monkeypatch.setattr(w, "_nap", nap)
+
+    async def go():
+        w.ensure(lambda: st, finder)
+        for _ in range(40):
+            await asyncio.sleep(0.05)
+            if len(w._pending_src) == 2:
+                break
+        await _stop(w)
+    w._src_queue = importing.deque(sorted(st.load_saved().songs.values(), key=lambda s: s.id != ids[0]))
+    w._src_queue_at = time.monotonic()
+    asyncio.run(go())
+    assert set(w._pending_src) == set(ids[1:]) and naps == []
+    assert w._resting(f"src:{ids[0]}")
+
+
+def test_t117_si_falla_a_medias_borrar_otra_vez_lo_termina(tmp_path, monkeypatch):
+    w, st, ids = _own(tmp_path, monkeypatch, batch="b9")
+    monkeypatch.setattr(importing, "WORKER", w)
+    pl = importing.Playlist(id="imp1", name="Traida", keys=list(ids), updated_at=100.0)
+    st.save_playlist(lambda pb: pb.upsert(pl))
+    importing.REGISTRY.change(lambda bs: bs[0].update(playlists=[{"id": "imp1", "updated_at": 100.0}]))
+    real = st.save_playlist
+
+    def boom(change):
+        raise OSError("sin red")
+    monkeypatch.setattr(st, "save_playlist", boom)
+    with pytest.raises(OSError):
+        importing.delete_batch("b9", st, lambda *a: None)
+    # Nada a medias: la lista sigue entera, con sus canciones.
+    assert not any(s.deleted for s in st.load_saved().songs.values())
+    # Las canciones se fueron, pero limpiar las listas del usuario fallo.
+    monkeypatch.setattr(st, "save_playlist", real)
+
+    def boom_keys(*a):
+        raise OSError("sin red")
+    with pytest.raises(OSError):
+        importing.delete_batch("b9", st, boom_keys)
+    dropped = []
+    importing.delete_batch("b9", st, lambda _s, keys, _n: dropped.append(keys))
+    assert dropped == [set(ids)]                 # la segunda vez las limpia igual
+    assert not st.load_playlists().live() and importing.REGISTRY.load() == []
+
+
+def test_t117_no_se_lee_el_libro_a_mitad_de_un_volcado(tmp_path, monkeypatch):
+    w, st, ids = _own(tmp_path, monkeypatch)
+    w.background_sources = True
+    for sid in ids:
+        w.stage_source(sid, importing._source_apply("yt:abcdefghijk", require_pending=True))
+    real = st.save_saved
+
+    def slow(change):
+        time.sleep(0.3)
+        return real(change)
+    monkeypatch.setattr(st, "save_saved", slow)
+
+    async def go():
+        flush = asyncio.create_task(w._flush(st, force=True))
+        await asyncio.sleep(0.05)                # ya vacio lo pendiente, aun no escribio
+        assert not w._pending_src
+        picked = await w._pick_sources(st, set())
+        await flush
+        return picked
+    assert asyncio.run(go()) == []               # ninguna se busca otra vez
+
+
+def test_t117_el_registro_no_se_relee_si_no_cambio(tmp_path, monkeypatch):
+    monkeypatch.setattr(importing, "_data_dir", lambda: tmp_path)
+    reg = importing.Registry()
+    reads = []
+    real = importing._read_json
+    monkeypatch.setattr(importing, "_read_json", lambda p, d: reads.append(1) or real(p, d))
+    assert reg.load() == []
+    reg.change(lambda bs: bs.append({"id": "b1"}))
+    reads.clear()
+    for _ in range(5):
+        assert [b["id"] for b in reg.load()] == ["b1"]
+    assert len(reads) == 1
+    reg.change(lambda bs: bs.append({"id": "b2"}))
+    assert [b["id"] for b in reg.load()] == ["b1", "b2"]
