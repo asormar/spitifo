@@ -119,7 +119,7 @@ function Row({ p, byKey, wait, onPick }) {
   );
 }
 
-export default function PlaylistPicker({ songKey, songKeys, results, query = "", entries, title, heading, onClose, onNotice, anchor, byKey }) {
+export default function PlaylistPicker({ songKey, songKeys, results, query = "", entries, title, heading, onChoose, onClose, onNotice, anchor, byKey }) {
   const list = usePlaylists((s) => s.list);
   const ready = usePlaylists((s) => s.ready);
   const error = usePlaylists((s) => s.error);
@@ -166,10 +166,17 @@ export default function PlaylistPicker({ songKey, songKeys, results, query = "",
   /* Todo lo que entra en una lista tiene que estar en la biblioteca: con
      `results`, lo que suena por streaming se guarda primero (la foto se
      actualiza al instante) y solo despues se anade su clave a la lista.
+     Con `onChoose`, de guardar y avisar se ocupa quien la abrio (muchas
+     canciones que aun hay que buscar): la hoja se cierra al elegir.
      `apply(claves)` devuelve las claves que de verdad eran nuevas en ella. */
   const pick = async (id, apply, name) => {
     if (taken.current) return;
     taken.current = true;
+    if (onChoose) {
+      onClose();
+      onChoose({ id, name, apply });
+      return;
+    }
     setWait({ id });
     let out = { keys, fresh: [], skipped: 0 };
     if (results) {

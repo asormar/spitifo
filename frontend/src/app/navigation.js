@@ -78,8 +78,13 @@ export const PAGE_PARAM = "page";
 
 /* Solo las paginas con un destino estable reciben direccion. Las hojas
    (menus, fichas, Ahora suena) viven en la misma pila pero no son paginas. */
-export const ADDRESSABLE = Object.freeze(["album", "artist", "itunesartist", "list", "all", "library"]);
+export const ADDRESSABLE = Object.freeze(["album", "artist", "itunesartist", "list", "all", "library",
+  /* Descubrir y «Hechas para ti»: la lista de un genero, la de todos, el mapa,
+     una lista hecha para ti y un lanzamiento. */
+  "genre", "genres", "map", "made", "release"]);
 
+/* Paginas sin id: una sola de cada. */
+const KEYLESS = new Set(["library", "genres", "map"]);
 const ADDRESSABLE_SET = new Set(ADDRESSABLE);
 
 /* Las paginas con destino de una pila, en orden. */
@@ -98,7 +103,7 @@ export function parsePage(token) {
   const key = cut < 0 ? null : token.slice(cut + 1);
   if (!ADDRESSABLE_SET.has(type)) return null;
   if (type === "all") return key ? { type, what: key } : null;
-  if (type === "library") return { type };
+  if (KEYLESS.has(type)) return { type };
   return key ? { type, id: key } : null;
 }
 
@@ -159,9 +164,11 @@ export function modeDirection(from, to) {
    "delsong" es la pregunta antes de quitar una cancion que tiene archivo.
    "art" es la hoja "Foto de..." de una cancion, un album o un artista.
    "rlmenu" es el menu de una lista del riel (clic derecho).
+   "mademenu" es el menu ⋯ de una cancion de las listas hechas para ti y
+   "flip", pasar sus avances de uno en uno.
    Todas viven en la pila para que atras, Escape y el atras de Android las
    cierren, pero la pantalla sigue a la vista debajo, sin pagina propia. */
-const OVERLAYS = new Set(["menu", "picker", "lmenu", "file", "almenu", "aldel", "delsong", "artmenu", "art", "npmenu", "rlmenu"]);
+const OVERLAYS = new Set(["menu", "picker", "lmenu", "file", "almenu", "aldel", "delsong", "artmenu", "art", "npmenu", "rlmenu", "mademenu", "flip"]);
 /* "albumsheet" es la ficha de un album de Buscar; "descargas" es la hoja de la
    cola que abre la pildora del shell; "discsheet" es la lista de discografia
    del artista; "filters" es la hoja «Filtros» de Buscar. Son hojas, no paginas ("album" ya es la pagina de un album de
@@ -269,6 +276,9 @@ export function viewKey(tab, stack) {
   const page = pageOf(stack);
   return page ? `${tab}/${page.type}:${page.what ?? page.id ?? ""}` : tab;
 }
+
+/* El mapa de generos: unica vista sin sitio para la columna de «Ahora suena». */
+export const MAP_VIEW = "discover/map:";
 
 /* Cuantas paginas tenia la pila cuando se creo la entrada del historial. */
 export const HISTORY_MARK = "spitifoNav";

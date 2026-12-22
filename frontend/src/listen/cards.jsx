@@ -107,20 +107,20 @@ export function Mosaic({ tones, srcs = [], className, children }) {
 }
 
 /* "Ver todo": se ve de 34 px y se toca en 44 (home.css). */
-export const More = ({ onClick, label }) => (
+export const More = ({ onClick, label, text = "Ver todo" }) => (
   <button type="button" className="more" onClick={onClick} aria-label={label}>
-    Ver todo
+    {text}
   </button>
 );
 
 /* Titulo de seccion con su "Ver todo". `id` enlaza la seccion con su titulo. */
-export function SectionHead({ id, title, onAll, label }) {
+export function SectionHead({ id, title, onAll, label, text }) {
   return (
     <div className="shead">
       <h2 id={id} className="sh2">
         {title}
       </h2>
-      {onAll && <More onClick={onAll} label={label || `Ver todo: ${title}`} />}
+      {onAll && <More onClick={onAll} label={label || `Ver todo: ${title}`} text={text} />}
     </div>
   );
 }

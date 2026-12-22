@@ -11,7 +11,7 @@
 import { pagesOf, screenTop } from "./navigation.js";
 
 /* Paginas que PageHost puede pintar en Inicio, Tu biblioteca o Buscar. */
-const LOCAL_TYPES = new Set(["album", "artist", "list", "all", "library"]);
+const LOCAL_TYPES = new Set(["album", "artist", "list", "all", "library", "genre", "made", "release"]);
 
 export function crossTarget(view, origin) {
   if (!view || typeof view.type !== "string") return null;
@@ -42,7 +42,8 @@ const SECTION_LABELS = {
   recent: "Añadido hace poco",
   top: "Lo que más escuchas",
 };
-const PAGE_LABELS = { album: "Álbum", artist: "Artista", itunesartist: "Artista", list: "Lista", library: "Tu biblioteca" };
+const PAGE_LABELS = { album: "Álbum", artist: "Artista", itunesartist: "Artista", list: "Lista", library: "Tu biblioteca",
+  genres: "Todos los géneros", map: "Mapa de géneros", made: "la lista", release: "el lanzamiento" };
 
 /* El nombre de un sitio: su pagina de arriba (el titulo de la seccion «Ver
    todo», el nombre o el tipo) o, sin paginas, la pestana. */
@@ -50,6 +51,7 @@ function placeLabel(tab, pages) {
   const page = pages.at(-1);
   if (!page) return TAB_LABELS[tab] ?? "la pestaña anterior";
   if (page.type === "all") return SECTION_LABELS[page.what] ?? "la página anterior";
+  if (page.type === "genre") return page.id;
   return page.name ?? PAGE_LABELS[page.type];
 }
 

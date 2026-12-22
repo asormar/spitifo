@@ -16,6 +16,7 @@ import { useSaved } from "./saved.js";
 import { ListMosaic, NameField } from "./PlaylistPicker.jsx";
 import { FolderRow, ViewSwitch } from "./PlaylistTools.jsx";
 import ImportPromo from "../import/ImportPromo.jsx";
+import MadeSlot from "../made/MadeSlot.jsx";
 import "../shared/chips.css";
 import "./home.css";
 import "./libraryTools.css";
@@ -204,6 +205,7 @@ export default function LibraryHome({ model, ctx }) {
           <Tile icon="ChartBar" label="Lo que más escuchas" onClick={open("top")} />
           <Tile icon="Clock" label="Añadido hace poco" onClick={open("recent")} />
         </div>
+        <MadeSlot tab="library" />
         {carpetasHead()}
         {folderRow}
         {folderField}
@@ -237,6 +239,7 @@ export default function LibraryHome({ model, ctx }) {
         <Tile n={count.artists} label="Artistas" onClick={open("artists")} />
         <Tile icon="ChartBar" label="Lo que más escuchas" onClick={open("top")} />
       </div>
+      <MadeSlot tab="library" />
       {carpetasHead()}
       {folderRow}
       {folderField}

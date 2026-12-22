@@ -1,734 +1,187 @@
 /* ---------------------------------------------------------------------------
-   DESCUBRIR: el mapa de generos
-
-   El mapa ocupa lo que queda de la pantalla sin scroll de pagina. Telefono: de
-   borde a borde, desde arriba hasta la barra de pestanas (un margen negativo
-   en la pantalla anula el relleno del .app, ver mas abajo). Escritorio: una
-   tarjeta bajo la barra de arriba (--top-h) con 24 px de aire. Un margen
-   negativo abajo anula el relleno inferior de .app para que el documento no
-   crezca por encima de la ventana; con el mini-reproductor visible el mapa se
-   acorta lo que este mide.
-   Los controles flotan sobre el lienzo; el lienzo dibuja solo (ver
-   mapCanvas.js). Aca solo se animan transform y opacity.
-
-   Telefono = hoja de "Para ti" (la clase .has-sheet que pone GenreMap al medir:
-   mapa de menos de 560 px). Lo demas va por el ancho de la ventana (960 px).
+   DESCUBRIR: la portada y «Todos los géneros». El mapa a pantalla completa, en
+   mapPage.css; lo que comparte con las listas, en made/shelf.css.
    ------------------------------------------------------------------------- */
 
-.gmap {
-  --gmap-below: 0px;
-  /* Lo que ocupa la cabecera de la pantalla sobre el mapa (.lhead). */
-  --gmap-top: calc(var(--sp-2) + var(--hit) + var(--sp-4));
-  --gmap-pad: var(--discover-pad-base);
+/* --- Buscador de generos -------------------------------------------------- */
 
-  position: relative;
-  height: calc(100dvh - var(--gmap-top) - var(--nav-h) - var(--gmap-below));
-  min-height: 300px;
-  margin: 0 0 calc(var(--gmap-below) - var(--gmap-pad) - var(--discover-map-seam));
-  overflow: hidden;
-  background: var(--s1);
-}
+.gf { position: relative; }
 
-body.has-mini .gmap {
-  --gmap-below: calc(var(--mini-h) + var(--sp-3));
-  --gmap-pad: calc(var(--discover-pad-base) + var(--mini-h));
-  /* Bajo el mini el mapa termina redondeado. */
-  border-radius: 0 0 var(--r-xl) var(--r-xl);
-}
-
-/* Telefono: el mapa se sale del relleno del .app (arriba 12 px y los
-   costados). El margen va en el mapa y no en la pantalla: si .screen fuera
-   mas ancha que las otras pestanas, la View Transition la escalaria. */
-@media (--pc-down) {
-  .gmap {
-    margin-top: calc(var(--sp-3) * -1);
-    margin-inline: calc(-1 * var(--gutter));
-  }
-}
-
-@media (--pc) {
-  .gmap {
-    --gmap-below: 12px;
-    height: calc(100dvh - var(--top-h) - var(--sp-6) - var(--nav-h) - var(--gmap-below));
-    margin-top: var(--sp-3);
-    border-radius: var(--r-xl);
-    box-shadow: var(--shadow);
-  }
-
-  body.has-mini .gmap {
-    --gmap-below: calc(var(--mini-h) + var(--sp-6));
-    border-radius: var(--r-xl);
-  }
-}
-
-/* --- Lienzo ---------------------------------------------------------------- */
-
-.gmap__view {
-  position: absolute;
-  inset: 0;
-}
-
-.gmap__view:focus-visible {
-  outline: 2px solid var(--ink);
-  outline-offset: -4px;
-  border-radius: var(--r-card);
-}
-
-.gmap canvas {
-  display: block;
-  width: 100%;
-  height: 100%;
-  cursor: grab;
-  /* El dedo mueve el mapa, no la pagina. */
-  touch-action: none;
-  user-select: none;
-  -webkit-user-select: none;
-}
-
-/* --- Controles sobre el mapa ---------------------------------------------- */
-
-.gmap__search {
-  position: absolute;
-  z-index: 3;
-  top: var(--sp-3);
-  left: var(--sp-3);
-  /* El panel tapa un lado: --fy-right (ver GenreMap.jsx) corre lo flotante. */
-  width: min(340px, calc(100% - var(--sp-10) * 2 - var(--sp-2) - var(--fy-right, 0px)));
-}
-
-.gmap.has-sheet .gmap__search {
-  right: var(--sp-3);
-  width: auto;
-}
-
-.gmap__input {
+.gf__in {
   box-sizing: border-box;
   width: 100%;
-  height: 46px;
-  padding: 0 var(--sp-4) 0 var(--hit);
+  height: 50px;
+  padding: 0 var(--sp-4) 0 var(--sp-12);
   border: 0;
   border-radius: var(--r-pill);
   background: var(--s1);
-  box-shadow: var(--shadow);
+  box-shadow: inset 0 0 0 1.5px var(--s3);
   color: var(--ink);
   font: inherit;
-  /* El campo no baja de 16 px: iOS haria zoom al enfocar. */
+  /* No baja de 16 px: iOS haria zoom al enfocar. */
   font-size: var(--app-field-font);
-  font-weight: 600;
 }
 
-.gmap.has-sheet .gmap__input {
-  height: 50px;
-}
+.gf__in::placeholder { color: var(--mut); opacity: 1; }
+.gf__in:focus-visible { outline: 2px solid var(--acc); outline-offset: 0; }
+.gf__i { position: absolute; z-index: 1; top: 50%; left: var(--sp-4); translate: 0 -50%; color: var(--mut); pointer-events: none; }
+.gf--float { flex: 1; min-width: 0; }
+.gf--float .gf__in { box-shadow: var(--shadow); }
 
-/* El aro de foco va en la caja de la pildora y no como contorno. */
-.gmap__input:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 3px var(--acc), var(--shadow);
-}
-
-.gmap__input::placeholder {
-  color: var(--mut);
-  font-weight: 500;
-  opacity: 1;
-}
-
-.gmap__lupa {
+.gf__s {
   position: absolute;
-  top: 50%;
-  left: var(--sp-4);
-  margin-top: calc(var(--sp-2) * -1);
-  color: var(--mut);
-  pointer-events: none;
-}
-
-.gmap__sugs {
-  position: absolute;
-  top: calc(100% + var(--sp-2));
-  left: 0;
+  z-index: 30;
+  top: calc(100% + var(--sp-1));
   right: 0;
+  left: 0;
   margin: 0;
   padding: var(--sp-1);
-  list-style: none;
   border-radius: var(--r-field);
   background: var(--s1);
   box-shadow: var(--shadow);
-}
-
-.gmap__sug {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  min-height: 40px;
-  padding: 0 var(--sp-3);
-  border-radius: var(--r-md);
-  font-size: var(--fs-ui);
-  font-weight: 700;
-  cursor: pointer;
-}
-
-.gmap__sug[aria-selected="true"] {
-  background: var(--hover);
-}
-
-.gmap__sug i {
-  flex: none;
-  width: 11px;
-  height: 11px;
-  border-radius: 50%;
-}
-
-.gmap__zoom {
-  position: absolute;
-  z-index: 2;
-  top: var(--sp-3);
-  right: calc(var(--sp-3) + var(--fy-right, 0px));
-  display: grid;
-  gap: var(--sp-2);
-}
-
-/* Telefono: la columna baja bajo el buscador, que ahora ocupa todo el ancho. */
-.gmap.has-sheet .gmap__zoom {
-  top: var(--discover-sheet-zoom-top);
-}
-
-.gmap__btn {
-  display: grid;
-  place-items: center;
-  width: 44px;
-  height: 44px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--r-pill);
-  background: var(--s1);
-  box-shadow: var(--shadow);
-  color: var(--ink);
-  cursor: pointer;
-}
-
-.gmap.has-sheet .gmap__zoom .gmap__btn {
-  width: 46px;
-  height: 46px;
-}
-
-/* Botones del mapa y del panel: mismo tiempo de pulsacion y de color, y la
-   misma escala al pulsar los de la misma clase. */
-:is(.gmap__btn, .gmap__chip, .gmap__go, .fy-ghost, .fy__fold) {
-  transition: var(--tr-btn);
-}
-
-:is(.gmap__btn, .fy__fold):active {
-  transform: scale(0.94);
-}
-
-:is(.gmap__chip, .fy-btn):active {
-  transform: scale(0.96);
-}
-
-:is(.gmap__go, .fy-ghost):active {
-  transform: scale(0.97);
-}
-
-/* La nota del mapa es solo para lectores de pantalla (.sr-only): la ayuda
-   visible es la guia, una sola vez. */
-.gmap__note { pointer-events: none; }
-
-/* La guia de la primera visita: texto y cierre en una fila (como la maqueta). */
-.gmap__coach {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--sp-2);
-  position: absolute;
-  z-index: 3;
-  left: var(--sp-3);
-  top: var(--row-h-phone);
-  max-width: min(260px, calc(100% - var(--sp-6)));
-  padding: var(--sp-3);
-  border-radius: var(--r-card);
-  background: var(--s1);
-  box-shadow: var(--shadow);
-  color: var(--ink);
-  font: 500 var(--fs-caption) / 1.4 var(--font-body);
-  animation: var(--rise-enter);
-}
-
-.gmap__coach p { flex: 1; min-width: 0; }
-
-.gmap__coach-x {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: var(--hit);
-  height: var(--hit);
-  margin: calc(var(--sp-3) * -1) calc(var(--sp-3) * -1) 0 0;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--mut);
-  cursor: pointer;
-  transition: var(--tr-btnc);
-}
-
-.gmap__coach-keys { display: block; color: var(--mut); }
-
-/* Telefono: la guia va al pie del mapa, sobre la hoja de «Para ti». */
-@media (--pc-down) {
-  .gmap__coach { z-index: 5; top: auto; right: var(--sp-3); bottom: calc(var(--fy-bottom, 0px) + var(--sp-2)); left: var(--sp-3); max-width: none; }
-}
-
-/* Una etiqueta por color en PC, con el genero que mas pesa en cada cluster:
-   plegada en un boton; al abrirla, la leyenda sale sobre el. */
-.gmap__colors { position: absolute; z-index: 1; right: calc(var(--sp-3) + var(--fy-right, 0px)); bottom: var(--sp-3); }
-.gmap__colors > summary { display: inline-flex; align-items: center; min-height: var(--hit); padding: 0 var(--sp-4); border-radius: var(--r-pill); background: var(--s1); box-shadow: var(--shadow-sm); font: 700 var(--fs-caption) var(--font-body); cursor: pointer; list-style: none; }
-.gmap__colors .gmap__legend { position: static; margin-bottom: var(--sp-2); }
-
-.gmap__legend {
-  display: grid;
-  gap: var(--sp-1);
-  max-width: 240px;
-  padding: var(--sp-3);
-  border-radius: var(--r-card);
-  background: var(--s1);
-  box-shadow: var(--shadow);
-  color: var(--mut);
-  font: 500 var(--fs-read) / 1.2 var(--font-body);
-}
-
-.gmap__legend-i {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-}
-
-.gmap__legend-i i {
-  flex: none;
-  width: var(--sp-3);
-  height: var(--sp-3);
-  border-radius: 50%;
-}
-
-.gmap__legend--more {
-  color: var(--dim);
-}
-
-/* --- Tarjeta del genero ---------------------------------------------------- */
-
-/* La posiciona el lienzo con transform (ver GenreMap.jsx); la entrada es del
-   hijo para que los dos transform no se pisen. 380 px: las dos acciones caben
-   lado a lado. */
-.gmap__card {
-  position: absolute;
-  z-index: 3;
-  top: 0;
-  left: 0;
-  width: min(380px, calc(100% - var(--sp-4)));
-}
-
-.gmap__cardin {
-  padding: var(--sp-5) var(--sp-5);
-  border-radius: var(--r-card);
-  background: var(--s1);
-  box-shadow: var(--shadow);
-  --pop: 0.96;
-  animation: pop var(--t-enter) var(--ease) both;
-}
-
-/* Telefono: hoja fija abajo; tapa la barra de "Para ti" (que se oculta, ver
-   .fy[data-covered]). Sigue sin tapar el punto (el lienzo lo sube). */
-.gmap__card.is-sheet {
-  top: auto;
-  left: var(--sp-2);
-  right: var(--sp-2);
-  bottom: var(--sp-2);
-  display: flex;
-  width: auto;
-  max-height: max(42%, 260px);
-}
-
-.gmap__card.is-sheet .gmap__cardin {
-  flex: 1;
-  /* Sin relleno abajo: lo pone la barra de acciones, que se pega al borde. */
-  padding: var(--sp-5) var(--sp-5) 0;
-  border-radius: var(--r-xl);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-
-.gmap__head {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-}
-
-.gmap__dot {
-  flex: none;
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-}
-
-.gmap__name {
-  flex: 1;
-  min-width: 0;
-  margin: 0;
-  font: 800 var(--fs-headline) / 1.05 var(--font-display);
-  letter-spacing: -0.05em;
-  overflow-wrap: anywhere;
-}
-
-.gmap__card.is-sheet .gmap__name {
-  font-size: var(--fs-display);
-}
-
-.gmap__name::first-letter {
-  text-transform: uppercase;
-}
-
-.gmap__close {
-  flex: none;
-  width: 40px;
-  height: 40px;
-  margin: calc(var(--sp-2) * -1) calc(var(--sp-2) * -1) calc(var(--sp-2) * -1) 0;
-  box-shadow: none;
-  background: transparent;
-  color: var(--ink);
-}
-
-.gmap__sub {
-  margin: var(--sp-3) 0 0;
-  color: var(--mut);
-  font-size: var(--fs-caption);
-  font-weight: 800;
-}
-
-.gmap__chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--sp-1);
-  margin: var(--sp-2) 0 0;
-  padding: 0;
   list-style: none;
 }
 
-/* Mismo chip en la tarjeta (un boton) y en la fila elegida de Para ti (solo
-   etiqueta, sin cursor ni pulsacion). */
-:is(.gmap__chip, .fy-chip) {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sp-1);
-  min-height: 34px;
-  padding: 0 var(--sp-3);
-  border: 0;
-  border-radius: var(--r-pill);
-  background: var(--s2);
-  color: var(--ink);
-  font: inherit;
-  font-size: var(--fs-caption);
-  font-weight: 700;
-}
-
-.gmap__chip {
-  cursor: pointer;
-}
-
-.fy-chip {
-  min-height: 30px;
-}
-
-/* Toque invisible de 48 px: la pildora no crece, solo el area que recibe el
-   toque. En .fy-chip manda su boton contenedor (ForYouLists): la fila ya mide
-   --hit y el ::after no asoma por su overflow hidden de foryou.css. */
-:is(.gmap__chip, .fy-chip)::after {
-  content: "";
-  position: absolute;
-  inset: min(0px, calc((100% - var(--hit)) / 2));
-}
-
-:is(.gmap__chip, .fy-chip) i {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-}
-
-/* Acciones lado a lado. En la hoja del telefono van pegadas al pie: si hay
-   muchos generos cercanos se desplazan los chips y las acciones siguen a la
-   vista. */
-.gmap__acts {
+.gf__o {
   display: flex;
-  gap: var(--sp-2);
-  margin-top: var(--sp-4);
-}
-
-.gmap__card.is-sheet .gmap__acts {
-  position: sticky;
-  bottom: 0;
-  /* Los chips pasan por debajo al desplazar la ficha. */
-  z-index: 1;
-  /* Los 4 px que crece el toque del ultimo chip. */
-  margin-top: var(--sp-1);
-  padding: var(--sp-4) 0 var(--sp-5);
-  background: var(--s1);
-}
-
-.gmap__go {
-  width: 100%;
-  min-height: 44px;
-  border: 0;
-  border-radius: var(--r-pill);
-  background: var(--action);
-  color: var(--action-ink);
-  font: inherit;
-  font-size: var(--fs-ui);
-  font-weight: 800;
-  cursor: pointer;
-}
-
-.gmap__acts .gmap__go {
-  flex: 1 1 auto;
-  width: auto;
-  min-width: 0;
-  padding: 0 var(--sp-2);
-  font-size: var(--fs-caption);
-  white-space: nowrap;
-}
-
-.gmap__card.is-sheet .gmap__go {
+  align-items: center;
+  gap: var(--sp-3);
   min-height: var(--hit);
+  padding: 0 var(--sp-3);
+  border-radius: var(--r-inner);
+  font-size: var(--fs-ui);
+  font-weight: 700;
+  cursor: pointer;
 }
 
-/* La muestra inicia audio: rosa. «Buscar para descargar» y «Reintentar» son
-   acciones: cobalto. Un solo acento por fila de botones. */
-.gmap__sample {
-  background: var(--sound);
-  color: var(--sound-ink);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--sp-1);
-}
+.gf__o[aria-selected="true"] { background: var(--hover); }
+.gf__o i { flex: none; width: 11px; height: 11px; border-radius: 50%; background: var(--gc); }
+.gf__no { padding: var(--sp-4); color: var(--mut); font-size: var(--fs-ui); }
 
-.gmap__sample svg {
-  fill: currentColor;
-}
+/* --- Tus generos y el mapa -------------------------------------------------- */
 
-.gmap__go:disabled {
-  cursor: default;
-  opacity: 0.6;
-  transform: none;
-}
+.dhome { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-8); margin-top: var(--sp-5); }
+.dhome > section { display: flex; flex-direction: column; min-width: 0; }
 
-.gmap__go--quiet {
-  background: var(--s2);
-  color: var(--ink);
-}
+.dhead,
+.dhome .shead { flex-wrap: wrap; }
+.dhome .shead { min-height: 40px; }
 
-@media (hover: hover) and (pointer: fine) {
-  .gmap__btn:hover,
-  .gmap__sug:hover {
-    background: var(--hover);
-  }
+/* Dos columnas; una sola con el texto muy grande. */
+.dtiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, max(8.5rem, 34%)), 1fr)); gap: var(--sp-3); }
+.dtilew { position: relative; min-width: 0; }
 
-  .gmap__zoom .gmap__btn:hover {
-    background: color-mix(in srgb, var(--ink) 5%, var(--s1));
-  }
-
-  .gmap__chip:hover {
-    background: color-mix(in srgb, var(--ink) 8%, var(--s2));
-  }
-
-  .gmap__go:hover:not(:disabled) {
-    filter: brightness(1.08);
-  }
-
-  .gmap__go--quiet:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--ink) 8%, var(--s2));
-    filter: none;
-  }
-}
-
-@media (pointer: coarse) {
-  .gmap__close {
-    width: 44px;
-    height: 44px;
-    margin: calc(var(--sp-2) * -1) calc(var(--sp-3) * -1) calc(var(--sp-2) * -1) 0;
-  }
-
-  .gmap__chip {
-    min-height: 40px;
-  }
-
-  .gmap__sug {
-    min-height: 44px;
-  }
-}
-
-/* --- Marco de "Para ti" -------------------------------------------------------
-   Lo que se pinta con el primer cuadro del mapa (el marco estatico de
-   ForYouSlot.jsx) vive aca; el resto del panel, en foryou.css, llega despues. */
-
-.fy {
-  position: absolute;
-  z-index: 4;
+.dtile {
+  position: relative;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
-  border-radius: var(--r-xl);
-  /* Opaca: la nota y los puntos del mapa no se ven a traves. */
-  background: var(--s1);
-  box-shadow: var(--shadow);
-  color: var(--ink);
-}
-
-.fy__title {
-  flex: 1;
-  min-width: 0;
-  margin: 0;
-  font: 700 var(--fs-body) / 1.2 var(--font-display);
-  letter-spacing: -0.03em;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.fy--sheet {
-  left: var(--sp-2);
-  right: var(--sp-2);
-  bottom: var(--sp-2);
-  transition: var(--tr-move);
-}
-
-/* Capa compuesta solo mientras se arrastra o se anima el cambio de parada
-   (ver ForYou.jsx: data-drag y data-animating); el resto del tiempo que
-   Descubrir esta abierto no hace falta mantenerla. */
-.fy--sheet[data-drag],
-.fy--sheet[data-animating] {
-  will-change: transform;
-}
-
-.fy__top {
-  flex: none;
-  touch-action: none;
-  -webkit-user-select: none;
-  user-select: none;
-}
-
-.fy__peek {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
+  justify-content: flex-end;
   width: 100%;
-  height: 56px;
-  padding: 0 var(--sp-2) 0 var(--sp-5);
+  min-height: 112px;
+  padding: var(--sp-3) calc(var(--sp-12) + var(--sp-3)) var(--sp-3) var(--sp-3);
+  overflow: hidden;
   border: 0;
-  background: none;
-  color: inherit;
+  border-radius: var(--r-cover);
+  color: var(--discover-tile-ink);
   font: inherit;
   text-align: left;
   cursor: pointer;
+  transition: var(--tr-press);
 }
 
-.fy__grip {
+/* El color tapa los puntos bajo el texto. */
+.dtile::before {
   position: absolute;
-  top: var(--sp-1);
-  left: 50%;
-  width: 36px;
-  height: 4px;
-  margin-left: calc(var(--sp-4) * -1);
-  border-radius: var(--r-pill);
-  background: var(--s3);
+  z-index: 1;
+  inset: 0;
+  background: linear-gradient(to top right, color-mix(in oklab, var(--gc) var(--discover-tile-mix), var(--discover-tile-base)) 28%, transparent 72%);
+  content: "";
 }
 
-.fy__caret {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 44px;
-  height: 44px;
-  color: var(--acc);
+.dtile:active { transform: scale(var(--press)); }
+.dtile .con { transition: var(--tr-move); }
+.dtile b { position: relative; z-index: 2; font-size: var(--fs-read); font-weight: 700; line-height: 1.15; overflow-wrap: anywhere; }
+.dtile small { position: relative; z-index: 2; margin-top: var(--sp-1); font-size: var(--fs-label); opacity: 0.92; }
+.dtilew .pk { position: absolute; z-index: 3; right: var(--sp-2); bottom: var(--sp-2); width: 44px; height: 44px; box-shadow: var(--shadow-sm); }
+.dtilew .pk:disabled,
+.drow__p:disabled { opacity: 0.4; box-shadow: none; }
+
+.dmap {
+  position: relative;
+  flex: 1;
+  width: 100%;
+  min-height: 190px;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--r-lg);
+  background: var(--s1);
+  box-shadow: var(--shadow-sm);
+  cursor: pointer;
 }
 
-.fy__caret svg {
-  transition: var(--tr-move);
-}
+.dmap canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.dmap .btn { position: absolute; bottom: var(--sp-3); left: var(--sp-3); }
 
-.fy--sheet[data-snap="peek"] .fy__caret svg {
-  transform: rotate(180deg);
-}
+/* --- Filas de generos y de artistas ------------------------------------------ */
 
-.fy--side {
-  /* PANEL_W de frame.js: ForYou.jsx lo escribe aqui; el marco estatico, que
-     llega antes, usa este (frame.test.js comprueba que son el mismo). */
-  --fy-w: 300px;
-  top: var(--sp-3);
-  right: var(--sp-3);
-  bottom: var(--sp-3);
-  width: var(--fy-w);
-  transition: var(--tr-move), opacity var(--t-quick) var(--ease);
-}
+.dnear { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-2) var(--sp-6); margin: 0; padding: 0; list-style: none; }
+.dnear--all { row-gap: 0; }
+.drow { display: flex; align-items: center; gap: var(--sp-1); min-height: var(--row-h-phone); }
 
-.fy__head {
+.drow__go {
   display: flex;
-  flex: none;
+  flex: 1;
   align-items: center;
-  gap: var(--sp-2);
-  padding: var(--sp-4) var(--sp-3) var(--sp-3) var(--sp-5);
+  gap: var(--sp-3);
+  min-width: 0;
+  min-height: 56px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-inner);
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: var(--tr-press);
 }
 
-.fy--side .fy__title {
-  font-size: var(--fs-title);
+.drow__go:active { transform: scale(var(--press-row)); }
+.drow__go > span:last-child { min-width: 0; }
+.drow b,
+.drow small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.drow b { font-size: var(--fs-body); line-height: 1.35; }
+.drow small { color: var(--mut); font-size: var(--fs-caption); line-height: 1.4; }
+.drow .drow__p { color: var(--sound); }
+.drow .drow__x { color: var(--mut); }
+
+.dcon { position: relative; flex: none; width: 52px; height: 52px; overflow: hidden; border-radius: var(--r-md); }
+.dcon--s { width: 44px; height: 44px; }
+.dav.cv { flex: none; width: 52px; height: 52px; }
+
+.dsub { margin: 0; color: var(--mut); font-size: var(--fs-caption); line-height: 1.4; }
+.dpriv { display: flex; gap: var(--sp-2); max-width: 62ch; margin: var(--sp-4) 0 0; color: var(--mut); font-size: var(--fs-caption); line-height: 1.4; }
+.dpriv svg { flex: none; }
+
+/* --- Todos los generos --------------------------------------------------------- */
+
+.dall__h { margin: var(--sp-2) 0 var(--sp-4); }
+.dall__n { margin: var(--sp-3) 0 var(--sp-1); font-variant-numeric: tabular-nums; }
+.dall__more { display: flex; margin: var(--sp-5) auto 0; }
+
+@media (--pc) {
+  .gf { max-width: 440px; }
+  .dhome { grid-template-columns: minmax(0, 1.55fr) minmax(300px, 1fr); margin-top: var(--sp-6); }
+  .dtiles { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-4); }
+  .dtile { min-height: 132px; padding: var(--sp-4) calc(var(--sp-12) + var(--sp-5)) var(--sp-4) var(--sp-4); }
+  .dmap { min-height: 280px; }
+  .dnear { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dnear--all { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 
-/* El marco estatico mide lo que el panel de verdad y no se toca. */
-.fy--stub {
-  pointer-events: none;
-}
-
-/* Telefono: la tarjeta de un genero ocupa el sitio de la barra (GenreMap pone
-   inert; esto solo la esconde). */
-.fy[data-covered] {
-  visibility: hidden;
-}
-
-/* "Ahora suena" flotando sobre Descubrir (html[data-rp="over"], ver App.jsx)
-   cubre el panel casi entero: lo que asoma no se alcanza ni con el foco. */
-html[data-rp="over"] :is(.fy--side, .fy__pill) {
-  visibility: hidden;
-}
-
-.fy--sheet.fy--stub {
-  height: 56px;
-  transition: none;
-  will-change: auto;
-}
-
-
-/* --- Carga y error ---------------------------------------------------------- */
-
-.gmap--state {
-  display: grid;
-  place-items: center;
-  padding: var(--sp-6);
-  text-align: center;
-}
-
-.gmap__msg {
-  max-width: 34ch;
-  margin: 0 auto var(--sp-3);
-  color: var(--mut);
-}
-
-.gmap__pulse {
-  width: 56px;
-  height: 56px;
-  margin: 0 auto var(--sp-3);
-  border-radius: 50%;
-  background: radial-gradient(closest-side, var(--acc), transparent);
-  animation: breathe var(--discover-pulse-dur) var(--ease-in-out) infinite;
-}
-
-.gmap__retry {
-  width: auto;
-  padding: 0 var(--sp-6);
+@media (hover: hover) and (pointer: fine) {
+  .gf__o:hover { background: var(--hover); }
+  .dtilew:hover .con { transform: scale(1.06); }
+  .drow__go:hover b { color: var(--acc); }
 }

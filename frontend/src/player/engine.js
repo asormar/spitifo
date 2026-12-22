@@ -1182,6 +1182,22 @@ export function createEngine({
     emit({ track: { ...t, artwork } });
   };
 
+  /* Cambia la ficha de una pista de la cola. Con el mismo `src` no se toca el
+     audio (la que suena acaba de saber su id guardable); con otro, si es la que
+     suena, se carga desde el principio (no existe entera: su avance). */
+  const replace = (key, track) => {
+    const swap = (list) =>
+      list.some((t) => t.key === key) ? list.map((t) => (t.key === key ? track : t)) : list;
+    const old = state.track?.key === key ? state.track : null;
+    const queue = swap(state.queue);
+    if (!old && queue === state.queue) return false;
+    original = swap(original);
+    if (old && old.src !== track.src) load(track, queue, state.index, "retry");
+    else if (old) emit({ queue, track: { ...track, artwork: old.artwork } });
+    else emit({ queue });
+    return true;
+  };
+
   const subscribe = (listener) => {
     listeners.add(listener);
     return () => listeners.delete(listener);
@@ -1246,6 +1262,7 @@ export function createEngine({
     setVolume,
     toggleMute,
     setArtwork,
+    replace,
   };
 }
 

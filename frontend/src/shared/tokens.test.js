@@ -285,7 +285,6 @@ describe(":root[data-theme] blocks", () => {
 
   it("only the known component overrides live outside tokens.css", () => {
     expect(rules.filter((r) => r.file !== "shared/tokens.css").map((r) => `${r.file} ${r.selector}`)).toEqual([
-      'discover/foryou.css :root[data-theme="dark"] .fy-av',
       'download/search.css :root[data-theme="dark"] .gt',
       'download/search.css :root[data-theme="dark"] .gt',
       'listen/home.css :root[data-theme="dark"] .mezcla',

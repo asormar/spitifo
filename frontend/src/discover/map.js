@@ -17,7 +17,7 @@ export const MAX_ZOOM = 40;
 /* Margen del encuadre y holgura de paneo, en unidades de mundo. */
 export const FIT_PAD = 0.04;
 export const SLACK = 0.12;
-export const MAX_LABELS = 200;
+export const MAX_LABELS = 34;
 
 const ASCII = /^[\x00-\x7f]*$/;
 
@@ -300,129 +300,31 @@ export function hitLabel(boxes, x, y, pad = 0, half = 7) {
 
 /* --- Etiquetas con nivel de detalle ---------------------------------------- */
 
-/* `first` más los `n` primeros de `order` que no estén ya, en ese orden.
-   `order` puede ser un Uint32Array: concat lo metería entero como un elemento. */
-export function withTop(first, order, n) {
-  const lead = first.slice();
-  const seen = new Set(first);
-  for (let p = 0; p < n && p < order.length; p++) if (!seen.has(order[p])) lead.push(order[p]);
-  return lead;
-}
-
-/* Recorre los géneros del más al menos central y coloca la etiqueta a la derecha
-   del punto (o a la izquierda si no cabe). Una rejilla de pantalla rechaza las
-   que chocan con una ya colocada, así que el detalle crece solo al acercar:
-   hay más sitio. `first` se coloca antes y no compite (género tocado, sus
-   relacionados, los destacados). `center` es el punto de pantalla donde cae el
-   centro de la vista (por defecto, el del lienzo: cambia si un panel tapa un
-   lado).
-   `span(i)` (opcional) da [mínimo, máximo] del ancho del texto sin medirlo: si
-   el mínimo ya choca con una etiqueta colocada y el máximo no obliga a pasar a
-   la izquierda, el género se descarta sin medir (medir es lo caro). El
-   resultado es el mismo con o sin `span`.
-   `fallback` (un número): los `fallback` primeros de `first`, si no caben en
-   su sitio, prueban además a la izquierda, encima y debajo del punto.
-   Devuelve [{ i, x, y, left }]: x es el borde donde empieza el texto. */
-export function placeLabels({
-  order,
-  xs,
-  ys,
-  view,
-  size,
-  measure,
-  span,
-  radius,
-  first = [],
-  fallback = 0,
-  max = MAX_LABELS,
-  height = 14,
-  gap = 4,
-  cell = 40,
-  center = { x: size.w / 2, y: size.h / 2 },
-}) {
-  const gw = Math.ceil(size.w / cell);
-  const gh = Math.ceil(size.h / cell);
-  const bins = new Array(gw * gh);
-  const rects = [];
+/* Nombres centrados bajo su punto. Van por orden (`first`: el elegido y los
+   suyos; luego, los de mas peso) y solo entra el que cabe entero sin tocar a
+   otro ni a lo que tapan los controles (`avoid`: [x0, y0, x1, y1]). Al acercar
+   hay mas sitio y salen otros. Devuelve [{ i, x, y }], el centro del texto. */
+export function placeLabels({ order, xs, ys, view, size, center, measure, radius, first = [], avoid = [], max = MAX_LABELS, height = 18, edge = 4 }) {
+  const rects = [...avoid];
   const out = [];
-  const ox = center.x - view.x * view.k;
-  const oy = center.y - view.y * view.k;
-  const half = height / 2;
-
-  /* ¿Choca el rectángulo con alguno ya colocado? */
-  const hits = (x0, y0, x1, y1) => {
-    const c0 = Math.floor(x0 / cell);
-    const c1 = Math.min(gw - 1, Math.floor(x1 / cell));
-    const r0 = Math.max(0, Math.floor(y0 / cell));
-    const r1 = Math.min(gh - 1, Math.floor(y1 / cell));
-    for (let cy = r0; cy <= r1; cy++) {
-      for (let cx = c0; cx <= c1; cx++) {
-        const bin = bins[cy * gw + cx];
-        if (!bin) continue;
-        for (const q of bin) {
-          const o = rects[q];
-          if (x0 < o[2] && x1 > o[0] && y0 < o[3] && y1 > o[1]) return true;
-        }
-      }
-    }
-    return false;
+  const tryPlace = (i) => {
+    const x = (xs[i] - view.x) * view.k + center.x;
+    const y = (ys[i] - view.y) * view.k + center.y;
+    if (x < 0 || y < 0 || x > size.w || y > size.h) return;
+    const y0 = y + radius(i) + 4;
+    const y1 = y0 + height;
+    if (y1 > size.h - edge) return;
+    /* Si ni un texto de ancho cero cabe, no hace falta medirlo. */
+    if (rects.some((q) => x > q[0] && x < q[2] && y0 < q[3] && y1 > q[1])) return;
+    const half = measure(i) / 2 + 5;
+    if (x - half < edge || x + half > size.w - edge) return;
+    if (rects.some((q) => x - half < q[2] && x + half > q[0] && y0 < q[3] && y1 > q[1])) return;
+    rects.push([x - half, y0, x + half, y1]);
+    out.push({ i, x, y: (y0 + y1) / 2 });
   };
-
-  /* Coloca el texto en [x0, x0 + w] centrado en y si no choca con nada. */
-  const put = (i, x0, w, y, left) => {
-    const y0 = y - half;
-    const x1 = x0 + w;
-    const y1 = y + half;
-    if (hits(x0, y0, x1, y1)) return false;
-    const c0 = Math.floor(x0 / cell);
-    const c1 = Math.min(gw - 1, Math.floor(x1 / cell));
-    const r0 = Math.max(0, Math.floor(y0 / cell));
-    const r1 = Math.min(gh - 1, Math.floor(y1 / cell));
-    const id = rects.length;
-    rects.push([x0, y0, x1, y1]);
-    for (let cy = r0; cy <= r1; cy++) {
-      for (let cx = c0; cx <= c1; cx++) (bins[cy * gw + cx] ||= []).push(id);
-    }
-    out.push({ i, x: left ? x1 : x0, y, left });
-    return true;
-  };
-
-  const tryPlace = (i, more) => {
-    const sx = xs[i] * view.k + ox;
-    const sy = ys[i] * view.k + oy;
-    if (sx < 0 || sx > size.w || sy < half || sy > size.h - half) return false;
-    const r = radius(i) + gap;
-    if (span && !more) {
-      const [lo, hi] = span(i);
-      const px = sx + r;
-      if (px + hi <= size.w - 2 && hits(px, sy - half, px + lo, sy + half)) return false;
-    }
-    const w = measure(i);
-    let left = false;
-    let x0 = sx + r;
-    if (x0 + w > size.w - 2) {
-      left = true;
-      x0 = sx - r - w;
-    }
-    if (x0 >= 2 && put(i, x0, w, sy, left)) return true;
-    if (!more) return false;
-    /* Izquierda (si no se probó ya), encima y debajo, centrado en el punto. */
-    const lx = sx - r - w;
-    if (!left && lx >= 2 && put(i, lx, w, sy, true)) return true;
-    const cx = Math.max(2, Math.min(size.w - 2 - w, sx - w / 2));
-    if (cx < 2) return false;
-    for (const y of [sy - r - half, sy + r + half]) {
-      if (y >= half && y <= size.h - half && put(i, cx, w, y, false)) return true;
-    }
-    return false;
-  };
-
-  first.forEach((i, n) => tryPlace(i, n < fallback));
+  first.forEach(tryPlace);
   const taken = new Set(first);
-  for (let p = 0; p < order.length && out.length < max; p++) {
-    const i = order[p];
-    if (!taken.has(i)) tryPlace(i);
-  }
+  for (let p = 0; p < order.length && out.length < max; p++) if (!taken.has(order[p])) tryPlace(order[p]);
   return out;
 }
 
@@ -451,26 +353,6 @@ export function searchGenres(data, query, limit = 8) {
     }
   }
   return out;
-}
-
-/* --- Tarjeta ---------------------------------------------------------------- */
-
-/* Esquina de la tarjeta junto al punto (ax, ay), siempre dentro del mapa:
-   a la derecha del punto, o a la izquierda si no cabe. Si en un mapa estrecho
-   no cabe a ningun lado sin taparlo, va debajo del punto (o encima, si debajo
-   tampoco cabe). */
-export function placeCard(ax, ay, card, size, r = 6, margin = 8) {
-  const maxX = size.w - card.w - margin;
-  const maxY = size.h - card.h - margin;
-  let x = ax + r + 10;
-  if (x + card.w > size.w - margin) x = ax - r - 10 - card.w;
-  x = Math.min(maxX, Math.max(margin, x));
-  if (x < ax + r + 4 && x + card.w > ax - r - 4) {
-    const below = ay + r + 14;
-    const y = below + card.h <= size.h - margin ? below : ay - r - 14 - card.h;
-    return { x: Math.min(maxX, Math.max(margin, ax - card.w / 2)), y: Math.min(maxY, Math.max(margin, y)) };
-  }
-  return { x, y: Math.min(maxY, Math.max(margin, ay - 20)) };
 }
 
 /* "360ms" o "0.36s" -> milisegundos. */

@@ -100,7 +100,7 @@ export function useSaveTarget({ t = null, track = null, query = "" } = {}) {
       entry
   );
   const full = kind === "library" || (!track && canSaveResult(result)) ||
-    (track?.kind === "stream" && Boolean(track.sid));
+    (track?.kind === "stream" && Boolean(track.sid || track.made));
   const realState = heartState({ kind, full, saved: stored, owned: Boolean(entry) });
   const state = optimistic === null ? realState : { ...realState, filled: optimistic };
   const title = track?.title || result?.title || entry?.title || "sin título";

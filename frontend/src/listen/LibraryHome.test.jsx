@@ -10,6 +10,8 @@ const open = vi.fn();
 
 vi.mock("../shared/viewport.js", () => ({ usePc: () => pc }));
 vi.mock("../app/useNav.js", () => ({ useNav: () => ({ tab: "library" }) }));
+/* «Hechas para ti» tiene sus pruebas en made/. */
+vi.mock("../made/MadeSlot.jsx", () => ({ default: () => null }));
 vi.mock("./libraryView.js", async (importOriginal) => ({
   ...await importOriginal(),
   libraryView: { use: () => [{ library: view }, () => {}] },

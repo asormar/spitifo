@@ -1,0 +1,137 @@
+/* ---------------------------------------------------------------------------
+   EL MAPA DE GENEROS A PANTALLA COMPLETA
+
+   Ocupa lo que queda sin scroll de pagina. Telefono: de borde a borde, hasta la
+   barra de pestanas. Escritorio: una tarjeta bajo la barra de arriba. El margen
+   negativo de abajo anula el relleno de .app para que el documento no crezca
+   por encima de la ventana; con el mini-reproductor a la vista, el mapa se
+   acorta lo que este mide. El lienzo dibuja solo (ver mapCanvas.js).
+   ------------------------------------------------------------------------- */
+
+.gmap {
+  --gmap-below: 0px;
+  --gcard-w: 380px;
+  --gmap-pad: var(--discover-pad-base);
+
+  position: relative;
+  height: calc(100dvh - var(--nav-h) - var(--gmap-below));
+  min-height: 300px;
+  margin: calc(var(--sp-3) * -1) calc(-1 * var(--gutter)) calc(var(--gmap-below) - var(--gmap-pad) - var(--discover-map-seam));
+  overflow: hidden;
+  background: var(--s1);
+}
+
+body.has-mini .gmap {
+  --gmap-below: calc(var(--mini-h) + var(--sp-3));
+  --gmap-pad: calc(var(--discover-pad-base) + var(--mini-h));
+  /* Bajo el mini el mapa termina redondeado. */
+  border-radius: 0 0 var(--r-xl) var(--r-xl);
+}
+
+.gmap__view { position: absolute; inset: 0; }
+.gmap__view:focus-visible { outline: 2px solid var(--ink); outline-offset: -4px; border-radius: var(--r-card); }
+
+.gmap canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  /* El dedo mueve el mapa, no la pagina. */
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Lo que flota deja pasar los gestos por sus huecos. */
+.gmap__top { position: absolute; z-index: 5; top: var(--sp-3); right: var(--sp-3); left: var(--sp-3); display: flex; gap: var(--sp-2); pointer-events: none; }
+.gmap__top > * { pointer-events: auto; }
+.gmap__top .hback,
+.gmap__btn { background: var(--s1); box-shadow: var(--shadow); }
+.gmap__zoom { position: absolute; z-index: 2; top: calc(var(--sp-3) + var(--hit) + var(--sp-4)); right: var(--sp-3); display: grid; gap: var(--sp-2); }
+
+.gmap__coach {
+  position: absolute;
+  z-index: 3;
+  bottom: var(--sp-3);
+  left: var(--sp-3);
+  max-width: min(330px, calc(100% - var(--sp-6)));
+  margin: 0;
+  padding: var(--sp-3) var(--sp-4);
+  border-radius: var(--r-inner);
+  background: var(--s1);
+  box-shadow: var(--shadow);
+  color: var(--mut);
+  font-size: var(--fs-caption);
+  line-height: 1.4;
+  pointer-events: none;
+}
+
+/* --- La ficha de un genero ------------------------------------------------------ */
+
+.gcard {
+  position: absolute;
+  z-index: 6;
+  top: var(--sp-4);
+  right: var(--sp-4);
+  box-sizing: border-box;
+  width: min(var(--gcard-w), calc(100% - var(--sp-8)));
+  max-height: calc(100% - var(--sp-8));
+  padding: var(--sp-5);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: var(--r-lg);
+  background: var(--s1);
+  box-shadow: var(--shadow), 0 0 0 1px var(--line);
+  animation: var(--rise-enter);
+}
+
+.gcard--sheet { top: auto; right: var(--sp-2); bottom: var(--sp-2); left: var(--sp-2); width: auto; max-height: 60%; padding: var(--sp-4); }
+
+.gcard__t { display: flex; align-items: center; gap: var(--sp-2); }
+.gcard__t i { flex: none; width: 14px; height: 14px; border-radius: 50%; background: var(--gc); }
+.gcard__t h2 { flex: 1; min-width: 0; margin: 0; font: 700 var(--fs-headline) / 1.15 var(--font-display); letter-spacing: -0.02em; overflow-wrap: anywhere; }
+.gcard__s { margin: 0; color: var(--mut); font-size: var(--fs-caption); line-height: 1.4; font-variant-numeric: tabular-nums; }
+.gcard__l { margin: var(--sp-2) 0 0; padding: 0; list-style: none; }
+
+.gcard__song { display: flex; align-items: center; gap: var(--sp-3); width: 100%; min-height: 56px; padding: 0; border: 0; border-radius: var(--r-inner); background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.gcard__song .cv { flex: none; width: 44px; height: 44px; border-radius: var(--r-sm); }
+.gcard__song > span:last-child { min-width: 0; }
+.gcard__song b,
+.gcard__song small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gcard__song b { font-size: var(--fs-body); line-height: 1.35; }
+.gcard__song small { color: var(--mut); font-size: var(--fs-caption); line-height: 1.4; }
+
+.gcard__near { display: flex; gap: var(--sp-2); margin: var(--sp-2) calc(var(--sp-4) * -1) 0; padding: var(--sp-1) var(--sp-4); overflow-x: auto; scrollbar-width: none; }
+.gcard__near .chip { flex: none; white-space: nowrap; }
+.gcard__a { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: var(--sp-4); }
+.gcard__a .btn { min-height: var(--hit); padding-inline: var(--sp-3); white-space: nowrap; }
+
+/* --- Carga y error ----------------------------------------------------------------- */
+
+.gmap__wait { display: grid; place-content: center; justify-items: center; gap: var(--sp-3); height: 100%; padding: var(--sp-6); color: var(--mut); text-align: center; }
+.gmap__wait p { max-width: 34ch; margin: 0; }
+.gmap__pulse { width: 56px; height: 56px; border-radius: 50%; background: radial-gradient(closest-side, var(--acc), transparent); animation: breathe var(--discover-pulse-dur) var(--ease-in-out) infinite; }
+
+@media (--pc) {
+  .gmap {
+    --gmap-below: 12px;
+    height: calc(100dvh - var(--top-h) - var(--sp-6) - var(--nav-h) - var(--gmap-below));
+    margin-top: var(--sp-3);
+    margin-inline: 0;
+    border-radius: var(--r-xl);
+    box-shadow: var(--shadow);
+  }
+
+  body.has-mini .gmap { --gmap-below: calc(var(--mini-h) + var(--sp-6)); border-radius: var(--r-xl); }
+  .gmap__top { top: var(--sp-4); left: var(--sp-4); }
+  .gmap--wide .gmap__top { right: calc(var(--gcard-w) + var(--sp-10)); }
+  .gmap--wide .gmap__zoom { right: auto; left: var(--sp-4); }
+
+  /* «Ahora suena» flota sobre el mapa: la ficha se corre a su lado. */
+  html[data-rp="over"] .gcard { right: calc(var(--np-w) + var(--sp-4)); }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .gmap__btn:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 5%, var(--s1)); }
+  .gcard__song:hover b { color: var(--acc); }
+}

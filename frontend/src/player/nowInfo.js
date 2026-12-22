@@ -12,6 +12,7 @@ import { mixName } from "../listen/mixes.js";
 
    `source` es "tipo:nombre" y lo pone quien lanza la cola (engine.play):
      album:X  artist:X  list:X  search:X  mix:clave  library:  library:Etiqueta
+     made:Titulo (las listas de Descubrir y «Hechas para ti»)
      libartist:Artista (lo que sigue tras un resultado de Buscar)
    El nombre es todo lo que sigue al primer ":" (puede llevar mas).
    ------------------------------------------------------------------------- */
@@ -38,6 +39,7 @@ export function sourceCaption(source, track) {
   /* Tras un resultado de Buscar manda la biblioteca: tambien mientras la
      primera pista aun es el streaming elegido, porque dice que viene despues. */
   if (kind === "libartist" && raw) return { head: HEAD, name: `Más de ${raw} en tu biblioteca` };
+  if (kind === "made" && raw) return { head: HEAD, name: raw };
   if (track?.kind === "stream") return { head: "En streaming", name: album || artist };
 
   if (kind === "library") return { head: HEAD, name: raw || "Tu biblioteca" };

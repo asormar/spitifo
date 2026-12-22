@@ -28,6 +28,7 @@ import { artSrc, songTarget } from "../listen/artLogic.js";
 import { loadOverlays, loadPageHost } from "../listen/pageLoader.jsx";
 import { loadRowsChunk } from "../listen/rowsChunk.js";
 import {
+  MAP_VIEW,
   aboveNp,
   nextGuess,
   readView,
@@ -666,7 +667,7 @@ export default function App() {
   const locationToken = locationRef.current;
 
   /* Telefono: pantalla completa ("full"). Escritorio: una columna al lado de
-     las paginas ("docked"; flotando sobre Descubrir, "over"; ampliada, "wide"),
+     las paginas ("docked"; flotando sobre el mapa, "over"; ampliada, "wide"),
      sin historial: no es navegacion, el atras no la cierra. */
   const { activeId, visited } = nav;
   const viewId = viewKey(nav.tab, nav.stack);
@@ -675,7 +676,7 @@ export default function App() {
      los tres campos que decides abrir/cerrar; la pestana la lee NowPlaying. */
   const mode = usePanel((s) => panelMode(s, {
     key: viewId,
-    discover: activeId === "discover",
+    discover: activeId === "discover" && viewId === MAP_VIEW,
     pc,
     track: hasTrack,
   }));
@@ -687,11 +688,11 @@ export default function App() {
   const wide = mode === "wide";
 
   /* La columna sabe en que vista se abrio o se amplio: al cambiar de vista, la
-     ampliada vuelve a columna y lo abierto en Descubrir deja de flotar. */
+     ampliada vuelve a columna y lo abierto en el mapa deja de flotar. */
   useEffect(() => {
     if (!panelOpen || panelAt === viewId) return;
     if (panelWide) panel.collapse();
-    else if (panelAt === "discover") panel.show(panel.get().tab, viewId);
+    else if (panelAt === MAP_VIEW) panel.show(panel.get().tab, viewId);
   }, [panelOpen, panelAt, panelWide, viewId]);
 
   /* El CSS aparta las paginas segun el estado de la columna (shell.css). */
@@ -803,7 +804,7 @@ export default function App() {
   useEffect(() => bindCoverMenu(screensRef.current), []);
 
   /* Tirar desde arriba solo recarga donde puede llegar algo nuevo: Inicio y
-     «Para ti». El WebView ya no muestra su brillo de sobre-scroll. */
+     Descubrir. El WebView ya no muestra su brillo de sobre-scroll. */
   const onPull = useCallback(() => {
     if (nav.tab === "home") loadLib();
     else if (nav.tab === "discover") window.dispatchEvent(new CustomEvent("spitifo-refresh"));
@@ -1008,10 +1009,7 @@ export default function App() {
 
             {visited.has("discover") && (
               <Screen id="discover" active={activeId === "discover"}>
-                <DiscoverView
-                  active={activeId === "discover"}
-                  onOpenDownload={() => nav.goTab("search", { root: true })}
-                />
+                <DiscoverView active={activeId === "discover"} />
               </Screen>
             )}
 
