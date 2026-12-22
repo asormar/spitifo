@@ -749,6 +749,10 @@ class LocalStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         with self._saved_lock:
             return self._read_own_saved()[0]
 
+    def load_own_saved(self) -> SavedBook:
+        """El libro propio (aqui es el unico)."""
+        return self.load_saved()
+
     def save_saved(self, change: Callable[[SavedBook], None]) -> SavedBook:
         """Aplica `change` al libro propio y lo persiste de forma atomica.
 

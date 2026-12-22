@@ -11,6 +11,7 @@ starlette ni uvicorn.
 """
 from __future__ import annotations
 
+import io
 import json
 import logging
 import os
@@ -387,10 +388,17 @@ class DriveStorage(FolderMerge, CloudStorage):
             return b"".join(resp.iter_bytes())
 
     def _create_file(self, name: str, data: bytes) -> dict:
-        """Crea el archivo chico en la carpeta visible con `multipart`."""
+        """Crea el archivo chico en la carpeta visible: `multipart` hasta
+        `MULTIPART_LIMIT` y resumable por encima (un libro de miles de
+        canciones importadas pasa de los 5 MB)."""
         def create() -> dict:
             root_id = self._folder_id("")
             self._check_index_target(name, root_id)
+            if len(data) > MULTIPART_LIMIT:
+                return self._resumable("POST", DRIVE_UPLOAD,
+                                       {"name": name, "parents": [root_id]},
+                                       None, len(data), "application/json",
+                                       data=data)
             return self._multipart_create(name, [root_id], data,
                                           "application/json")
 
@@ -406,7 +414,14 @@ class DriveStorage(FolderMerge, CloudStorage):
         return _stamp(meta)
 
     def _replace_file(self, remote_id: str, data: bytes) -> dict:
-        """Pisa el contenido del archivo chico sin tocar la metadata."""
+        """Pisa el contenido del archivo chico sin tocar la metadata.
+
+        `uploadType=media` solo vale hasta 5 MB: por encima, resumable.
+        """
+        if len(data) > MULTIPART_LIMIT:
+            return self._resumable("PATCH", f"{DRIVE_UPLOAD}/{remote_id}", {},
+                                   None, len(data), "application/json",
+                                   data=data)
         resp = self._request("PATCH", f"{DRIVE_UPLOAD}/{remote_id}",
                              params={"uploadType": "media",
                                      "fields": "id,size,version,modifiedTime"},
@@ -430,10 +445,14 @@ class DriveStorage(FolderMerge, CloudStorage):
                     on_sent, len(data), head=head, tail=tail))
         return resp.json()
 
-    def _resumable(self, method: str, url: str, metadata: dict, src: Path,
+    def _resumable(self, method: str, url: str, metadata: dict, src: Path | None,
                    size: int, media_type: str,
-                   on_sent: Callable[[int], None] | None = None) -> dict:
-        """Sesion resumable: abre con Location y sube en chunks de `UPLOAD_CHUNK`."""
+                   on_sent: Callable[[int], None] | None = None,
+                   data: bytes | None = None) -> dict:
+        """Sesion resumable: abre con Location y sube en chunks de `UPLOAD_CHUNK`.
+
+        Lee de `src` o, si se da, de `data` (archivos chicos en memoria).
+        """
         start = self._request(
             method, url,
             params={"uploadType": "resumable",
@@ -446,7 +465,8 @@ class DriveStorage(FolderMerge, CloudStorage):
         if not location:
             raise OAuthError("Drive no devolvio el header Location de la sesion")
         last: httpx.Response | None = None
-        with open(src, "rb") as f:
+        f = io.BytesIO(data) if data is not None else open(src, "rb")
+        with f:
             for ini, fin in upload_ranges(size, UPLOAD_CHUNK):
                 f.seek(ini)
                 last = self._request(

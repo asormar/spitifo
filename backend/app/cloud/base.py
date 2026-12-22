@@ -1704,6 +1704,21 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
             self._own_saved_gen = seen
             return merged
 
+    def load_own_saved(self) -> SavedBook:
+        """Solo las guardadas del archivo PROPIO de este dispositivo.
+
+        `save_saved` solo cambia este archivo: quien completa trabajo tiene que
+        mirar aqui (el merge trae tambien lo de otros dispositivos, que no puede
+        guardar).
+        """
+        with self._saved_lock:
+            self.load_saved()
+            return SavedBook(songs=dict(self._own_saved.songs))
+
+    #: Cada escritura del libro sube el archivo entero: quien escribe a menudo
+    #: (el completado de importaciones) agrupa mas.
+    costly_writes = True
+
     def save_saved(self, change: Callable[[SavedBook], None]) -> SavedBook:
         """Aplica `change` al archivo PROPIO y lo sube (crear o reemplazar).
 
