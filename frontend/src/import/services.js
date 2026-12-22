@@ -101,7 +101,9 @@ export const SERVICES = {
 export const serviceName = (id) => SERVICES[id]?.name || "otra app";
 
 /* Cifras con el espacio fino de miles que usa la maqueta («1 240»). */
-export { nf } from "./importPrefs.js";
+import { nf } from "./importPrefs.js";
+
+export { nf };
 
 const plural = (n, one, many) => `${nf(n)} ${n === 1 ? one : many}`;
 
