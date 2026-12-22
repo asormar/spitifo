@@ -1,0 +1,132 @@
+/* «Completando N de M…»: una línea, no bloquea (T115). */
+.istrip {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  width: 100%;
+  min-height: var(--hit);
+  margin: 0 0 var(--sp-4);
+  padding: var(--sp-1) var(--sp-2) var(--sp-1) var(--sp-3);
+  border: 0;
+  border-radius: var(--r-pill);
+  background: var(--s1);
+  box-shadow: inset 0 0 0 1.5px var(--s2);
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+}
+
+button.istrip {
+  cursor: pointer;
+}
+
+.istrip--here {
+  background: var(--s2);
+  box-shadow: none;
+}
+
+.istrip__tx {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-ui);
+  font-weight: 700;
+}
+
+.istrip__go {
+  padding: 0 var(--sp-2);
+  color: var(--acc);
+  font-size: var(--fs-ui);
+  font-weight: 700;
+}
+
+.istrip__ok {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--ok-bg);
+  color: var(--ok-t);
+  font-size: var(--fs-label);
+  font-weight: 800;
+}
+
+.istrip__ring {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: conic-gradient(var(--acc) calc(var(--p) * 1%), var(--s3) 0);
+  mask: radial-gradient(circle, transparent 5px, black 6px);
+}
+
+.istrip__ring.is-off {
+  background: conic-gradient(var(--near) calc(var(--p) * 1%), var(--s3) 0);
+}
+
+/* Tarjeta «¿Vienes de otra app?» de Tu biblioteca. */
+.ipromo {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-3);
+  margin: 0 0 var(--sp-4);
+  padding: var(--sp-4);
+  border-radius: var(--r-lg);
+  background: color-mix(in srgb, var(--acc) 12%, var(--s1));
+}
+
+.ipromo__ic {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--sp-12);
+  height: var(--sp-12);
+  border-radius: 50%;
+  background: var(--acc);
+  color: var(--acc-ink);
+}
+
+.ipromo__tx {
+  flex: 1;
+  min-width: 0;
+}
+
+.ipromo__tx b {
+  font: 700 var(--fs-title) / 1.2 var(--font-display);
+}
+
+.ipromo__tx p {
+  margin: var(--sp-1) 0 0;
+  color: var(--mut);
+  font-size: var(--fs-caption);
+  line-height: 1.45;
+}
+
+.ipromo__acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  margin-top: var(--sp-3);
+}
+
+.ipromo__btn {
+  min-height: var(--hit);
+  padding: 0 var(--sp-5);
+  border: 0;
+  border-radius: var(--r-pill);
+  background: var(--s2);
+  color: var(--ink);
+  font-size: var(--fs-ui);
+  font-weight: 800;
+  cursor: pointer;
+  transition: var(--tr-press);
+}
+
+.ipromo__btn:active {
+  transform: scale(0.97);
+}
+
+.ipromo__btn--acc {
+  background: var(--acc);
+  color: var(--acc-ink);
+}

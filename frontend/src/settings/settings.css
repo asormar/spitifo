@@ -683,6 +683,49 @@
   color: var(--ink);
 }
 
+/* Cobalto suave: acciones que no son sonido («Traer música»). */
+.settings__btn--soft {
+  background: color-mix(in srgb, var(--acc) 12%, transparent);
+  color: var(--acc);
+}
+
+.settings__lbtn {
+  min-height: var(--hit);
+  padding: 0 var(--sp-2);
+  border: 0;
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--acc);
+  font-size: var(--fs-ui);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+/* «Traer tu música de otra app» (T115), debajo del interruptor. */
+.settings__imp {
+  margin-top: var(--sp-4);
+  padding-top: var(--sp-4);
+  border-top: 1px solid var(--s2);
+}
+
+.settings__imp .settings__swtx {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+
+.settings__new {
+  display: inline-block;
+  margin-left: var(--sp-2);
+  padding: 0 var(--sp-2);
+  border-radius: var(--r-pill);
+  background: var(--acc);
+  color: var(--acc-ink);
+  font-size: var(--fs-micro);
+  font-weight: 800;
+  vertical-align: middle;
+}
+
 @media (hover: hover) and (pointer: fine) {
   .settings__btn--ghost:not(:disabled):hover {
     background: var(--s3);

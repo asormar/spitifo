@@ -15,6 +15,7 @@ import { membersOf, playlists, usePlaylists } from "./playlists.js";
 import { useSaved } from "./saved.js";
 import { ListMosaic, NameField } from "./PlaylistPicker.jsx";
 import { FolderRow, ViewSwitch } from "./PlaylistTools.jsx";
+import ImportPromo from "../import/ImportPromo.jsx";
 import "../shared/chips.css";
 import "./home.css";
 import "./libraryTools.css";
@@ -197,6 +198,7 @@ export default function LibraryHome({ model, ctx }) {
   if (pc) {
     return (
       <div className="lhome">
+        <ImportPromo songs={count.songs} />
         <div className="tiles">
           {allSongs}
           <Tile icon="ChartBar" label="Lo que más escuchas" onClick={open("top")} />
@@ -227,6 +229,7 @@ export default function LibraryHome({ model, ctx }) {
 
   return (
     <div className="lhome">
+      <ImportPromo songs={count.songs} />
       {allSongs}
       <div className="tiles">
         <Tile n={nLists} label="Listas" onClick={open("lists")} />

@@ -16,9 +16,22 @@ export const offlineNotice = (entry) =>
 export const offlineLabel = (entry) =>
   `«${entry.title}» no está descargada: sin conexión no se puede escuchar`;
 
+/* Una canción importada (T115) para la que no se encontró nada que suene:
+   «imp.src» es "none" y no tiene fuente. Se ve en gris con «Buscar a mano». */
+export const isMissing = (entry) => {
+  const imp = entry?.song?.imp;
+  return Boolean(imp) && imp.src === "none" && !imp.stream;
+};
+
+export const missingNotice = (entry) =>
+  `No encontramos «${entry.title}» para escucharla. Búscala a mano.`;
+
 /* Estado de una fila: se atenua y avisa, pero sigue siendo pulsable para
    poder explicar por que no suena. */
 export const rowState = (entry, online) => {
+  if (isMissing(entry)) {
+    return { blocked: true, missing: true, label: `«${entry.title}» no encontrada`, notice: missingNotice(entry) };
+  }
   const blocked = !online && Boolean(entry) && entry.downloaded === false;
   return {
     blocked,
@@ -30,8 +43,7 @@ export const rowState = (entry, online) => {
 /* Entradas que pueden entrar en una cola. Un archivo siempre puede; una
    guardada sin archivo solo con red. */
 export const playableEntries = (entries, online) =>
-  online ? entries || [] : (entries || []).filter(
-    (e) => e && e.downloaded !== false);
+  (entries || []).filter((e) => e && !isMissing(e) && (online || e.downloaded !== false));
 
 /* Diferencia entre "no habia nada" y "habia, pero no se podia escuchar". */
 export const allBlocked = (entries, online) =>

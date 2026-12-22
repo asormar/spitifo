@@ -250,6 +250,31 @@
   opacity: .55;
 }
 
+/* Importada sin encontrar (T115): gris y con «Buscar a mano», que sí se toca. */
+.srow.srow--miss {
+  opacity: 1;
+}
+
+.srow--miss .srow__main,
+.srow--miss .art {
+  filter: grayscale(1);
+  opacity: .55;
+}
+
+.srow__hand {
+  flex: none;
+  min-height: var(--hit);
+  padding: 0 var(--sp-3);
+  border: 0;
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--acc);
+  font-size: var(--fs-caption);
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
 /* Solo las filas de la primera pintura de una lista: las que monta el scroll
    no llevan la clase. */
 .srow.is-in {

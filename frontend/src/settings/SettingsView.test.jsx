@@ -7,6 +7,8 @@ vi.mock("./StorageSettings.jsx", () => ({ default: () => null }));
 vi.mock("./YouTubeCookies.jsx", () => ({ default: () => null }));
 vi.mock("../shared/viewport.js", () => ({ usePc: () => true, isPc: () => true }));
 vi.mock("../app/useNav.js", () => ({ useNav: () => ({ openGuide: () => {}, tab: "home", pageOf: () => null }) }));
+vi.mock("../import/ImportStrip.jsx", () => ({ default: () => null }));
+vi.mock("../import/importStore.js", () => ({ useImports: (pick = (s) => s) => pick({ batches: [] }) }));
 vi.mock("../shared/appVersion.js", () => ({ APP_VERSION: "1.0.0" }));
 
 import SettingsView from "./SettingsView.jsx";

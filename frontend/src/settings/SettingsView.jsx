@@ -18,11 +18,18 @@ import { SwitchRow, radioKeys } from "./controls.jsx";
 import StorageSettings from "./StorageSettings.jsx";
 import PlaybackSettings from "./PlaybackSettings.jsx";
 import YouTubeCookies from "./YouTubeCookies.jsx";
+import ImportStrip from "../import/ImportStrip.jsx";
+import { useImports } from "../import/importStore.js";
+import { importOpened } from "../import/importPrefs.js";
+import { PromoIcon as ImpIcon } from "../import/promoIcon.jsx";
+import { nf } from "../import/importPrefs.js";
 import "./settings.css";
 import "../shared/chips.css";
 
 /* "Buscar portadas" va en su propio chunk: solo se baja al tocar el boton. */
 const CoverFinder = lazy(() => import("./CoverFinder.jsx"));
+const ImportFlow = lazy(() => import("../import/ImportFlow.jsx"));
+const loadImportFlow = () => import("../import/ImportFlow.jsx");
 
 const THEME_OPTIONS = [
   { id: "light", label: "Claro" },
@@ -104,6 +111,14 @@ export default function SettingsView({ active, focus, onClose, onChanged }) {
   const pc = usePc();
   const railCollapsed = useSyncExternalStore(collapsedSetting.subscribe, collapsedSetting.get);
   const [finder, setFinder] = useState(false);
+  /* «Traer tu música»: false, o { start } con el lote que se abre al entrar. */
+  const [importing, setImporting] = useState(false);
+  const importCount = useImports((st) => st.batches.length);
+  const [opened, setOpened] = importOpened.use();
+  const openImport = useCallback((start = null) => {
+    setOpened(true);
+    setImporting({ start: typeof start === "string" ? start : null });
+  }, [setOpened]);
   const coversSaved = useRef(false);
   const release = useReleaseCheck();
 
@@ -119,6 +134,7 @@ export default function SettingsView({ active, focus, onClose, onChanged }) {
 
   useEffect(() => {
     if (!active && finder) closeFinder();
+    if (!active) setImporting(false);
   }, [active, finder, closeFinder]);
 
   const wasFinder = useRef(false);
@@ -132,6 +148,10 @@ export default function SettingsView({ active, focus, onClose, onChanged }) {
      el teclado y el lector de pantalla arranquen donde importa. */
   useEffect(() => {
     if (!active || !focus) return;
+    if (focus === "import" || focus?.startsWith?.("import:")) {
+      openImport(focus.startsWith("import:") ? focus.slice(7) : null);
+      return;
+    }
     const target =
       focus === "cookies"
         ? { box: cookiesRef, head: cookiesHeadRef }
@@ -140,7 +160,15 @@ export default function SettingsView({ active, focus, onClose, onChanged }) {
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     target.box.current.scrollIntoView({ block: "start", behavior: reduce ? "auto" : "smooth" });
     target.head.current?.focus({ preventScroll: true });
-  }, [active, focus]);
+  }, [active, focus, openImport]);
+
+  if (importing) {
+    return (
+      <Suspense fallback={<div className="settings" aria-busy="true" />}>
+        <ImportFlow start={importing.start} onClose={() => setImporting(false)} />
+      </Suspense>
+    );
+  }
 
   if (finder) {
     return (
@@ -164,6 +192,7 @@ export default function SettingsView({ active, focus, onClose, onChanged }) {
         </button>
         <h1 className="settings__title">Ajustes</h1>
       </header>
+      <ImportStrip onOpen={openImport} />
 
       <section className="settings__sec" ref={storageRef} aria-labelledby="settings-storage">
         <h2 id="settings-storage" ref={storageHeadRef} tabIndex={-1} className="settings__h">
@@ -212,6 +241,33 @@ export default function SettingsView({ active, focus, onClose, onChanged }) {
             checked={autoDownload}
             onChange={setAutoDownload}
           />
+          <div className="settings__imp">
+            <span className="settings__swtx">
+              <span className="settings__label">
+                Traer tu música de otra app
+                {!opened && <span className="settings__new">Nuevo</span>}
+              </span>
+              <span className="settings__note">
+                Tus me gusta, listas, álbumes y artistas de Spotify, YouTube Music, Apple Music y otras. Sin dar tu contraseña.
+              </span>
+            </span>
+            <div className="settings__ckacts">
+              <button
+                type="button"
+                className="settings__btn settings__btn--soft"
+                onClick={() => openImport()}
+                onPointerEnter={loadImportFlow}
+              >
+                <ImpIcon name="DownloadSimple" size="sm" />
+                Traer música
+              </button>
+              {importCount > 0 && (
+                <button type="button" className="settings__lbtn" onClick={() => openImport()} onPointerEnter={loadImportFlow}>
+                  {importCount === 1 ? "1 importación" : `${nf(importCount)} importaciones`}
+                </button>
+              )}
+            </div>
+          </div>
         </div>
       </section>
 
