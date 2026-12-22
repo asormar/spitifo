@@ -11,6 +11,7 @@ import httpx
 import pytest
 from starlette.testclient import TestClient
 
+from backend.app import silence
 from backend.app.cloud.drive import DriveStorage
 from backend.app.cloud.tokens import ReconnectRequired
 from backend.app.main import create_app
@@ -35,7 +36,10 @@ class Tokens:
 
 
 @pytest.fixture
-def api(tmp_path):
+def api(tmp_path, monkeypatch):
+    # La tarea que espera `esperar_precalentado` termina con el relleno de
+    # silencios: sus 60 s de cortesia eran 8 de los 11 minutos de la suite.
+    monkeypatch.setattr(silence, "BACKFILL_DELAY_S", 0.0)
     fake = FakeDrive()
     tokens = Tokens()
     storage = DriveStorage(tokens, httpx.Client(transport=httpx.MockTransport(fake)),
