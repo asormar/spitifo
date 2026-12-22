@@ -9,7 +9,8 @@ import { engine, enqueueAll, prefetchKey } from "../player/engine.js";
 import { openVideo } from "../player/videoStore.js";
 import { checkedSummary } from "./fileCheck.js";
 import { mergeLibrary } from "./mergedLibrary.js";
-import { buildIndex } from "./home.js";
+import { buildIndex, withFollowed } from "./home.js";
+import { imports, useImports } from "../import/importStore.js";
 import { mixEntries } from "./mixes.js";
 import { LazyOverlays, loadOverlays, loadPageHost, overlaysReady, pageReady } from "./pageLoader.jsx";
 import { history, useHistory } from "./history.js";
@@ -103,7 +104,9 @@ export default function ListenProvider({ files, ready = true, nav, leaveNp, loca
      fila, ni dos mapas que se puedan desincronizar. */
   const merged = useMemo(() => mergeLibrary(files, savedById), [files, savedById]);
   const { entries, byKey } = merged;
-  const index = useMemo(() => buildIndex(entries), [entries]);
+  const own = useMemo(() => buildIndex(entries), [entries]);
+  const followed = useImports((s) => s.artists);
+  const index = useMemo(() => withFollowed(own, followed), [own, followed]);
   const check = useMemo(() => checkedSummary(entries), [entries]);
   const model = useMemo(
     () => ({ entries, index, byKey, savedById, plays, lists, listsReady, ready, storage, check }),
@@ -117,6 +120,7 @@ export default function ListenProvider({ files, ready = true, nav, leaveNp, loca
     const cancel = afterIdle(() => {
       playlists.load();
       history.load();
+      if (!imports.getState().ready) imports.refresh();
     });
     const off = playlists.onError(show);
     return () => {

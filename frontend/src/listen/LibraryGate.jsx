@@ -3,6 +3,7 @@ import { useNav } from "../app/useNav.js";
 import { EMPTY_LIBRARY } from "./library.js";
 import { useListen } from "./ListenProvider.jsx";
 import StarterStep from "./StarterStep.jsx";
+import ImportPromo from "../import/ImportPromo.jsx";
 import { Icon } from "./icons.jsx";
 
 /* ---------------------------------------------------------------------------
@@ -59,8 +60,11 @@ export default function LibraryGate({ ready, error, errorCode, onRetry, folder, 
        deshabilitada). Tu biblioteca dice que esta vacia, lleva a Buscar (F9)
        y da el primer paso que suena ya. */
     if (emptyView) return emptyView;
+    /* Solo artistas seguidos (importados): Tu biblioteca los ensena. */
+    if (model.index?.artists.length) return children;
     return (
       <>
+        <ImportPromo songs={0} />
         <div className="lempty">
           <p>{EMPTY_LIBRARY}</p>
           <button type="button" className="btn btn--acc" onClick={() => nav.goTab("search", { root: true })}>

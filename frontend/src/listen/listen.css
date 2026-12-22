@@ -123,6 +123,13 @@
   text-align: center;
 }
 
+/* Nota al pie de una lista traída de otra app. */
+.lcap {
+  margin: var(--sp-3) var(--sp-4) 0;
+  color: var(--mut);
+  font: 400 var(--fs-caption) / 1.4 var(--font-body);
+}
+
 .llabel {
   margin: var(--sp-2) var(--sp-2) var(--sp-1);
   color: var(--mut);
@@ -248,6 +255,31 @@
 /* Guardada sin archivo sin red: solo se atenua, sigue siendo pulsable. */
 .srow.is-locked {
   opacity: .55;
+}
+
+/* Importada sin encontrar (T115): gris y con «Buscar a mano», que sí se toca. */
+.srow.srow--miss {
+  opacity: 1;
+}
+
+.srow--miss .srow__main,
+.srow--miss .art {
+  filter: grayscale(1);
+  opacity: .55;
+}
+
+.srow__hand {
+  flex: none;
+  min-height: var(--hit);
+  padding: 0 var(--sp-3);
+  border: 0;
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--acc);
+  font-size: var(--fs-caption);
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
 }
 
 /* Solo las filas de la primera pintura de una lista: las que monta el scroll

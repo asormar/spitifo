@@ -5,8 +5,8 @@
     "css": { "budget": 61000, "baseline": 59854 }
   },
   "bundle": {
-    "js": { "budget": 602000, "baseline": 314126 },
-    "css": { "budget": 209000, "baseline": 52787 }
+    "js": { "budget": 649500, "baseline": 314126 },
+    "css": { "budget": 224000, "baseline": 52787 }
   },
   "installer": { "budget": 24000000, "baseline": 22707225 },
   "apk": { "budget": 31500000, "baseline": 29451010 }

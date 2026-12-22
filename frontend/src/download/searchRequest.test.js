@@ -39,6 +39,8 @@ describe("pedido de busqueda", () => {
       "download/ResultRow.jsx": [false],
       "app/TopBar.jsx": [true, true],
       "discover/DiscoverView.jsx": [false],
+      "import/ImportFlow.jsx": [false],
+      "listen/rows.jsx": [false],
       "listen/Detail.jsx": [false, false],
       "listen/LibraryScreen.jsx": [true],
       "listen/ListenProvider.jsx": [false],

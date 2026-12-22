@@ -65,7 +65,12 @@ export const CatalogArtist = (props) => {
   return <Page {...props} />;
 };
 
-export default function ArtistHub({ view, active, group, fallback }) {
+export default function ArtistHub({ view, active, group: current, fallback }) {
+  /* Dejar de seguir a uno sin canciones lo saca de la biblioteca, pero la
+     pagina del catalogo abierta se queda. */
+  const kept = useRef(null);
+  if (current) kept.current = current.entries.length ? null : current;
+  const group = current || kept.current;
   const name = group?.name;
   /* undefined = hay que resolver; null = sin coincidencia exacta. */
   const [link, setLink] = useState(() => (name ? peekArtistLink(name, group.entries) : undefined));

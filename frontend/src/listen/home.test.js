@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   albumTone,
+  artistSub,
   albumOrder,
   buildIndex,
   continueItems,
@@ -27,6 +28,7 @@ import {
   sortEntries,
   topArtists,
   topItems,
+  withFollowed,
 } from "./home.js";
 import { normalizeLibrary } from "./library.js";
 
@@ -591,5 +593,35 @@ describe("libraryGrid", () => {
     expect(toggleFilter("all", "lists")).toBe("lists");
     expect(toggleFilter("lists", "lists")).toBe("all");
     expect(toggleFilter("lists", "albums")).toBe("albums");
+  });
+});
+
+describe("artistas que se siguen", () => {
+  const own = buildIndex([
+    { key: "a", title: "Tema", artist: "Rosalía", album: "", search: "tema rosalia", titleKey: "tema" },
+  ]);
+  const index = withFollowed(own, ["Zoé", "ROSALIA", "Ábaco"]);
+
+  it("entran en orden; el que ya tiene canciones no se repite", () => {
+    expect(index.artists.map((a) => [a.name, a.entries.length, a.followed])).toEqual([
+      ["Ábaco", 0, "Ábaco"], ["Rosalía", 1, "ROSALIA"], ["Zoé", 0, "Zoé"],
+    ]);
+    expect(libraryCounts(index, []).artists).toBe(3);
+    expect(own.artists).toHaveLength(1);
+    expect(own.artists[0].followed).toBeUndefined();
+  });
+
+  it("sin seguidos el índice es el mismo", () => {
+    expect(withFollowed(own, [])).toBe(own);
+  });
+
+  it("se encuentran al buscar en la biblioteca", () => {
+    expect(searchLibrary(index, "zoe").best).toMatchObject({ kind: "artist", item: { name: "Zoé" } });
+  });
+
+  it("el subtítulo dice las canciones o que lo sigues", () => {
+    expect(index.artists.map((a) => artistSub(a, true)))
+      .toEqual(["Artista que sigues", "Artista · 1 canción", "Artista que sigues"]);
+    expect(artistSub(index.artists[1])).toBe("1 canción");
   });
 });

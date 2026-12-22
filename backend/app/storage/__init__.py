@@ -160,6 +160,10 @@ class Storage(Protocol):
     def save_saved(
             self, change: Callable[["SavedBook"], None]) -> "SavedBook": ...
 
+    # Solo lo que ESTE dispositivo puede cambiar con `save_saved` (con nube,
+    # su archivo propio; `load_saved` es el merge de todos).
+    def load_own_saved(self) -> "SavedBook": ...
+
     # Imagenes personalizadas: el mismo puerto chico que saved (ADR 0005).
     def load_art(self) -> "ArtBook": ...
 

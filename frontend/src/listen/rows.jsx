@@ -12,7 +12,10 @@ import { useOnline } from "../shared/online.js";
 import { Icon } from "./icons.jsx";
 import { checkOf, rowPill } from "./fileCheck.js";
 import { rowArt } from "./library.js";
-import { rowState } from "./offline.js";
+import { SEARCHING_SOURCE, rowState } from "./offline.js";
+import { imports } from "../import/importStore.js";
+import { requestSearch } from "../download/searchRequest.js";
+import { useNav } from "../app/useNav.js";
 import { useShow } from "./Notice.jsx";
 import { useArtRecord } from "./art.js";
 import { songTarget } from "./artLogic.js";
@@ -156,7 +159,9 @@ let visRaf = 0;
 function drainVisible() {
   visRaf = 0;
   const el = visQueue.shift();
-  if (el) prepareVisibleStream(el.dataset.streamUrl);
+  /* Una importada pendiente (T115) pide que se complete antes que las demás. */
+  if (el?.dataset.importId) imports.prioritize([el.dataset.importId], true);
+  else if (el) prepareVisibleStream(el.dataset.streamUrl);
   if (visQueue.length) visRaf = requestAnimationFrame(drainVisible);
 }
 
@@ -176,16 +181,38 @@ export function watchVisible(el) {
 
 /* La fila se adjunta con el ref devuelto; cuando se ve, su stream queda
    preparado antes del toque. Sin URL (no va a sonar en streaming) no mira. */
-export function useVisibleStream(url) {
+export function useVisibleStream(url, importId = null) {
   const ref = useRef(null);
   useEffect(() => {
     const el = ref.current;
-    if (!url || !el) return undefined;
-    el.dataset.streamUrl = url;
+    if ((!url && !importId) || !el) return undefined;
+    if (importId) el.dataset.importId = importId;
+    else el.dataset.streamUrl = url;
     return watchVisible(el);
-  }, [url]);
+  }, [url, importId]);
   return ref;
 }
+
+/* «Buscar a mano» de una importada sin encontrar. Componente aparte: solo él
+   lee la navegación, así las filas (memo) no se repintan al navegar. */
+function HandSearch({ title, artist }) {
+  const nav = useNav();
+  return (
+    <button type="button" className="srow__hand" aria-label={`Buscar a mano ${title}`}
+      onClick={() => {
+        requestSearch(`${artist || ""} ${title || ""}`.trim());
+        nav.goTab("search", { root: true });
+      }}>
+      Buscar a mano
+    </button>
+  );
+}
+
+/* Una importada sigue pendiente mientras le falten datos o fuente. */
+const importPending = (entry) => {
+  const imp = entry.song?.imp;
+  return Boolean(imp) && (imp.meta === "pending" || (imp.src === "pending" && !imp.stream));
+};
 
 /* Sin `onMenu` la fila no lleva boton de opciones (la reusa Buscar); con el, lo
    abre y cierra ListenProvider (un menu en la pila de navegacion), asi que la
@@ -243,14 +270,21 @@ export const SongRow = memo(function SongRow({
   const mine = (t) => t?.key === key || Boolean(entry.sid && (t?.sid === entry.sid || t?.sid === key));
   const isCurrent = useEngine((s) => mine(s.track));
   const playing = useEngine((s) => mine(s.track) && s.playing);
+  /* Una importada sin fuente que acaba de tocarse: el backend la busca en ese
+     momento y la fila lo dice mientras tanto. */
+  const looking = useEngine((s) => mine(s.track) && s.buffering && !s.playing)
+    && entry.song?.imp?.src === "pending" && !entry.song.imp.stream;
   const video = entry.kind === "video";
   /* Guardada sin archivo que suena en streaming: al verse, su stream queda
      preparado, asi el toque en el telefono suena sin esperar la red. */
+  const impVideo = entry.song?.imp?.stream?.startsWith("yt:") ? entry.song.imp.stream.slice(3) : null;
   const visRef = useVisibleStream(
-    !entry.downloaded && entry.sid?.startsWith("yt:")
-      ? `https://www.youtube.com/watch?v=${entry.song?.source_id || entry.sid.slice(3)}`
-      : null
+    !entry.downloaded && (entry.sid?.startsWith("yt:") || impVideo)
+      ? `https://www.youtube.com/watch?v=${impVideo || entry.song?.source_id || entry.sid.slice(3)}`
+      : null,
+    !entry.downloaded && importPending(entry) ? entry.sid : null
   );
+
 
   const lib = table === "lib";
   /* Tabla de pagina: sin portada ni album. */
@@ -262,7 +296,9 @@ export const SongRow = memo(function SongRow({
   /* Primer escaneo: sin etiquetas leidas aun (titulo y artista salen del
      nombre), sin duracion y con la portada gris. Se puede reproducir ya. */
   const wait = entry.unread;
-  const meta = lib ? "" : wait ? `${artist} · ${READING}` : sub ?? (album ? `${artist} · ${album}` : artist);
+  const meta = lib ? "" : state.missing ? `No encontrada · ${artist}`
+    : looking ? SEARCHING_SOURCE
+    : wait ? `${artist} · ${READING}` : sub ?? (album ? `${artist} · ${album}` : artist);
   /* Los nombres de la fila son enlaces a una sola pagina por entidad. */
   const entityLink = (kind, name, cls) => linkProps(kind, name, () => onEntity?.(kind, name), cls);
   /* Con enlaces, el boton que reproduce es hermano de lo visible y lo cubre
@@ -293,7 +329,7 @@ export const SongRow = memo(function SongRow({
     <>
       {here}
       {videoTag}
-      {!lib && !sub && onEntity && (meta || video) ? (
+      {!lib && !sub && onEntity && !state.missing && !looking && (meta || video) ? (
         <>
           {artist && <span {...entityLink("artista", artist)}>{artist}</span>}
           {artist && album && <span aria-hidden="true"> · </span>}
@@ -389,6 +425,7 @@ export const SongRow = memo(function SongRow({
         selected && "is-selected",
         drag?.dragging && "is-drag",
         state.blocked && "is-locked",
+        state.missing && "srow--miss",
         enter != null && "is-in",
         selecting && "srow--selecting"
       )}
@@ -470,6 +507,9 @@ export const SongRow = memo(function SongRow({
       {page && <span className="srow__c c-add">{addedOn(entry.added)}</span>}
       {checked && <span className="srow__v c-ver">{pill && <VerdictPill v={pill} />}</span>}
       {table && <span className="srow__c srow__d">{dur}</span>}
+      {state.missing && !lean && (
+        <HandSearch title={title} artist={artist} />
+      )}
       {onRemove && !lean && (
         <RemoveBtn label={`Quitar ${title} de la lista`} title="Quitar de la lista" onClick={() => onRemove(entry)} />
       )}

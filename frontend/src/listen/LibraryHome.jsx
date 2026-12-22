@@ -6,7 +6,7 @@ import { useEngine } from "../player/useEngine.js";
 import { Icon } from "./icons.jsx";
 import { Bars } from "./rows.jsx";
 import { AlbumCard, AllSongs, ArtistCard, Cards, Cover, NewListCard, SectionHead, Shelf, coverOf } from "./cards.jsx";
-import { albumTone, libraryCounts, libraryGrid, mosaicTones, plural, songs, toggleFilter, toneOf, topArtists } from "./home.js";
+import { albumTone, artistSub, libraryCounts, libraryGrid, mosaicTones, plural, songs, toggleFilter, toneOf, topArtists } from "./home.js";
 import { albumSource, artistSource, sameSource } from "./library.js";
 import { openNewList } from "./newList.js";
 import { useMore } from "./useMore.js";
@@ -15,6 +15,7 @@ import { membersOf, playlists, usePlaylists } from "./playlists.js";
 import { useSaved } from "./saved.js";
 import { ListMosaic, NameField } from "./PlaylistPicker.jsx";
 import { FolderRow, ViewSwitch } from "./PlaylistTools.jsx";
+import ImportPromo from "../import/ImportPromo.jsx";
 import "../shared/chips.css";
 import "./home.css";
 import "./libraryTools.css";
@@ -108,7 +109,7 @@ function Rows({ cards, model, savedById, ctx, heads }) {
               <LibraryRow list={item} byKey={model.byKey} savedById={savedById} ctx={ctx} />
             ) : (
               <Row name={item.name}
-                sub={artist ? `Artista · ${songs(item.entries.length)}` : `Álbum · ${item.artist}`}
+                sub={artist ? artistSub(item, true) : `Álbum · ${item.artist}`}
                 source={artist ? artistSource(item.name) : albumSource(item.artist, item.name)}
                 onClick={() => ctx.open({ type: kind, id: item.id, name: item.name })}
                 cover={<Cover size={48} round={artist} label={item.name} target={item.id}
@@ -197,6 +198,7 @@ export default function LibraryHome({ model, ctx }) {
   if (pc) {
     return (
       <div className="lhome">
+        <ImportPromo songs={count.songs} />
         <div className="tiles">
           {allSongs}
           <Tile icon="ChartBar" label="Lo que más escuchas" onClick={open("top")} />
@@ -227,6 +229,7 @@ export default function LibraryHome({ model, ctx }) {
 
   return (
     <div className="lhome">
+      <ImportPromo songs={count.songs} />
       {allSongs}
       <div className="tiles">
         <Tile n={nLists} label="Listas" onClick={open("lists")} />

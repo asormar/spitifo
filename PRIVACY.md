@@ -1,6 +1,6 @@
 # Spitifo privacy policy
 
-Last updated: 2026-12-14
+Last updated: 2026-12-22
 
 Spitifo is an open-source music app that runs entirely on your own device. It
 has no server of its own: the maintainers never receive, store or see your
@@ -20,6 +20,36 @@ data.
 
 Nothing is sent to the Spitifo maintainers.
 
+## Bringing your music from another app
+
+You can bring your likes, your own playlists, your saved albums and the artists
+you follow from Spotify, YouTube Music, Apple Music and other apps. Spitifo
+never connects to those services and never asks for your password there: it
+only reads the file you downloaded yourself from the service's official
+website (for example Spotify's "Download your data" or Google Takeout).
+
+- **The file stays on your device.** Spitifo reads it in a temporary folder on
+  your device and deletes it as soon as it has been read. It is not uploaded
+  anywhere and Spitifo does not keep a copy.
+- **Only what you choose is kept:** the title, artist, album and length of each
+  song, the names of your playlists and albums and the names of the artists you
+  follow. These join your library like any song you save in Spitifo, so they
+  sync to your connected cloud account the same way. The artists you follow are
+  kept only on this device.
+- **Your listening history is never imported**, even when the downloaded file
+  contains it, nor anything else in the file (account details, payments,
+  searches, devices).
+- **A record of each import** (date, service and how many songs, playlists,
+  albums and artists it brought) is kept on this device so you can delete that
+  import later. Deleting it removes what it brought, except what you added to
+  another playlist or changed afterwards.
+- **To complete the details and covers**, Spitifo sends the artist and title
+  (or the song's ISRC code, when the file has it) of each imported song to
+  Deezer's public search API, without any account. For songs that came from
+  YouTube Music, it asks YouTube's public oEmbed service for the video title.
+  To find something to play, it searches YouTube as it does when you play a
+  search result.
+
 ## Services the app contacts
 
 To do what you ask, the app contacts these services directly from your device,
@@ -28,6 +58,8 @@ a track to download) and, like any website, your IP address:
 
 - **Search, previews and downloads:** iTunes Search, YouTube, Internet Archive,
   Wikimedia Commons and, only with your own key, Jamendo.
+- **Imported music:** Deezer's public API and YouTube oEmbed, only to complete
+  songs you imported (artist and title, or ISRC).
 - **Lyrics:** LRCLIB (title, artist, album and length of the song).
 - **Genres and similar artists:** MusicBrainz and ListenBrainz.
 - **Updates:** GitHub, to check for new versions of Spitifo and yt-dlp.

@@ -1,5 +1,6 @@
 import { API } from "../shared/api.js";
 import { PREPARE_TTL_MS, askOnce } from "../shared/bounded.js";
+import { imports } from "../import/importStore.js";
 
 /* ---------------------------------------------------------------------------
    ADELANTAR EL SIGUIENTE STREAM
@@ -53,6 +54,20 @@ export function nextPrepares(state, count = 2) {
   return [...bodies];
 }
 
+/* Canciones importadas (T115) sin fuente aún, en la actual y las que siguen:
+   se piden primero al backend para que estén listas al llegar. */
+export const IMPORT_AHEAD = 10;
+export function nextImports(state, count = IMPORT_AHEAD) {
+  const queue = state?.queue || [];
+  const from = Number.isInteger(state?.index) ? state.index : 0;
+  const ids = [];
+  for (let i = Math.max(0, from); i < queue.length && ids.length < count; i += 1) {
+    const t = queue[i];
+    if (t?.sid?.startsWith("imp:") && t.result?.source === "import") ids.push(t.sid);
+  }
+  return ids;
+}
+
 /* Sin el guard de "la actual es stream": una pista de biblioteca puede ir
    seguida de una emision, y esa transicion tambien tiene que estar caliente.
    `restore` deja playing y buffering a false, asi que no gasta red al volver. */
@@ -61,7 +76,10 @@ export function shouldPrepareAhead(state) {
   return nextPrepares(state);
 }
 
-export function bindStreamPrefetch(engine, { fetchFn = (...a) => fetch(...a) } = {}) {
+export function bindStreamPrefetch(engine, {
+  fetchFn = (...a) => fetch(...a),
+  prioritizeImports = imports.prioritize,
+} = {}) {
   const prepared = new Map();
   let wanted = "";
   let timer;
@@ -75,6 +93,8 @@ export function bindStreamPrefetch(engine, { fetchFn = (...a) => fetch(...a) } =
   let wideTimer;
   const off = subscribe(() => {
     const state = engine.getState();
+    const pendingImports = nextImports(state);
+    if (pendingImports.length) prioritizeImports(pendingImports, true);
     const bodies = shouldPrepareAhead(state);
     if (bodies.join() === wanted) return;
     wanted = bodies.join();

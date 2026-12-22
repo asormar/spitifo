@@ -1,0 +1,818 @@
+/* «Traer tu música de otra app» (T115). Subvista de Ajustes: misma columna,
+   tarjetas --s1 y cobalto para lo que no es sonido. Solo tokens. */
+
+.imp {
+  padding-bottom: var(--sp-8);
+}
+
+
+.imp__head {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  margin: 0 0 var(--sp-5);
+}
+
+.imp__h1 {
+  margin: 0;
+  font: 700 var(--fs-page) / 1.1 var(--font-display);
+  letter-spacing: -0.04em;
+}
+
+.imp__h1:focus {
+  outline: none;
+}
+
+.imp__h2 {
+  margin: var(--sp-6) 0 var(--sp-3);
+  font: 700 var(--fs-title) / 1.2 var(--font-display);
+}
+
+.imp__h2--in {
+  margin-top: 0;
+}
+
+.imp__card {
+  padding: var(--sp-4);
+  border-radius: var(--r-inner);
+  background: var(--s1);
+}
+
+.imp__mut,
+.imp__cap {
+  margin: 0;
+  color: var(--mut);
+  font-size: var(--fs-caption);
+  line-height: 1.45;
+}
+
+.imp__ink {
+  color: var(--ink);
+}
+
+.imp__note,
+.imp__foot {
+  margin-top: var(--sp-4);
+}
+
+.imp__lock {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-top: var(--sp-3);
+}
+
+/* Frase de seguridad: arriba del todo, cobalto con escudo. */
+.imp__safe {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-3);
+  margin: 0 0 var(--sp-4);
+  padding: var(--sp-4);
+  border-radius: var(--r-inner);
+  background: color-mix(in srgb, var(--acc) 12%, transparent);
+}
+
+.imp__safe > svg {
+  flex: none;
+  color: var(--acc);
+}
+
+.imp__safe b {
+  display: block;
+  margin-bottom: var(--sp-1);
+}
+
+.imp__safe p {
+  margin: 0;
+  font-size: var(--fs-caption);
+  line-height: 1.45;
+}
+
+/* Servicios, importaciones y destinos: filas tarjeta. */
+.imp__svcs,
+.imp__dest,
+.imp__cands,
+.imp__rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.imp__svc,
+.imp__row,
+.imp__dest button,
+.imp__miss {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  width: 100%;
+  min-height: var(--sp-12);
+  padding: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-3);
+  border: 0;
+  border-radius: var(--r-inner);
+  background: var(--s1);
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+}
+
+.imp__svc,
+.imp__dest button {
+  cursor: pointer;
+  transition: var(--tr-btn);
+}
+
+.imp__svc:active,
+.imp__dest button:active {
+  transform: scale(0.98);
+}
+
+.imp__row + .imp__row {
+  margin-top: var(--sp-2);
+}
+
+.imp__ic,
+.imp__cover {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--sp-12);
+  height: var(--sp-12);
+  overflow: hidden;
+  border-radius: var(--r-sm);
+  background: var(--s2);
+  color: var(--mut);
+}
+
+.imp__ic.is-heart {
+  color: var(--pink);
+}
+
+.imp__cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.imp__tx {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+.imp__tx b {
+  font-size: var(--fs-body);
+  overflow-wrap: anywhere;
+}
+
+.imp__tx span {
+  color: var(--mut);
+  font-size: var(--fs-caption);
+}
+
+.imp__rowbtn {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.imp__tx .imp__run {
+  color: var(--acc);
+  font-weight: 700;
+}
+
+.imp__go {
+  color: var(--mut);
+}
+
+.imp__ibtn {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--hit);
+  height: var(--hit);
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--mut);
+  cursor: pointer;
+}
+
+.imp__empty {
+  padding: var(--sp-4);
+  border-radius: var(--r-inner);
+  background: var(--s1);
+  color: var(--mut);
+  font-size: var(--fs-caption);
+  line-height: 1.45;
+}
+
+.imp__lbtn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  min-height: var(--hit);
+  padding: 0 var(--sp-2);
+  border: 0;
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--acc);
+  font-size: var(--fs-ui);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+/* Pasos de un servicio. */
+.imp__chips {
+  margin: 0 0 var(--sp-5);
+}
+
+.imp__route {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin: var(--sp-5) 0 var(--sp-3);
+  font-size: var(--fs-ui);
+  font-weight: 700;
+}
+
+.imp__tag {
+  padding: var(--sp-1) var(--sp-2);
+  border-radius: var(--r-pill);
+  background: var(--ok-bg);
+  color: var(--ok-t);
+  font-size: var(--fs-micro);
+}
+
+.imp__steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: s;
+}
+
+.imp__steps li {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-3);
+  font-size: var(--fs-body);
+  line-height: 1.45;
+  counter-increment: s;
+}
+
+.imp__steps li::before {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--acc) 12%, transparent);
+  color: var(--acc);
+  font: 700 var(--fs-caption) / 1 var(--font-display);
+  content: counter(s);
+}
+
+.imp__ext {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: var(--sp-10);
+  margin-top: var(--sp-2);
+  padding: 0 var(--sp-3);
+  border-radius: var(--r-pill);
+  background: var(--s2);
+  color: var(--ink);
+  font-size: var(--fs-caption);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.imp__warn {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-3);
+  margin: var(--sp-3) 0 0;
+  padding: var(--sp-3) var(--sp-4);
+  border-radius: var(--r-inner);
+  background: var(--near-bg);
+  font-size: var(--fs-caption);
+  line-height: 1.45;
+}
+
+.imp__warn > svg {
+  flex: none;
+  color: var(--near);
+}
+
+.imp__warn--info {
+  margin-top: var(--sp-6);
+  background: var(--s1);
+}
+
+.imp__warn--info > svg {
+  color: var(--mut);
+}
+
+.imp__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  margin: var(--sp-4) 0 0;
+}
+
+.imp__pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: var(--sp-1) var(--sp-3);
+  border-radius: var(--r-pill);
+  background: var(--s2);
+  color: var(--mut);
+  font-size: var(--fs-label);
+  font-weight: 700;
+}
+
+/* Archivo: arrastrar en PC, botón en el teléfono. */
+.imp__drop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  padding: var(--sp-6);
+  border-radius: var(--r-lg);
+  background: var(--s1);
+  outline: 2px dashed var(--s3);
+  outline-offset: -2px;
+  text-align: center;
+  transition: background-color var(--t-quick) var(--ease);
+}
+
+.imp--pc .imp__drop {
+  min-height: 180px;
+}
+
+.imp__drop > svg {
+  color: var(--acc);
+}
+
+.imp__drop.is-over {
+  background: color-mix(in srgb, var(--acc) 12%, transparent);
+  outline-color: var(--acc);
+}
+
+.imp__err {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  padding: var(--sp-5);
+  border-radius: var(--r-lg);
+  background: var(--s1);
+}
+
+.imp__err h3 {
+  margin: var(--sp-1) 0 0;
+  font: 700 var(--fs-title) / 1.25 var(--font-display);
+}
+
+.imp__err p {
+  margin: 0;
+  color: var(--mut);
+  font-size: var(--fs-ui);
+  line-height: 1.45;
+}
+
+.imp__eic {
+  display: grid;
+  place-items: center;
+  width: var(--sp-12);
+  height: var(--sp-12);
+  border-radius: 50%;
+  background: var(--bad-bg);
+  color: var(--bad);
+}
+
+.imp__eic.is-info {
+  background: color-mix(in srgb, var(--acc) 12%, transparent);
+  color: var(--acc);
+}
+
+.imp__eic.is-wa {
+  background: var(--near-bg);
+  color: var(--near);
+}
+
+.imp__fname {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  color: var(--mut);
+  font-size: var(--fs-label);
+  overflow-wrap: anywhere;
+}
+
+.imp__acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  margin-top: var(--sp-3);
+}
+
+.imp__danger {
+  background: var(--bad);
+  color: var(--on);
+}
+
+/* Leyendo. */
+.imp__reading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-4);
+  padding: var(--sp-12) var(--sp-4);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.imp__spin {
+  width: var(--sp-12);
+  height: var(--sp-12);
+  border: 4px solid var(--s3);
+  border-top-color: var(--acc);
+  border-radius: 50%;
+  animation: spin var(--app-spin) var(--ease-linear) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .imp__spin {
+    animation: none;
+  }
+}
+
+/* Vista previa: cuatro casillas. */
+.imp__found {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: var(--sp-2);
+  margin-top: var(--sp-4);
+}
+
+.imp--pc .imp__found {
+  grid-template-columns: repeat(4, 1fr);
+}
+
+.imp__opt {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  min-height: 112px;
+  padding: var(--sp-3);
+  border-radius: var(--r-inner);
+  background: var(--s1);
+  cursor: pointer;
+  box-shadow: inset 0 0 0 2px transparent;
+  transition: box-shadow var(--t-quick) var(--ease);
+}
+
+.imp__opt:has(input:checked) {
+  box-shadow: inset 0 0 0 2px var(--acc);
+}
+
+.imp__opt.is-none {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.imp__opt input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
+.imp__box {
+  position: absolute;
+  top: var(--sp-3);
+  right: var(--sp-3);
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--r-sm);
+  color: transparent;
+  box-shadow: inset 0 0 0 2px var(--s3);
+}
+
+.imp__opt input:checked + .imp__box {
+  background: var(--acc);
+  color: var(--acc-ink);
+  box-shadow: none;
+}
+
+.imp__opt input:focus-visible + .imp__box {
+  outline: 2px solid var(--acc);
+  outline-offset: 2px;
+}
+
+.imp__oico {
+  color: var(--mut);
+}
+
+.imp__n {
+  margin-top: auto;
+  font: 700 var(--fs-headline) / 1.15 var(--font-display);
+}
+
+.imp__l {
+  font-size: var(--fs-caption);
+  font-weight: 700;
+}
+
+.imp__s {
+  color: var(--mut);
+  font-size: var(--fs-label);
+}
+
+.imp__plist {
+  margin: var(--sp-3) 0 0;
+  overflow: hidden;
+  border-radius: var(--r-inner);
+  background: var(--s1);
+}
+
+.imp__plist summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  min-height: var(--hit);
+  padding: 0 var(--sp-4);
+  font-size: var(--fs-ui);
+  font-weight: 700;
+  list-style: none;
+  cursor: pointer;
+}
+
+.imp__plist summary::-webkit-details-marker {
+  display: none;
+}
+
+.imp__plist[open] summary svg {
+  transform: rotate(90deg);
+}
+
+.imp__prow {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: var(--hit);
+  padding: var(--sp-2) var(--sp-4);
+  border-top: 1px solid var(--s2);
+  font-size: var(--fs-ui);
+  cursor: pointer;
+}
+
+.imp__prow input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--acc);
+}
+
+.imp__prow span {
+  flex: 1;
+  min-width: 0;
+}
+
+.imp__prow small {
+  color: var(--mut);
+  font-size: var(--fs-label);
+}
+
+.imp__prow em {
+  padding: var(--sp-1) var(--sp-2);
+  border-radius: var(--r-pill);
+  background: var(--near-bg);
+  color: var(--near-t);
+  font-size: var(--fs-micro);
+  font-style: normal;
+  font-weight: 700;
+}
+
+.imp__facts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin: var(--sp-4) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.imp__facts li {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  color: var(--mut);
+  font-size: var(--fs-caption);
+  line-height: 1.45;
+}
+
+.imp__facts svg {
+  flex: none;
+}
+
+.imp__eta {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-3);
+  margin: var(--sp-5) 0 0;
+  padding: var(--sp-4);
+  border-radius: var(--r-inner);
+  background: var(--s1);
+}
+
+.imp__eta > svg {
+  flex: none;
+  color: var(--acc);
+}
+
+.imp__eta b {
+  display: block;
+  font-size: var(--fs-body);
+}
+
+.imp__eta span {
+  color: var(--mut);
+  font-size: var(--fs-caption);
+  line-height: 1.45;
+}
+
+.imp__sticky {
+  position: sticky;
+  bottom: 0;
+  margin: var(--sp-5) 0 0;
+  padding: var(--sp-3) 0;
+  background: linear-gradient(to top, var(--bg) 70%, transparent);
+}
+
+.imp__sticky.is-pc {
+  position: static;
+  background: none;
+}
+
+.imp__full {
+  width: 100%;
+}
+
+/* Resultado. */
+.imp__done {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-3);
+  margin: 0 0 var(--sp-5);
+}
+
+.imp__badge {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--sp-12);
+  height: var(--sp-12);
+  border-radius: 50%;
+  background: var(--ok-bg);
+  color: var(--ok-t);
+}
+
+.imp__big {
+  margin: 0 0 var(--sp-1);
+  font: 700 var(--fs-display) / 1.08 var(--font-display);
+}
+
+.imp__big small {
+  color: var(--mut);
+  font-size: var(--fs-title);
+}
+
+.imp__secth {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  margin: var(--sp-6) 0 var(--sp-3);
+}
+
+.imp__secth h3 {
+  margin: 0;
+  font: 700 var(--fs-title) / 1.2 var(--font-display);
+}
+
+.imp__secth span {
+  color: var(--mut);
+  font-size: var(--fs-label);
+  font-weight: 700;
+}
+
+.imp__miss-note {
+  margin-bottom: var(--sp-3);
+}
+
+.imp__miss {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--s3);
+}
+
+.imp__miss .imp__tx b {
+  color: var(--mut);
+}
+
+.imp__cand {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  border-radius: var(--r-inner);
+  background: var(--s1);
+}
+
+.imp__q {
+  color: var(--mut);
+  font-size: var(--fs-label);
+}
+
+.imp__q b {
+  color: var(--ink);
+}
+
+.imp__crow {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+
+.imp__vchip {
+  flex: none;
+  padding: var(--sp-1) var(--sp-2);
+  border-radius: var(--r-pill);
+  background: var(--near-bg);
+  color: var(--near-t);
+  font-size: var(--fs-micro);
+  font-weight: 700;
+}
+
+.imp__ys {
+  display: flex;
+  gap: var(--sp-2);
+}
+
+.imp__ys .settings__btn {
+  flex: 1;
+}
+
+/* Borrar. */
+.imp__dlg p {
+  margin: 0 0 var(--sp-3);
+  font-size: var(--fs-ui);
+  line-height: 1.45;
+}
+
+.imp__dlg ul {
+  margin: 0 0 var(--sp-3);
+  padding-left: var(--sp-5);
+  font-size: var(--fs-ui);
+  font-weight: 700;
+}
+
+.imp__dlg .imp__acts {
+  justify-content: flex-end;
+}
+
+.imp__toast {
+  position: fixed;
+  right: var(--sp-4);
+  bottom: calc(var(--nav-h) + var(--sp-4));
+  left: var(--sp-4);
+  z-index: 50;
+  max-width: 480px;
+  margin: 0 auto;
+  padding: var(--sp-3) var(--sp-4);
+  border-radius: var(--r-inner);
+  background: var(--ink);
+  color: var(--on);
+  font-size: var(--fs-ui);
+  box-shadow: var(--shadow);
+}

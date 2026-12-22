@@ -56,6 +56,7 @@ export function detailOf(view, { index, byKey, savedById, lists, listsReady, lis
     albums: album ? [] : groupAlbums(group.entries),
     mins: minutes(rows),
     tone: album ? albumTone(group.artist, group.name) : toneOf(group.name),
+    followed: group.followed,
     pl: null,
     gone: false,
   };
@@ -77,5 +78,6 @@ export function detailMeta(d, storage, disc) {
     const first = [have, albumVerdict(d.rows)].filter(Boolean).join(" · ");
     return { much: count, liner: [first, `En ${storage}`] };
   }
+  if (!n && d.followed) return { who: "Artista que sigues" };
   return { who: "Artista", much: `${plural(d.albums.length, "álbum", "álbumes")} · ${count}` };
 }

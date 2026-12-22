@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { detailMeta, detailOf } from "./detail.js";
-import { albumTone, buildIndex, toneOf } from "./home.js";
+import { albumTone, buildIndex, toneOf, withFollowed } from "./home.js";
 import { normalizeEntry } from "./library.js";
 
 const file = (key, folder, album, extra = {}) =>
@@ -59,6 +59,14 @@ describe("detailOf an artist", () => {
     const d = detailOf(artistView("Zoé"), env());
     expect(d.albums).toEqual([]);
     expect(d.rows).toHaveLength(1);
+  });
+});
+
+describe("detailOf a followed artist without songs", () => {
+  it("is not missing and says it is followed, without zeros", () => {
+    const d = detailOf({ type: "artist", id: "artist:zoe" }, { index: withFollowed(buildIndex([]), ["Zoé"]) });
+    expect(d).toMatchObject({ state: "ok", name: "Zoé", rows: [], followed: "Zoé" });
+    expect(detailMeta(d, "este dispositivo")).toEqual({ who: "Artista que sigues" });
   });
 });
 

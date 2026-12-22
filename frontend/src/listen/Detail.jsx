@@ -27,6 +27,7 @@ import { deferredDelete } from "./deleteSong.js";
 import { Back, useFocusBack } from "./Pages.jsx";
 import { NameField } from "./PlaylistPicker.jsx";
 import { ArtistMenu } from "./Overlays.jsx";
+import { unfollowArtist } from "../import/unfollow.js";
 import { CoverSheet, DescriptionField, DuplicateSheet, FolderSheet, ImportSheet, PlaylistToolbar, SortableHead, ToolsToggle, coverCandidates } from "./PlaylistTools.jsx";
 import { cycleSort, filterRows, foldersOf, libraryOrder, mosaicSources, sortRows, withOrder } from "./libraryView.js";
 import { duplicatesIn } from "./playlists.js";
@@ -41,6 +42,7 @@ import { queueStore } from "../download/queueStore.js";
 import { nudge } from "../shared/nudge.js";
 import { trackSpec } from "../download/albumText.js";
 import { resultOf } from "../player/savedTrack.js";
+import { IMPORT_LIST_NOTE } from "./offline.js";
 import { formatForQuality, readDownloadQuality } from "../settings/downloadPrefs.js";
 import "../shared/sheet.css";
 import "./libraryTools.css";
@@ -628,6 +630,9 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
         )}
         {loadingTracks && skeleton(pendingRows)}
       </div>
+      {isList && shownRows.some((r) => r.song?.imp) && (
+        <p className="lcap">{IMPORT_LIST_NOTE}</p>
+      )}
     </>
   );
 
@@ -677,6 +682,11 @@ export default memo(function DetailPage({ view, index, byKey, savedById, lists, 
       anchor={stackTop.anchor}
       onClose={nav.back}
       onPhoto={() => ctx.replaceArt(view.id, "artist", name, stackTop.anchor, name)}
+      onUnfollow={d.followed && (() => {
+        /* Sin canciones suyas la ficha deja de existir: se cierra con el menu. */
+        nav.pop(rows.length ? 1 : 2);
+        unfollowArtist(d.followed, ctx.show);
+      })}
     />
   );
 

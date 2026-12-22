@@ -51,9 +51,31 @@ const ITUNES_EXTRA = {
 /* La pista lleva un resultado con la forma de uno de Buscar: con el se
    descarga (en el backend la fuente de YouTube es "ytdlp", no "youtube"), se
    enlazan artista y album en "Ahora suena" y songIdOf vuelve al mismo id. */
+/* Una canción importada (T115) aún sin fuente: «imp:<hash>». Con fuente
+   (`imp.stream` = "yt:<id>") suena como una de YouTube pero conserva su id,
+   porque las listas la nombran así. Sin encontrar (`imp.src` "none") no suena. */
+export const isImported = (song) => typeof song?.id === "string" && song.id.startsWith("imp:");
+const importedVideo = (song) => {
+  const s = song?.imp?.stream;
+  return typeof s === "string" && s.startsWith("yt:") ? s.slice(3) : null;
+};
+export const importMissing = (song) => isImported(song) && !importedVideo(song) && song.imp?.src === "none";
+
 export function resultOf(song) {
-  const yt = song.id.startsWith("yt:");
-  const sourceId = String(song.source_id || song.id.slice(3));
+  if (isImported(song) && !importedVideo(song)) {
+    return {
+      source: "import",
+      source_id: song.id.slice(4),
+      title: song.title || "sin título",
+      artist: song.artist || UNKNOWN,
+      album: song.album || null,
+      duration_s: song.duration ?? null,
+      artwork_url: song.artwork_url || null,
+      extra: { needs_resolve: true },
+    };
+  }
+  const yt = song.id.startsWith("yt:") || isImported(song);
+  const sourceId = String(importedVideo(song) || song.source_id || song.id.slice(3));
   const extra = {};
   for (const [from, to] of Object.entries(ITUNES_EXTRA)) {
     if (song.itunes?.[from] != null) extra[to] = song.itunes[from];
@@ -104,6 +126,27 @@ export function savedTrack(song, byKey = null) {
     };
   }
 
+  if (isImported(song)) {
+    const video = importedVideo(song);
+    if (!video && song.imp?.src === "none") return null;
+    const url = video ? WATCH(video) : null;
+    return {
+      key: url ? streamKey(url) : `import:${song.id.slice(4)}`,
+      src: withStreamQuality(url
+        ? `${API}/stream?url=${encodeURIComponent(url)}`
+        : `${API}/import/stream/${song.id.slice(4)}`),
+      title,
+      label: title,
+      meta,
+      duration: song.duration ?? null,
+      artwork: song.artwork_url || null,
+      kind: "stream",
+      sid: song.id,
+      artist,
+      result: resultOf(song),
+      song,
+    };
+  }
   if (song.id.startsWith("yt:")) {
     const url = WATCH(sourceId);
     return {
@@ -145,10 +188,11 @@ export function savedTrack(song, byKey = null) {
    ids guardados se convierten en pistas reproducibles. */
 export function tracksFor(entries, byKey, savedById, keyUrlFn = keyUrl) {
   return (entries || []).filter((e) => e && e.kind !== "video").map((e) => {
+    if (e.sid?.startsWith("imp:")) return savedTrack(e.song || savedById?.get?.(e.sid), byKey);
     if (e.sid) {
       const track = savedTrack(e.song || savedById?.get?.(e.sid), byKey);
       if (track) return track;
     }
     return toTrack(e, keyUrlFn);
-  });
+  }).filter(Boolean);
 }

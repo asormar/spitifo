@@ -24,6 +24,7 @@ import { useListen } from "./ListenProvider.jsx";
 import { useSaveTarget } from "./saveSong.js";
 import ArtSheet from "./ArtSheet.jsx";
 import { songTarget } from "./artLogic.js";
+import { UNFOLLOW_TEXT } from "../import/unfollow.js";
 import { useNav } from "../app/useNav.js";
 import { pageOf, popThroughPage } from "../app/navigation.js";
 import { ITEMS } from "../app/Nav.jsx";
@@ -65,6 +66,8 @@ const ALBUM_GROUPS = [
 const ARTIST_ITEMS = [
   ["photo", "UploadSimple", "Cambiar foto"],
 ];
+
+const UNFOLLOW_ITEM = ["unfollow", "UserMinus", UNFOLLOW_TEXT];
 
 const LIST_ITEMS = [
   ["rename", "PencilSimple", "Renombrar"],
@@ -113,12 +116,13 @@ export function AlbumMenu({ name, anchor, onClose, onPick, onPhoto }) {
   );
 }
 
-/* El artista solo necesita «Cambiar foto»: el play va en la fila, no aquí. */
-export function ArtistMenu({ name, anchor, onClose, onPhoto }) {
+/* El artista solo necesita «Cambiar foto» y, si se sigue, dejar de seguirlo:
+   el play va en la fila, no aquí. */
+export function ArtistMenu({ name, anchor, onClose, onPhoto, onUnfollow }) {
   return (
     <Popover anchor={anchor} onClose={onClose} width={232}>
-      <FlatMenu items={ARTIST_ITEMS} label={name}
-        onPick={(kind) => (kind === "photo" ? onPhoto?.() : null)} />
+      <FlatMenu items={onUnfollow ? [...ARTIST_ITEMS, UNFOLLOW_ITEM] : ARTIST_ITEMS} label={name}
+        onPick={(kind) => (kind === "photo" ? onPhoto?.() : onUnfollow?.())} />
     </Popover>
   );
 }

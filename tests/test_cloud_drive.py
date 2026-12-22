@@ -279,3 +279,56 @@ def test_upload_ranges_cubre_todo_el_archivo():
 def test_upload_ranges_chunk_invalido():
     with pytest.raises(ValueError):
         upload_ranges(10, 0)
+
+
+# ------------------------------------------- archivos chicos de mas de 5 MB
+def test_un_archivo_chico_de_mas_de_5mb_sube_resumable_al_crear_y_al_reemplazar(tmp_path):
+    """El libro de guardadas con miles de canciones importadas pasa de 5 MB:
+    `uploadType=media` y `multipart` solo valen hasta ahi (Drive)."""
+    from backend.app.cloud.drive import MULTIPART_LIMIT
+    fake = FakeDrive()
+    storage = _storage(fake, tmp_path, cache=None)
+    big1 = os.urandom(MULTIPART_LIMIT + 1234)
+    ref = storage._store_small("library-devA.json", big1)
+    assert fake.resumable_sessions == 1                       # crear
+    assert storage._read_file(ref) == big1
+    big2 = os.urandom(MULTIPART_LIMIT * 2 + 7)
+    assert storage._store_small("library-devA.json", big2, ref) == ref
+    assert fake.resumable_sessions == 2                       # reemplazar
+    assert storage._read_file(ref) == big2
+
+
+def test_un_archivo_chico_de_hasta_5mb_sigue_siendo_una_sola_peticion(tmp_path):
+    from backend.app.cloud.drive import MULTIPART_LIMIT
+    fake = FakeDrive()
+    storage = _storage(fake, tmp_path, cache=None)
+    ref = storage._store_small("library-devA.json", b"a" * MULTIPART_LIMIT)
+    storage._store_small("library-devA.json", b"b" * 10, ref)
+    assert fake.resumable_sessions == 0
+    assert storage._read_file(ref) == b"b" * 10
+
+
+def test_load_own_saved_solo_trae_el_archivo_propio(tmp_path):
+    """Con nube `load_saved` mezcla los dispositivos; el trabajo ajeno no se
+    puede guardar, asi que quien completa mira solo lo propio."""
+    import time
+    from backend.app.saved import SavedBook, SavedSong
+    fake = FakeDrive()
+    a = _storage(fake, tmp_path, "devA", cache=None)
+    b = _storage(fake, tmp_path, "devB", cache=None)
+
+    def song(sid):
+        now = time.time()
+        return SavedSong(id=sid, title="T", artist="A", album=None, duration=None,
+                         artwork_url=None, source="import", source_id=sid[4:], itunes={},
+                         file_key=None, added_at=now, updated_at=now,
+                         imp={"batch": "b1", "svc": "spotify", "meta": "pending",
+                              "src": "pending"})
+
+    a.save_saved(lambda bk: bk.upsert(song("imp:" + "a" * 20)))
+    b.save_saved(lambda bk: bk.upsert(song("imp:" + "b" * 20)))
+    b.load_saved(force=True)
+    assert set(b.load_saved().songs) == {"imp:" + "a" * 20, "imp:" + "b" * 20}
+    assert set(b.load_own_saved().songs) == {"imp:" + "b" * 20}
+    assert isinstance(b.load_own_saved(), SavedBook)
+    assert b.costly_writes is True

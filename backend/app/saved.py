@@ -10,6 +10,12 @@ La identidad es estable y NO es una URL: las URLs de streaming vencen. `id` es
 `yt:<videoId>` (YouTube) o `ia:<identifier>/<archivo>` (Internet Archive: un
 item puede traer un disco entero, asi que el archivo es parte de la identidad).
 
+Una cancion traida de otra app (T115) entra al momento, antes de saber donde
+escucharla: su id es `imp:<hash>` (servicio, artista, titulo y album) y NO
+cambia cuando se resuelve. Lo que se va sabiendo vive en `imp`: el lote que la
+trajo, el estado del completado de datos y la fuente para escuchar (`stream`,
+un id `yt:`). Asi las listas la nombran siempre igual.
+
 Modulo NEUTRAL y sin I/O: no importa starlette ni uvicorn, y no toca el disco ni
 la nube. Los adapters de `storage` son quienes persisten el `SavedBook`.
 """
@@ -28,7 +34,8 @@ VERSION = 1
 #: Fuentes admitidas y su prefijo de id.
 SOURCE_YOUTUBE = "youtube"
 SOURCE_ARCHIVE = "archive"
-_PREFIXES = {SOURCE_YOUTUBE: "yt:", SOURCE_ARCHIVE: "ia:"}
+SOURCE_IMPORT = "import"
+_PREFIXES = {SOURCE_YOUTUBE: "yt:", SOURCE_ARCHIVE: "ia:", SOURCE_IMPORT: "imp:"}
 
 #: Limites de la API y del archivo. Un libro enorme no entra en un archivo
 #: chico de nube.
@@ -36,7 +43,10 @@ MAX_TITLE_LEN = 300
 MAX_ARTIST_LEN = 300
 MAX_ALBUM_LEN = 300
 MAX_URL_LEN = 2000
-MAX_SONGS = 500
+#: Canciones por request de la API (guardar o quitar). Una importacion grande
+#: entra por su propia ruta, pero borrar o guardar muchas a la vez tambien
+#: tiene que caber. El libro en si no tiene tope.
+MAX_SONGS = 20000
 
 #: Un videoId de YouTube son 11 caracteres ASCII seguro. En Internet Archive va
 #: `<identifier>/<archivo>`: el identifier admite puntos, guiones y guiones
@@ -45,6 +55,8 @@ MAX_SONGS = 500
 #: ser un id.
 _YT_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
 _IA_RE = re.compile(r"^[A-Za-z0-9._-]{1,100}/[^:?#\\\x00-\x1f]{1,500}$")
+#: Hash de una cancion importada (`importers.import_song_hash`).
+_IMP_RE = re.compile(r"^[0-9a-f]{20}$")
 
 
 def _ia_ok(raw: str) -> bool:
@@ -80,6 +92,8 @@ class SavedSong:
     added_at: float
     updated_at: float
     deleted: bool = False
+    #: Solo en canciones importadas (`imp:`). Ver `_valid_imp`.
+    imp: dict | None = None
 
 
 def _split_song_id(song_id_value: str) -> tuple[str, str]:
@@ -89,7 +103,12 @@ def _split_song_id(song_id_value: str) -> tuple[str, str]:
     for source, prefix in _PREFIXES.items():
         if song_id_value.startswith(prefix):
             raw = song_id_value[len(prefix):]
-            ok = _YT_RE.match(raw) if source == SOURCE_YOUTUBE else _ia_ok(raw)
+            if source == SOURCE_YOUTUBE:
+                ok = _YT_RE.match(raw)
+            elif source == SOURCE_IMPORT:
+                ok = _IMP_RE.match(raw)
+            else:
+                ok = _ia_ok(raw)
             if not ok:
                 raise ValueError("id de cancion invalido")
             return source, raw
@@ -173,6 +192,89 @@ def _valid_itunes(raw: object) -> dict:
     return out
 
 
+#: Estados del completado de datos (Deezer) y de la fuente para escuchar.
+IMP_META = frozenset({"pending", "ok", "doubt", "none"})
+IMP_SRC = frozenset({"pending", "ok", "none"})
+_BATCH_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_IMP_TEXT = ("title", "artist", "album")
+
+
+def _imp_texts(raw: object, keys: tuple[str, ...]) -> dict:
+    if not isinstance(raw, dict):
+        raise ValueError("imp tiene que ser un objeto")
+    out: dict = {}
+    for key in keys:
+        value = raw.get(key)
+        if value is None:
+            continue
+        if not isinstance(value, str) or len(value) > MAX_TITLE_LEN:
+            raise ValueError("texto de imp invalido")
+        out[key] = value
+    return out
+
+
+def _valid_imp(raw: object) -> dict | None:
+    """Valida `imp` de una cancion importada. Solo claves conocidas.
+
+    - `batch`: lote que la trajo. Se quita cuando el usuario la toca: borrar
+      el lote ya no se la lleva.
+    - `meta`: completado de datos (`pending`, `ok`, `doubt`, `none`).
+    - `src`: fuente para escuchar (`pending`, `ok`, `none`).
+    - `stream`: id `yt:` donde suena, cuando ya se sabe.
+    - `orig`: titulo, artista y album del archivo, si el completado los cambio.
+    - `cand`: la propuesta de «¿Es esta?» (titulo, artista, album, duracion y
+      carátula).
+    - `isrc`: si el archivo lo traia.
+    """
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise ValueError("imp tiene que ser un objeto")
+    out: dict = {}
+    batch = raw.get("batch")
+    if batch is not None:
+        if not isinstance(batch, str) or not _BATCH_RE.match(batch):
+            raise ValueError("lote de importacion invalido")
+        out["batch"] = batch
+    meta = raw.get("meta", "pending")
+    src = raw.get("src", "pending")
+    if meta not in IMP_META or src not in IMP_SRC:
+        raise ValueError("estado de importacion invalido")
+    out["meta"], out["src"] = meta, src
+    stream = raw.get("stream")
+    if stream is not None:
+        if not isinstance(stream, str) or not stream.startswith("yt:") \
+                or not _YT_RE.match(stream[3:]):
+            raise ValueError("fuente de importacion invalida")
+        out["stream"] = stream
+    if raw.get("orig") is not None:
+        out["orig"] = _imp_texts(raw["orig"], _IMP_TEXT)
+    if raw.get("cand") is not None:
+        cand = _imp_texts(raw["cand"], _IMP_TEXT)
+        art = raw["cand"].get("artwork_url")
+        if art is not None:
+            if not isinstance(art, str) or len(art) > MAX_URL_LEN:
+                raise ValueError("caratula de imp invalida")
+            cand["artwork_url"] = art
+        dur = raw["cand"].get("duration")
+        if dur is not None:
+            if not _is_number(dur):
+                raise ValueError("duracion de imp invalida")
+            cand["duration"] = float(dur)
+        out["cand"] = cand
+    isrc = raw.get("isrc")
+    if isrc is not None:
+        if not isinstance(isrc, str) or not re.match(r"^[A-Z0-9]{12,13}$", isrc):
+            raise ValueError("isrc invalido")
+        out["isrc"] = isrc
+    svc = raw.get("svc")
+    if svc is not None:
+        if svc not in ("spotify", "youtube", "apple", "other"):
+            raise ValueError("servicio de importacion invalido")
+        out["svc"] = svc
+    return out
+
+
 def _clean_song(raw: object, *, stored: bool) -> dict:
     """Valida un registro y devuelve sus campos limpios.
 
@@ -218,6 +320,7 @@ def _clean_song(raw: object, *, stored: bool) -> dict:
         "duration": float(duration) if duration is not None else None,
         "artwork_url": artwork, "source": source, "source_id": source_id,
         "itunes": _valid_itunes(raw.get("itunes")), "file_key": file_key,
+        "imp": _valid_imp(raw.get("imp")) if source == SOURCE_IMPORT else None,
     }
     if stored:
         added_at, updated_at = raw.get("added_at"), raw.get("updated_at")
@@ -240,6 +343,14 @@ def _song_from_dict(raw: object) -> SavedSong | None:
         return None
 
 
+def _song_to_dict(song: SavedSong) -> dict:
+    """Dict de una cancion. Sin `imp`, los MISMOS bytes que antes de T115."""
+    out = asdict(song)
+    if out.get("imp") is None:
+        out.pop("imp", None)
+    return out
+
+
 @dataclass
 class SavedBook:
     """Todas las canciones guardadas de UN dispositivo. `songs` va por id."""
@@ -251,7 +362,7 @@ class SavedBook:
         """JSON UTF-8 con claves ordenadas: bytes ESTABLES para comparar."""
         payload = {
             "version": self.version,
-            "songs": [asdict(self.songs[k]) for k in sorted(self.songs)],
+            "songs": [_song_to_dict(self.songs[k]) for k in sorted(self.songs)],
         }
         return json.dumps(payload, sort_keys=True,
                           ensure_ascii=False).encode("utf-8")
