@@ -21,6 +21,9 @@ import * as savedModule from "../listen/saved.js";
 
 const POLL_MS = 1500;
 const SOURCES_POLL_MS = 6000;
+/* Sin red el buscador espera hasta 5 min: se sigue preguntando despacio para
+   enterarse cuando vuelva y pintar las fuentes que encuentre. */
+const OFFLINE_POLL_MS = 60000;
 /* Tras recargar por un reinicio, una pregunta más para ver si hay trabajo. */
 const SETTLE_MS = 2500;
 const EMPTY = { ready: false, batches: [], artists: [], running: false, sources: false, offline: false, rev: -1, epoch: null };
@@ -98,7 +101,8 @@ export function createImports({ fetchFn = (...a) => fetch(...a), store = null, t
   let settle = false;
   const schedule = () => {
     timers.clearTimeout(timer);
-    const wait = state.running ? POLL_MS : settle ? SETTLE_MS : state.sources ? SOURCES_POLL_MS : 0;
+    const wait = state.running ? POLL_MS : settle ? SETTLE_MS : state.sources ? SOURCES_POLL_MS
+      : state.offline ? OFFLINE_POLL_MS : 0;
     settle = false;
     timer = wait ? timers.setTimeout(refresh, wait) : null;
   };
