@@ -51,8 +51,27 @@ DEEZER_CONCURRENCY = 8
 #: Fuentes (YouTube) que se buscan a la vez en segundo plano.
 SOURCE_CONCURRENCY = 2
 #: Cada cuanto se escriben los resultados acumulados (una escritura del libro).
+#: Con nube cada escritura sube el libro ENTERO (unos 13 MB con 20.000
+#: canciones): se agrupa mas. Al terminar o pausar se escribe todo, sin esperar.
 FLUSH_EVERY_S = 3.0
-FLUSH_EVERY_N = 150
+FLUSH_EVERY_CLOUD_S = 30.0
+#: Tope de resultados sin escribir (solo memoria), pase lo que pase.
+FLUSH_EVERY_N = 2000
+#: Espera creciente cuando falla la red, Deezer o YouTube: la primera y el tope.
+BACKOFF_FIRST_S = 10.0
+BACKOFF_MAX_S = 300.0
+SRC_BACKOFF_FIRST_S = 15.0
+#: Una cancion que falla por algo que no es de red se deja «sin datos» tras
+#: estos intentos, para que no bloquee a las demas.
+MAX_SONG_FAILS = 3
+#: Una busqueda sin coincidencia en Deezer vale esto (despues se vuelve a buscar).
+NONE_TTL_S = 7 * 24 * 3600
+#: Pausa entre tandas de fuentes: sin prisa (no compite con la cancion que
+#: suena) y mas corta si es lo que el usuario tiene a la vista.
+SRC_PAUSE_S = 1.5
+SRC_PAUSE_PRIORITY_S = 0.5
+#: Una fuente de fondo no se reintenta antes de esto si nada cambio.
+SRC_COOLDOWN_S = 60.0
 #: Sesiones de lectura vivas a la vez y cuanto duran.
 SESSION_TTL_S = 30 * 60
 MAX_SESSIONS = 4
@@ -68,7 +87,17 @@ OEMBED = "https://www.youtube.com/oembed"
 
 
 class Offline(Exception):
-    """Sin red: el completado se para y sigue solo al volver."""
+    """Sin red (o un corte pasajero del servicio): el completado se para, espera
+    cada vez mas y sigue solo al volver."""
+
+
+class Busy(Offline):
+    """Deezer o YouTube respondieron con un limite o un error: reintentable."""
+
+
+class SourceUnavailable(Offline):
+    """No se pudo buscar donde escuchar ahora (YouTube apagado u ocupado, el
+    cortacircuitos abierto). No es «no encontrada»: se reintenta mas tarde."""
 
 
 # ----------------------------------------------------------------- archivos
@@ -350,6 +379,11 @@ def commit(session: _Session, storage, *, likes: bool, lists: list[int] | None,
     list_ids = [[plan.resolve(t) for t in lst.tracks] for lst in picked_lists]
     wanted = set(like_ids) | {sid for ids in list_ids for sid in ids}
     new = [(sid, t) for sid, t in plan.new.items() if sid in wanted][:im.MAX_TRACKS]
+    # Pasado el tope, las canciones que no entran no existen: las listas y los
+    # «me gusta» solo apuntan a las que SI estan (o ya estaban en la biblioteca).
+    kept = {sid for sid, _ in new} | plan.in_library
+    like_ids = [sid for sid in like_ids if sid in kept]
+    list_ids = [[sid for sid in ids if sid in kept] for ids in list_ids]
     if not new and not picked_lists and not album_pairs and not artist_names:
         raise im.ImportFileError("nada")
 
@@ -423,6 +457,9 @@ def delete_batch(batch_id: str, storage, drop_playlist_keys) -> dict:
     rec = next((b for b in batches if b.get("id") == batch_id), None)
     if rec is None:
         raise KeyError(batch_id)
+    # Desde ya, nada suyo que espere en el trabajador se escribe (un album que
+    # se esta expandiendo dejaria canciones sin lote que las borre).
+    WORKER.discard_batch(batch_id)
     now = time.time()
     created = {p["id"]: p.get("updated_at", 0) for p in rec.get("playlists") or []
                if isinstance(p, dict) and isinstance(p.get("id"), str)}
@@ -518,19 +555,32 @@ class RateLimiter:
 
 
 async def _http_get_json(url: str, params: dict | None = None) -> dict:
-    """GET con httpx. `Offline` si no hay red; `ValueError` si no es JSON."""
+    """GET con httpx.
+
+    - `Offline` ante cualquier fallo de red o de protocolo (`httpx.HTTPError`).
+    - Un limite, un error del servidor o un cuerpo que no es JSON (un portal
+      cautivo, una pagina de error) son un fallo pasajero: `{"error": ...}`,
+      que quien llama reintenta.
+    - Cualquier otro 4xx (oEmbed responde 401 a un video sin insercion o 403 a
+      uno privado) y un 404 son «no hay nada»: `{}`. Un 403 de Deezer, en
+      cambio, es un bloqueo pasajero.
+    """
     import httpx
     client = _client()
     try:
         r = await client.get(url, params=params)
-    except (httpx.ConnectError, httpx.ConnectTimeout, httpx.ReadTimeout,
-            httpx.NetworkError) as exc:
+    except httpx.HTTPError as exc:
         raise Offline(str(exc)) from exc
-    if r.status_code in (403, 429) or r.status_code >= 500:
+    if r.status_code == 429 or r.status_code >= 500 or (
+            r.status_code == 403 and url.startswith(DEEZER_API)):
         return {"error": {"code": 4, "status": r.status_code}}
-    if r.status_code == 404:
+    if r.status_code >= 400:
         return {}
-    return r.json()
+    try:
+        data = r.json()
+    except ValueError:
+        return {"error": {"code": 4, "status": r.status_code}}
+    return data if isinstance(data, dict) else {}
 
 
 _CLIENT = None
@@ -598,10 +648,12 @@ def score(title: str, artist: str, duration: float | None, cand: dict) -> tuple[
 class Deezer:
     """Busca datos y caratula. Comparte limitador, concurrencia y cache."""
 
-    def __init__(self) -> None:
+    def __init__(self, clock: Callable[[], float] = time.time) -> None:
         self.limiter = RateLimiter(DEEZER_MAX_PER_WINDOW, DEEZER_WINDOW_S)
         self.sem = asyncio.Semaphore(DEEZER_CONCURRENCY)
-        self.cache: "OrderedDict[str, dict | None]" = OrderedDict()
+        self.clock = clock
+        #: Candidato (dict) o «sin coincidencia» (`{"none_at": epoch}`, caduca).
+        self.cache: "OrderedDict[str, dict]" = OrderedDict()
         self._loaded = False
         self._dirty = False
 
@@ -615,7 +667,9 @@ class Deezer:
         raw = _read_json(self._cache_path(), {})
         if isinstance(raw, dict):
             for k, v in list(raw.items())[-MAX_CACHE:]:
-                if isinstance(k, str) and (v is None or isinstance(v, dict)):
+                # Un `null` (el formato anterior) no se sabe si era «no hay» o
+                # un corte de Deezer: se vuelve a buscar.
+                if isinstance(k, str) and isinstance(v, dict):
                     self.cache[k] = v
 
     def save_cache(self) -> None:
@@ -628,14 +682,21 @@ class Deezer:
             log.warning("no se pudo guardar la cache de Deezer: %s", exc)
 
     def _remember(self, key: str, value: dict | None) -> None:
-        self.cache[key] = value
+        """Guarda un resultado DEFINITIVO. Un fallo de red o un limite no se
+        guarda (levanta antes): «sin coincidencia» es `None` y caduca."""
+        self.cache[key] = value if value is not None else {"none_at": self.clock()}
         self.cache.move_to_end(key)
         while len(self.cache) > MAX_CACHE:
             self.cache.popitem(last=False)
         self._dirty = True
 
     async def _get(self, path: str, params: dict | None = None) -> dict:
-        """Una peticion con limitador y reintentos ante el error de cuota."""
+        """Una peticion con limitador y reintentos ante el error de cuota.
+
+        `{}` es «no hay nada» (una respuesta valida sin datos). Si Deezer sigue
+        limitando o fallando tras los reintentos, levanta `Busy`: no es «sin
+        coincidencia» y no se guarda como tal.
+        """
         for attempt in range(5):
             await self.limiter.wait()
             async with self.sem:
@@ -647,16 +708,20 @@ class Deezer:
                     continue
                 return {}
             return data if isinstance(data, dict) else {}
-        return {}
+        raise Busy("Deezer limita o no responde")
 
     async def lookup(self, title: str, artist: str, *, isrc: str = "",
                      duration: float | None = None) -> tuple[str, dict | None]:
         """(`ok`|`doubt`|`none`, candidato). Usa la cache. `Offline` sin red."""
         self.load_cache()
         key = f"{im.norm_artist(artist)}|{im.norm_title(title)}|{isrc}"
-        if key in self.cache:
-            cand = self.cache[key]
-        else:
+        hit = self.cache.get(key)
+        if hit is not None and "none_at" in hit:
+            if self.clock() - float(hit.get("none_at") or 0) < NONE_TTL_S:
+                return "none", None
+            hit = None
+        cand = hit
+        if cand is None:
             cand = await self._search(title, artist, isrc, duration)
             self._remember(key, cand)
         if cand is None:
@@ -733,6 +798,8 @@ async def youtube_title(video_id: str) -> tuple[str, str] | None:
     """(titulo, canal) de un video, sin iniciar sesion (oEmbed)."""
     data = await HTTP_GET(OEMBED, {"url": f"https://www.youtube.com/watch?v={video_id}",
                                    "format": "json"})
+    if isinstance(data, dict) and data.get("error"):
+        raise Busy("YouTube no responde ahora")
     if not isinstance(data, dict) or not data.get("title"):
         return None
     return str(data["title"])[:300], str(data.get("author_name") or "")[:300]
@@ -742,11 +809,97 @@ async def youtube_title(video_id: str) -> tuple[str, str] | None:
 SourceFinder = Callable[[SavedSong, bool], Awaitable[str | None]]
 
 
+def _own_book(storage) -> SavedBook:
+    """Las guardadas que ESTE dispositivo puede escribir.
+
+    Con nube, `load_saved` es el merge de todos los dispositivos y `save_saved`
+    solo cambia el archivo propio: el trabajo (completar, buscar fuentes) se
+    elige del libro propio, o seria un bucle sobre lo que no se puede guardar.
+    """
+    fn = getattr(storage, "load_own_saved", None)
+    return fn() if fn else storage.load_saved()
+
+
+def _flush_interval(storage) -> float:
+    return FLUSH_EVERY_CLOUD_S if getattr(storage, "costly_writes", False) else FLUSH_EVERY_S
+
+
+class _Backoff:
+    """Espera creciente: `first`, el doble, el doble... hasta `BACKOFF_MAX_S`."""
+
+    def __init__(self, first: Callable[[], float]) -> None:
+        self._first = first
+        self.n = 0
+
+    def next(self) -> float:
+        delay = min(BACKOFF_MAX_S, self._first() * (2 ** self.n))
+        self.n = min(self.n + 1, 16)
+        return delay
+
+    def reset(self) -> None:
+        self.n = 0
+
+
+def _meta_apply(title: str, artist: str, state: str, cand: dict | None):
+    """Lo que el completado le hace a una cancion cuando se escriba."""
+    def apply(cur: SavedSong):
+        ci = dict(cur.imp or {})
+        if ci.get("meta") != "pending":
+            return None
+        base = replace(cur, title=cur.title or title, artist=cur.artist or artist)
+        if state == "ok" and cand:
+            orig = {"title": cur.title, "artist": cur.artist, "album": cur.album or ""}
+            ci["meta"] = "ok"
+            if (cand["title"], cand["artist"]) != (cur.title, cur.artist):
+                ci["orig"] = {k: v for k, v in orig.items() if v}
+            return replace(base, title=cand["title"], artist=cand["artist"],
+                           album=cand["album"] or cur.album,
+                           duration=cur.duration or cand["duration"],
+                           artwork_url=cand["artwork_url"] or cur.artwork_url,
+                           imp=ci)
+        if state == "doubt" and cand:
+            ci["meta"] = "doubt"
+            ci["cand"] = {k: cand[k] for k in ("title", "artist", "album",
+                                                "duration", "artwork_url")
+                          if cand.get(k) is not None}
+            return replace(base, imp=ci)
+        ci["meta"] = "none"
+        return replace(base, imp=ci)
+    return apply
+
+
+def _source_apply(found: str | None, *, require_pending: bool):
+    """El resultado de buscar donde escuchar: `yt:<id>` o «no encontrada»."""
+    def apply(cur: SavedSong):
+        if cur.deleted or not cur.imp or cur.imp.get("stream"):
+            return None
+        if require_pending and cur.imp.get("src") != "pending":
+            return None
+        ci = dict(cur.imp)
+        if found:
+            ci["src"], ci["stream"] = "ok", found
+        else:
+            ci["src"] = "none"
+        return replace(cur, imp=ci)
+    return apply
+
+
+def _heal_source(cur: SavedSong):
+    """Una con fuente pero con `src` sin cerrar: queda en `ok` (si no, el
+    trabajador la elegiria para siempre)."""
+    if cur.deleted or not cur.imp or not cur.imp.get("stream") or cur.imp.get("src") == "ok":
+        return None
+    return replace(cur, imp={**cur.imp, "src": "ok"})
+
+
 class Worker:
     """Completa datos y caratulas, expande albumes y prepara fuentes.
 
     Vive en el bucle del servidor. Los resultados se acumulan y se escriben
-    juntos (una escritura del libro cada pocos segundos, no una por cancion).
+    juntos (una escritura del libro cada pocos segundos, o cada ~30 con nube,
+    no una por cancion). Solo trabaja sobre lo que este dispositivo puede
+    guardar (`_own_book`). Cualquier fallo de red, de formato o de YouTube o
+    Deezer es pasajero: pausa con espera creciente y sigue; nunca cae.
     """
 
     def __init__(self) -> None:
@@ -759,12 +912,32 @@ class Worker:
         self.src_priority: "OrderedDict[str, None]" = OrderedDict()
         self.offline = False
         self.progress: dict[str, dict] = {}
+        #: Cambia en cada arranque del backend: el cliente lo compara para
+        #: saber que el `rev` que tenia ya no vale.
+        self.epoch = secrets.token_hex(6)
         self.rev = 0
         self.changed: "OrderedDict[str, int]" = OrderedDict()
+        self._lock = threading.Lock()
         self._pending: dict[str, Callable[[SavedSong], SavedSong | None]] = {}
+        self._pending_src: dict[str, Callable[[SavedSong], SavedSong | None]] = {}
         self._new_songs: list[SavedSong] = []
+        self._staged_albums: list[tuple[str, int, str]] = []
+        self._staged_keys: set[tuple[str, int]] = set()
+        #: Lotes borrados: nada de ellos se vuelve a escribir.
+        self._gone: set[str] = set()
+        self._fails: dict[str, int] = {}
         self._last_flush = time.monotonic()
         self._wake: asyncio.Event | None = None
+        self._retry_data: asyncio.Event | None = None
+        self._retry_src: asyncio.Event | None = None
+        self._flush_lock: asyncio.Lock | None = None
+        self._bo_data = _Backoff(lambda: BACKOFF_FIRST_S)
+        self._bo_src = _Backoff(lambda: SRC_BACKOFF_FIRST_S)
+        self._src_queue: deque = deque()
+        self._src_queue_at = float("-inf")
+        #: La cola trae a TODAS las candidatas (no quedan mas por armar).
+        self._src_queue_full = True
+        self._src_tried: dict[str, float] = {}
         self._resumed = False
         self._loop = None
         self.background_sources = True
@@ -772,29 +945,72 @@ class Worker:
         self._src_rest = True
 
     # -- estado ---------------------------------------------------------
+    def _signal(self, *events: "asyncio.Event | None") -> None:
+        """Despierta un evento del bucle, venga la llamada del hilo que venga."""
+        loop = self._loop
+        for ev in events:
+            if ev is None or loop is None:
+                continue
+            try:
+                if asyncio.get_running_loop() is loop:
+                    ev.set()
+                    continue
+            except RuntimeError:
+                pass
+            try:
+                loop.call_soon_threadsafe(ev.set)
+            except RuntimeError:  # bucle cerrado
+                pass
+
+    def _tick(self) -> int:
+        with self._lock:
+            self.rev += 1
+            return self.rev
+
     def added(self, batch: str, songs: int, albums: int) -> None:
         self.progress[batch] = {"total": songs, "done": 0, "albums": albums}
         self._src_rest = True
-        self.rev += 1
+        self._bo_data.reset()
+        self._bo_src.reset()
+        self._tick()
+        self._signal(self._retry_data, self._retry_src)
+
+    def discard_batch(self, batch: str) -> None:
+        """Se esta borrando un lote: nada de lo que espera escribirse suyo se
+        escribe (una expansion de album a medias lo dejaria huerfano)."""
+        self._gone.add(batch)
+        self._new_songs = [s for s in self._new_songs
+                           if (s.imp or {}).get("batch") != batch]
+        self._staged_albums = [a for a in self._staged_albums if a[0] != batch]
+        self._staged_keys = {k for k in self._staged_keys if k[0] != batch}
 
     def forget(self, batch: str) -> None:
+        self.discard_batch(batch)
         self.progress.pop(batch, None)
-        self.rev += 1
+        self._tick()
 
     def _bump(self, sid: str) -> None:
-        self.rev += 1
-        self.changed[sid] = self.rev
-        self.changed.move_to_end(sid)
-        while len(self.changed) > 5000:
-            self.changed.popitem(last=False)
+        with self._lock:
+            self.rev += 1
+            self.changed[sid] = self.rev
+            self.changed.move_to_end(sid)
+            while len(self.changed) > 5000:
+                self.changed.popitem(last=False)
 
-    def changed_since(self, rev: int) -> list[str] | None:
-        """Ids cambiados despues de `rev`, o None si hay que recargar todo."""
-        if rev >= self.rev:
-            return []
-        if self.changed and rev < next(iter(self.changed.values())) - 1:
-            return None
-        return [sid for sid, r in self.changed.items() if r > rev]
+    def changed_since(self, rev: int, epoch: str | None = None) -> list[str] | None:
+        """Ids cambiados despues de `rev`, o None si hay que recargar todo.
+
+        Hay que recargar si el cliente habla de otro arranque del backend
+        (`epoch`) o de un `rev` que este no ha llegado a tener (se reinicio).
+        """
+        with self._lock:
+            if (epoch is not None and epoch != self.epoch) or rev > self.rev:
+                return None
+            if rev == self.rev:
+                return []
+            if self.changed and rev < next(iter(self.changed.values())) - 1:
+                return None
+            return [sid for sid, r in self.changed.items() if r > rev]
 
     def prioritize(self, ids: list[str], *, sources: bool) -> None:
         for sid in reversed(ids):
@@ -807,8 +1023,7 @@ class Worker:
             self.priority.popitem()
         while len(self.src_priority) > 500:
             self.src_priority.popitem()
-        if self._wake:
-            self._wake.set()
+        self._signal(self._wake)
 
     # -- arranque -------------------------------------------------------
     def ensure(self, storage_fn, find_source: SourceFinder | None = None) -> None:
@@ -826,6 +1041,9 @@ class Worker:
             if old is not None:
                 self.deezer.cache, self.deezer._loaded = old.cache, old._loaded
             self._wake = asyncio.Event()
+            self._retry_data = asyncio.Event()
+            self._retry_src = asyncio.Event()
+            self._flush_lock = asyncio.Lock()
             self.task = self.src_task = None
         if self.task is None or self.task.done():
             self.task = loop.create_task(self._run())
@@ -833,11 +1051,35 @@ class Worker:
             self.src_task = loop.create_task(self._run_sources())
 
     def kick(self) -> None:
-        if self._wake:
-            self._wake.set()
+        self._signal(self._wake)
+
+    def poke_sources(self) -> None:
+        """Algo cambio (se pidio buscar otra vez): se acaba la espera."""
+        self._src_rest = True
+        self._src_tried.clear()
+        self._src_queue_at = float("-inf")
+        self._bo_src.reset()
+        self._signal(self._retry_src)
 
     def running(self) -> bool:
         return any(p["done"] < p["total"] or p.get("albums") for p in self.progress.values())
+
+    def sources_pending(self) -> bool:
+        """Hay fuentes por buscar o por escribir: el cliente sigue atento."""
+        return self.find_source is not None and (
+            bool(self.src_priority) or bool(self._pending_src)
+            or (self.background_sources and self._src_rest))
+
+    async def _nap(self, delay: float, ev: "asyncio.Event | None") -> None:
+        """Espera `delay` s, o menos si `ev` se activa (el usuario hizo algo)."""
+        if ev is None:
+            await asyncio.sleep(delay)
+            return
+        ev.clear()
+        try:
+            await asyncio.wait_for(ev.wait(), delay)
+        except asyncio.TimeoutError:
+            pass
 
     # -- bucle de datos -------------------------------------------------
     def _resume(self, book: SavedBook) -> None:
@@ -848,7 +1090,7 @@ class Worker:
         counts: dict[str, list[int]] = {}
         for s in book.songs.values():
             b = (s.imp or {}).get("batch")
-            if s.deleted or not b:
+            if s.deleted or not b or b in self._gone:
                 continue
             c = counts.setdefault(b, [0, 0])
             c[0] += 1
@@ -882,36 +1124,75 @@ class Worker:
     async def _run(self) -> None:
         try:
             while True:
-                storage = self.storage_fn()
-                book = await asyncio.to_thread(storage.load_saved)
-                self._resume(book)
-                todo = self._todo(book, DEEZER_CONCURRENCY * 4)
-                albums_done = await self._albums(storage)
-                if not todo and not albums_done:
-                    await self._flush(storage, force=True)
-                    for p in self.progress.values():
-                        p["done"] = p["total"]
-                    if self._wake is None:
-                        return
-                    self._wake.clear()
-                    try:
-                        await asyncio.wait_for(self._wake.wait(), 30)
-                    except asyncio.TimeoutError:
-                        pass
-                    continue
+                storage = None
                 try:
-                    await asyncio.gather(*(self._complete(s) for s in todo))
+                    storage = self.storage_fn()
+                    book = await asyncio.to_thread(_own_book, storage)
+                    self._resume(book)
+                    todo = self._todo(book, DEEZER_CONCURRENCY * 4)
+                    albums_done = await self._albums(storage)
+                    if not todo and not albums_done:
+                        await self._flush(storage, force=True)
+                        for p in self.progress.values():
+                            p["done"] = p["total"]
+                        self.offline = False
+                        self._bo_data.reset()
+                        if self._wake is None:
+                            return
+                        self._wake.clear()
+                        try:
+                            await asyncio.wait_for(self._wake.wait(), 30)
+                        except asyncio.TimeoutError:
+                            pass
+                        continue
+                    results = await asyncio.gather(
+                        *(self._complete(s) for s in todo), return_exceptions=True)
+                    self._digest(todo, results)
                     self.offline = False
-                except Offline:
-                    self.offline = True
-                    await self._flush(storage, force=True)
-                    await asyncio.sleep(10)
-                    continue
-                await self._flush(storage)
+                    self._bo_data.reset()
+                    await self._flush(storage)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    await self._pause(storage, exc)
         except asyncio.CancelledError:
             raise
-        except Exception:
-            log.exception("el completado de importaciones fallo")
+
+    def _digest(self, todo: list[SavedSong], results: list) -> None:
+        """Mira lo que dio cada cancion. Si algo fallo, levanta el primer error
+        (el bucle se pausa); una cancion que falla mientras las demas salen
+        bien, o por algo que no es de red, se cuenta y se deja «sin datos» al
+        tercer intento, para que no bloquee a las demas."""
+        failed = [(s, r) for s, r in zip(todo, results) if isinstance(r, BaseException)]
+        for s, r in zip(todo, results):
+            if not isinstance(r, BaseException):
+                self._fails.pop(s.id, None)
+        if not failed:
+            return
+        worked = len(results) > len(failed)
+        for s, r in failed:
+            if worked or not isinstance(r, Offline):
+                n = self._fails[s.id] = self._fails.get(s.id, 0) + 1
+                if n >= MAX_SONG_FAILS:
+                    log.warning("no se pudo completar %s (%s): se deja sin datos", s.id, r)
+                    self._fails.pop(s.id, None)
+                    self._pending[s.id] = _meta_apply("", "", "none", None)
+        raise failed[0][1]
+
+    async def _pause(self, storage, exc: Exception) -> None:
+        """Un fallo pasajero: se escribe lo que haya y se espera cada vez mas."""
+        if isinstance(exc, Offline):
+            self.offline = True
+            log.info("el completado de importaciones espera: %s", exc)
+        else:
+            log.warning("el completado de importaciones fallo, se reintenta: %r", exc,
+                        exc_info=exc)
+        if storage is not None:
+            try:
+                await self._flush(storage, force=True)
+            except Exception as err:
+                log.debug("no se pudo escribir al pausar: %s", err)
+        await self._nap(self._bo_data.next(), self._retry_data)
 
     async def _complete(self, song: SavedSong) -> None:
         imp = song.imp or {}
@@ -930,57 +1211,28 @@ class Worker:
         if title:
             state, cand = await self.deezer.lookup(
                 title, artist, isrc=imp.get("isrc", ""), duration=song.duration)
-
-        def apply(cur: SavedSong, title=title, artist=artist, state=state, cand=cand):
-            ci = dict(cur.imp or {})
-            if ci.get("meta") != "pending":
-                return None
-            base = replace(cur, title=cur.title or title, artist=cur.artist or artist)
-            if state == "ok" and cand:
-                orig = {"title": cur.title, "artist": cur.artist, "album": cur.album or ""}
-                ci["meta"] = "ok"
-                if (cand["title"], cand["artist"]) != (cur.title, cur.artist):
-                    ci["orig"] = {k: v for k, v in orig.items() if v}
-                return replace(base, title=cand["title"], artist=cand["artist"],
-                               album=cand["album"] or cur.album,
-                               duration=cur.duration or cand["duration"],
-                               artwork_url=cand["artwork_url"] or cur.artwork_url,
-                               imp=ci)
-            if state == "doubt" and cand:
-                ci["meta"] = "doubt"
-                ci["cand"] = {k: cand[k] for k in ("title", "artist", "album",
-                                                    "duration", "artwork_url")
-                              if cand.get(k) is not None}
-                return replace(base, imp=ci)
-            ci["meta"] = "none"
-            return replace(base, imp=ci)
-
-        self._pending[song.id] = apply
+        self._pending[song.id] = _meta_apply(title, artist, state, cand)
 
     async def _albums(self, storage) -> bool:
-        """Expande UN album pendiente de algun lote. True si hizo algo."""
-        for rec in REGISTRY.load():
-            for i, al in enumerate(rec.get("albums") or []):
-                if al.get("state") != "pending":
-                    continue
-                try:
-                    tracks = await self.deezer.album_tracks(al.get("artist", ""), al.get("album", ""))
-                except Offline:
-                    self.offline = True
-                    raise
-                await self._add_album(storage, rec, tracks or [])
-                state = "ok" if tracks else "none"
-                bid = rec["id"]
+        """Expande UN album pendiente de algun lote. True si hizo algo.
 
-                def mark(bs, bid=bid, i=i, state=state):
-                    for b in bs:
-                        if b.get("id") == bid and i < len(b.get("albums") or []):
-                            b["albums"][i]["state"] = state
-                REGISTRY.change(mark)
-                p = self.progress.get(bid)
-                if p and p.get("albums"):
-                    p["albums"] -= 1
-                self.rev += 1
+        Las canciones y la marca del album se acumulan y se escriben juntas
+        (`_flush`), no una escritura por album.
+        """
+        for rec in REGISTRY.load():
+            bid = rec["id"]
+            if bid in self._gone:
+                continue
+            for i, al in enumerate(rec.get("albums") or []):
+                if al.get("state") != "pending" or (bid, i) in self._staged_keys:
+                    continue
+                tracks = await self.deezer.album_tracks(al.get("artist", ""), al.get("album", ""))
+                if bid in self._gone:  # se borro mientras se buscaba
+                    return True
+                await self._add_album(storage, rec, tracks or [])
+                self._staged_albums.append((bid, i, "ok" if tracks else "none"))
+                self._staged_keys.add((bid, i))
+                self._tick()
                 return True
         return False
 
@@ -1000,162 +1252,287 @@ class Worker:
                                  imp=imp))
         book = await asyncio.to_thread(storage.load_saved)
         known = _library_keys(book)
-        fresh = [s for s in songs
-                 if (im.norm_artist(s.artist), im.norm_title(s.title)) not in known
-                 and (book.songs.get(s.id) is None or book.songs[s.id].deleted)]
-        if not fresh:
-            return
-
-        def change(b: SavedBook) -> None:
-            for s in fresh:
-                cur = b.songs.get(s.id)
-                if cur is not None and not cur.deleted:
-                    continue
-                if cur is not None:
-                    s = replace(s, updated_at=cur.updated_at + 0.001)
-                b.upsert(s)
-
-        await asyncio.to_thread(storage.save_saved, change)
-        for s in fresh:
-            self._bump(s.id)
-
-        def count(bs):
-            for b in bs:
-                if b.get("id") == batch:
-                    c = b.setdefault("counts", {})
-                    c["songs"] = int(c.get("songs", 0)) + len(fresh)
-        REGISTRY.change(count)
+        for s in self._new_songs:
+            known.setdefault((im.norm_artist(s.artist), im.norm_title(s.title)), s.id)
+        staged = {s.id for s in self._new_songs}
+        self._new_songs.extend(
+            s for s in songs
+            if (im.norm_artist(s.artist), im.norm_title(s.title)) not in known
+            and s.id not in staged
+            and (book.songs.get(s.id) is None or book.songs[s.id].deleted))
 
     async def _flush(self, storage, force: bool = False) -> None:
-        if not self._pending:
-            return
-        if not force and len(self._pending) < FLUSH_EVERY_N and \
-                time.monotonic() - self._last_flush < FLUSH_EVERY_S:
-            return
-        pending, self._pending = self._pending, {}
-        self._last_flush = time.monotonic()
-        now = time.time()
-        done: list[str] = []
-        batch_of: dict[str, str] = {}
+        """Escribe de una vez lo acumulado: datos, fuentes, albumes.
 
-        def change(b: SavedBook) -> None:
-            for sid, fn in pending.items():
-                cur = b.songs.get(sid)
-                if cur is None or cur.deleted:
-                    continue
-                batch_of[sid] = (cur.imp or {}).get("batch")
-                new = fn(cur)
-                if new is not None:
-                    b.upsert(replace(new, updated_at=max(now, cur.updated_at + 0.001)))
-                    done.append(sid)
-
-        try:
-            await asyncio.to_thread(storage.save_saved, change)
-        except Exception as exc:
-            log.warning("no se pudo escribir el completado: %s", exc)
+        Una escritura cada `_flush_interval` como mucho, salvo `force` (se
+        termina o se pausa). Si no se puede escribir, lo acumulado se conserva
+        y se levanta `Busy` (el bucle espera y reintenta).
+        """
+        if not (self._pending or self._pending_src or self._new_songs or self._staged_albums):
             return
-        for sid in done:
-            self._bump(sid)
-            b = batch_of.get(sid)
-            if b in self.progress:
-                p = self.progress[b]
-                p["done"] = min(p["total"], p["done"] + 1)
-        if self.deezer:
-            await asyncio.to_thread(self.deezer.save_cache)
+        n = len(self._pending) + len(self._pending_src) + len(self._new_songs)
+        if not force and n < FLUSH_EVERY_N and \
+                time.monotonic() - self._last_flush < _flush_interval(storage):
+            return
+        if self._flush_lock is None:
+            self._flush_lock = asyncio.Lock()
+        async with self._flush_lock:
+            pending, self._pending = self._pending, {}
+            pend_src, self._pending_src = self._pending_src, {}
+            new_songs, self._new_songs = self._new_songs, []
+            albums, self._staged_albums = self._staged_albums, []
+            if not (pending or pend_src or new_songs or albums):
+                return
+            self._last_flush = time.monotonic()
+            now = time.time()
+            live = {b["id"] for b in REGISTRY.load()} - self._gone
+            changed: list[str] = []
+            meta_done: dict[str, str | None] = {}
+            added: dict[str, int] = {}
+
+            def change(b: SavedBook) -> None:
+                changed.clear(), meta_done.clear(), added.clear()
+                for s in new_songs:
+                    batch = (s.imp or {}).get("batch")
+                    if batch not in live:  # su lote ya no esta: no hay quien lo borre
+                        continue
+                    cur = b.songs.get(s.id)
+                    if cur is not None and not cur.deleted:
+                        continue
+                    if cur is not None:
+                        s = replace(s, updated_at=max(s.updated_at, cur.updated_at + 0.001))
+                    b.upsert(s)
+                    changed.append(s.id)
+                    added[batch] = added.get(batch, 0) + 1
+                for sid in list(pending) + [k for k in pend_src if k not in pending]:
+                    cur = b.songs.get(sid)
+                    if cur is None or cur.deleted:
+                        continue
+                    new = cur
+                    fn = pending.get(sid)
+                    if fn is not None:
+                        out = fn(new)
+                        if out is not None:
+                            new = out
+                            meta_done[sid] = (cur.imp or {}).get("batch")
+                    fn = pend_src.get(sid)
+                    if fn is not None:
+                        out = fn(new)
+                        if out is not None:
+                            new = out
+                    if new is not cur:
+                        b.upsert(replace(new, updated_at=max(now, cur.updated_at + 0.001)))
+                        changed.append(sid)
+
+            try:
+                await asyncio.to_thread(storage.save_saved, change)
+            except Exception as exc:
+                log.warning("no se pudo escribir el completado: %s", exc)
+                for k, v in pending.items():
+                    self._pending.setdefault(k, v)
+                for k, v in pend_src.items():
+                    self._pending_src.setdefault(k, v)
+                self._new_songs[:0] = new_songs
+                self._staged_albums[:0] = albums
+                raise Busy("no se pudo escribir el libro") from exc
+            for sid in changed:
+                self._bump(sid)
+            for sid, b in meta_done.items():
+                p = self.progress.get(b)
+                if p:
+                    p["done"] = min(p["total"], p["done"] + 1)
+            if albums or added:
+                done_albums = [a for a in albums if a[0] not in self._gone]
+
+                def mark(bs):
+                    for b in bs:
+                        for bid, i, state in done_albums:
+                            if b.get("id") == bid and i < len(b.get("albums") or []):
+                                b["albums"][i]["state"] = state
+                        if b.get("id") in added:
+                            c = b.setdefault("counts", {})
+                            c["songs"] = int(c.get("songs", 0)) + added[b["id"]]
+                REGISTRY.change(mark)
+                for bid, i, _ in albums:
+                    self._staged_keys.discard((bid, i))
+                    p = self.progress.get(bid)
+                    if p and p.get("albums"):
+                        p["albums"] -= 1
+                self._tick()
+            if self.deezer:
+                await asyncio.to_thread(self.deezer.save_cache)
+
+    def stage_source(self, sid: str, fn) -> None:
+        """Un resultado de fuente que se escribe con el proximo `_flush`."""
+        self._pending_src[sid] = fn
 
     # -- fuentes ----------------------------------------------------------
+    async def _pick_sources(self, storage, busy: set[str]) -> list[tuple[SavedSong, bool]]:
+        picked: list[tuple[SavedSong, bool]] = []
+        if self.src_priority:
+            book = await asyncio.to_thread(_own_book, storage)
+            for sid in list(self.src_priority):
+                self.src_priority.pop(sid, None)
+                s = book.songs.get(sid)
+                if s and not s.deleted and s.imp and s.imp.get("src") == "pending" \
+                        and not s.imp.get("stream") and sid not in busy \
+                        and sid not in self._pending_src:
+                    picked.append((s, True))
+                if len(picked) >= SOURCE_CONCURRENCY * 2:
+                    break
+        if picked or not (self.background_sources and not self.running()):
+            return picked
+        now = time.monotonic()
+        # La lista de candidatas se arma de vez en cuando, no en cada vuelta:
+        # leer el libro entero (hasta 20.000 canciones) es lo caro.
+        if now - self._src_queue_at > 20 or (not self._src_queue and not self._src_queue_full):
+            book = await asyncio.to_thread(_own_book, storage)
+            rest = [s for s in book.songs.values()
+                    if not s.deleted and s.imp and s.imp.get("src") == "pending"
+                    and not s.imp.get("stream")
+                    and s.imp.get("meta") != "pending" and s.id not in busy
+                    and s.id not in self._pending_src]
+            rest.sort(key=lambda s: -s.added_at)
+            self._src_queue = deque(rest[:200])
+            self._src_queue_full = len(rest) <= 200
+            self._src_queue_at = now
+        deferred = []
+        while self._src_queue and len(picked) < SOURCE_CONCURRENCY:
+            s = self._src_queue.popleft()
+            if s.id in busy or s.id in self._pending_src:
+                continue
+            if now - self._src_tried.get(s.id, float("-inf")) < SRC_COOLDOWN_S:
+                deferred.append(s)       # la proxima vez, pasado el reposo
+                continue
+            picked.append((s, False))
+        self._src_queue.extend(deferred)
+        if not self._src_queue and self._src_queue_full and not picked \
+                and not self._pending_src and not busy:
+            self._src_rest = False       # no queda ninguna por buscar
+        for s, prio in picked:
+            self._src_tried[s.id] = now
+        if len(self._src_tried) > 5000:
+            self._src_tried = {k: v for k, v in self._src_tried.items()
+                               if now - v < SRC_COOLDOWN_S}
+        return picked
+
     async def _run_sources(self) -> None:
         sem = asyncio.Semaphore(SOURCE_CONCURRENCY)
         busy: set[str] = set()
+        blocked = [False]
 
         async def one(song: SavedSong, priority: bool) -> None:
             async with sem:
                 try:
                     await find_stream(song.id, self.storage_fn(), priority=priority,
-                                      background=True)
-                except Offline:
-                    self.offline = True
-                except Exception as exc:
+                                      background=True, song=song)
+                except Offline as exc:  # sin red o YouTube ocupado: se espera
+                    blocked[0] = True
+                    self._src_queue.append(song)     # sigue pendiente
                     log.debug("fuente de %s: %s", song.id, exc)
+                except Exception as exc:
+                    n = self._fails[song.id] = self._fails.get(song.id, 0) + 1
+                    log.debug("fuente de %s: %r", song.id, exc)
+                    if n >= MAX_SONG_FAILS:
+                        self._fails.pop(song.id, None)
+                        self.stage_source(song.id, _source_apply(None, require_pending=True))
+                    else:
+                        self._src_queue.append(song)
                 finally:
                     busy.discard(song.id)
 
         try:
             while True:
-                idle = not self.src_priority and not (
-                    self.background_sources and self._src_rest and not self.running())
-                if self.find_source is None or idle:
-                    await asyncio.sleep(1)
-                    continue
-                storage = self.storage_fn()
-                book = await asyncio.to_thread(storage.load_saved)
-                picked: list[tuple[SavedSong, bool]] = []
-                for sid in list(self.src_priority):
-                    self.src_priority.pop(sid, None)
-                    s = book.songs.get(sid)
-                    if s and not s.deleted and s.imp and s.imp.get("src") == "pending" \
-                            and sid not in busy:
-                        picked.append((s, True))
-                    if len(picked) >= SOURCE_CONCURRENCY * 2:
-                        break
-                if not picked and self.background_sources and not self.running():
-                    rest = [s for s in book.songs.values()
-                            if not s.deleted and s.imp and s.imp.get("src") == "pending"
-                            and s.imp.get("meta") != "pending" and s.id not in busy]
-                    rest.sort(key=lambda s: -s.added_at)
-                    picked = [(s, False) for s in rest[:SOURCE_CONCURRENCY]]
-                    if not rest:
-                        self._src_rest = False
-                if not picked:
-                    await asyncio.sleep(1)
-                    continue
-                tasks = []
-                for s, prio in picked:
-                    busy.add(s.id)
-                    tasks.append(asyncio.create_task(one(s, prio)))
-                await asyncio.gather(*tasks)
-                # Sin prisa: no compite con la cancion que suena.
-                await asyncio.sleep(0.5 if picked[0][1] else 1.5)
+                storage = None
+                try:
+                    idle = not self.src_priority and not (
+                        self.background_sources and self._src_rest and not self.running())
+                    if self.find_source is None or idle:
+                        if self._pending_src and self.storage_fn:
+                            await self._flush(self.storage_fn(), force=True)
+                        await asyncio.sleep(1)
+                        continue
+                    storage = self.storage_fn()
+                    picked = await self._pick_sources(storage, busy)
+                    if not picked:
+                        await self._flush(storage, force=True)
+                        await asyncio.sleep(1)
+                        continue
+                    tasks = []
+                    for s, prio in picked:
+                        busy.add(s.id)
+                        tasks.append(asyncio.create_task(one(s, prio)))
+                    await asyncio.gather(*tasks)
+                    await self._flush(storage)
+                    if blocked[0]:
+                        # YouTube apagado u ocupado, sin red: no se insiste.
+                        blocked[0] = False
+                        await self._nap(self._bo_src.next(), self._retry_src)
+                        continue
+                    self._bo_src.reset()
+                    # Sin prisa: no compite con la cancion que suena.
+                    await asyncio.sleep(SRC_PAUSE_PRIORITY_S if picked[0][1] else SRC_PAUSE_S)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    log.warning("la preparacion de fuentes fallo, se reintenta: %r", exc,
+                                exc_info=exc)
+                    await self._nap(self._bo_src.next(), self._retry_src)
         except asyncio.CancelledError:
             raise
-        except Exception:
-            log.exception("la preparacion de fuentes fallo")
 
 
 WORKER = Worker()
 
 
-async def find_stream(sid: str, storage, *, priority: bool, background: bool = False) -> str | None:
+async def find_stream(sid: str, storage, *, priority: bool, background: bool = False,
+                      song: SavedSong | None = None) -> str | None:
     """`yt:<id>` donde suena una cancion importada, buscandolo si hace falta.
 
     Lo encontrado se guarda en la cancion. Si no se encuentra, la cancion pasa
-    a «no encontrada» (gris, con «Buscar a mano»). Un fallo de red no la marca.
+    a «no encontrada» (gris, con «Buscar a mano»). Si no se pudo buscar ahora
+    (sin red, YouTube apagado u ocupado) levanta `Offline`/`SourceUnavailable`:
+    la cancion NO se marca y se puede reintentar.
+
+    `background`: el resultado se acumula y se escribe con el proximo `_flush`
+    (no una escritura por cancion). Si no, se escribe ya; una cancion de otro
+    dispositivo se copia antes al libro propio para poder guardarla.
     """
-    book = await asyncio.to_thread(storage.load_saved)
-    song = book.songs.get(sid)
+    if song is None:
+        book = await asyncio.to_thread(storage.load_saved)
+        song = book.songs.get(sid)
     if song is None or song.deleted or not song.imp:
         return None
     if song.imp.get("stream"):
+        if song.imp.get("src") != "ok":
+            WORKER.stage_source(sid, _heal_source)
         return song.imp["stream"]
     if WORKER.find_source is None:
-        return None
+        raise SourceUnavailable("el buscador de fuentes no esta listo")
     found = await WORKER.find_source(song, priority)
     if found is False:  # el buscador no pudo intentarlo (YouTube ocupado)
-        return None
+        raise SourceUnavailable("no se pudo buscar ahora")
+    apply = _source_apply(found or None, require_pending=background)
+    if background:
+        WORKER.stage_source(sid, apply)
+        return found or None
     now = time.time()
 
     def change(b: SavedBook) -> None:
         cur = b.songs.get(sid)
-        if cur is None or cur.deleted or not cur.imp or cur.imp.get("stream"):
+        if cur is None:  # de otro dispositivo: se copia a este libro
+            cur = song
+        elif cur.deleted:
             return
-        ci = dict(cur.imp)
-        if found:
-            ci["src"], ci["stream"] = "ok", found
-        else:
-            ci["src"] = "none"
-        b.upsert(replace(cur, imp=ci, updated_at=max(now, cur.updated_at + 0.001)))
+        new = apply(cur)
+        if new is not None:
+            b.upsert(replace(new, updated_at=max(now, cur.updated_at + 0.001)))
 
-    await asyncio.to_thread(storage.save_saved, change)
+    try:
+        await asyncio.to_thread(storage.save_saved, change)
+    except Exception as exc:  # suena igual; se volvera a guardar
+        log.warning("no se pudo guardar la fuente de %s: %s", sid, exc)
+        return found or None
     WORKER._bump(sid)
     return found or None
 
@@ -1164,9 +1541,13 @@ def answer_doubt(sid: str, yes: bool, storage) -> SavedSong | None:
     """«¿Es esta?»: sí aplica la propuesta; no la deja «no encontrada»."""
     now = time.time()
     out: list[SavedSong] = []
+    # De otro dispositivo: se copia a este libro al contestar.
+    foreign = storage.load_saved().songs.get(sid)
 
     def change(b: SavedBook) -> None:
         cur = b.songs.get(sid)
+        if cur is None:
+            cur = foreign
         if cur is None or cur.deleted or not cur.imp or cur.imp.get("meta") != "doubt":
             return
         ci = dict(cur.imp)
@@ -1196,11 +1577,15 @@ def answer_doubt(sid: str, yes: bool, storage) -> SavedSong | None:
 
 
 def retry_missing(storage, batch: str | None = None) -> int:
-    """«Buscarlas otra vez más tarde»: las no encontradas vuelven a la cola."""
+    """«Buscarlas otra vez más tarde»: las no encontradas vuelven a la cola.
+
+    Cada una cambia, asi que el cliente se entera por `changed_since`.
+    """
     now = time.time()
-    n = [0]
+    ids: list[str] = []
 
     def change(b: SavedBook) -> None:
+        ids.clear()
         for sid, cur in list(b.songs.items()):
             if cur.deleted or not cur.imp or cur.imp.get("src") != "none":
                 continue
@@ -1209,10 +1594,11 @@ def retry_missing(storage, batch: str | None = None) -> int:
             ci = dict(cur.imp)
             ci["src"] = "pending"
             b.upsert(replace(cur, imp=ci, updated_at=max(now, cur.updated_at + 0.001)))
-            n[0] += 1
+            ids.append(sid)
 
     storage.save_saved(change)
-    WORKER.rev += 1
-    WORKER._src_rest = True
+    for sid in ids:
+        WORKER._bump(sid)
+    WORKER.poke_sources()
     WORKER.kick()
-    return n[0]
+    return len(ids)

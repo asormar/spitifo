@@ -45,6 +45,9 @@ from pathlib import PurePosixPath
 MAX_UPLOAD_BYTES = 1024 * 1024 * 1024
 #: Tope de lo que se lee descomprimido de UNA entrada del ZIP.
 MAX_ENTRY_BYTES = 200 * 1024 * 1024
+#: En el telefono (Chaquopy) la memoria es mucha menos: una entrada se lee
+#: entera en memoria y luego se parsea.
+MAX_ENTRY_BYTES_ANDROID = 64 * 1024 * 1024
 #: Tope de lo que se lee descomprimido en total, sumando todas las entradas.
 MAX_TOTAL_BYTES = 600 * 1024 * 1024
 #: Entradas que se miran en un ZIP (Takeout trae una por lista).
@@ -277,7 +280,7 @@ def _track(title: object, artist: object, album: object = "", **kw) -> Track | N
 def _decode(data: bytes) -> str:
     """Texto de un archivo: UTF-8 (con o sin BOM), UTF-16 o Latin-1."""
     if data.startswith(b"\xef\xbb\xbf"):
-        return data[3:].decode("utf-8", errors="replace")
+        return str(memoryview(data)[3:], "utf-8", errors="replace")
     if data.startswith((b"\xff\xfe", b"\xfe\xff")):
         return data.decode("utf-16", errors="replace")
     try:
@@ -652,8 +655,20 @@ def _bad_name(name: str) -> bool:
     return any(part == ".." for part in p.split("/"))
 
 
-def _read_entry(zf: zipfile.ZipFile, info: zipfile.ZipInfo, budget: _Budget) -> bytes:
-    if info.file_size > MAX_ENTRY_BYTES:
+def entry_cap() -> int:
+    """Lo mas que se lee de una entrada en este dispositivo."""
+    from .cloud.android import is_android
+    if is_android():
+        return min(MAX_ENTRY_BYTES, MAX_ENTRY_BYTES_ANDROID)
+    return MAX_ENTRY_BYTES
+
+
+def _read_entry(zf: zipfile.ZipFile, info: zipfile.ZipInfo,
+                budget: _Budget) -> bytes | bytearray:
+    """Lee una entrada con tope. Devuelve el propio `bytearray` (sin copiarlo:
+    con una entrada grande, `bytes(out)` doblaba el pico de memoria)."""
+    cap = entry_cap()
+    if info.file_size > cap:
         raise ImportFileError("grande", "entrada demasiado grande")
     if info.compress_size and info.file_size / max(info.compress_size, 1) > MAX_RATIO \
             and info.file_size > 1024 * 1024:
@@ -667,9 +682,9 @@ def _read_entry(zf: zipfile.ZipFile, info: zipfile.ZipInfo, budget: _Budget) -> 
                 break
             out += chunk
             budget.total += len(chunk)
-            if len(out) > MAX_ENTRY_BYTES or budget.total > MAX_TOTAL_BYTES:
+            if len(out) > cap or budget.total > MAX_TOTAL_BYTES:
                 raise ImportFileError("grande", "ZIP demasiado grande")
-    return bytes(out)
+    return out
 
 
 def _parse_zip(zf: zipfile.ZipFile, budget: _Budget, depth: int) -> ImportData:
@@ -742,8 +757,9 @@ def parse_upload(name: str, path_or_bytes) -> ImportData:
             raise ImportFileError("danado", "ZIP ilegible") from exc
     if data is None:
         with open(path_or_bytes, "rb") as fh:
-            data = fh.read(MAX_ENTRY_BYTES + 1)
-        if len(data) > MAX_ENTRY_BYTES:
+            cap = entry_cap()
+            data = fh.read(cap + 1)
+        if len(data) > cap:
             raise ImportFileError("grande", "archivo demasiado grande")
     if not data.strip():
         raise ImportFileError("danado", "archivo vacio")

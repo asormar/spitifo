@@ -4068,17 +4068,28 @@ def _import_batches_payload(worker) -> list[dict]:
 
 
 async def import_status(request: Request):
-    """GET /api/import/status?since=: lotes, progreso y canciones cambiadas."""
+    """GET /api/import/status?since=&epoch=: lotes, progreso y cambios.
+
+    `running`: se completan datos o albumes. `sources`: quedan fuentes por
+    buscar o escribir. `epoch` cambia con cada arranque del backend: si el
+    cliente trae otro (o un `since` que este no ha llegado a tener) manda
+    `reload` y recarga la biblioteca entera.
+    """
     from . import importing
     since = _query_int(request, "since", -1, -1, 10**12)
+    epoch = _query_str(request, "epoch", default=None, max_length=40)
     worker = importing.WORKER
     if any(p["done"] < p["total"] or p.get("albums") for p in worker.progress.values()):
         _import_worker()
-    payload = {"rev": worker.rev, "running": worker.running(),
+    ids = worker.changed_since(since, epoch) if since >= 0 else []
+    if ids is None:
+        # Otro arranque: el trabajador tiene que volver a ponerse en marcha.
+        _import_worker()
+    payload = {"rev": worker.rev, "epoch": worker.epoch,
+               "running": worker.running(), "sources": worker.sources_pending(),
                "offline": worker.offline,
                "batches": _import_batches_payload(worker)}
     if since >= 0:
-        ids = worker.changed_since(since)
         if ids is None or len(ids) > 400:
             payload["reload"] = True
         elif ids:
@@ -4189,7 +4200,9 @@ async def import_stream(request: Request):
 
     Si aun no se sabe donde escucharla se busca en el momento (como al tocar
     un resultado de Buscar) y se guarda; luego se redirige al stream de
-    siempre. Sin fuente: 404 con `code: not_found` (la fila pasa a gris).
+    siempre. Sin fuente: 404 con `code: not_found` (la fila pasa a gris). Si no
+    se pudo buscar (sin red, YouTube ocupado): 503 con `code: offline` o `busy`,
+    y la cancion no cambia.
     """
     from . import importing
     sid = "imp:" + str(request.path_params["hash"])
@@ -4200,6 +4213,10 @@ async def import_stream(request: Request):
     _import_worker()
     try:
         found = await importing.find_stream(sid, get_storage(), priority=True)
+    except importing.SourceUnavailable:
+        # No es «no encontrada»: ahora no se pudo buscar y se puede reintentar.
+        return JSONResponse({"detail": "no se pudo buscar ahora", "code": "busy"},
+                            status_code=503)
     except importing.Offline:
         return JSONResponse({"detail": "sin conexion", "code": "offline"},
                             status_code=503)
