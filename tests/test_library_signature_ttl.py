@@ -85,13 +85,17 @@ def test_repetido_dentro_de_la_ventana_no_recorre_la_carpeta(
 
 
 def test_tras_la_ventana_un_archivo_externo_aparece(library, monkeypatch):
-    monkeypatch.setattr(main, "LIBRARY_SIGNATURE_TTL_S", 0.8)
+    # La ventana se vence a mano: con esperas reales, una maquina lenta la
+    # dejaba vencer antes de tiempo o contestaba con la instantanea.
+    monkeypatch.setattr(main, "LIBRARY_SIGNATURE_TTL_S", 60.0)
+    monkeypatch.setattr(main, "LIBRARY_SNAPSHOT_WAIT_S", 10.0)
     with TestClient(main.create_app()) as c:
         assert _hasta_final(c).json()["count"] == 1
+        _esperar_tarea(c)
         (library / "A" / "b.mp3").write_bytes(b"y" * 8)
         # Todavia dentro de la ventana: se sirve la instantanea anterior.
         assert c.get("/api/library?shape=compact").json()["count"] == 1
-        time.sleep(0.9)
+        c.app.state.library_state._signature_checked_at -= 61
         respuesta = c.get("/api/library?shape=compact")
         assert respuesta.json()["count"] == 2
         assert main.LIBRARY_PENDING_HEADER not in respuesta.headers
