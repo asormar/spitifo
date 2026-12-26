@@ -617,6 +617,10 @@ async def lifespan(app: Starlette):
     from . import covers, identify
     await identify.aclose()
     await covers.aclose()
+    # Las fichas de artista que el enricher aun no guardo (`flush` no levanta).
+    flush_info = getattr(_enricher, "flush", None)
+    if flush_info is not None:
+        await asyncio.to_thread(flush_info)
     # Cualquier cambio del indice que haya quedado diferido (dentro de un
     # `batch_index_writes` que no llego a cerrar su bloque) se sube ahora.
     storage = await asyncio.to_thread(get_storage)

@@ -940,3 +940,215 @@ def test_enricher_expone_las_fichas_que_tiene_en_memoria(tmp_path):
     # Es una COPIA: tocarla no cambia la del enricher.
     records.clear()
     assert set(enricher.records()) == {"a"}
+
+
+# ------------------------------------------------- persistencia del enricher
+def _many(count: int) -> list[dict]:
+    return _entries(*[f"Artista {i:03d}" for i in range(count)])
+
+
+def _run_once(enricher: Enricher, timeout: float = 20.0) -> None:
+    enricher.ensure_started()
+    _wait(enricher, timeout)
+
+
+class FuenteConReloj(FuenteFalsa):
+    """Cada busqueda tarda `step` segundos de un reloj falso."""
+
+    def __init__(self, step: float = 1.0, hook=None, **kwargs) -> None:
+        super().__init__(**kwargs)
+        self.now = 0.0
+        self.step = step
+        self.hook = hook
+
+    def timer(self) -> float:
+        return self.now
+
+    def fetch(self, name: str, *, similar: bool = True) -> dict:
+        self.now += self.step
+        if self.hook is not None:
+            self.hook(len(self.calls))
+        return super().fetch(name, similar=similar)
+
+
+class StorageQueFalla(SpyStorage):
+    """Los primeros `failures` guardados levantan."""
+
+    def __init__(self, inner: LocalStorage, failures: int) -> None:
+        super().__init__(inner)
+        self.failures = failures
+
+    def save_artistinfo(self, records: dict) -> None:
+        if self.failures:
+            self.failures -= 1
+            self.saves.append(len(records))
+            raise OSError("disco lleno")
+        super().save_artistinfo(records)
+
+
+def test_el_enricher_no_reescribe_el_archivo_cada_cinco_fichas(tmp_path):
+    storage = SpyStorage(_storage(tmp_path, "d1"))
+    _run_once(Enricher(source=FuenteFalsa(), scan=lambda: _many(200),
+                       storage=lambda: storage, clock=lambda: T0))
+    # Cada guardado sube el archivo entero: con lotes fijos de 5 eran 40.
+    assert len(storage.saves) <= 8
+    assert sum(storage.saves) == 200
+    assert len(storage.load_artistinfo()) == 200
+
+
+class StorageConReloj(SpyStorage):
+    """Anota en que momento del reloj falso se guardo."""
+
+    def __init__(self, inner: LocalStorage, timer) -> None:
+        super().__init__(inner)
+        self.timer = timer
+        self.at: list[float] = []
+
+    def save_artistinfo(self, records: dict) -> None:
+        self.at.append(self.timer())
+        super().save_artistinfo(records)
+
+    def gaps(self) -> list[float]:
+        return [b - a for a, b in zip(self.at, self.at[1:])]
+
+
+def test_con_el_archivo_chico_se_pierden_como_mucho_30_segundos(tmp_path):
+    inner = _storage(tmp_path, "d1")
+    en_disco: list[int] = []
+    # La 6a busqueda ya encuentra guardadas las 5 primeras.
+    source = FuenteConReloj(step=2.5, hook=lambda done: done == 5
+                            and en_disco.append(len(inner.load_artistinfo())))
+    storage = StorageConReloj(inner, source.timer)
+    _run_once(Enricher(source=source, scan=lambda: _many(60),
+                       storage=lambda: storage, clock=lambda: T0,
+                       timer=source.timer))
+    assert en_disco == [5]
+    # Matar la app pierde como mucho los ultimos 30 s (+1 busqueda).
+    assert max(storage.gaps()) <= 32.5
+    assert sum(storage.saves) == 60
+
+
+def test_con_el_archivo_grande_el_intervalo_crece_hasta_5_minutos(tmp_path):
+    source = FuenteConReloj(step=2.5)
+    storage = StorageConReloj(_storage(tmp_path, "d1"), source.timer)
+    # Ya hay 2000 fichas guardadas: cada reescritura pesa varios MB.
+    viejas = {f"otra {i}": _record(f"Otra {i}", T0) for i in range(2000)}
+    _run_once(Enricher(source=source, scan=lambda: _many(400),
+                       storage=lambda: storage, clock=lambda: T0,
+                       timer=source.timer, load_records=lambda s: viejas))
+    # El primero sale enseguida; despues, cada 5 minutos, y el final.
+    assert storage.saves[0] == 5
+    gaps = storage.gaps()[:-1]
+    assert gaps and all(300 <= gap <= 305 for gap in gaps)
+    assert sum(storage.saves) == 400
+
+
+def test_un_guardado_fallido_conserva_el_lote(tmp_path):
+    storage = StorageQueFalla(_storage(tmp_path, "d1"), failures=1)
+    source = FuenteConReloj(step=5.0)
+    _run_once(Enricher(source=source, scan=lambda: _many(30),
+                       storage=lambda: storage, clock=lambda: T0,
+                       timer=source.timer))
+    # El lote de 5 que fallo va en el siguiente, pasados 30 s: no se
+    # reintenta en cada busqueda.
+    assert storage.saves[:2] == [5, 11]
+    assert len(storage.load_artistinfo()) == 30
+
+
+def test_lo_que_no_se_pudo_guardar_va_en_la_corrida_siguiente(tmp_path):
+    storage = StorageQueFalla(_storage(tmp_path, "d1"), failures=2)
+    source = FuenteFalsa()
+    enricher = Enricher(source=source, scan=lambda: _many(3),
+                        storage=lambda: storage, clock=lambda: T0,
+                        rerun_after=0)
+    _run_once(enricher)
+    assert storage.load_artistinfo() == {}
+    _run_once(enricher)  # sigue fallando
+    _run_once(enricher)
+    assert len(source.calls) == 3  # no se vuelve a buscar
+    assert len(storage.load_artistinfo()) == 3
+    assert len(enricher.records()) == 3
+
+
+def test_al_quedar_sin_red_se_guarda_lo_pendiente(tmp_path):
+    class SeCorta(FuenteFalsa):
+        def fetch(self, name: str, *, similar: bool = True) -> dict:
+            if len(self.calls) >= 12:
+                raise RuntimeError("sin red")
+            return super().fetch(name)
+
+    storage = _storage(tmp_path, "d1")
+    enricher = Enricher(source=SeCorta(), scan=lambda: _many(50),
+                        storage=lambda: storage, clock=lambda: T0)
+    _run_once(enricher)
+    assert enricher.status()["offline"] is True
+    out = storage.load_artistinfo()
+    assert len(out) == 15
+    assert sum(r["status"] == "ok" for r in out.values()) == 12
+
+
+def test_cambiar_de_almacenamiento_no_mezcla_las_fichas(tmp_path):
+    vieja = StorageQueFalla(_storage(tmp_path / "a", "d1"), failures=0)
+    nueva = SpyStorage(_storage(tmp_path / "b", "d1"))
+    actual = [vieja]
+    musica = [_many(8)]
+
+    def cambia(done: int) -> None:
+        if done == 3:
+            actual[0] = nueva
+
+    source = FuenteConReloj(hook=cambia)
+    enricher = Enricher(source=source, scan=lambda: musica[0],
+                        storage=lambda: actual[0], clock=lambda: T0,
+                        timer=source.timer, rerun_after=0)
+    _run_once(enricher)
+    # La corrida en curso termina en el almacenamiento donde empezo.
+    assert len(vieja.load_artistinfo()) == 8
+    assert nueva.saves == []
+
+    # Con algo sin guardar del viejo, al nuevo no llega.
+    actual[0], musica[0] = vieja, _entries("Solo Vieja")
+    vieja.failures = 99
+    _run_once(enricher)
+    actual[0], musica[0] = nueva, _entries("Solo Nueva")
+    _run_once(enricher)
+    assert set(nueva.load_artistinfo()) == {"solo nueva"}
+
+
+def test_flush_guarda_lo_pendiente_con_el_hilo_en_marcha(tmp_path):
+    storage = _storage(tmp_path, "d1")
+    buscando, seguir = threading.Event(), threading.Event()
+
+    def frena(done: int) -> None:
+        if done == 3:
+            buscando.set()
+            assert seguir.wait(5)
+
+    source = FuenteConReloj(hook=frena)
+    enricher = Enricher(source=source, scan=lambda: _many(4),
+                        storage=lambda: storage, clock=lambda: T0)
+    enricher.ensure_started()
+    assert buscando.wait(5)
+    enricher.flush()
+    assert len(storage.load_artistinfo()) == 3
+    seguir.set()
+    _wait(enricher)
+    assert len(storage.load_artistinfo()) == 4
+
+
+def test_el_apagado_del_server_guarda_las_fichas_pendientes(tmp_path,
+                                                           monkeypatch):
+    from starlette.testclient import TestClient
+
+    from backend.app import main
+
+    flushed = []
+
+    class Pendiente:
+        def flush(self) -> None:
+            flushed.append(True)
+
+    monkeypatch.setattr(main, "_enricher", Pendiente())
+    with TestClient(main.create_app()):
+        assert flushed == []
+    assert flushed == [True]

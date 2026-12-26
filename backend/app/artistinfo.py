@@ -74,8 +74,18 @@ STALE_OK_SECONDS = 30 * 86400
 MATCH_RULE = 2
 STALE_ERROR_SECONDS = 3600
 
-#: El enricher guarda cada 5 fichas y no bloquea nunca una request.
+#: Cada guardado reescribe (en Drive, vuelve a subir) el archivo ENTERO. El
+#: primero de una corrida sale con `ENRICH_BATCH` fichas, para que una sesion
+#: corta deje algo; despues se guarda por tiempo. Si la app muere se vuelven a
+#: buscar como mucho las fichas de ese intervalo: 30 s mientras el archivo es
+#: chico (`FLUSH_SMALL_RECORDS` fichas, unos 300 KB) y, desde ahi, en proporcion
+#: a su tamaño hasta 5 minutos.
 ENRICH_BATCH = 5
+FLUSH_SECONDS = 30.0
+FLUSH_MAX_SECONDS = 300.0
+FLUSH_SMALL_RECORDS = 100
+#: Tras un guardado fallido las fichas se conservan y se reintenta pasado esto.
+FLUSH_RETRY_SECONDS = 30.0
 ENRICH_TOP_CANDIDATES = 12
 MAX_CONSECUTIVE_ERRORS = 3
 OFFLINE_COOLDOWN = 60.0
@@ -789,7 +799,8 @@ class Enricher:
                  cooldown: float = OFFLINE_COOLDOWN,
                  rerun_after: float = RERUN_AFTER,
                  load_records=None, load_tracks=None, load_saved=None,
-                 load_dismissed=None) -> None:
+                 load_dismissed=None, flush_seconds: float = FLUSH_SECONDS,
+                 timer=time.monotonic) -> None:
         self._source = source
         self._scan = scan or _default_scan
         self._storage = storage or _default_storage
@@ -799,6 +810,16 @@ class Enricher:
         self._load_dismissed = load_dismissed or _default_dismissed
         self._clock = clock
         self._batch_size = max(1, int(batch_size))
+        self._flush_seconds = float(flush_seconds)
+        self._timer = timer
+        # Fichas buscadas y aun sin guardar, y el storage del que salieron: no
+        # se escriben nunca en otro (podria ser otra cuenta).
+        self._pending: dict[str, dict] = {}
+        self._pending_storage = None
+        self._pending_since = 0.0
+        self._retry_at: float | None = None
+        self._saved_any = False
+        self._flush_lock = threading.Lock()
         self._cooldown = float(cooldown)
         self._rerun_after = float(rerun_after)
         self._finished_at: float | None = None
@@ -866,24 +887,73 @@ class Enricher:
 
     def _remember(self, records: dict[str, dict], folded: str,
                   record: dict) -> None:
-        """Guarda la ficha en la copia compartida sin romper `records()`."""
+        """Guarda la ficha en la copia compartida sin romper `records()` y la
+        deja pendiente de persistir."""
         with self._lock:
             records[folded] = record
+            if not self._pending:
+                self._pending_since = self._timer()
+            self._pending[folded] = record
 
     def _go_offline(self) -> None:
         with self._lock:
             self._offline = True
             self._offline_until = self._clock() + self._cooldown
 
-    def _flush(self, storage, batch: dict[str, dict]) -> None:
-        if not batch:
-            return
-        try:
-            storage.save_artistinfo(batch)
-        except Exception as exc:
-            # Sin persistencia la ficha se pierde, pero el hilo sigue: la
-            # proxima corrida la vuelve a buscar.
-            log.warning("no se pudo guardar artistinfo: %s", exc)
+    def _use_storage(self, storage) -> None:
+        """Al empezar una corrida: lo pendiente de OTRO storage se intenta
+        guardar en el suyo y, si no se puede, se descarta (se vuelve a buscar)."""
+        if self._pending_storage is not storage:
+            self.flush()
+            with self._lock:
+                if self._pending:
+                    log.warning("se descartan %d fichas sin guardar del "
+                                "almacenamiento anterior", len(self._pending))
+                self._pending.clear()
+                self._pending_storage = storage
+                self._retry_at = None
+        with self._lock:
+            self._saved_any = False
+
+    def _flush_if_due(self, file_records: int) -> None:
+        with self._lock:
+            if not self._pending:
+                return
+            now = self._timer()
+            if self._retry_at is not None:
+                due = now >= self._retry_at
+            else:
+                interval = min(FLUSH_MAX_SECONDS, self._flush_seconds * max(
+                    1.0, file_records / FLUSH_SMALL_RECORDS))
+                due = (now - self._pending_since >= interval
+                       or (not self._saved_any
+                           and len(self._pending) >= self._batch_size))
+        if due:
+            self.flush()
+
+    def flush(self) -> None:
+        """Guarda ya lo pendiente. Tambien la llama el apagado del server. Si
+        falla, las fichas siguen pendientes para el proximo intento."""
+        with self._flush_lock:
+            with self._lock:
+                batch = dict(self._pending)
+                storage = self._pending_storage
+            if not batch:
+                return
+            try:
+                storage.save_artistinfo(batch)
+            except Exception as exc:
+                log.warning("no se pudo guardar artistinfo: %s", exc)
+                with self._lock:
+                    self._retry_at = self._timer() + FLUSH_RETRY_SECONDS
+                return
+            with self._lock:
+                for folded, record in batch.items():
+                    if self._pending.get(folded) is record:
+                        del self._pending[folded]
+                self._saved_any = True
+                self._retry_at = None
+                self._pending_since = self._timer()
 
     def _run(self) -> None:
         try:
@@ -891,6 +961,9 @@ class Enricher:
         except Exception:
             log.exception("el enricher de artistinfo fallo")
         finally:
+            # Fin, sin red o error: lo que quede se guarda antes de soltar
+            # `running`.
+            self.flush()
             with self._lock:
                 self._running = False
                 self._thread = None
@@ -898,6 +971,7 @@ class Enricher:
 
     def _work(self) -> None:
         storage = self._storage()
+        self._use_storage(storage)
         from . import recommend
         entries = list(self._scan())
         # Las guardadas sin archivo son pistas de la biblioteca para el perfil:
@@ -909,6 +983,11 @@ class Enricher:
         # Copia: `_remember` la va completando y puede venir de una cache ajena.
         records = dict(self._load_records(storage))
         with self._lock:
+            # Lo que no se pudo guardar sigue valiendo: no se vuelve a buscar.
+            for folded, record in self._pending.items():
+                if record["fetched_at"] >= records.get(folded, {}).get(
+                        "fetched_at", 0):
+                    records[folded] = record
             self._records = records
         now = self._clock()
         # Mas pistas primero; el nombre plegado desempata para que dos corridas
@@ -917,7 +996,6 @@ class Enricher:
             library.items(), key=lambda item: (-item[1]["tracks"], item[0]))
             if is_stale(records.get(folded), now)]
         self._plan(len(pending))
-        batch: dict[str, dict] = {}
         failures = 0
         for folded in pending:
             name = library[folded]["name"]
@@ -929,17 +1007,12 @@ class Enricher:
                 record = error_record(name, self._clock(), records.get(folded))
             else:
                 failures = 0
-            batch[folded] = record
             self._remember(records, folded, record)
             self._advance()
-            if len(batch) >= self._batch_size:
-                self._flush(storage, batch)
-                batch = {}
+            self._flush_if_due(len(records))
             if failures >= MAX_CONSECUTIVE_ERRORS:
-                self._flush(storage, batch)
                 self._go_offline()
                 return
-        self._flush(storage, batch)
         self._phase_two(storage, entries, library, records)
 
     def _phase_two(self, storage, entries: list[dict], library: dict,
@@ -964,7 +1037,6 @@ class Enricher:
         if not pending:
             return
         self._plan(len(pending))
-        batch: dict[str, dict] = {}
         failures = 0
         for folded, name in pending:
             try:
@@ -975,14 +1047,9 @@ class Enricher:
                 record = error_record(name, self._clock(), records.get(folded))
             else:
                 failures = 0
-            batch[folded] = record
             self._remember(records, folded, record)
             self._advance()
-            if len(batch) >= self._batch_size:
-                self._flush(storage, batch)
-                batch = {}
+            self._flush_if_due(len(records))
             if failures >= MAX_CONSECUTIVE_ERRORS:
-                self._flush(storage, batch)
                 self._go_offline()
                 return
-        self._flush(storage, batch)
