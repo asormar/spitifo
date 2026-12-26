@@ -16,6 +16,7 @@ from fake_drive import FakeDrive
 from backend.app.cloud import base
 from backend.app.cloud.drive import DriveStorage
 from backend.app.cloud.snapshot import SmallFileSnapshot
+from backend.app.cloud.tokens import new_account_epoch
 
 T0 = 1_771_000_000          # 2026-02
 MONTH = 31 * 86400
@@ -145,9 +146,10 @@ def test_un_append_tipico_son_dos_viajes_en_serie(tmp_path):
     net.fake.reset_calls()
     _append(storage, _event(T0 + 10))
 
-    # Listado y las dos subidas; ninguna descarga (la copia local sirve).
-    assert len(net.fake.calls) == 3
-    assert net.rounds == 2
+    # La cuenta, el listado y las dos subidas; ninguna descarga (la copia local
+    # sirve).
+    assert len(net.fake.calls) == 4
+    assert net.rounds == 3
 
 
 def test_con_la_copia_invalidada_son_tres_viajes(tmp_path):
@@ -161,7 +163,7 @@ def test_con_la_copia_invalidada_son_tres_viajes(tmp_path):
     net.delay, net.rounds = 0.2, 0
     _append(storage, _event(T0 + 10))
 
-    assert net.rounds == 3
+    assert net.rounds == 4
 
 
 # ------------------------------------------------------- fallos a medias
@@ -523,7 +525,7 @@ def test_linea_cortada_en_el_diario(tmp_path):
     storage = _storage(net, tmp_path)
     _play(storage, _event(T0))
     with open(storage._listens_log.path, "ab") as f:
-        f.write(b'{"v": 1, "lib": "x", "e": {"t"')
+        f.write(b'{"v": 1, "mark": "x", "e": {"t"')
     _play(storage, _event(T0 + 1))
     storage.flush_listens()
 
@@ -596,6 +598,7 @@ class _Accounts:
         self.drives = {"a": _Net(), "b": _Net()}
         self.drives["b"].fake = FakeDrive("b-")
         self.account = "a"
+        self.offline = False
 
     def access_token(self) -> str:
         return self.account
@@ -604,48 +607,124 @@ class _Accounts:
         pass
 
     def __call__(self, request):
+        if self.offline:
+            raise httpx.ConnectError("sin red", request=request)
         return self.drives[request.headers["Authorization"][-1]](request)
 
+    def connect(self, account: str) -> None:
+        """Como la app al iniciar sesion: cambia la marca."""
+        new_account_epoch()
+        self.account = account
 
-def test_lo_pendiente_nunca_sube_a_otra_cuenta(tmp_path):
-    cuentas = _Accounts()
-
-    def storage():
+    def storage(self, path):
         return DriveStorage(
-            cuentas, httpx.Client(transport=httpx.MockTransport(cuentas)), D1,
-            sleep=lambda _s: None, journal_dir=tmp_path,
-            snapshot=SmallFileSnapshot(tmp_path / "snap"))
+            self, httpx.Client(transport=httpx.MockTransport(self)), D1,
+            sleep=lambda _s: None, journal_dir=path,
+            snapshot=SmallFileSnapshot(path / "snap"))
 
-    _play(storage(), _event(T0))
-    cuentas.account = "b"                           # se conecta otra cuenta
-    other = storage()                               # trae del disco la carpeta de a
-    _append(other, _event(T0 + 100))
+
+def test_cambiar_de_cuenta_y_arrancar_sin_red_no_las_mezcla(tmp_path):
+    cuentas = _Accounts()
+    _append(cuentas.storage(tmp_path), _event(T0))  # "a" deja su carpeta
+    _play(cuentas.storage(tmp_path), _event(T0 + 1))
+
+    cuentas.connect("b")
+    cuentas.offline = True                  # antes de listar su carpeta
+    _play(cuentas.storage(tmp_path), _event(T0 + 100))
+    cuentas.offline = False
+    other = cuentas.storage(tmp_path)
+    assert _plays(other) == 1               # la suya, no las de "a"
+    other.flush_listens()
 
     assert _times(cuentas.drives["b"]) == [T0 + 100]
-    assert _plays(other) == 1
-    assert cuentas.drives["a"].live(FEB) == []
-
-    cuentas.account = "a"                           # vuelve la primera
-    back = storage()
-    back.flush_listens()
     assert _times(cuentas.drives["a"]) == [T0]
+    assert _pending(other) == [T0 + 1]
+
+    cuentas.connect("a")                    # vuelve la primera
+    back = cuentas.storage(tmp_path)
+    back.flush_listens()
+    assert _times(cuentas.drives["a"]) == [T0, T0 + 1]
     assert _pending(back) == []
 
 
-def test_la_carpeta_juntada_o_recreada_no_deja_nada_atascado(tmp_path):
+def test_sin_poder_probar_de_quien_son_se_quedan_en_disco(tmp_path):
+    cuentas = _Accounts()
+    cuentas.connect("b")
+    cuentas.offline = True                  # nunca llego a saberse la cuenta
+    _play(cuentas.storage(tmp_path), _event(T0))
+    cuentas.connect("a")
+    cuentas.offline = False
+
+    other = cuentas.storage(tmp_path)
+    other.flush_listens()
+
+    assert cuentas.drives["a"].live(FEB) == []
+    assert cuentas.drives["b"].live(FEB) == []
+    assert _plays(other) == 0
+    assert _pending(other) == [T0]
+
+
+def test_el_token_de_otra_cuenta_sin_cambio_de_marca_no_sube(tmp_path):
+    cuentas = _Accounts()
+    storage = cuentas.storage(tmp_path)
+    _play(storage, _event(T0))
+    cuentas.account = "b"
+
+    storage.flush_listens()
+
+    assert cuentas.drives["b"].live(FEB) == []
+    assert _pending(storage) == [T0]
+
+
+@pytest.mark.parametrize("restart", [True, False])
+def test_carpeta_borrada_del_todo_sube_a_la_nueva(tmp_path, restart):
     net = _Net()
     storage = _storage(net, tmp_path)
-    _play(storage, _event(T0))
+    _append(storage, _event(T0))
+    _play(storage, _event(T0 + 1))
     old = storage._library_id()
-    net.fake.files[old]["trashed"] = True           # se junto en otra
-    storage._forget_folders()
+    net.fake.files.clear()                  # tambien vaciada la papelera
 
-    again = _storage(net, tmp_path)
-    again.flush_listens()
+    if restart:
+        storage = _storage(net, tmp_path)
+    try:
+        storage.flush_listens()
+    except (httpx.HTTPError, base.LibraryChanged):
+        storage.flush_listens()             # el reintento del temporizador
 
-    assert again._library_id() != old
-    assert _pending(again) == []
-    assert _plays(again) == 1
+    assert storage._library_id() != old
+    assert _times(net) == [T0 + 1]
+    assert _pending(storage) == []
+
+
+def test_si_drive_no_da_el_id_de_cuenta_sube_lo_de_esta_sesion(tmp_path):
+    net = _Net()
+
+    def sin_about(request):
+        if request.url.path == "/drive/v3/about":
+            return httpx.Response(403, json={"error": {"message": "x"}})
+        return net(request)
+
+    storage = _storage(sin_about, tmp_path)
+    _play(storage, _event(T0))
+    storage.flush_listens()
+
+    assert _times(net) == [T0]
+    assert _pending(storage) == []
+
+
+def test_un_aviso_de_pausa_sube_lo_pendiente(tmp_path):
+    net = _Net()
+    storage = _storage(net, tmp_path)
+    assert storage.append_listens([]) == 0
+    assert _Timer.next() is None and net.fake.calls == []
+    _play(storage, _event(T0))
+
+    assert storage.append_listens([]) == 0
+    assert _Timer.next().delay == 0
+    _Timer.next().run()
+
+    assert _times(net) == [T0]
 
 
 def test_dos_dispositivos_con_pendientes(tmp_path):
