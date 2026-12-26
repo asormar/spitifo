@@ -1799,7 +1799,7 @@ node scripts/perf/check_size.mjs installer spitifo-X.Y.Z-windows-setup.exe
 node scripts/perf/check_size.mjs apk spitifo-X.Y.Z-android.apk
 ```
 
-The same commands run in CI: the bundle check in the `frontend` job of
+The same commands run in CI: the bundle check in the `bundle` job of
 `test.yml` (every pull request), the installer and APK checks in the `windows`
 and `android` jobs of `release.yml`. Each one prints a table to the job summary
 and fails the job when a size is over its limit in `scripts/perf/budgets.json`.

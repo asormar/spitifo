@@ -59,8 +59,13 @@ jobs:
           files="$(python scripts/test_shard.py ${{ matrix.part }} 4)"
           python -m pytest -m "not integration" $files
 
+  # Two machines: most of vitest's time goes on loading each file.
   frontend:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -74,7 +79,20 @@ jobs:
       # Node environment: engine.test.js no necesita navegador.
       - name: Test the frontend
         working-directory: frontend
-        run: npm test
+        run: npm test -- --shard=${{ matrix.shard }}/2
+
+  bundle:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install dependencies
+        working-directory: frontend
+        run: npm ci
       - name: Build
         working-directory: frontend
         run: npm run build
