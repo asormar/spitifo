@@ -49,7 +49,7 @@ from .index_journal import (adopt, apply_changes, has_journal_lines,
 from .library_index import IndexEntry, IndexFormatError, LibraryIndex
 from .snapshot import RemoteFile, SmallFileSnapshot
 from .tokens import (AccountChanged, TokenSource, account_epoch,
-                     default_data_dir)
+                     account_mark, default_data_dir)
 
 log = logging.getLogger(__name__)
 
@@ -572,7 +572,10 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         self._listens_since: float | None = None
         self._listens_retry_at = 0.0
         self._listens_fails = 0
-        self._listens_checked = False
+        # Marca del inicio de sesion con el que se armo, y si ya se pregunto
+        # de que cuenta es.
+        self._listens_mark = account_mark()
+        self._listens_asked = False
         # La biblioteca a la que van las escuchas que se estan subiendo.
         self._listens_target: str | None = None
         # La biblioteca de la que salieron las lineas del journal que se estan
@@ -1890,65 +1893,85 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
 
         Subir en cada cancion mandaba el agregado entero cada vez. Otro
         dispositivo las ve cuando suben: ver `_listens_plan`. Si no se pueden
-        anotar (disco lleno), se suben en el acto, como el adapter local.
+        anotar (disco lleno), se suben en el acto, como el adapter local. Un
+        lote vacio es el aviso de que se dejo de escuchar: sube lo pendiente.
         """
         clean = [validate_event(event) for event in events]
         if not clean:
+            self._listens_rest()
             return 0
         stamped = [{**event, "dev": self.device_id} for event in clean]
-        library = self._listens_library()
         try:
-            self._listens_log.append(library, stamped)
+            self._listens_log.append(self._listens_mark, stamped)
         except OSError as exc:
             log.warning("no se pudieron anotar las escuchas: %s", exc)
             self.flush_listens(now, extra=stamped)
             return len(clean)
-        self._listens_plan(library)
+        self._listens_learn()
+        self._listens_plan()
         return len(clean)
 
-    def _listens_library(self) -> str:
-        """De que biblioteca son las escuchas que llegan.
+    def _listens_account(self) -> str | None:
+        """Hook: id de la cuenta del token de ahora (red). None = no lo da."""
+        return None
 
-        Un id de carpeta que solo viene del disco puede ser de la cuenta
-        anterior: se confirma con un listado, una vez por adapter. Sin red se
-        usa el del disco (la app pudo arrancar sin conexion). Sin ninguno hace
-        falta el listado: sin saber de que cuenta son no se guardan.
-        """
-        library = self._library_id()
-        if library is None:
-            self._listens_list()
-            return self._library_id() or ""
-        if self._folders_from_disk and not self._listens_checked:
-            self._listens_checked = True
-            try:
-                self._listens_list()
-            except Exception as exc:
-                log.info("escuchas sin confirmar la carpeta: %s", exc)
-            return self._library_id() or library
-        return library
+    def _listens_learn(self) -> None:
+        """Deja anotado, una vez por inicio de sesion, de que cuenta es su
+        marca: sin eso, lo anotado no se podria reconocer tras reconectar. Con
+        las escuchas ya en disco; sin red se reintenta al subir."""
+        if (self._listens_asked
+                or self._listens_mark in self._listens_log.owners()):
+            return
+        self._listens_asked = True
+        try:
+            account = self._listens_account()
+        except Exception as exc:
+            log.info("aun no se sabe de que cuenta son las escuchas: %s", exc)
+            return
+        if account:
+            self._listens_log.remember(self._listens_mark, account)
 
     def flush_listens(self, now: float | None = None,
                       extra: list[dict] | None = None) -> None:
         """Sube YA las escuchas pendientes de esta cuenta. Sin ellas, sin red.
 
-        Lo pendiente de otra cuenta se queda en disco hasta que vuelva.
+        Solo sube lo que se puede probar que es de ella: anotado con una marca
+        de la misma cuenta. Sin id de cuenta, solo lo de la marca de ahora. El
+        resto se queda en disco. La carpeta es la que se use hoy: si la de
+        antes se borro, van a la nueva.
         """
         with self._listens_lock():
             pending = self._listens_log.read()
             if not pending and not extra:
                 return
-            # Listado nuevo: confirma la carpeta y la cuenta de ahora.
-            files = {rf.name: rf.remote_id for rf in self._list_small(
-                MONTH_PREFIX, AGG_PREFIX, fresh=True)}
-            library = self._library_id() or ""
-            mine = {lib for lib in {lib for lib, _ in pending}
-                    if lib == library or self._listens_same_account(lib)}
-            events = [event for lib, event in pending if lib in mine]
+            try:
+                account = self._listens_account()
+            except httpx.HTTPStatusError as exc:
+                # La nube no da el id: queda la regla de la marca, que no deja
+                # todo sin subir. Sin red o sin token se reintenta.
+                status = exc.response.status_code
+                if status == 401 or not 400 <= status < 500:
+                    raise
+                account = None
+            if account:
+                self._listens_log.remember(self._listens_mark, account)
+                owners = self._listens_log.owners()
+                owners.setdefault(self._listens_mark, account)
+                mine = {mark for mark, _ in pending
+                        if owners.get(mark) == account}
+                ours = owners[self._listens_mark] == account
+            else:
+                mine, ours = {self._listens_mark}, True
+            if extra and not ours:
+                raise AccountChanged("el token ya es de otra cuenta")
+            events = [event for mark, event in pending if mark in mine]
             events += extra or []
             if not events:
                 return
+            files = {rf.name: rf.remote_id for rf in self._list_small(
+                MONTH_PREFIX, AGG_PREFIX, fresh=True)}
             stamp = int(now if now is not None else time.time())
-            self._listens_target = library or None
+            self._listens_target = self._library_id()
             try:
                 self._sync_listens(files, events, stamp)
             finally:
@@ -1960,29 +1983,32 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
                 # Se vuelven a mandar la proxima vez, sin contarse dos veces.
                 log.warning("no se pudo vaciar lo ya subido: %s", exc)
 
-    def _listens_same_account(self, library: str) -> bool:
-        """True si la carpeta `library` (ya no es la que se usa) se ve con el
-        token de ahora: es de esta cuenta (juntada o recreada). La de otra
-        cuenta no existe para este token."""
-        find = getattr(self, "_metadata", None)
-        return bool(library) and find is not None and find(library) is not None
-
     def _listens_pending_events(self) -> list[dict]:
-        library = self._library_id() or ""
         try:
             pending = self._listens_log.read()
         except OSError as exc:
             log.warning("no se pudieron leer las escuchas pendientes: %s", exc)
             return []
-        return [event for lib, event in pending if lib == library]
+        owners = self._listens_log.owners()
+        account = owners.get(self._listens_mark)
+        return [event for mark, event in pending
+                if mark == self._listens_mark
+                or (account and owners.get(mark) == account)]
 
-    def _listens_plan(self, library: str) -> None:
+    def _listens_rest(self) -> None:
+        """Se dejo de escuchar (pausa larga, app oculta): lo pendiente sube ya,
+        salvo que se este esperando para reintentar."""
+        if self._listens_log.path.is_file():
+            self._listens_arm(max(0.0, self._listens_retry_at - self._clock()))
+
+    def _listens_plan(self) -> None:
         """Cuando subir: con `LISTENS_FLUSH_EVERY` eventos, `LISTENS_IDLE_S`
         despues de la ultima escucha o `LISTENS_MAX_AGE_S` despues de la mas
         vieja. Ademas suben al arrancar, al apagar y antes de cambiar de cuenta.
         """
         try:
-            count = sum(lib == library for lib, _ in self._listens_log.read())
+            count = sum(mark == self._listens_mark
+                        for mark, _ in self._listens_log.read())
         except OSError:
             count = LISTENS_FLUSH_EVERY
         now = self._clock()

@@ -575,6 +575,13 @@ class DriveStorage(FolderMerge, CloudStorage):
         limit = sq.get("limit")
         return (int(limit) if limit else None, int(sq.get("usage") or 0))
 
+    def _listens_account(self) -> str | None:
+        """`user.permissionId` de `about.get`: el mismo en cada inicio de sesion
+        de una cuenta, tambien con el scope `drive.file`."""
+        resp = self._request("GET", "https://www.googleapis.com/drive/v3/about",
+                             params={"fields": "user(permissionId)"})
+        return (resp.json().get("user") or {}).get("permissionId") or None
+
     def describe(self) -> str:
         return f"Google Drive: {self.folder_name}"
 

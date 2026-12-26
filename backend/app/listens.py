@@ -542,19 +542,53 @@ _PENDING_LOCK = threading.Lock()
 class PendingListens:
     """Escuchas anotadas en disco que todavia no subieron (solo la nube).
 
-    Una linea JSON por evento: `{"v": 1, "lib": <biblioteca>, "e": {...}}`. La
-    biblioteca evita que lo de una cuenta suba a otra. Una linea cortada (corte
-    a mitad de escritura) se ignora. Repetir un evento no lo cuenta dos veces:
-    de eso se ocupa `reconcile_month`.
+    Una linea JSON por evento: `{"v": 1, "mark": <sesion>, "e": {...}}`.
+    `mark` es la marca del inicio de sesion (`tokens.account_mark`) y, aparte,
+    `owners_path` recuerda de que cuenta fue cada marca: asi lo de una cuenta
+    nunca sube a otra. Una linea cortada (corte a mitad de escritura) se
+    ignora. Repetir un evento no lo cuenta dos veces: de eso se ocupa
+    `reconcile_month`.
     """
 
     def __init__(self, path: Path) -> None:
         self.path = Path(path)
+        self.owners_path = self.path.with_suffix(".owners.json")
 
-    def append(self, library: str, events: list[dict]) -> None:
+    def owners(self) -> dict[str, str]:
+        """`{marca: id de la cuenta}`. Ilegible = no se sabe nada."""
+        try:
+            found = json.loads(self.owners_path.read_bytes())
+        except (OSError, ValueError):
+            return {}
+        return found if isinstance(found, dict) else {}
+
+    def remember(self, mark: str, account: str) -> None:
+        """Anota de que cuenta es `mark`. Lo primero que se supo no cambia. Si
+        no se puede escribir, solo hay menos con que probar de quien es."""
+        with _PENDING_LOCK:
+            owners = self.owners()
+            if mark in owners:
+                return
+            owners[mark] = account
+            try:
+                self._replace(self.owners_path,
+                              json.dumps(owners).encode("utf-8"))
+            except OSError as exc:
+                log.warning("no se pudo anotar la cuenta: %s", exc)
+
+    def _replace(self, path: Path, data: bytes) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+        with open(tmp, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+
+    def append(self, mark: str, events: list[dict]) -> None:
         """Agrega con `fsync`. Levanta `OSError` (disco lleno)."""
         data = b"".join(
-            json.dumps({"v": VERSION, "lib": library, "e": event},
+            json.dumps({"v": VERSION, "mark": mark, "e": event},
                        sort_keys=True, ensure_ascii=False).encode("utf-8")
             + b"\n" for event in events)
         with _PENDING_LOCK:
@@ -581,33 +615,27 @@ class PendingListens:
         for line in raw.splitlines():
             try:
                 item = json.loads(line.decode("utf-8"))
-                library, event = item["lib"], _event_from_storage(item["e"])
-                if item["v"] == VERSION and isinstance(library, str) and event:
-                    out.append((library, event, line))
+                mark, event = item["mark"], _event_from_storage(item["e"])
+                if item["v"] == VERSION and isinstance(mark, str) and event:
+                    out.append((mark, event, line))
             except (UnicodeDecodeError, ValueError, KeyError, TypeError):
                 continue
         return out
 
     def read(self) -> list[tuple[str, dict]]:
-        """`(biblioteca, evento)`, en el orden en que se anotaron."""
+        """`(marca, evento)`, en el orden en que se anotaron."""
         with _PENDING_LOCK:
-            return [(library, event)
-                    for library, event, _line in self._lines()]
+            return [(mark, event) for mark, event, _line in self._lines()]
 
-    def remove(self, libraries: set[str], ids: set[str]) -> None:
+    def remove(self, marks: set[str], ids: set[str]) -> None:
         """Saca lo ya subido; lo anotado mientras subia se queda."""
         with _PENDING_LOCK:
-            keep = [line + b"\n" for library, event, line in self._lines()
-                    if library not in libraries or event_id(event) not in ids]
-            if not keep:
+            keep = [line + b"\n" for mark, event, line in self._lines()
+                    if mark not in marks or event_id(event) not in ids]
+            if keep:
+                self._replace(self.path, b"".join(keep))
+            else:
                 self.path.unlink(missing_ok=True)
-                return
-            tmp = self.path.with_name(f".{self.path.name}.{os.getpid()}.tmp")
-            with open(tmp, "wb") as f:
-                f.write(b"".join(keep))
-                f.flush()
-                os.fsync(f.fileno())
-            os.replace(tmp, self.path)
 
 
 # ------------------------------------------------------- flujo de archivos

@@ -273,8 +273,10 @@ class FakeDrive:
             # 15 GB de cuenta gratis; `usage` cuenta todo lo de la cuenta.
             used = self.extra_usage + sum(len(f.get("data", b""))
                                           for f in self.files.values())
-            return httpx.Response(200, json={"storageQuota": {
-                "limit": str(self.quota_limit), "usage": str(used)}})
+            return httpx.Response(200, json={
+                "user": {"permissionId": f"user-{self.id_prefix}"},
+                "storageQuota": {"limit": str(self.quota_limit),
+                                 "usage": str(used)}})
         if path == "/drive/v3/files" and method == "GET":
             return self._list(request)
         if path == "/drive/v3/files" and method == "POST":
