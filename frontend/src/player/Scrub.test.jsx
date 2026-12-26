@@ -2,7 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const engine = { seek: vi.fn(), toggle: vi.fn(), getState: () => ({ time: 30 }) };
 vi.mock("./engine.js", () => ({ engine }));
-vi.mock("./useEngine.js", () => ({ useEngineTime: (select) => select(engine.getState()) }));
+vi.mock("./useEngine.js", () => {
+  const read = (select) => select(engine.getState());
+  return { useEngine: read, useEngineTime: read };
+});
 vi.mock("../shared/haptics.js", () => ({ HAPTIC: {}, haptic() {} }));
 
 /* Sin jsdom: lo minimo que Preact toca para montar la barra. El rail mide 200 px
@@ -157,4 +160,17 @@ describe("lo que no cambia", () => {
     expect(fill.style.transform).toBe("scaleX(0.75)");
     expect(slider.classList.contains("is-drag")).toBe(false);
   });
+});
+
+/* Medir el texto cuesta un layout, y el reloj avisa 4 veces por segundo. */
+it("el tiempo solo se escribe cuando cambia el segundo", async () => {
+  let text = elapsed.textContent;
+  const writes = vi.fn((v) => (text = v));
+  Object.defineProperty(elapsed, "textContent", { get: () => text, set: writes });
+  await fire("pointerdown", { clientX: 60 });
+  await fire("pointermove", { clientX: 60.4 });
+  await fire("pointermove", { clientX: 61 });
+  expect(writes).not.toHaveBeenCalled();
+  await fire("pointermove", { clientX: 62 });
+  expect(writes).toHaveBeenCalledExactlyOnceWith("0:31");
 });

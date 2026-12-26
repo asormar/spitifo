@@ -18,6 +18,10 @@
   animation-play-state: paused;
 }
 
+.logo__o svg {
+  display: block;
+}
+
 .logo__rec {
   fill: var(--ink);
 }
