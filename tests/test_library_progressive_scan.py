@@ -41,6 +41,12 @@ def puerta(monkeypatch):
         yield permisos
     finally:
         permisos.release(100_000)  # que ningun lector quede colgado
+        # Un escaneo que sigue tras cerrar la app se espera aqui: si no, sus
+        # lecturas caen en el doble de `_media_info` del test siguiente.
+        limite = time.monotonic() + 10
+        while any(t.name.startswith("media-tags") for t in threading.enumerate()):
+            assert time.monotonic() < limite, "un escaneo quedo colgado"
+            time.sleep(0.01)
 
 
 def _carpeta(tmp_path, total=TOTAL, nombre="lib"):
