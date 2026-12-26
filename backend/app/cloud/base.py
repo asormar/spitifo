@@ -1558,7 +1558,19 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         ausente hace poco (`MISSING_TTL`) tampoco repite el listado completo:
         tres claves nuevas de una misma descarga (audio + portadas) fuerzan
         como mucho una relectura, no tres.
+
+        Lo que esta vivo en la vista se contesta sin `_index_lock`:
+        `_load_index` lo retiene mientras lista y baja los indices por la red, y
+        un play de algo ya en la cache no puede esperar eso. Leer la referencia
+        es atomico, la vista publicada no se modifica (cada cambio publica otra)
+        y quien la invalida pone None, que vuelve a esperar. Mientras dura una
+        relectura se ve la vista anterior.
         """
+        index = self._index
+        if index is not None:
+            entry = index.entries.get(key)
+            if entry is not None and not entry.deleted:
+                return entry
         with self._index_lock:
             index = self._index
         if index is None:
@@ -2383,7 +2395,10 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
                 else:
                     (title, artist, album, duration,
                      track_no, disc_no, album_id) = _read_tags(src)
-                existing = self._entry(key, allow_force=False)
+                # Para escribir si se espera una relectura en curso: otro
+                # dispositivo pudo reemplazar el archivo que se va a pisar.
+                with self._index_lock:
+                    existing = self._entry(key, allow_force=False)
                 existing_id = existing.remote_id if existing is not None else None
                 with progreso_lock:
                     _notify(progreso[0])

@@ -7,13 +7,18 @@ Todo OFFLINE sobre `tests/fake_drive.py`.
 """
 from __future__ import annotations
 
+import threading
+import time
+
 import httpx
 import pytest
 from starlette.testclient import TestClient
 
 from backend.app import silence
+from backend.app.cloud.cache import AudioCache
 from backend.app.cloud.drive import DriveStorage
 from backend.app.cloud.tokens import ReconnectRequired
+from backend.app.executors import STORAGE_WORKERS
 from backend.app.main import create_app
 from backend.app.storage import set_storage
 from conftest import esperar_precalentado
@@ -131,3 +136,97 @@ def test_drive_caido_es_502(api):
               headers={"Range": "bytes=0-9"})
     assert r.status_code == 502
     assert r.json()["code"] == "storage_unreachable"
+
+
+# ----------------------------------------- un tema en cache con la red parada
+@pytest.fixture
+def cached_api(tmp_path, monkeypatch):
+    """Un tema ya en la cache y ocho portadas que solo estan en Drive."""
+    monkeypatch.setattr(silence, "BACKFILL_DELAY_S", 0.0)
+    fake = FakeDrive()
+    storage = DriveStorage(Tokens(), httpx.Client(transport=httpx.MockTransport(fake)),
+                           "dev", sleep=lambda s: None,
+                           cache=AudioCache(tmp_path / "cache", 1 << 30))
+    storage._schedule_silence = lambda key: None
+    keys = ["Artista/Tema.mp3"] + [f"Artista/Tema {i}.jpg" for i in range(8)]
+    for n, key in enumerate(keys):
+        src = tmp_path / f"src{n}"
+        src.write_bytes(CONTENIDO)
+        storage.put_file(key, src)
+    set_storage(storage)
+    release = threading.Event()
+    try:
+        with TestClient(create_app()) as c:
+            esperar_precalentado(c)
+            assert c.get("/api/audio", params={"key": keys[0]}).content == CONTENIDO
+            entry = storage.stat(keys[0])
+            deadline = time.monotonic() + 5
+            while not storage.cache.has(storage._index.entries[keys[0]].remote_id,
+                                        entry.etag):
+                assert time.monotonic() < deadline
+                time.sleep(0.01)
+            try:
+                yield c, fake, storage, keys, release
+            finally:
+                release.set()
+    finally:
+        set_storage(None)
+
+
+def _play_in_thread(client, key):
+    got = []
+    thread = threading.Thread(daemon=True, target=lambda: got.append(
+        client.get("/api/audio", params={"key": key},
+                   headers={"Range": "bytes=500-599"})))
+    thread.start()
+    thread.join(5)
+    return got
+
+
+def test_audio_en_cache_no_espera_la_relectura(cached_api):
+    c, fake, storage, keys, release = cached_api
+    entered = threading.Event()
+
+    def gate(_q):
+        entered.set()
+        release.wait(10)
+
+    fake.on_list = gate
+    storage._index_at = storage._small_warm_at = float("-inf")
+    refresh = threading.Thread(target=storage.list, daemon=True)
+    refresh.start()
+    try:
+        assert entered.wait(5)
+        got = _play_in_thread(c, keys[0])
+        assert got and got[0].content == CONTENIDO[500:600]
+        assert refresh.is_alive()
+    finally:
+        release.set()
+        refresh.join(10)
+
+
+def test_portadas_sin_red_no_frenan_un_tema_en_cache(cached_api):
+    c, fake, _storage_, keys, release = cached_api
+    stuck = []
+    full = threading.Event()
+
+    def gate(file_id):
+        stuck.append(file_id)
+        if len(stuck) >= STORAGE_WORKERS:
+            full.set()
+        release.wait(10)
+
+    fake.on_download = gate
+    covers = [threading.Thread(daemon=True, target=c.get, args=("/api/audio",),
+                               kwargs={"params": {"key": key}})
+              for key in keys[1:]]
+    for thread in covers:
+        thread.start()
+    try:
+        assert full.wait(5)
+        got = _play_in_thread(c, keys[0])
+        assert got and got[0].content == CONTENIDO[500:600]
+    finally:
+        release.set()
+        for thread in covers:
+            thread.join(10)

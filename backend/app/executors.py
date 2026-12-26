@@ -36,9 +36,13 @@ para el PC de desarrollo:
   de la cola — exactamente el tipo de contencion que este modulo existe para
   evitar en primer lugar.
 
-Ninguno de los tres compite con los otros NI con el default de asyncio (que
-sigue sirviendo el resto de las rutas: playlists, guardadas, portadas,
-cookies...).
+- `IMAGE_EXECUTOR` (6 hilos): las portadas y miniaturas que sirve
+  `/api/audio`. Con Drive no quedan en la cache: con la red caida cada una
+  retiene su hilo hasta el timeout, y seis llenaban `STORAGE_EXECUTOR`, asi que
+  un tema ya en la cache no sonaba. Mismos 6 que antes podian usar.
+
+Ninguno de los cuatro compite con los otros NI con el default de asyncio (que
+sigue sirviendo el resto de las rutas: playlists, guardadas, cookies...).
 """
 from __future__ import annotations
 
@@ -53,6 +57,7 @@ T = TypeVar("T")
 YTDLP_WORKERS = 8
 STORAGE_WORKERS = 6
 PREFETCH_WORKERS = 2
+IMAGE_WORKERS = 6
 
 YTDLP_EXECUTOR = ThreadPoolExecutor(
     max_workers=YTDLP_WORKERS, thread_name_prefix="ytdlp")
@@ -60,6 +65,8 @@ STORAGE_EXECUTOR = ThreadPoolExecutor(
     max_workers=STORAGE_WORKERS, thread_name_prefix="storage")
 PREFETCH_EXECUTOR = ThreadPoolExecutor(
     max_workers=PREFETCH_WORKERS, thread_name_prefix="prefetch")
+IMAGE_EXECUTOR = ThreadPoolExecutor(
+    max_workers=IMAGE_WORKERS, thread_name_prefix="image")
 
 
 def run_ytdlp(func: Callable[..., T], *args: Any, **kwargs: Any) -> "asyncio.Future[T]":
@@ -92,3 +99,8 @@ def run_prefetch(func: Callable[..., T], *args: Any, **kwargs: Any) -> "asyncio.
     call = partial(func, *args, **kwargs) if kwargs else func
     args_para_el_loop = () if kwargs else args
     return loop.run_in_executor(PREFETCH_EXECUTOR, call, *args_para_el_loop)
+
+
+def run_image(func: Callable[..., T], *args: Any) -> "asyncio.Future[T]":
+    """`func(*args)` en el pool de imagenes (portadas y miniaturas)."""
+    return asyncio.get_running_loop().run_in_executor(IMAGE_EXECUTOR, func, *args)
