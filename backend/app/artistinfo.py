@@ -74,15 +74,18 @@ STALE_OK_SECONDS = 30 * 86400
 MATCH_RULE = 2
 STALE_ERROR_SECONDS = 3600
 
-#: Cada guardado reescribe (en Drive, vuelve a subir) el archivo ENTERO, asi
-#: que el lote crece con lo ya guardado en la corrida: 5, 5, 10, 20, 40...
-#: `ENRICH_BATCH` es el primero y el minimo, para que una sesion corta deje algo.
+#: Cada guardado reescribe (en Drive, vuelve a subir) el archivo ENTERO. El
+#: primero de una corrida sale con `ENRICH_BATCH` fichas, para que una sesion
+#: corta deje algo; despues se guarda por tiempo. Si la app muere se vuelven a
+#: buscar como mucho las fichas de ese intervalo: 30 s mientras el archivo es
+#: chico (`FLUSH_SMALL_RECORDS` fichas, unos 300 KB) y, desde ahi, en proporcion
+#: a su tamaño hasta 5 minutos.
 ENRICH_BATCH = 5
-#: Tope de tiempo del lote: si la app muere, se vuelven a buscar como mucho las
-#: fichas de estos ultimos minutos.
-FLUSH_SECONDS = 300.0
-#: Tras un guardado fallido el lote se conserva y se reintenta pasado esto.
-FLUSH_RETRY_SECONDS = 60.0
+FLUSH_SECONDS = 30.0
+FLUSH_MAX_SECONDS = 300.0
+FLUSH_SMALL_RECORDS = 100
+#: Tras un guardado fallido las fichas se conservan y se reintenta pasado esto.
+FLUSH_RETRY_SECONDS = 30.0
 ENRICH_TOP_CANDIDATES = 12
 MAX_CONSECUTIVE_ERRORS = 3
 OFFLINE_COOLDOWN = 60.0
@@ -815,7 +818,7 @@ class Enricher:
         self._pending_storage = None
         self._pending_since = 0.0
         self._retry_at: float | None = None
-        self._saved = 0
+        self._saved_any = False
         self._flush_lock = threading.Lock()
         self._cooldown = float(cooldown)
         self._rerun_after = float(rerun_after)
@@ -910,9 +913,9 @@ class Enricher:
                 self._pending_storage = storage
                 self._retry_at = None
         with self._lock:
-            self._saved = 0
+            self._saved_any = False
 
-    def _flush_if_due(self) -> None:
+    def _flush_if_due(self, file_records: int) -> None:
         with self._lock:
             if not self._pending:
                 return
@@ -920,8 +923,11 @@ class Enricher:
             if self._retry_at is not None:
                 due = now >= self._retry_at
             else:
-                due = (len(self._pending) >= max(self._batch_size, self._saved)
-                       or now - self._pending_since >= self._flush_seconds)
+                interval = min(FLUSH_MAX_SECONDS, self._flush_seconds * max(
+                    1.0, file_records / FLUSH_SMALL_RECORDS))
+                due = (now - self._pending_since >= interval
+                       or (not self._saved_any
+                           and len(self._pending) >= self._batch_size))
         if due:
             self.flush()
 
@@ -945,7 +951,7 @@ class Enricher:
                 for folded, record in batch.items():
                     if self._pending.get(folded) is record:
                         del self._pending[folded]
-                self._saved += len(batch)
+                self._saved_any = True
                 self._retry_at = None
                 self._pending_since = self._timer()
 
@@ -1003,7 +1009,7 @@ class Enricher:
                 failures = 0
             self._remember(records, folded, record)
             self._advance()
-            self._flush_if_due()
+            self._flush_if_due(len(records))
             if failures >= MAX_CONSECUTIVE_ERRORS:
                 self._go_offline()
                 return
@@ -1043,7 +1049,7 @@ class Enricher:
                 failures = 0
             self._remember(records, folded, record)
             self._advance()
-            self._flush_if_due()
+            self._flush_if_due(len(records))
             if failures >= MAX_CONSECUTIVE_ERRORS:
                 self._go_offline()
                 return

@@ -996,37 +996,60 @@ def test_el_enricher_no_reescribe_el_archivo_cada_cinco_fichas(tmp_path):
     assert len(storage.load_artistinfo()) == 200
 
 
-def test_el_lote_tiene_un_tope_de_tiempo_y_guarda_pronto(tmp_path):
-    saved_at: list[float] = []
-    en_disco: list[int] = []
+class StorageConReloj(SpyStorage):
+    """Anota en que momento del reloj falso se guardo."""
+
+    def __init__(self, inner: LocalStorage, timer) -> None:
+        super().__init__(inner)
+        self.timer = timer
+        self.at: list[float] = []
+
+    def save_artistinfo(self, records: dict) -> None:
+        self.at.append(self.timer())
+        super().save_artistinfo(records)
+
+    def gaps(self) -> list[float]:
+        return [b - a for a, b in zip(self.at, self.at[1:])]
+
+
+def test_con_el_archivo_chico_se_pierden_como_mucho_30_segundos(tmp_path):
     inner = _storage(tmp_path, "d1")
-
-    class Reloj(SpyStorage):
-        def save_artistinfo(self, records: dict) -> None:
-            saved_at.append(source.now)
-            super().save_artistinfo(records)
-
-    storage = Reloj(inner)
+    en_disco: list[int] = []
     # La 6a busqueda ya encuentra guardadas las 5 primeras.
-    source = FuenteConReloj(step=20.0, hook=lambda done: done == 5
+    source = FuenteConReloj(step=2.5, hook=lambda done: done == 5
                             and en_disco.append(len(inner.load_artistinfo())))
-    _run_once(Enricher(source=source, scan=lambda: _many(100),
+    storage = StorageConReloj(inner, source.timer)
+    _run_once(Enricher(source=source, scan=lambda: _many(60),
                        storage=lambda: storage, clock=lambda: T0,
-                       timer=source.timer, flush_seconds=300))
+                       timer=source.timer))
     assert en_disco == [5]
-    # Matar la app pierde como mucho lo de los ultimos 300 s (+1 busqueda).
-    gaps = [b - a for a, b in zip([0.0, *saved_at], saved_at)]
-    assert max(gaps) <= 320
-    assert sum(storage.saves) == 100
+    # Matar la app pierde como mucho los ultimos 30 s (+1 busqueda).
+    assert max(storage.gaps()) <= 32.5
+    assert sum(storage.saves) == 60
+
+
+def test_con_el_archivo_grande_el_intervalo_crece_hasta_5_minutos(tmp_path):
+    source = FuenteConReloj(step=2.5)
+    storage = StorageConReloj(_storage(tmp_path, "d1"), source.timer)
+    # Ya hay 2000 fichas guardadas: cada reescritura pesa varios MB.
+    viejas = {f"otra {i}": _record(f"Otra {i}", T0) for i in range(2000)}
+    _run_once(Enricher(source=source, scan=lambda: _many(400),
+                       storage=lambda: storage, clock=lambda: T0,
+                       timer=source.timer, load_records=lambda s: viejas))
+    # El primero sale enseguida; despues, cada 5 minutos, y el final.
+    assert storage.saves[0] == 5
+    gaps = storage.gaps()[:-1]
+    assert gaps and all(300 <= gap <= 305 for gap in gaps)
+    assert sum(storage.saves) == 400
 
 
 def test_un_guardado_fallido_conserva_el_lote(tmp_path):
     storage = StorageQueFalla(_storage(tmp_path, "d1"), failures=1)
-    source = FuenteConReloj(step=10.0)
+    source = FuenteConReloj(step=5.0)
     _run_once(Enricher(source=source, scan=lambda: _many(30),
                        storage=lambda: storage, clock=lambda: T0,
                        timer=source.timer))
-    # El lote de 5 que fallo va en el siguiente, pasado el minuto: no se
+    # El lote de 5 que fallo va en el siguiente, pasados 30 s: no se
     # reintenta en cada busqueda.
     assert storage.saves[:2] == [5, 11]
     assert len(storage.load_artistinfo()) == 30
