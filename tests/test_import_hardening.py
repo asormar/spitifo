@@ -70,6 +70,7 @@ def device(tmp_path, monkeypatch):
     monkeypatch.setattr(importing, "WORKER", importing.Worker())
     monkeypatch.setattr(importing, "BACKOFF_FIRST_S", 0.05)
     monkeypatch.setattr(importing, "SRC_IDLE_S", 0.2)
+    monkeypatch.setattr(importing, "FLUSH_EVERY_S", 0.3)
     monkeypatch.setattr(importing, "SRC_PAUSE_S", 0.1)
     monkeypatch.setattr(importing, "SRC_PAUSE_PRIORITY_S", 0.05)
     monkeypatch.setattr(importing, "ITUNES_MAX_PER_WINDOW", 100000)
