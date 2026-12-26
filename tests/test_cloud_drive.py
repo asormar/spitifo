@@ -7,6 +7,8 @@ de la seccion 8 de la ADR 0002.
 from __future__ import annotations
 
 import os
+import threading
+import time
 
 import httpx
 import pytest
@@ -327,3 +329,237 @@ def test_load_own_saved_solo_trae_el_archivo_propio(tmp_path):
     assert set(b.load_own_saved().songs) == {"imp:" + "b" * 20}
     assert isinstance(b.load_own_saved(), SavedBook)
     assert b.costly_writes is True
+
+
+# ----------------------------------------- leer mientras se relee el indice
+class RefreshInFlight:
+    """`list()` en otro hilo, parado en su primer `files.list` hasta
+    `finish()`: el indice queda con su lock tomado y "la red" sin contestar."""
+
+    def __init__(self, fake, storage) -> None:
+        self.entered, self.release = threading.Event(), threading.Event()
+        self.error: BaseException | None = None
+        self.fail: BaseException | None = None
+
+        def gate(_q):
+            if not self.entered.is_set():
+                self.entered.set()
+                assert self.release.wait(10)
+                if self.fail is not None:
+                    raise self.fail
+
+        fake.on_list = gate
+        storage._index_at = storage._small_warm_at = float("-inf")
+
+        def run():
+            try:
+                storage.list()
+            except BaseException as exc:
+                self.error = exc
+
+        self.thread = threading.Thread(target=run, daemon=True)
+        self.thread.start()
+        assert self.entered.wait(5)
+
+    def finish(self) -> None:
+        self.release.set()
+        self.thread.join(10)
+        assert not self.thread.is_alive()
+
+
+class Call:
+    """`fn()` en otro hilo, para saber si vuelve o se queda esperando."""
+
+    def __init__(self, fn) -> None:
+        self.value = self.error = None
+
+        def run():
+            try:
+                self.value = fn()
+            except BaseException as exc:
+                self.error = exc
+
+        self.thread = threading.Thread(target=run, daemon=True)
+        self.thread.start()
+
+    def returned(self, wait: float = 5.0) -> bool:
+        self.thread.join(wait)
+        return not self.thread.is_alive()
+
+    def result(self):
+        assert self.returned()
+        if self.error is not None:
+            raise self.error
+        return self.value
+
+
+def _cached_song(tmp_path, fake, data=b"0123456789"):
+    storage = _storage(fake, tmp_path, cache=_cache(tmp_path))
+    storage._schedule_silence = lambda key: None
+    key = _put(storage, tmp_path, "A/x.mp3", data)
+    assert b"".join(storage.open_range(key)) == data
+    deadline = time.monotonic() + 5
+    while not storage.cache.has(*_token(storage, key)):
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+    return storage, key
+
+
+def _token(storage, key):
+    entry = storage._index.entries[key]
+    return entry.remote_id, entry.revision
+
+
+def _play(storage, key):
+    return Call(lambda: (storage.stat(key).size,
+                         b"".join(storage.open_range(key, 2, 5))))
+
+
+def test_lo_que_ya_esta_en_cache_suena_mientras_se_relee_el_indice(tmp_path):
+    fake = FakeDrive()
+    storage, key = _cached_song(tmp_path, fake)
+    refresh = RefreshInFlight(fake, storage)
+    try:
+        assert _play(storage, key).result() == (10, b"2345")
+        assert refresh.thread.is_alive()
+    finally:
+        refresh.finish()
+    assert refresh.error is None
+
+
+def test_borrada_o_reemplazada_se_ve_al_terminar_la_relectura(tmp_path):
+    fake = FakeDrive()
+    storage, key = _cached_song(tmp_path, fake)
+    gone = _put(storage, tmp_path, "A/gone.mp3", b"abc")
+    other = _storage(fake, tmp_path, "devB")
+    _put(other, tmp_path, key, b"new content!")
+    other.list()
+    other.delete(gone)
+    refresh = RefreshInFlight(fake, storage)
+    try:
+        # La vista anterior, como un instante antes de releer.
+        assert storage.stat(key).size == 10
+        assert storage.stat(gone).size == 3
+    finally:
+        refresh.finish()
+    assert storage.stat(key).size == 12
+    with pytest.raises(FileNotFoundError):
+        storage.stat(gone)
+
+
+def test_una_clave_que_falta_o_esta_borrada_espera_la_relectura(tmp_path):
+    fake = FakeDrive()
+    storage, key = _cached_song(tmp_path, fake)
+    revived = _put(storage, tmp_path, "A/back.mp3", b"abc")
+    storage.delete(revived)
+    other = _storage(fake, tmp_path, "devB")
+    _put(other, tmp_path, "B/new.mp3", b"hello")
+    time.sleep(0.05)
+    _put(other, tmp_path, revived, b"abcd")
+    refresh = RefreshInFlight(fake, storage)
+    calls = [Call(lambda: storage.stat("B/new.mp3").size),
+             Call(lambda: storage.stat(revived).size)]
+    try:
+        assert not any(call.returned(0.2) for call in calls)
+    finally:
+        refresh.finish()
+    assert [call.result() for call in calls] == [5, 4]
+
+
+def test_la_primera_carga_se_espera(tmp_path):
+    fake = FakeDrive()
+    _put(_storage(fake, tmp_path), tmp_path, "A/x.mp3", b"0123456789")
+    storage = _storage(fake, tmp_path)
+    refresh = RefreshInFlight(fake, storage)
+    first = Call(lambda: storage.stat("A/x.mp3").size)
+    try:
+        assert not first.returned(0.2)
+    finally:
+        refresh.finish()
+    assert first.result() == 10
+
+
+def test_una_relectura_que_falla_no_quita_lo_que_se_veia(tmp_path):
+    fake = FakeDrive()
+    storage, key = _cached_song(tmp_path, fake)
+    refresh = RefreshInFlight(fake, storage)
+    refresh.fail = httpx.ReadTimeout("red caida")
+    try:
+        assert _play(storage, key).result() == (10, b"2345")
+    finally:
+        refresh.finish()
+    assert refresh.error is not None
+    assert _play(storage, key).result() == (10, b"2345")
+
+
+def test_carpeta_cambiada_tras_la_relectura_no_queda_nada_de_la_anterior(tmp_path):
+    fake = FakeDrive()
+    storage, key = _cached_song(tmp_path, fake)
+    fake.files[storage._folders[""]]["trashed"] = True
+    other = _storage(fake, tmp_path, "devB")
+    _put(other, tmp_path, "B/new.mp3", b"hello")
+    refresh = RefreshInFlight(fake, storage)
+    try:
+        assert storage.stat(key).size == 10
+    finally:
+        refresh.finish()
+    assert refresh.error is None
+    with pytest.raises(FileNotFoundError):
+        storage.stat(key)
+    assert storage.stat("B/new.mp3").size == 5
+
+
+def test_un_indice_invalidado_se_espera(tmp_path):
+    """Quien cambia de carpeta pone `_index = None` con el lock tomado: nadie
+    puede leer la vista anterior mientras tanto."""
+    fake = FakeDrive()
+    storage, key = _cached_song(tmp_path, fake)
+    held, release = threading.Event(), threading.Event()
+
+    def switch():
+        with storage._index_lock:
+            storage._index = None
+            held.set()
+            release.wait(10)
+
+    switching = Call(switch)
+    assert held.wait(5)
+    play = Call(lambda: storage.stat(key).size)
+    try:
+        assert not play.returned(0.2)
+    finally:
+        release.set()
+    assert play.result() == 10
+    assert switching.returned()
+
+
+def test_un_adapter_retirado_sigue_contestando_lo_que_veia(tmp_path):
+    fake = FakeDrive()
+    storage, key = _cached_song(tmp_path, fake)
+    refresh = RefreshInFlight(fake, storage)
+    try:
+        storage.retire(wait=0)
+        fake.reset_calls()
+        assert _play(storage, key).result() == (10, b"2345")
+        assert fake.calls == []
+    finally:
+        refresh.finish()
+
+
+def test_subir_sobre_una_clave_espera_la_relectura_en_curso(tmp_path):
+    """El que escribe no usa la vista anterior: otro dispositivo pudo
+    reemplazar el archivo que se va a pisar."""
+    fake = FakeDrive()
+    storage, key = _cached_song(tmp_path, fake)
+    src = tmp_path / "again.mp3"
+    src.write_bytes(b"again")
+    refresh = RefreshInFlight(fake, storage)
+    fake.reset_calls()
+    put = Call(lambda: storage.put_file(key, src))
+    try:
+        assert not put.returned(0.3)
+        assert not [c for c in fake.calls if c[0] != "GET"]
+    finally:
+        refresh.finish()
+    put.result()
+    assert storage.stat(key).size == 5

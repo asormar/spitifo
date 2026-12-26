@@ -43,7 +43,7 @@ from starlette.staticfiles import StaticFiles
 from . import (activity, downloads, lyrics, release_check, silence, update,
                ytdlp_update)
 from .config import AUDIO_EXTS, IMAGE_EXTS, USER_AGENT, VIDEO_EXTS
-from .executors import run_prefetch, run_storage
+from .executors import run_image, run_prefetch, run_storage
 from .library_snapshot import SnapshotStore
 from .runtime import configure_runtime, start_ytdlp_zip_check, ytdlp_version
 from . import update_install
@@ -5379,12 +5379,15 @@ async def audio(request: Request):
     if Path(key).suffix.lower() not in _SERVE_EXTS:
         raise HTTPException(404, "no encontrado")
     storage = get_storage()
+    es_imagen = key.startswith(f"{ART_DIR}/") or Path(key).suffix.lower() in IMAGE_EXTS
+    # Las imagenes van aparte: con la red caida no le quitan hilos a un tema.
+    run = run_image if es_imagen else run_storage
     try:
         # Al pool de storage (no al default): en un adapter remoto stat es una
         # llamada de red, y en el local un acceso a disco; ninguno debe frenar
         # el event loop NI esperar detras de una extraccion de yt-dlp (pool
         # separado, ver executors.py).
-        stat = await run_storage(storage.stat, key)
+        stat = await run(storage.stat, key)
         size = stat.size
     except (InvalidKey, FileNotFoundError, OSError):
         raise HTTPException(404, "no encontrado")
@@ -5397,7 +5400,6 @@ async def audio(request: Request):
     # viaje a la red). El audio y el video viajan con `Range` y antes no tenian
     # ningun validador: un seek atras volvia a Drive aunque el WebView ya
     # tuviera esos bytes. La revision de Drive ya viene en `StoredFile.etag`.
-    es_imagen = key.startswith(f"{ART_DIR}/") or Path(key).suffix.lower() in IMAGE_EXTS
     cache = _ART_CACHE if key.startswith(f"{ART_DIR}/") else (
         _THUMB_CACHE if Path(key).suffix.lower() in IMAGE_EXTS else {})
     etag = None if es_imagen else getattr(stat, "etag", None)
@@ -5430,11 +5432,11 @@ async def audio(request: Request):
         }
         # open_range a un thread: en un adapter remoto abre la descarga (y
         # falla con 503/502 si hace falta) antes de mandar los headers.
-        body = await run_storage(storage.open_range, key, start, end)
+        body = await run(storage.open_range, key, start, end)
         return StreamingResponse(body, status_code=206, media_type=ctype,
                                  headers=headers)
 
-    body = await run_storage(storage.open_range, key)
+    body = await run(storage.open_range, key)
     return StreamingResponse(
         body, media_type=ctype,
         headers={"Accept-Ranges": _UNIT, "Content-Length": str(size), **cache})

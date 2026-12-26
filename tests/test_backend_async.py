@@ -114,6 +114,8 @@ def test_los_tres_executores_son_pools_separados():
     assert ex.YTDLP_EXECUTOR._max_workers == ex.YTDLP_WORKERS
     assert ex.STORAGE_EXECUTOR._max_workers == ex.STORAGE_WORKERS
     assert ex.PREFETCH_EXECUTOR._max_workers == ex.PREFETCH_WORKERS
+    assert ex.IMAGE_EXECUTOR is not ex.STORAGE_EXECUTOR
+    assert ex.IMAGE_EXECUTOR._max_workers == ex.IMAGE_WORKERS
     # Suficientes para el pool de busqueda (3) MAS el limite global de
     # descargas concurrentes (`downloads.MAX_RUNNING`) MAS un margen para que
     # un resolve de un toque del usuario no haga cola detras de ambos.
