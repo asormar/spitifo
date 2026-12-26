@@ -38,7 +38,8 @@ from .oauth import (
     new_state,
     refresh,
 )
-from .tokens import TokenStore, default_protector, default_token_dir
+from .tokens import (TokenStore, default_protector, default_token_dir,
+                     new_account_epoch)
 
 log = logging.getLogger(__name__)
 
@@ -91,6 +92,7 @@ def sign_in(provider: Provider, store: TokenStore, name: str, *,
     with httpx.Client(timeout=30.0) as client:
         tokens = exchange_code(client, provider, code, verifier, redirect_uri)
     store.save(name, tokens)
+    new_account_epoch()
     out(f"Sign-in: new tokens saved ({name})")
     return tokens
 

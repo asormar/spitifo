@@ -47,6 +47,8 @@ from .index_journal import (adopt, apply_changes, has_journal_lines,
                             journal_path, newer_than, shared_journal)
 from .library_index import IndexEntry, IndexFormatError, LibraryIndex
 from .snapshot import RemoteFile, SmallFileSnapshot
+from . import launch_copy
+from .launch_copy import LaunchCopyMixin
 from .tokens import (AccountChanged, TokenSource, account_epoch,
                      default_data_dir)
 
@@ -475,7 +477,7 @@ def upload_ranges(total: int, chunk: int) -> list[tuple[int, int]]:
 # ------------------------------------------------------------------- adapter
 class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
                    DiscoverStorageMixin, MadeStorageMixin, FileInfoStorageMixin,
-                   SilenceStorageMixin):
+                   SilenceStorageMixin, LaunchCopyMixin):
     """`Storage` sobre una nube. El proveedor concreto implementa los hooks.
 
     Esta clase tiene todo lo que NO depende del proveedor: reintentos, el indice
@@ -1301,6 +1303,8 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
             # gruesa) el merge comun le daria la razon al valor viejo que ya
             # estaba en memoria.
             self._index = own.merge(self._index or LibraryIndex())
+            if self._snap is not None:
+                launch_copy.drop(self._snap.directory)
             self._index_at = self._clock()
             batching = self._index_batch_depth > 0
             if journal and pendientes is not None:
