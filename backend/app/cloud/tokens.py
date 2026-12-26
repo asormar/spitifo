@@ -15,6 +15,7 @@ import json
 import logging
 import os
 import re
+import secrets
 import sys
 import tempfile
 import threading
@@ -249,6 +250,60 @@ def new_account_epoch() -> None:
     global _account_epoch
     with _account_epoch_lock:
         _account_epoch += 1
+    _new_account_mark()
+
+
+#: La epoca es del proceso; la marca queda en disco, para saber tras un
+#: reinicio si se cambio de cuenta desde que se anoto algo.
+_MARK_FILE = "account_mark"
+_mark_lock = threading.Lock()
+#: Marca del proceso cuando el disco no deja guardarla.
+_unsaved_mark = ""
+
+
+def _write_mark(path: Path, mark: str) -> bool:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+        tmp.write_text(mark, encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError as exc:
+        log.warning("no se pudo guardar la marca de la sesion: %s", exc)
+        return False
+    return True
+
+
+def account_mark() -> str:
+    """Id del inicio de sesion actual: igual hasta el proximo cambio de cuenta
+    (`new_account_epoch`), tambien entre arranques."""
+    global _unsaved_mark
+    path = default_data_dir() / _MARK_FILE
+    with _mark_lock:
+        try:
+            mark = path.read_text("utf-8").strip()
+        except OSError:
+            mark = ""
+        if mark:
+            return mark
+        mark = _unsaved_mark or secrets.token_hex(8)
+        _unsaved_mark = "" if _write_mark(path, mark) else mark
+        return mark
+
+
+def _new_account_mark() -> None:
+    global _unsaved_mark
+    path = default_data_dir() / _MARK_FILE
+    with _mark_lock:
+        mark = secrets.token_hex(8)
+        if _write_mark(path, mark):
+            _unsaved_mark = ""
+            return
+        # La marca vieja no puede quedar: diria que la cuenta no cambio.
+        _unsaved_mark = mark
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 class TokenSource(Protocol):

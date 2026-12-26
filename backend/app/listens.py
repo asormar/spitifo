@@ -32,6 +32,9 @@ Cada uno lleva las huellas (`event_id`) de lo que quizas el otro no tiene:
 Esta en `fresh` y no en `recent` = falta contarlo. Esta en `recent`, o en el mes
 sin estar en `fresh` = ya contado. Ver `reconcile_month`.
 
+En la nube las escuchas se anotan primero en disco (`PendingListens`) y suben
+juntas: ver `CloudStorage.append_listens`.
+
 Este modulo es la parte pura (validacion, serializacion, score y merge) mas un
 mixin con el flujo de lectura-modificacion-escritura. Los adapters de `storage`
 ponen las cuatro operaciones de archivo.
@@ -41,11 +44,13 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from . import saved
 from .storage import validate_key
@@ -528,6 +533,111 @@ def summary(aggregates: list[ListenAggregate], now: float) -> dict:
     return {"tracks": tracks, "recent": recent[:30]}
 
 
+# ------------------------------------------------------- pendientes de subir
+#: Candado del archivo de pendientes. No es `_LOCK`: ese se tiene tomado
+#: durante las subidas, y anotar una escucha no puede esperar a la red.
+_PENDING_LOCK = threading.Lock()
+
+
+class PendingListens:
+    """Escuchas anotadas en disco que todavia no subieron (solo la nube).
+
+    Una linea JSON por evento: `{"v": 1, "mark": <sesion>, "e": {...}}`.
+    `mark` es la marca del inicio de sesion (`tokens.account_mark`) y, aparte,
+    `owners_path` recuerda de que cuenta fue cada marca: asi lo de una cuenta
+    nunca sube a otra. Una linea cortada (corte a mitad de escritura) se
+    ignora. Repetir un evento no lo cuenta dos veces: de eso se ocupa
+    `reconcile_month`.
+    """
+
+    def __init__(self, path: Path) -> None:
+        self.path = Path(path)
+        self.owners_path = self.path.with_suffix(".owners.json")
+
+    def owners(self) -> dict[str, str]:
+        """`{marca: id de la cuenta}`. Ilegible = no se sabe nada."""
+        try:
+            found = json.loads(self.owners_path.read_bytes())
+        except (OSError, ValueError):
+            return {}
+        return found if isinstance(found, dict) else {}
+
+    def remember(self, mark: str, account: str) -> None:
+        """Anota de que cuenta es `mark`. Lo primero que se supo no cambia. Si
+        no se puede escribir, solo hay menos con que probar de quien es."""
+        with _PENDING_LOCK:
+            owners = self.owners()
+            if mark in owners:
+                return
+            owners[mark] = account
+            try:
+                self._replace(self.owners_path,
+                              json.dumps(owners).encode("utf-8"))
+            except OSError as exc:
+                log.warning("no se pudo anotar la cuenta: %s", exc)
+
+    def _replace(self, path: Path, data: bytes) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+        with open(tmp, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+
+    def append(self, mark: str, events: list[dict]) -> None:
+        """Agrega con `fsync`. Levanta `OSError` (disco lleno)."""
+        data = b"".join(
+            json.dumps({"v": VERSION, "mark": mark, "e": event},
+                       sort_keys=True, ensure_ascii=False).encode("utf-8")
+            + b"\n" for event in events)
+        with _PENDING_LOCK:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            fd = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_APPEND
+                         | getattr(os, "O_BINARY", 0), 0o600)
+            try:
+                if os.fstat(fd).st_size:
+                    os.lseek(fd, -1, os.SEEK_END)
+                    if os.read(fd, 1) != b"\n":
+                        data = b"\n" + data
+                while data:
+                    data = data[os.write(fd, data):]
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+
+    def _lines(self) -> list[tuple[str, dict, bytes]]:
+        try:
+            raw = self.path.read_bytes()
+        except FileNotFoundError:
+            return []
+        out = []
+        for line in raw.splitlines():
+            try:
+                item = json.loads(line.decode("utf-8"))
+                mark, event = item["mark"], _event_from_storage(item["e"])
+                if item["v"] == VERSION and isinstance(mark, str) and event:
+                    out.append((mark, event, line))
+            except (UnicodeDecodeError, ValueError, KeyError, TypeError):
+                continue
+        return out
+
+    def read(self) -> list[tuple[str, dict]]:
+        """`(marca, evento)`, en el orden en que se anotaron."""
+        with _PENDING_LOCK:
+            return [(mark, event) for mark, event, _line in self._lines()]
+
+    def remove(self, marks: set[str], ids: set[str]) -> None:
+        """Saca lo ya subido; lo anotado mientras subia se queda."""
+        with _PENDING_LOCK:
+            keep = [line + b"\n" for mark, event, line in self._lines()
+                    if mark not in marks or event_id(event) not in ids]
+            if keep:
+                self._replace(self.path, b"".join(keep))
+            else:
+                self.path.unlink(missing_ok=True)
+
+
 # ------------------------------------------------------- flujo de archivos
 class ListensStorageMixin:
     """Lectura-modificacion-escritura de los archivos de escucha.
@@ -557,6 +667,10 @@ class ListensStorageMixin:
 
     def _listens_delete(self, ref: str) -> None:
         raise NotImplementedError
+
+    def _listens_pending_events(self) -> list[dict]:
+        """Eventos propios aceptados que aun no estan en los archivos."""
+        return []
 
     # ------------------------------------------------------------ internos
     def _listens_lock(self) -> threading.RLock:
@@ -611,6 +725,122 @@ class ListensStorageMixin:
         return {write[0]: future.result()
                 for write, future in zip(writes, futures)}
 
+    def _count_pending(self, aggregate: ListenAggregate, events: list[dict],
+                       files: dict[str, str]) -> None:
+        """Suma al agregado propio (en memoria) lo que aun no cuenta."""
+        device = self._listens_device()
+        grouped: dict[str, list[dict]] = {}
+        for event in events:
+            grouped.setdefault(month_of(event["t"]), []).append(event)
+        pending: list[dict] = []
+        for month, batch in grouped.items():
+            data, _ = self._read_month(files.get(month_file(device, month)))
+            pending.extend(reconcile_month(
+                data, aggregate.recent.get(month, []), batch)[0])
+        apply_events(aggregate, pending)
+
+    def _sync_listens(self, files: dict[str, str], events: list[dict],
+                      stamp: int) -> None:
+        """Escribe `events` (ya con `dev`) en los archivos propios.
+
+        `files` es el listado `{name: ref}`. Con el candado de escuchas tomado.
+        """
+        device = self._listens_device()
+        agg_name = agg_file(device)
+
+        # Cada evento al archivo de SU mes.
+        grouped: dict[str, list[dict]] = {}
+        for event in events:
+            grouped.setdefault(month_of(event["t"]), []).append(event)
+
+        own = {parsed[1] for parsed in map(parse_month_file, files)
+               if parsed and parsed[0] == device}
+        cutoff = cutoff_month(stamp)
+        # Ademas de los meses del lote: los dos ultimos (ahi esta lo que
+        # quedo sin contar si un fallo no se reintento antes de cambiar de
+        # mes) y los que se van a plegar. Sin cambios, salen de la copia
+        # local. Sin agregado (primer uso o archivo perdido) hacen falta
+        # TODOS para reconstruirlo.
+        rebuild = agg_name not in files
+        wanted = set(grouped) | set(sorted(own)[-2:])
+        wanted |= {m for m in own if rebuild or is_old_month(m, cutoff)}
+        names = {m: month_file(device, m) for m in sorted(wanted)}
+
+        # Archivos distintos: se leen a la vez. Solo vale la pena con un
+        # adapter remoto (`_warm_small` es de `CloudStorage`): en disco
+        # local un hilo de mas por cada play no suma nada.
+        remote = getattr(self, "_warm_small", None) is not None
+        if remote:
+            self._warm_small([files[name]
+                              for name in (agg_name, *names.values())
+                              if name in files])
+
+        def read_agg() -> tuple[ListenAggregate, bool]:
+            return self._read_aggregate(files.get(agg_name))
+
+        def read_month(month: str) -> tuple[ListenMonth, bool]:
+            return self._read_month(files.get(names[month]))
+
+        if remote:
+            with ThreadPoolExecutor(
+                    max_workers=min(4, len(names) + 1),
+                    thread_name_prefix="listens-read") as pool:
+                agg_future = pool.submit(read_agg)
+                month_futures = {m: pool.submit(read_month, m)
+                                 for m in names}
+                aggregate, unreadable = agg_future.result()
+                results = {m: f.result() for m, f in month_futures.items()}
+        else:
+            aggregate, unreadable = read_agg()
+            results = {m: read_month(m) for m in names}
+        if unreadable:
+            raise RuntimeError(
+                f"no se pudo leer {agg_name}: no se sobrescribe")
+
+        months: dict[str, ListenMonth] = {}
+        for month, (data, broken) in results.items():
+            if not broken:
+                months[month] = data
+            elif month in grouped:
+                raise RuntimeError(
+                    f"no se pudo leer {names[month]}: no se sobrescribe")
+
+        pending: list[dict] = []
+        changed: list[str] = []
+        for month, data in months.items():
+            count, recent, dirty = reconcile_month(
+                data, aggregate.recent.get(month, []),
+                grouped.get(month, []))
+            pending.extend(count)
+            aggregate.recent.pop(month, None)
+            if recent:
+                aggregate.recent[month] = recent
+            if dirty:
+                changed.append(month)
+        if rebuild:
+            pending = [e for data in months.values() for e in data.events]
+        apply_events(aggregate, pending)
+        aggregate.folded_through = cutoff
+        # Un mes plegado en un append anterior ya no tiene archivo.
+        for month in list(aggregate.recent):
+            if is_old_month(month, cutoff) and month not in wanted:
+                del aggregate.recent[month]
+
+        writes = [(names[m], months[m].to_bytes(), files.get(names[m]))
+                  for m in changed]
+        writes.append((agg_name, aggregate.to_bytes(),
+                       files.get(agg_name)))
+        files.update(self._listens_write_all(writes, remote))
+
+        # Plegado: solo DESPUES de subir el agregado que cuenta esos meses.
+        for month in months:
+            if is_old_month(month, cutoff):
+                try:
+                    self._listens_delete(files[names[month]])
+                except Exception as exc:  # se reintenta en el proximo
+                    log.warning("no se pudo plegar %s: %s",
+                                names[month], exc)
+
     # -------------------------------------------------------------- publico
     def append_listens(self, events: list[dict],
                        now: float | None = None) -> int:
@@ -629,102 +859,8 @@ class ListensStorageMixin:
         stamp = int(now if now is not None else time.time())
         with self._listens_lock():
             files = {name: ref for ref, name in self._listens_list()}
-            agg_name = agg_file(device)
-
-            # Cada evento al archivo de SU mes.
-            grouped: dict[str, list[dict]] = {}
-            for raw in clean:
-                event = dict(raw)
-                event["dev"] = device
-                grouped.setdefault(month_of(event["t"]), []).append(event)
-
-            own = {parsed[1] for parsed in map(parse_month_file, files)
-                   if parsed and parsed[0] == device}
-            cutoff = cutoff_month(stamp)
-            # Ademas de los meses del lote: los dos ultimos (ahi esta lo que
-            # quedo sin contar si un fallo no se reintento antes de cambiar de
-            # mes) y los que se van a plegar. Sin cambios, salen de la copia
-            # local. Sin agregado (primer uso o archivo perdido) hacen falta
-            # TODOS para reconstruirlo.
-            rebuild = agg_name not in files
-            wanted = set(grouped) | set(sorted(own)[-2:])
-            wanted |= {m for m in own if rebuild or is_old_month(m, cutoff)}
-            names = {m: month_file(device, m) for m in sorted(wanted)}
-
-            # Archivos distintos: se leen a la vez. Solo vale la pena con un
-            # adapter remoto (`_warm_small` es de `CloudStorage`): en disco
-            # local un hilo de mas por cada play no suma nada.
-            remote = getattr(self, "_warm_small", None) is not None
-            if remote:
-                self._warm_small([files[name]
-                                  for name in (agg_name, *names.values())
-                                  if name in files])
-
-            def read_agg() -> tuple[ListenAggregate, bool]:
-                return self._read_aggregate(files.get(agg_name))
-
-            def read_month(month: str) -> tuple[ListenMonth, bool]:
-                return self._read_month(files.get(names[month]))
-
-            if remote:
-                with ThreadPoolExecutor(
-                        max_workers=min(4, len(names) + 1),
-                        thread_name_prefix="listens-read") as pool:
-                    agg_future = pool.submit(read_agg)
-                    month_futures = {m: pool.submit(read_month, m)
-                                     for m in names}
-                    aggregate, unreadable = agg_future.result()
-                    results = {m: f.result() for m, f in month_futures.items()}
-            else:
-                aggregate, unreadable = read_agg()
-                results = {m: read_month(m) for m in names}
-            if unreadable:
-                raise RuntimeError(
-                    f"no se pudo leer {agg_name}: no se sobrescribe")
-
-            months: dict[str, ListenMonth] = {}
-            for month, (data, broken) in results.items():
-                if not broken:
-                    months[month] = data
-                elif month in grouped:
-                    raise RuntimeError(
-                        f"no se pudo leer {names[month]}: no se sobrescribe")
-
-            pending: list[dict] = []
-            changed: list[str] = []
-            for month, data in months.items():
-                count, recent, dirty = reconcile_month(
-                    data, aggregate.recent.get(month, []),
-                    grouped.get(month, []))
-                pending.extend(count)
-                aggregate.recent.pop(month, None)
-                if recent:
-                    aggregate.recent[month] = recent
-                if dirty:
-                    changed.append(month)
-            if rebuild:
-                pending = [e for data in months.values() for e in data.events]
-            apply_events(aggregate, pending)
-            aggregate.folded_through = cutoff
-            # Un mes plegado en un append anterior ya no tiene archivo.
-            for month in list(aggregate.recent):
-                if is_old_month(month, cutoff) and month not in wanted:
-                    del aggregate.recent[month]
-
-            writes = [(names[m], months[m].to_bytes(), files.get(names[m]))
-                      for m in changed]
-            writes.append((agg_name, aggregate.to_bytes(),
-                           files.get(agg_name)))
-            files.update(self._listens_write_all(writes, remote))
-
-            # Plegado: solo DESPUES de subir el agregado que cuenta esos meses.
-            for month in months:
-                if is_old_month(month, cutoff):
-                    try:
-                        self._listens_delete(files[names[month]])
-                    except Exception as exc:  # se reintenta en el proximo
-                        log.warning("no se pudo plegar %s: %s",
-                                    names[month], exc)
+            self._sync_listens(
+                files, [{**event, "dev": device} for event in clean], stamp)
         return len(clean)
 
     def load_listens_summary(self, now: float | None = None) -> dict:
@@ -738,6 +874,8 @@ class ListensStorageMixin:
             }
             aggregates: list[ListenAggregate] = []
             with_agg: set[str] = set()
+            pending = self._listens_pending_events()
+            own = self._listens_device() if pending else None
             # Se leen todos los agregados: si el adapter sabe bajarlos en
             # paralelo (nube), lo hace antes del bucle.
             warm = getattr(self, "_warm_small", None)
@@ -751,13 +889,21 @@ class ListensStorageMixin:
                 with_agg.add(device)
                 aggregate, unreadable = self._read_aggregate(ref)
                 if not unreadable:
+                    if device == own:
+                        self._count_pending(aggregate, pending, files)
                     aggregates.append(aggregate)
             # Un dispositivo sin agregado (por ejemplo, archivos viejos) se
             # reconstruye desde sus meses para no perder su historial.
             devices = {parse_month_file(name)[0] for name in files
                        if parse_month_file(name)}
+            if own:
+                devices.add(own)
             for device in devices - with_agg:
                 rebuilt = ListenAggregate()
-                apply_events(rebuilt, self._all_events_for(device, files))
+                events = self._all_events_for(device, files)
+                if device == own:
+                    events = list({event_id(e): e
+                                   for e in events + pending}.values())
+                apply_events(rebuilt, events)
                 aggregates.append(rebuilt)
         return summary(aggregates, stamp)

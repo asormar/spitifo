@@ -13,8 +13,10 @@ import httpx
 import pytest
 from fake_drive import FakeDrive
 
+from backend.app.cloud import base
 from backend.app.cloud.drive import DriveStorage
 from backend.app.cloud.snapshot import SmallFileSnapshot
+from backend.app.cloud.tokens import new_account_epoch
 
 T0 = 1_771_000_000          # 2026-02
 MONTH = 31 * 86400
@@ -97,8 +99,41 @@ def _times(net: _Net, name: str = FEB) -> list[int]:
 
 
 def _append(storage, *events, now: int | None = None):
-    return storage.append_listens(list(events),
-                                  now=now or max(e["t"] for e in events))
+    """El POST y, enseguida, la subida que haria el temporizador."""
+    now = now or max(e["t"] for e in events)
+    accepted = storage.append_listens(list(events), now=now)
+    storage.flush_listens(now=now)
+    return accepted
+
+
+class _Timer:
+    """`threading.Timer` sin hilo: el test decide cuando dispara."""
+
+    armed: list["_Timer"] = []
+
+    def __init__(self, delay, run) -> None:
+        self.delay, self.run, self.cancelled = delay, run, False
+
+    def start(self) -> None:
+        _Timer.armed.append(self)
+
+    def cancel(self) -> None:
+        self.cancelled = True
+
+    @classmethod
+    def next(cls) -> "_Timer | None":
+        return next((t for t in reversed(cls.armed) if not t.cancelled), None)
+
+
+@pytest.fixture(autouse=True)
+def _sin_temporizadores(monkeypatch):
+    _Timer.armed = []
+    monkeypatch.setattr(base.CloudStorage, "_listens_new_timer", _Timer,
+                        raising=False)
+
+
+def _uploads(net: _Net) -> int:
+    return sum(1 for _method, url in net.fake.calls if "/upload/" in str(url))
 
 
 # --------------------------------------------------------------- viajes
@@ -111,9 +146,10 @@ def test_un_append_tipico_son_dos_viajes_en_serie(tmp_path):
     net.fake.reset_calls()
     _append(storage, _event(T0 + 10))
 
-    # Listado y las dos subidas; ninguna descarga (la copia local sirve).
-    assert len(net.fake.calls) == 3
-    assert net.rounds == 2
+    # La cuenta, el listado y las dos subidas; ninguna descarga (la copia local
+    # sirve).
+    assert len(net.fake.calls) == 4
+    assert net.rounds == 3
 
 
 def test_con_la_copia_invalidada_son_tres_viajes(tmp_path):
@@ -127,7 +163,7 @@ def test_con_la_copia_invalidada_son_tres_viajes(tmp_path):
     net.delay, net.rounds = 0.2, 0
     _append(storage, _event(T0 + 10))
 
-    assert net.rounds == 3
+    assert net.rounds == 4
 
 
 # ------------------------------------------------------- fallos a medias
@@ -199,7 +235,7 @@ def test_el_agregado_desfasado_se_corrige_aunque_no_haya_reintento(tmp_path):
     with pytest.raises(httpx.HTTPStatusError):
         _append(storage, _event(T0 + 10))
     net.fail = set()
-    assert _plays(storage) == 1
+    assert _plays(storage) == 2             # lo pendiente se ve en este equipo
 
     # Se cerro la app: el lote perdido no vuelve. Otro proceso sigue.
     again = _storage(net, tmp_path)
@@ -249,7 +285,7 @@ def test_el_agregado_subido_sin_el_mes_cuenta_aunque_no_vuelva(tmp_path):
     _append(storage, _event(T0 + 20))
 
     assert _plays(storage) == 3
-    assert _times(net) == [T0, T0 + 20]     # el mensual queda sin ese evento
+    assert _times(net) == [T0, T0 + 10, T0 + 20]    # sale del diario local
 
 
 def test_reenviar_un_lote_ya_guardado_no_cambia_nada(tmp_path):
@@ -326,3 +362,382 @@ def test_appends_a_la_vez_en_dos_dispositivos(tmp_path):
     assert errors == []
     assert len(_times(net)) == 8
     assert _plays(_storage(net, tmp_path / "c", "dev3")) == 16
+
+
+# ---------------------------------------------------------- subida agrupada
+def test_diez_canciones_no_son_veinte_subidas(tmp_path):
+    net = _Net()
+    storage = _storage(net, tmp_path)
+    storage.append_listens([_event(T0)])
+    net.fake.reset_calls()
+
+    for i in range(1, 11):
+        storage.append_listens([_event(T0 + i)])
+
+    uploads = sum(1 for _m, url in net.fake.calls if "/upload/" in str(url))
+    assert uploads <= 2
+    assert _plays(storage) == 11
+
+
+def _play(storage, *events) -> int:
+    """Solo el POST."""
+    return storage.append_listens(list(events))
+
+
+def _remote_plays(net: _Net, tmp_path) -> int:
+    """Lo que ve OTRO dispositivo: solo lo que ya subio."""
+    return _plays(_storage(net, tmp_path / "otro", "dev9"))
+
+
+def _pending(storage) -> list[int]:
+    return [e["t"] for _lib, e in storage._listens_log.read()]
+
+
+def test_una_sesion_no_resube_el_agregado_en_cada_cancion(tmp_path):
+    net = _Net()
+    storage = _storage(net, tmp_path)
+    _append(storage, _event(T0))
+    net.fake.reset_calls()
+
+    for i in range(1, base.LISTENS_FLUSH_EVERY + 1):
+        _play(storage, _event(T0 + i))
+        if i < base.LISTENS_FLUSH_EVERY:
+            assert _Timer.next().delay > 0
+    assert net.fake.calls == []                     # anotar no toca la red
+    assert _plays(storage) == 1 + base.LISTENS_FLUSH_EVERY  # y aqui ya se ve
+    assert _Timer.next().delay == 0
+
+    _Timer.next().run()
+
+    assert _uploads(net) == 2                       # un mes y un agregado
+    assert _pending(storage) == []
+    assert _remote_plays(net, tmp_path) == 1 + base.LISTENS_FLUSH_EVERY
+
+
+def test_sube_solo_al_acabar_la_sesion_o_al_cumplir_la_edad(tmp_path):
+    now = [float(T0)]
+    net = _Net()
+    storage = _storage(net, tmp_path)
+    storage._clock = lambda: now[0]
+    _play(storage, _event(T0))
+    assert _Timer.next().delay == base.LISTENS_IDLE_S
+
+    now[0] = T0 + base.LISTENS_MAX_AGE_S - 30
+    _play(storage, _event(T0 + 1))
+    assert _Timer.next().delay == 30
+
+
+def test_app_muerta_antes_de_subir_sube_al_volver(tmp_path):
+    net = _Net()
+    _play(_storage(net, tmp_path), _event(T0), _event(T0 + 1))
+    assert net.live(FEB) == []
+
+    again = _storage(net, tmp_path)                 # otro proceso
+    assert _Timer.next().delay == base.LISTENS_START_S
+    assert _plays(again) == 2
+    _Timer.next().run()
+
+    assert _times(net) == [T0, T0 + 1]
+    assert _plays(again) == 2
+    assert _pending(again) == []
+
+
+@pytest.mark.parametrize("broken", [[], [FEB], [AGG]])
+def test_app_muerta_a_mitad_de_la_subida_no_pierde_ni_duplica(
+        tmp_path, broken, monkeypatch):
+    net = _Net()
+    storage = _storage(net, tmp_path)
+    _append(storage, _event(T0))
+    _play(storage, _event(T0 + 1))
+    # Se corta con lo subido a medias (o entero) y el diario sin vaciar.
+    net.fail = set(broken)
+    with monkeypatch.context() as m:
+        m.setattr(storage._listens_log, "remove", lambda *_: None)
+        if broken:
+            with pytest.raises(httpx.HTTPStatusError):
+                storage.flush_listens()
+        else:
+            storage.flush_listens()
+    net.fail = set()
+
+    again = _storage(net, tmp_path)
+    assert _plays(again) == 2
+    again.flush_listens()
+
+    assert _plays(again) == 2
+    assert _remote_plays(net, tmp_path) == 2
+    assert _times(net) == [T0, T0 + 1]
+
+
+def test_sin_red_durante_dias_y_luego_con_red(tmp_path):
+    net = _Net()
+    _append(_storage(net, tmp_path), _event(T0))
+
+    class _Offline:
+        def __call__(self, request):
+            raise httpx.ConnectError("sin red", request=request)
+
+    offline = _storage(_Offline(), tmp_path)        # arranca sin red
+    for i in range(1, 4):
+        assert _play(offline, _event(T0 + i * MONTH)) == 1
+    waits = []
+    for _ in range(8):
+        _Timer.next().run()
+        waits.append(_Timer.next().delay)
+    assert waits == sorted(waits)
+    assert waits[0] == base.LISTENS_RETRY_S
+    assert waits[-1] == base.LISTENS_RETRY_MAX_S
+    assert len(_pending(offline)) == 3
+
+    online = _storage(net, tmp_path)
+    online.flush_listens(now=T0 + 3 * MONTH)
+
+    assert _plays(online) == 4                      # cuatro meses distintos
+    assert _remote_plays(net, tmp_path) == 4
+
+
+def test_pendientes_de_meses_que_ya_se_pliegan(tmp_path):
+    net = _Net()
+    storage = _storage(net, tmp_path)
+    later = T0 + 20 * MONTH
+    _play(storage, _event(T0), _event(later))
+    storage.flush_listens(now=later)
+
+    assert net.live(FEB) == []                      # contado y plegado
+    assert _plays(storage) == 2
+
+
+def test_reenviar_el_post_no_cuenta_dos_veces(tmp_path):
+    net = _Net()
+    storage = _storage(net, tmp_path)
+    _play(storage, _event(T0))
+    _play(storage, _event(T0))
+    assert _plays(storage) == 1
+    storage.flush_listens()
+    _play(storage, _event(T0))                      # ya subido
+    assert _plays(storage) == 1
+    storage.flush_listens()
+    assert _plays(storage) == 1
+
+
+def test_linea_cortada_en_el_diario(tmp_path):
+    net = _Net()
+    storage = _storage(net, tmp_path)
+    _play(storage, _event(T0))
+    with open(storage._listens_log.path, "ab") as f:
+        f.write(b'{"v": 1, "mark": "x", "e": {"t"')
+    _play(storage, _event(T0 + 1))
+    storage.flush_listens()
+
+    assert _times(net) == [T0, T0 + 1]
+
+
+def test_disco_lleno_sube_en_el_acto(tmp_path, monkeypatch):
+    net = _Net()
+    storage = _storage(net, tmp_path)
+
+    def full(*_):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(storage._listens_log, "append", full)
+    assert _play(storage, _event(T0)) == 1
+    assert _times(net) == [T0]
+
+    net.fail = {AGG}                                # y si tampoco hay red...
+    with pytest.raises(httpx.HTTPStatusError):
+        _play(storage, _event(T0 + 1))              # ...el cliente reintenta
+
+
+def test_disco_lleno_al_vaciar_el_diario_no_recuenta(tmp_path, monkeypatch):
+    net = _Net()
+    storage = _storage(net, tmp_path)
+    _play(storage, _event(T0))
+
+    def full(*_):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(storage._listens_log, "remove", full)
+    storage.flush_listens()
+    storage.flush_listens()
+
+    assert _plays(storage) == 1
+    assert _times(net) == [T0]
+
+
+def test_al_apagar_o_cambiar_de_almacenamiento_sube_lo_pendiente(tmp_path):
+    net = _Net()
+    storage = _storage(net, tmp_path)
+    _play(storage, _event(T0))
+
+    storage.flush_all()
+
+    assert _times(net) == [T0]
+    net.fake.reset_calls()
+    storage.flush_all()                             # sin pendientes, sin red
+    assert net.fake.calls == []
+
+
+def test_un_adapter_retirado_anota_pero_no_sube(tmp_path):
+    net = _Net()
+    storage = _storage(net, tmp_path)
+    _play(storage, _event(T0))
+    timer = _Timer.next()
+    storage.retire()
+    _play(storage, _event(T0 + 1))
+    assert timer.cancelled
+    timer.run()                                     # ya habia disparado
+
+    assert net.live(FEB) == []
+    assert _pending(storage) == [T0, T0 + 1]
+
+
+class _Accounts:
+    """Dos cuentas de Drive: el token dice a cual va cada request."""
+
+    def __init__(self) -> None:
+        self.drives = {"a": _Net(), "b": _Net()}
+        self.drives["b"].fake = FakeDrive("b-")
+        self.account = "a"
+        self.offline = False
+
+    def access_token(self) -> str:
+        return self.account
+
+    def invalidate(self) -> None:
+        pass
+
+    def __call__(self, request):
+        if self.offline:
+            raise httpx.ConnectError("sin red", request=request)
+        return self.drives[request.headers["Authorization"][-1]](request)
+
+    def connect(self, account: str) -> None:
+        """Como la app al iniciar sesion: cambia la marca."""
+        new_account_epoch()
+        self.account = account
+
+    def storage(self, path):
+        return DriveStorage(
+            self, httpx.Client(transport=httpx.MockTransport(self)), D1,
+            sleep=lambda _s: None, journal_dir=path,
+            snapshot=SmallFileSnapshot(path / "snap"))
+
+
+def test_cambiar_de_cuenta_y_arrancar_sin_red_no_las_mezcla(tmp_path):
+    cuentas = _Accounts()
+    _append(cuentas.storage(tmp_path), _event(T0))  # "a" deja su carpeta
+    _play(cuentas.storage(tmp_path), _event(T0 + 1))
+
+    cuentas.connect("b")
+    cuentas.offline = True                  # antes de listar su carpeta
+    _play(cuentas.storage(tmp_path), _event(T0 + 100))
+    cuentas.offline = False
+    other = cuentas.storage(tmp_path)
+    assert _plays(other) == 1               # la suya, no las de "a"
+    other.flush_listens()
+
+    assert _times(cuentas.drives["b"]) == [T0 + 100]
+    assert _times(cuentas.drives["a"]) == [T0]
+    assert _pending(other) == [T0 + 1]
+
+    cuentas.connect("a")                    # vuelve la primera
+    back = cuentas.storage(tmp_path)
+    back.flush_listens()
+    assert _times(cuentas.drives["a"]) == [T0, T0 + 1]
+    assert _pending(back) == []
+
+
+def test_sin_poder_probar_de_quien_son_se_quedan_en_disco(tmp_path):
+    cuentas = _Accounts()
+    cuentas.connect("b")
+    cuentas.offline = True                  # nunca llego a saberse la cuenta
+    _play(cuentas.storage(tmp_path), _event(T0))
+    cuentas.connect("a")
+    cuentas.offline = False
+
+    other = cuentas.storage(tmp_path)
+    other.flush_listens()
+
+    assert cuentas.drives["a"].live(FEB) == []
+    assert cuentas.drives["b"].live(FEB) == []
+    assert _plays(other) == 0
+    assert _pending(other) == [T0]
+
+
+def test_el_token_de_otra_cuenta_sin_cambio_de_marca_no_sube(tmp_path):
+    cuentas = _Accounts()
+    storage = cuentas.storage(tmp_path)
+    _play(storage, _event(T0))
+    cuentas.account = "b"
+
+    storage.flush_listens()
+
+    assert cuentas.drives["b"].live(FEB) == []
+    assert _pending(storage) == [T0]
+
+
+@pytest.mark.parametrize("restart", [True, False])
+def test_carpeta_borrada_del_todo_sube_a_la_nueva(tmp_path, restart):
+    net = _Net()
+    storage = _storage(net, tmp_path)
+    _append(storage, _event(T0))
+    _play(storage, _event(T0 + 1))
+    old = storage._library_id()
+    net.fake.files.clear()                  # tambien vaciada la papelera
+
+    if restart:
+        storage = _storage(net, tmp_path)
+    try:
+        storage.flush_listens()
+    except (httpx.HTTPError, base.LibraryChanged):
+        storage.flush_listens()             # el reintento del temporizador
+
+    assert storage._library_id() != old
+    assert _times(net) == [T0 + 1]
+    assert _pending(storage) == []
+
+
+def test_si_drive_no_da_el_id_de_cuenta_sube_lo_de_esta_sesion(tmp_path):
+    net = _Net()
+
+    def sin_about(request):
+        if request.url.path == "/drive/v3/about":
+            return httpx.Response(403, json={"error": {"message": "x"}})
+        return net(request)
+
+    storage = _storage(sin_about, tmp_path)
+    _play(storage, _event(T0))
+    storage.flush_listens()
+
+    assert _times(net) == [T0]
+    assert _pending(storage) == []
+
+
+def test_un_aviso_de_pausa_sube_lo_pendiente(tmp_path):
+    net = _Net()
+    storage = _storage(net, tmp_path)
+    assert storage.append_listens([]) == 0
+    assert _Timer.next() is None and net.fake.calls == []
+    _play(storage, _event(T0))
+
+    assert storage.append_listens([]) == 0
+    assert _Timer.next().delay == 0
+    _Timer.next().run()
+
+    assert _times(net) == [T0]
+
+
+def test_dos_dispositivos_con_pendientes(tmp_path):
+    net = _Net()
+    one = _storage(net, tmp_path / "a", D1)
+    two = _storage(net, tmp_path / "b", "dev2")
+    _append(one, _event(T0))
+    _append(two, _event(T0 + 1))
+    _play(one, _event(T0 + 2))
+    _play(two, _event(T0 + 3))
+    assert _plays(one) == 3                         # lo suyo y lo ya subido
+    one.flush_listens()
+    two.flush_listens()
+
+    assert _plays(one) == 4
+    assert _plays(two) == 4

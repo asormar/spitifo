@@ -71,6 +71,7 @@ export function createListenTracker(engine, {
   identify = defaultIdentify,
   flushEvery = FLUSH_EVERY,
   flushDelayMs = 5_000,
+  restMs = 120_000,
   windowRef = typeof window === "undefined" ? null : window,
   navigatorRef = typeof navigator === "undefined" ? null : navigator,
 } = {}) {
@@ -78,6 +79,8 @@ export function createListenTracker(engine, {
   let pending = [];
   let flushing = null;
   let timer = null;
+  let restTimer = null;
+  let unrested = false; // hay escuchas desde el ultimo aviso de pausa
 
   const trim = () => {
     if (pending.length > MAX_PENDING) pending = pending.slice(-MAX_PENDING);
@@ -124,12 +127,41 @@ export function createListenTracker(engine, {
     return flushing;
   };
 
+  const clearRest = () => {
+    clearTimeout(restTimer);
+    restTimer = null;
+  };
+
+  /* En la nube el backend sube las escuchas juntas: tras una pausa larga, o al
+     ocultarse sin sonar, un lote vacio le dice que no espere mas. */
+  const rest = async () => {
+    clearRest();
+    if (!unrested) return;
+    await flush();
+    if (pending.length) return; // el envio fallo: se avisa en la proxima
+    unrested = false;
+    Promise.resolve(send([])).catch(() => {
+      unrested = true;
+    });
+  };
+
+  const watchRest = (playing) => {
+    if (playing) clearRest();
+    else if (restTimer === null && restMs) restTimer = setTimeout(rest, restMs);
+  };
+
+  const onVisibility = () => {
+    if (windowRef.document.visibilityState !== "hidden") return;
+    if (!engine.getState().playing) rest();
+  };
+
   const add = (event, sid, artist) => {
     if (sid) {
       event.k = sid;
       if (artist) event.a = String(artist).trim().slice(0, 200);
     }
     record(event);
+    unrested = true;
     pending.push(event);
     trim();
     if (pending.length >= flushEvery) flush();
@@ -206,6 +238,7 @@ export function createListenTracker(engine, {
   const onState = () => {
     const state = engine.getState();
     const track = state.track;
+    watchRest(state.playing);
     if (!session) {
       if (state.playing && trackable(track)) start(state);
       return;
@@ -248,6 +281,7 @@ export function createListenTracker(engine, {
     ? engine.onTrackEvent(onTrackEvent)
     : () => {};
   windowRef?.addEventListener("pagehide", onHide);
+  windowRef?.document?.addEventListener?.("visibilitychange", onVisibility);
   /* Estado inicial: el motor pudo tener una pista antes de engancharse. */
   onState();
 
@@ -256,11 +290,14 @@ export function createListenTracker(engine, {
     flush,
     stop: () => {
       clearTimer();
+      clearRest();
       close("close");
       flush();
       unsubscribe();
       offTrack();
       windowRef?.removeEventListener("pagehide", onHide);
+      windowRef?.document?.removeEventListener?.("visibilitychange",
+        onVisibility);
     },
   };
 }
