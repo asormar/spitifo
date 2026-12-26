@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 from datetime import date
 from types import SimpleNamespace
@@ -9,7 +10,8 @@ from types import SimpleNamespace
 import pytest
 from starlette.testclient import TestClient
 
-from backend.app import main, made
+from backend.app import main, made, recommend
+from backend.app.artistinfo import Enricher
 from backend.app.importing import Busy, Offline
 from backend.app.made_book import WEEKS_FULL, WEEKS_KEPT, MadeBook
 from backend.app.main import create_app
@@ -612,3 +614,127 @@ def test_ruta_avance(api, monkeypatch):
                                   "weekly?week=siempre"])
 def test_rutas_rechazan_ids_raros(api, path):
     assert api.get(f"/api/made/{path}").status_code in (404, 422)
+
+
+# ------------------------------------------- calculo fuera del bucle (10wh)
+class Gate:
+    """Envuelve una funcion de calculo: se para en su thread hasta `open`."""
+
+    def __init__(self, monkeypatch, module, name: str) -> None:
+        self.real = getattr(module, name)
+        self.inside, self.release = threading.Event(), threading.Event()
+        self.calls = 0
+        self.freed: list[bool] = []
+        monkeypatch.setattr(module, name, self)
+
+    def __call__(self, *args, **kwargs):
+        self.calls += 1
+        self.inside.set()
+        # Si corre en el bucle, nadie puede abrir: vence y queda anotado.
+        self.freed.append(self.release.wait(2))
+        return self.real(*args, **kwargs)
+
+    async def reached(self) -> None:
+        assert await asyncio.to_thread(self.inside.wait, 2)
+
+    async def open(self) -> None:
+        self.release.set()
+
+
+async def opener(gate: Gate) -> None:
+    """Solo abre si el bucle sigue vivo mientras se calcula."""
+    while not gate.inside.is_set():
+        await asyncio.sleep(0.001)
+    await gate.open()
+
+
+def test_la_semana_se_puntua_sin_parar_el_bucle(lb, tmp_path, monkeypatch):
+    gate = Gate(monkeypatch, recommend, "candidates")
+
+    async def go():
+        book, _ = await asyncio.gather(
+            made.build_week(inputs(store(tmp_path)), MadeBook(), WEEK), opener(gate))
+        return book
+    assert asyncio.run(go())["ids"]
+    assert gate.freed == [True]
+
+
+def test_el_genero_se_clasifica_sin_parar_el_bucle(lb, monkeypatch):
+    gate = Gate(monkeypatch, made, "tagged_artists")
+
+    async def go():
+        first = asyncio.ensure_future(made.genre_songs("cumbia", 0, 5))
+        second = asyncio.ensure_future(made.genre_songs("cumbia", 0, 5))
+        await gate.reached()
+        first.cancel()  # quien cierra la pantalla no corta al otro
+        await gate.open()
+        return await second
+    assert asyncio.run(go())["state"] == "ready"
+    assert gate.freed == [True] and gate.calls == 1
+
+
+def test_dos_peticiones_a_la_vez_puntuan_la_semana_una_vez(lb, tmp_path, monkeypatch):
+    gate = Gate(monkeypatch, recommend, "candidates")
+    data = inputs(store(tmp_path))
+
+    async def go():
+        assert (await made.MAKER.weekly(data))["state"] == "building"
+        await gate.reached()
+        assert (await made.MAKER.weekly(data))["state"] == "building"
+        await gate.open()
+        await settle()
+        return await made.MAKER.weekly(data)
+    assert asyncio.run(go())["state"] == "ready"
+    assert gate.calls == 1
+
+
+def test_semana_cancelada_al_puntuar_no_guarda_y_se_rehace(lb, tmp_path, monkeypatch):
+    gate = Gate(monkeypatch, recommend, "candidates")
+    data = inputs(store(tmp_path))
+
+    async def go():
+        await made.MAKER.weekly(data)
+        await gate.reached()
+        (task,) = made.MAKER.tasks.values()
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        assert task.cancelled() and not made.MAKER.failed
+        await gate.open()
+        assert not data.storage.load_made().weeks
+        await made.MAKER.weekly(data)
+        await settle()
+        return await made.MAKER.weekly(data)
+    assert asyncio.run(go())["state"] == "ready"
+    assert gate.calls == 2
+
+
+def test_cambiar_de_storage_al_puntuar_no_mezcla_semanas(lb, tmp_path, monkeypatch):
+    gate = Gate(monkeypatch, recommend, "candidates")
+    (tmp_path / "a").mkdir(), (tmp_path / "b").mkdir()
+    old, new = inputs(store(tmp_path / "a")), inputs(store(tmp_path / "b"), seeds=5)
+
+    async def go():
+        await made.MAKER.weekly(old)
+        await gate.reached()
+        assert (await made.MAKER.weekly(new))["state"] == "building"
+        await gate.open()
+        await settle()
+        return await made.MAKER.weekly(old), await made.MAKER.weekly(new)
+    a, b = asyncio.run(go())
+    assert {g["because"] for g in a["groups"]} == {f"Mio {i}" for i in range(6)}
+    assert {g["because"] for g in b["groups"]} == {f"Mio {i}" for i in range(5)}
+
+
+def test_lo_que_se_puntua_en_un_thread_no_lo_cambia_nadie(monkeypatch):
+    """Descartar y perfilar sustituyen o copian: no tocan lo ya entregado."""
+    owner = object()
+    before = {"uno"}
+    monkeypatch.setattr(main, "_cache_owner", owner)
+    monkeypatch.setattr(main, "_cache_values", {"discover": before})
+    main._apply_dismissal(owner, "Dos", False)
+    assert before == {"uno"} and main._cache_values["discover"] == {"uno", "dos"}
+    enricher = Enricher()
+    enricher._records = {"a": {}}
+    snapshot = enricher.records()
+    enricher._remember(enricher._records, "b", {})
+    assert snapshot == {"a": {}}

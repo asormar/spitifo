@@ -14,6 +14,7 @@ Formas:
 """
 from __future__ import annotations
 
+import heapq
 import math
 
 from .artistinfo import artist_name, fold, split_artists
@@ -206,6 +207,9 @@ def candidates(library: dict, records: dict, weights: dict[str, float],
     dismissed_keys = {fold(name) for name in (dismissed or ())
                       if isinstance(name, str)}
     best: dict[str, dict] = {}
+    # Los mismos nombres salen en muchas listas de similares: se pliegan una
+    # vez por llamada.
+    folds: dict[str, str] = {}
     for folded in sorted(library):
         record = records.get(folded)
         if not isinstance(record, dict):
@@ -228,7 +232,9 @@ def candidates(library: dict, records: dict, weights: dict[str, float],
                 continue
             if score <= 0:
                 continue
-            key = fold(name)
+            key = folds.get(name)
+            if key is None:
+                key = folds[name] = fold(name)
             if not key or key in library or key in dismissed_keys:
                 continue
             previous = rows.get(key)
@@ -254,16 +260,12 @@ def candidates(library: dict, records: dict, weights: dict[str, float],
 
     out: list[dict] = []
     for key, hit in best.items():
-        ordered = sorted(hit["by"].items(), key=lambda item: (-item[1], item[0]))
-        because = [_name_of(library[artist]) or artist
-                   for artist, _ in ordered[:MAX_BECAUSE] if artist in library]
-        genres = [name for name, _ in _genre_counts(records.get(key))
-                  ][:MAX_CANDIDATE_GENRES]
         out.append({"name": hit["name"], "mbid": hit["mbid"],
-                    "score": hit["score"], "because": because,
-                    "genres": genres,
+                    "score": hit["score"], "because": [], "genres": [],
                     # Seed principal: el artista que mas aporto. No se devuelve.
-                    "_seed": ordered[0][0] if ordered else ""})
+                    "_seed": min(hit["by"].items(),
+                                 key=lambda item: (-item[1], item[0]))[0],
+                    "_key": key})
     out.sort(key=lambda item: (-item["score"], item["name"]))
     top = _diversify(out, limit)
     if not top:
@@ -272,7 +274,16 @@ def candidates(library: dict, records: dict, weights: dict[str, float],
     if peak > 0:
         for item in top:
             item["score"] = item["score"] / peak
+    # Solo para los elegidos: son pocos y los candidatos, miles.
     for item in top:
+        key = item.pop("_key")
+        ordered = sorted(best[key]["by"].items(),
+                         key=lambda pair: (-pair[1], pair[0]))
+        item["because"] = [_name_of(library[artist]) or artist
+                           for artist, _ in ordered[:MAX_BECAUSE]
+                           if artist in library]
+        item["genres"] = [name for name, _ in _genre_counts(records.get(key))
+                          ][:MAX_CANDIDATE_GENRES]
         item.pop("_seed", None)
     return top
 
@@ -283,18 +294,24 @@ def _diversify(items: list[dict], limit: int) -> list[dict]:
     El mejor candidato restante es el de mayor `score * 0.6 ** (veces que ya
     salio su seed principal)`. El score que se devuelve es el normalizado
     original: la penalizacion solo decide el ORDEN.
-    """
-    def rank(item: dict, counts: dict[str, int]) -> tuple[float, str]:
-        weighted = (item["score"]
-                    * DIVERSITY_DECAY ** counts.get(item["_seed"], 0))
-        return (-weighted, item["name"])
 
-    remaining = list(items)
+    La penalizacion solo baja, asi que basta un monton: al sacar uno cuya
+    penalizacion cambio desde que entro, se vuelve a meter con la nueva.
+    """
+    # (-score penalizado, nombre, posicion, veces que se penalizo)
+    heap = [(-item["score"], item["name"], n, 0)
+            for n, item in enumerate(items)]
+    heapq.heapify(heap)
     picked: list[dict] = []
     counts: dict[str, int] = {}
-    while remaining and len(picked) < limit:
-        best = min(remaining, key=lambda item: rank(item, counts))
-        remaining.remove(best)
-        picked.append(best)
-        counts[best["_seed"]] = counts.get(best["_seed"], 0) + 1
+    while heap and len(picked) < limit:
+        _, name, n, used = heapq.heappop(heap)
+        item = items[n]
+        now = counts.get(item["_seed"], 0)
+        if now != used:
+            weighted = item["score"] * DIVERSITY_DECAY ** now
+            heapq.heappush(heap, (-weighted, name, n, now))
+            continue
+        picked.append(item)
+        counts[item["_seed"]] = now + 1
     return picked
