@@ -43,6 +43,7 @@ from ..runtime import MEDIA_MIME_TYPES
 from ..silence import SILENCE_PREFIX, SilenceStorageMixin, schedule_analysis
 from ..storage import StoredFile, validate_key
 from .cache import AudioCache
+from .covers import MAX_COVER_BYTES, CoverCache
 from .index_journal import (adopt, apply_changes, has_journal_lines,
                             journal_path, newer_than, shared_journal)
 from .library_index import IndexEntry, IndexFormatError, LibraryIndex
@@ -493,6 +494,7 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         self.client = client
         self.device_id = device_id
         self.cache = cache
+        self.covers = None if cache is None else CoverCache(cache.root / "covers")
         self.folder_name = folder_name
         self._clock = clock
         self.sleep = sleep
@@ -2018,6 +2020,10 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
             end = size - 1
         n = size - start if end is None else end - start + 1
         n = max(0, n)
+        if (n > 0 and self.covers is not None and entry.remote_id
+                and entry.revision and 0 < entry.size <= MAX_COVER_BYTES
+                and Path(entry.key).suffix.lower() in IMAGE_EXTS):
+            return self._open_cover(entry, start, n)
         if n > 0 and self.cache is not None and entry.remote_id:
             cached = self.cache.get(entry.remote_id, entry.revision)
             if cached is not None:
@@ -2025,6 +2031,16 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
                 return _read_path(cached, start, n)
             return self._open_shared(entry, start, n)
         return self._open_stream(entry, start, n)
+
+    def _open_cover(self, entry: IndexEntry, start: int,
+                    n: int) -> Iterator[bytes]:
+        """Una portada: de disco, o bajada ENTERA y guardada para la proxima."""
+        data = self.covers.get(entry.remote_id, entry.revision, entry.size)
+        if data is None:
+            data = b"".join(self._open_stream(entry, 0, entry.size))
+            if len(data) == entry.size:
+                self.covers.put(entry.remote_id, entry.revision, data)
+        return iter((data[start:start + n],))
 
     # ------------------------------------------------- descargas compartidas
     def _cached_or_remote(self, entry: IndexEntry, start: int,
