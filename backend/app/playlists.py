@@ -140,21 +140,23 @@ class PlaylistBook:
     """Todas las playlists de UN dispositivo. `playlists` va por id.
 
     Mantiene un indice en memoria `clave -> ids de playlist` (P-large-library-
-    scale-10). Se reconstruye SOLO cuando el libro cambia: borrar una cancion
-    consulta los dueños de las claves borradas en vez de recorrer todas las
-    listas en cada borrado.
+    scale-10): borrar una cancion consulta los dueños de las claves borradas en
+    vez de recorrer todas las listas en cada borrado. Cada cambio solo lo marca
+    como viejo y se arma en la siguiente consulta: cambiar muchas listas seguidas
+    no lo reconstruye entero en cada una.
     """
 
     playlists: dict[str, Playlist] = field(default_factory=dict)
     version: int = VERSION
-    #: No se serializa; se reconstruye al leer y en cada escritura.
-    _owners: dict[str, set[str]] = field(
-        default_factory=dict, repr=False, compare=False)
+    #: No se serializa; `None` = hay que armarlo. `init=False` para que
+    #: `dataclasses.replace` no arrastre el de otro libro.
+    _owners: dict[str, set[str]] | None = field(
+        default=None, init=False, repr=False, compare=False)
 
-    def __post_init__(self) -> None:
-        self._reindex()
-
-    def _reindex(self) -> None:
+    def _index(self) -> dict[str, set[str]]:
+        owners = self._owners
+        if owners is not None:
+            return owners
         owners: dict[str, set[str]] = {}
         for pid, playlist in self.playlists.items():
             if playlist.deleted:
@@ -164,13 +166,16 @@ class PlaylistBook:
             # Una portada borrada no puede quedar colgada: tambien es una clave.
             if playlist.cover_key:
                 owners.setdefault(playlist.cover_key, set()).add(pid)
+        # Una sola asignacion, ya completo: la nube comparte el libro entre hilos.
         self._owners = owners
+        return owners
 
     def owners(self, keys) -> set[str]:
         """Ids de las listas vivas que contienen alguna de `keys`."""
+        index = self._index()
         out: set[str] = set()
         for key in keys:
-            out.update(self._owners.get(key, ()))
+            out.update(index.get(key, ()))
         return out
 
     def to_bytes(self) -> bytes:
@@ -202,12 +207,11 @@ class PlaylistBook:
             if playlist is None:
                 continue
             found[playlist.id] = playlist
-        # Un solo reindexado, aunque haya miles de listas.
         return cls(playlists=found)
 
     def upsert(self, playlist: Playlist) -> None:
         self.playlists[playlist.id] = playlist
-        self._reindex()
+        self._owners = None
 
     def remove(self, playlist_id: str, now: float) -> None:
         """Escribe un tombstone con el `updated_at` nuevo.
@@ -223,7 +227,7 @@ class PlaylistBook:
             self.playlists[playlist_id] = replace(
                 current, deleted=True, keys=[], updated_at=now,
                 cover_key="")
-        self._reindex()
+        self._owners = None
 
     def live(self) -> list[Playlist]:
         """Las playlists vigentes, ordenadas por nombre (casefold) e id."""
@@ -237,7 +241,6 @@ class PlaylistBook:
             mine = merged.playlists.get(playlist_id)
             if mine is None or playlist.updated_at > mine.updated_at:
                 merged.playlists[playlist_id] = playlist
-        merged._reindex()
         return merged
 
 

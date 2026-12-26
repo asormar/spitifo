@@ -6,6 +6,8 @@ sobre un `LocalStorage` en una carpeta temporal.
 from __future__ import annotations
 
 import json
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from urllib.parse import unquote
 
 import pytest
@@ -227,6 +229,76 @@ def test_merge_una_playlist_nueva_pesa_mas_que_el_tombstone_viejo():
     merged = nueva.merge(muerto)
     assert merged.playlists["p1"].deleted is False
     assert [p.name for p in merged.live()] == ["De vuelta"]
+
+
+# ------------------------------------------------- indice clave -> listas
+class _ClavesContadas(list):
+    """Lista de claves que cuenta cuantas veces se recorre."""
+
+    vueltas = 0
+
+    def __iter__(self):
+        _ClavesContadas.vueltas += 1
+        return super().__iter__()
+
+
+def _contada(pid: str, updated_at: float = 1.0) -> Playlist:
+    return Playlist(id=pid, name=pid, keys=_ClavesContadas([f"A/{pid}.mp3"]),
+                    updated_at=updated_at)
+
+
+def test_cambiar_muchas_listas_no_recorre_el_libro_en_cada_cambio():
+    book = PlaylistBook(playlists={f"p{i}": _contada(f"p{i}")
+                                   for i in range(50)})
+    _ClavesContadas.vueltas = 0
+
+    for i in range(50):
+        book.upsert(_contada(f"n{i}"))
+    for i in range(50):
+        book.remove(f"p{i}", 2.0)
+    merged = book.merge(PlaylistBook())
+    assert _ClavesContadas.vueltas == 0
+
+    # La primera consulta arma el indice (una vuelta por lista viva) y las
+    # siguientes lo reusan.
+    assert merged.owners(["A/n3.mp3"]) == {"n3"}
+    assert merged.owners(["A/n4.mp3", "A/p4.mp3"]) == {"n4"}
+    assert _ClavesContadas.vueltas == 50
+
+
+def test_owners_ve_cada_cambio_hecho_despues_de_consultar():
+    book = PlaylistBook(playlists={"p1": _playlist("p1")})
+    assert book.owners(["A/a.mp3"]) == {"p1"}
+    book.upsert(_playlist("p2"))
+    assert book.owners(["A/a.mp3"]) == {"p1", "p2"}
+    book.upsert(_playlist("p2", keys=("B/b.mp3",)))
+    assert book.owners(["A/a.mp3"]) == {"p1"}
+    assert book.owners(["B/b.mp3"]) == {"p2"}
+    book.remove("p1", 5.0)
+    assert book.owners(["A/a.mp3"]) == set()
+
+
+def test_las_copias_de_un_libro_no_heredan_su_indice():
+    book = PlaylistBook(playlists={"p1": _playlist("p1")})
+    assert book.owners(["A/a.mp3"]) == {"p1"}
+
+    copia = replace(book, playlists={"p2": _playlist("p2")})
+    assert copia.owners(["A/a.mp3"]) == {"p2"}
+    otro = PlaylistBook(playlists={"p3": _playlist("p3", updated_at=2.0)})
+    assert book.merge(otro).owners(["A/a.mp3"]) == {"p1", "p3"}
+    assert book.owners(["A/a.mp3"]) == {"p1"}
+
+
+def test_varios_hilos_consultando_un_libro_recien_cambiado():
+    """La nube comparte el libro entre hilos: nadie puede ver un indice a
+    medio armar."""
+    listas = {f"p{i}": _playlist(f"p{i}") for i in range(2000)}
+    with ThreadPoolExecutor(8) as pool:
+        for _ in range(5):
+            book = PlaylistBook(playlists=listas)
+            vistos = pool.map(lambda _n: len(book.owners(["A/a.mp3"])),
+                              range(8))
+            assert set(vistos) == {2000}
 
 
 # ---------------------------------------------------------------------- live
