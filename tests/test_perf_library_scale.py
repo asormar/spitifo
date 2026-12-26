@@ -26,6 +26,7 @@ import httpx
 import pytest
 from starlette.testclient import TestClient
 
+from conftest import esperar_escaneo_inicial
 from backend.app.cloud.cache import AudioCache
 from backend.app.cloud.drive import INDEX_TTL, DriveStorage
 from backend.app.cloud.library_index import LibraryIndex
@@ -399,6 +400,7 @@ def api(tmp_path):
     set_storage(storage)
     try:
         with TestClient(create_app()) as client:
+            esperar_escaneo_inicial(client)
             yield client, root
     finally:
         set_storage(None)
