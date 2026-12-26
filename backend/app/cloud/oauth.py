@@ -377,7 +377,10 @@ class LoopbackReceiver:
         server.receiver = self  # type: ignore[attr-defined]
         self._server = server
         self.redirect_uri = f"http://{self.host}:{server.server_address[1]}/callback"
-        self._thread = threading.Thread(target=server.serve_forever, daemon=True)
+        # `shutdown()` waits for the current poll: at the default 0.5 s, every
+        # finished or cancelled sign-in took that long to close.
+        self._thread = threading.Thread(
+            target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
         self._thread.start()
         return self.redirect_uri
 
