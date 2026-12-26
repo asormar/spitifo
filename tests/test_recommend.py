@@ -1,12 +1,16 @@
 """Recomendaciones de Discover: funciones puras, sin red ni storage."""
 from __future__ import annotations
 
+import copy
+import json
 import math
+import random
 from dataclasses import replace
 
 import pytest
 
-from backend.app.artistinfo import library_artists
+from backend.app import recommend
+from backend.app.artistinfo import fold, library_artists
 from backend.app.recommend import (
     artist_weights,
     candidates,
@@ -314,3 +318,129 @@ def test_candidates_excluye_un_artista_solo_guardado():
     out = candidates(library, records, {"alfa": 1.0, "beta": 1.0}, set())
     assert [item["name"] for item in out] == ["X"]
 
+
+
+# ----------------------------------------- mismo resultado, menos trabajo
+def _old_diversify(items: list[dict], limit: int) -> list[dict]:
+    """El algoritmo de antes, tal cual: es la referencia."""
+    remaining, picked, counts = list(items), [], {}
+    while remaining and len(picked) < limit:
+        best = min(remaining, key=lambda i: (
+            -(i["score"] * 0.6 ** counts.get(i["_seed"], 0)), i["name"]))
+        remaining.remove(best)
+        picked.append(best)
+        counts[best["_seed"]] = counts.get(best["_seed"], 0) + 1
+    return picked
+
+
+def _old_candidates(library, records, weights, dismissed=(), limit=20):
+    dismissed_keys = {fold(n) for n in (dismissed or ()) if isinstance(n, str)}
+    best: dict = {}
+    for folded in sorted(library):
+        record = records.get(folded)
+        if not isinstance(record, dict) or not isinstance(record.get("similar"), list):
+            continue
+        weight = weights.get(folded, 0.0)
+        if weight <= 0:
+            continue
+        rows: dict = {}
+        for similar in record["similar"]:
+            if not isinstance(similar, dict):
+                continue
+            name, mbid = similar.get("name"), similar.get("mbid")
+            score = similar.get("score")
+            if not isinstance(name, str) or not name.strip():
+                continue
+            if isinstance(score, bool) or not isinstance(score, (int, float)):
+                continue
+            if score <= 0:
+                continue
+            key = fold(name)
+            if not key or key in library or key in dismissed_keys:
+                continue
+            if key not in rows or score > rows[key][2]:
+                rows[key] = (name.strip(),
+                             mbid if isinstance(mbid, str) and mbid else None,
+                             float(score))
+        if not rows:
+            continue
+        peak = max(s for _, _, s in rows.values())
+        for key, (name, mbid, score) in rows.items():
+            hit = best.setdefault(key, {"name": name, "mbid": None,
+                                        "score": 0.0, "by": {}})
+            contribution = weight * score / peak
+            hit["score"] += contribution
+            if hit["mbid"] is None and mbid:
+                hit["mbid"] = mbid
+            if folded not in hit["by"] or contribution > hit["by"][folded]:
+                hit["by"][folded] = contribution
+    out = []
+    for key, hit in best.items():
+        ordered = sorted(hit["by"].items(), key=lambda i: (-i[1], i[0]))
+        out.append({"name": hit["name"], "mbid": hit["mbid"], "score": hit["score"],
+                    "because": [recommend._name_of(library[a]) or a
+                                for a, _ in ordered[:2] if a in library],
+                    "genres": [n for n, _ in recommend._genre_counts(
+                        records.get(key))][:3],
+                    "_seed": ordered[0][0]})
+    out.sort(key=lambda i: (-i["score"], i["name"]))
+    top = _old_diversify(out, limit)
+    if not top:
+        return []
+    peak = max(i["score"] for i in top)
+    for item in top:
+        if peak > 0:
+            item["score"] = item["score"] / peak
+        item.pop("_seed", None)
+    return top
+
+
+def _random_inputs(rnd: random.Random):
+    """Con empates, acentos, grafias repetidas, basura y descartes."""
+    names = [f"Artíst {i}" for i in range(rnd.randint(1, 40))]
+    names += [n.upper() for n in names[::3]] + ["  Artist 1 ", "Ａrtist 2", "", " "]
+    library = {fold(n): {"name": n, "tracks": rnd.randint(1, 4)}
+               for n in rnd.sample(names, rnd.randint(1, min(12, len(names)))) if fold(n)}
+    records, weights = {}, {}
+    for key in list(library) + [fold(n) for n in names if rnd.random() < .3]:
+        similar = [{"name": rnd.choice(names + [None, 3]),
+                    "mbid": rnd.choice([None, "", "m1", "m2"]),
+                    "score": rnd.choice([0, -1, True, "x", 1, 2, 2, 5, 1000])}
+                   for _ in range(rnd.randint(0, 15))] + [None]
+        records[key] = {"similar": similar, "genres": [["rock", 2], ["pop", 0]]}
+        weights[key] = rnd.choice([0.0, 0.5, 1.0, 1.0, 2.0, 3.7])
+    dismissed = set(rnd.sample(names, rnd.randint(0, 3)))
+    return library, records, weights, dismissed
+
+
+def test_candidates_da_byte_a_byte_lo_mismo_que_antes():
+    for seed in range(1500):
+        rnd = random.Random(seed)
+        library, records, weights, dismissed = _random_inputs(rnd)
+        limit = rnd.choice([0, 1, 3, 20, 120])
+        args = (library, records, weights, dismissed, limit)
+        frozen = copy.deepcopy(args)
+        assert json.dumps(candidates(*args)) == json.dumps(_old_candidates(*args)), seed
+        assert args == frozen  # corre en un thread: no toca sus entradas
+
+
+def test_diversify_con_empates_como_antes():
+    for seed in range(1500):
+        rnd = random.Random(seed)
+        items = [{"name": rnd.choice("abcdef"), "_seed": rnd.choice("xyz"),
+                  "score": rnd.choice([0.1, 0.6, 1.0, 1.0, 1 / 0.6, 5.0]), "n": n}
+                 for n in range(rnd.randint(0, 30))]
+        items.sort(key=lambda i: (-i["score"], i["name"]))
+        limit = rnd.randint(0, 35)
+        got = [i["n"] for i in recommend._diversify(items, limit)]
+        assert got == [i["n"] for i in _old_diversify(items, limit)], seed
+
+
+def test_candidates_pliega_cada_nombre_una_vez(monkeypatch):
+    seen: list[str] = []
+    monkeypatch.setattr(recommend, "fold", lambda n: seen.append(n) or fold(n))
+    library = _library(a=1, b=1, c=1, d=1)
+    similar = [{"name": f"Otro {i}", "score": 1} for i in range(30)]
+    records = {key: _record(similar=similar) for key in library}
+    candidates(library, records, dict.fromkeys(library, 1.0))
+    assert len(seen) == 30

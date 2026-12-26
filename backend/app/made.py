@@ -376,7 +376,7 @@ async def fetch_genre(genre: str) -> list[dict]:
         return []
     meta = await _metadata(list({r["recording_mbid"] for r in found}),
                            "artist tag release", False)
-    tagged = tagged_artists(meta, genre)
+    tagged = await asyncio.to_thread(tagged_artists, meta, genre)
     fame = await _popularity("artist", list(tagged), False)
     # Pesa ser DE ese genero, que lo haya votado mas de uno y ser conocido.
     best = sorted(tagged, key=lambda a: (
@@ -519,8 +519,10 @@ def _is_mine(song: dict, library: dict) -> bool:
 async def build_week(data: Inputs, book: MadeBook, key: str) -> dict | None:
     """La semana `key`, o None si no hay con que llenarla."""
     from .recommend import candidates
-    pool = candidates(data.library, data.records, data.weights,
-                      data.dismissed, limit=WEEK_POOL)
+    # Segundos de calculo con bibliotecas grandes: fuera del bucle, que es el
+    # que sirve el audio. Las entradas nadie las cambia (main da copias).
+    pool = await asyncio.to_thread(candidates, data.library, data.records,
+                                   data.weights, data.dismissed, WEEK_POOL)
     used_songs = {i for w in book.weeks.values() for i in w["ids"]}
     used_artists = {a for w in book.weeks.values() for a in w.get("artists", [])}
     picked = pick_artists(pool, used_artists)
