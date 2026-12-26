@@ -47,13 +47,14 @@ def test_la_instantanea_sobrevive_al_reinicio(library, monkeypatch):
         assert main.LIBRARY_PENDING_HEADER not in respuesta.headers
 
 
-def test_un_cambio_en_disco_invalida_la_instantanea(library):
+def test_un_cambio_en_disco_invalida_la_instantanea(library, monkeypatch):
     # Un cambio FUERA de la app puede tardar la ventana de reutilizacion de
     # la firma (T84): dentro de ella se sirve la instantanea, y al vencer
     # se firma de nuevo y el cambio aparece. Se reintenta como el frontend
     # hasta verlo, sin asumir un instante concreto.
     import time
 
+    monkeypatch.setattr(main, "LIBRARY_SIGNATURE_TTL_S", 0.3)
     with TestClient(main.create_app()) as c:
         assert c.get("/api/library").json()["count"] == 1
         (library / "A" / "b.mp3").write_bytes(b"y" * 8)

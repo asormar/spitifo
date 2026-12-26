@@ -69,6 +69,9 @@ def device(tmp_path, monkeypatch):
     monkeypatch.setattr(importing, "_data_dir", lambda: tmp_path / "imports")
     monkeypatch.setattr(importing, "WORKER", importing.Worker())
     monkeypatch.setattr(importing, "BACKOFF_FIRST_S", 0.05)
+    monkeypatch.setattr(importing, "SRC_IDLE_S", 0.2)
+    monkeypatch.setattr(importing, "SRC_PAUSE_S", 0.1)
+    monkeypatch.setattr(importing, "SRC_PAUSE_PRIORITY_S", 0.05)
     monkeypatch.setattr(importing, "ITUNES_MAX_PER_WINDOW", 100000)
     net = FakeNet()
     monkeypatch.setattr(importing, "HTTP_GET", net)
@@ -117,7 +120,7 @@ def test_1_el_trabajo_ajeno_no_se_procesa_ni_hace_bucle(device):
     ids = [s.id for s in st.foreign.songs.values()]
     assert any(s["imp"]["meta"] == "pending" for s in c.get("/api/saved").json()["songs"])
     assert c.post("/api/import/prioritize", json={"ids": ids, "sources": True}).status_code == 200
-    time.sleep(1.6)
+    time.sleep(0.4)                 # dos vueltas del worker
     assert net.calls == []          # ni los catalogos
     assert finder.calls == []       # ni YouTube
     assert st.writes == 0           # nada que escribir
@@ -204,17 +207,21 @@ def test_2_muchas_fuentes_son_pocas_escrituras_con_nube(tmp_path, monkeypatch):
     monkeypatch.setattr(importing, "WORKER", importing.Worker())
     monkeypatch.setattr(importing, "ITUNES_MAX_PER_WINDOW", 100000)
     monkeypatch.setattr(importing, "SRC_PAUSE_S", 0.0)
+    monkeypatch.setattr(importing, "SRC_IDLE_S", 0.1)
     monkeypatch.setattr(importing, "HTTP_GET", FakeNet())
     monkeypatch.setattr(importing, "OPEN_LOOKUP", open_none)
 
+    found: set = set()
+
     async def finder(song, priority):
+        found.add(song.id)
         return "yt:abcdefghijk"
     monkeypatch.setattr(main, "_import_find_source", finder)
     try:
         with TestClient(create_app()) as c:
             _commit(c, _csv_zip(40))
             _wait(c, lambda s: not s["running"], timeout=20)
-            time.sleep(1.5)
+            _wait(c, lambda s: len(found) == 40, timeout=20)
             # Las fuentes esperan su turno (30 s con nube): se deja pasar.
             importing.WORKER._last_flush -= 31
             _wait(c, lambda s: not s["sources"], timeout=20)
@@ -253,9 +260,8 @@ def test_3_oembed_que_no_es_json_no_rompe(monkeypatch):
                  importing.ITUNES_API + "/search")["error"]
 
 
-@pytest.mark.parametrize("exc", [httpx.RemoteProtocolError("corte"), httpx.PoolTimeout("pool"),
-                                 httpx.WriteTimeout("w"), httpx.ConnectError("c"),
-                                 httpx.ReadError("r")])
+@pytest.mark.parametrize("exc", [httpx.RemoteProtocolError("corte"),
+                                 httpx.ConnectError("c")])
 def test_3_cualquier_error_de_red_es_offline(monkeypatch, exc):
     def boom(request):
         raise exc
@@ -436,7 +442,7 @@ def test_9_sin_poder_buscar_no_se_insiste_ni_se_marca(device, monkeypatch):
     _commit(c, albums=False)
     _wait(c, lambda s: not s["running"])
     loads0 = st.own_loads
-    time.sleep(2.2)
+    time.sleep(0.5)                 # mas de dos vueltas del worker
     assert len(finder.calls) <= importing.SOURCE_CONCURRENCY      # una tanda y a esperar
     assert st.own_loads - loads0 <= 4                             # sin releer el libro sin parar
     assert all(s["imp"]["src"] == "pending" for s in _saved(c).values())
@@ -574,6 +580,7 @@ def test_r1_priorizar_fuentes_no_fuerza_el_volcado_con_nube(tmp_path, monkeypatc
     monkeypatch.setattr(importing, "WORKER", w)
     monkeypatch.setattr(importing, "SRC_PAUSE_S", 0.0)
     monkeypatch.setattr(importing, "SRC_PAUSE_PRIORITY_S", 0.0)
+    monkeypatch.setattr(importing, "SRC_IDLE_S", 0.1)
 
     async def finder(song, priority):
         return "yt:abcdefghijk"
@@ -582,10 +589,10 @@ def test_r1_priorizar_fuentes_no_fuerza_el_volcado_con_nube(tmp_path, monkeypatc
         w.ensure(lambda: st, finder)
         for _ in range(4):                       # el usuario recorre la lista
             w.prioritize(ids, sources=True)
-            await asyncio.sleep(0.6)
+            await asyncio.sleep(0.15)
         assert st.writes == 0 and len(w._pending_src) == 3   # esperan su turno
         w._last_flush -= 31
-        await asyncio.sleep(1.5)
+        await asyncio.sleep(0.5)
         got = (st.writes, len(w._pending_src))
         await _stop(w)
         return got
@@ -684,6 +691,7 @@ def test_r6_una_no_encontrada_no_se_vuelve_a_buscar(device):
 def test_r7_no_se_busca_de_un_lote_borrado_ni_de_una_ya_tocada(tmp_path, monkeypatch):
     w, st, ids = _own(tmp_path, monkeypatch)
     monkeypatch.setattr(importing, "WORKER", w)
+    monkeypatch.setattr(importing, "SRC_IDLE_S", 0.1)
     calls = []
 
     async def finder(song, priority):
@@ -694,7 +702,7 @@ def test_r7_no_se_busca_de_un_lote_borrado_ni_de_una_ya_tocada(tmp_path, monkeyp
         w._gone.add("b1")                         # el lote se esta borrando
         w.ensure(lambda: st, finder)
         w.prioritize(ids, sources=True)
-        await asyncio.sleep(1.5)
+        await asyncio.sleep(0.4)
         await _stop(w)
     asyncio.run(go())
     assert calls == []

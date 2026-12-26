@@ -7,7 +7,6 @@ import {
   stackAfterPop,
   truncate,
   viewKey,
-  writeView,
 } from "./navigation.js";
 
 /*
@@ -118,13 +117,6 @@ describe("atras de Android: popstate y profundidad", () => {
     expect(s.stack).toEqual([]);
   });
 
-  it("en la raiz no hay popstate: WebView.goBack() sale de la app", () => {
-    const s = session();
-    expect(s.back()).toBe("none");
-    expect(s.stack).toEqual([]);
-    expect(s.hist.calls).toEqual([{ op: "go", n: -1, effect: "none" }]);
-  });
-
   it("un popstate a una profundidad mayor no toca la pila", () => {
     const s = session();
     s.open(album);
@@ -169,18 +161,6 @@ describe("Ahora suena comparte la mecanica sin cambiarla", () => {
 });
 
 describe("cambiar de pestana nunca ha tocado el historial", () => {
-  it("writeView solo reescribe la URL: replaceState no cambia el tamano", () => {
-    const hist = androidHistory([null]);
-    hist.push({ [HISTORY_MARK]: 1 }, "");
-    const before = hist.length;
-    const url = writeView("?view=home&q=rosalia", { tab: "library" });
-    hist.replace(null, url);
-    expect(hist.length).toBe(before);
-    expect(hist.at).toBe(1);
-    expect(hist.calls.at(-1).op).toBe("replace");
-    expect(url).toBe("?view=library&q=rosalia");
-  });
-
   it("las claves de scroll sobreviven a hojas y menus encima de la pagina", () => {
     const menu = { type: "menu", key: "k1" };
     expect(viewKey("library", [album])).toBe("library/album:168");

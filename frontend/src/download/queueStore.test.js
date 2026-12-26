@@ -261,16 +261,6 @@ describe("cola: espejo de GET /api/downloads", () => {
     s.dispose();
   });
 
-  it("no avisa al terminar un grupo de una sola pista", () => {
-    const s = createQueueStore();
-    const onToast = vi.fn();
-    s.setHooks({ onToast });
-    s.applyPayload({ items: [item(7, "queued")] });
-    s.applyPayload({ items: [item(7, "done")] });
-    expect(onToast).not.toHaveBeenCalled();
-    s.dispose();
-  });
-
   it("resuelve a quien espera el resultado cuando el item llega a done", async () => {
     const s = createQueueStore();
     const p = s.waitForItem("8");

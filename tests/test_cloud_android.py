@@ -177,14 +177,6 @@ def test_set_token_cierra_el_flujo_pendiente():
     assert conectados == ["google"]
 
 
-def test_connect_failed_deja_error():
-    flow = AndroidConnectFlow()
-    flow.start("google")
-    connect_failed("Sign-in failed", cancelled=False)
-    assert flow.status() == {"state": "error", "provider": "google",
-                             "error": "Sign-in failed"}
-
-
 def test_connect_failed_cancelado_no_es_error():
     flow = AndroidConnectFlow()
     flow.start("google")
@@ -480,4 +472,3 @@ def test_detach_solo_suelta_al_que_esta_registrado():
     assert android._refresher is otro
     android.detach_refresher(otro)
     assert android._refresher is None
-

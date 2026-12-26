@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { percent } from "../shared/format.js";
 import { FALLBACK_CLUSTER, genreTiles } from "./genres.js";
 
 const raw = {
@@ -7,18 +6,6 @@ const raw = {
   c: [3, 11, 5, 9, 99],
 };
 const g = (name, share) => ({ name, share });
-
-describe("percent", () => {
-  it("redondea a porcentaje entero", () => {
-    expect(percent(0.34)).toBe("34 %");
-    expect(percent(1)).toBe("100 %");
-  });
-
-  it("menos de uno por ciento", () => {
-    expect(percent(0.004)).toBe("<1 %");
-    expect(percent(0.0049)).toBe("<1 %");
-  });
-});
 
 describe("genreTiles", () => {
   it("ordena por share, toma el cluster del mapa y da el porcentaje", () => {

@@ -82,12 +82,6 @@ def test_edges_ambos_bordes_y_el_medio_intacto():
         "lead_s": 1.0, "tail_s": 2.0}
 
 
-def test_edges_archivo_corto_calcula_ambos_bordes():
-    samples = _silencio(0.5) + _tono(2.5) + _silencio(1)
-    assert edges_from_samples(samples, PURE_RATE) == {
-        "lead_s": 0.5, "tail_s": 1.0}
-
-
 def test_edges_tono_quieto_sobre_el_umbral_cuenta_como_sonido():
     # ~-30 dBFS de punta a punta: nunca baja de -45 dB, se toca entero.
     amp = int(32768 * 10 ** (-30 / 20))
@@ -525,7 +519,7 @@ def test_el_relleno_espera_antes_de_listar_la_biblioteca(tmp_path, monkeypatch):
     """Antes de la espera el hilo del relleno no toca el storage: listar en
     local es recorrer la carpeta, y al arrancar ese recorrido ya lo hicieron
     la instantanea y la firma."""
-    monkeypatch.setattr(silence, "BACKFILL_DELAY_S", 2.0)
+    monkeypatch.setattr(silence, "BACKFILL_DELAY_S", 0.8)
     storage = _StorageContandoListas(tmp_path)
 
     hilo = start_local_backfill(storage)

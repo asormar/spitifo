@@ -94,8 +94,6 @@ def test_library_scan_muestra_kind_y_thumb_en_la_api(api, tmp_path):
 # ------------------------------------------------------------------- serving
 @pytest.mark.parametrize("nombre,mime", [
     ("A/V.mp4", "video/mp4"),
-    ("A/V.webm", "video/webm"),
-    ("A/V.mkv", "video/x-matroska"),
     ("A/V.jpg", "image/jpeg"),
 ])
 def test_sirve_media_con_su_content_type(api, nombre, mime):

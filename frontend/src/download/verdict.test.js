@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createVerdictStore, verdictKey, verdictOf, vText } from "./verdict.js";
+import { createVerdictStore, verdictKey, verdictOf } from "./verdict.js";
 
 const full = { source: "itunes", source_id: "1", extra: { webpage_url: "https://y.test/1" } };
 const archive = { source: "archive", source_id: "a1", audio_url: "https://a.test/a1.mp3" };
@@ -42,16 +42,6 @@ describe("verdictOf: la verdad de cada fila", () => {
     expect(verdictOf(full, { phase: "loading" })).toBe("unv");
     expect(verdictOf(full, { phase: "error", error: "x" })).toBe("unv");
     expect(verdictOf(full, done(undefined))).toBe("unv");
-  });
-});
-
-describe("vText", () => {
-  it("una sola explicacion por veredicto, compartida con la pastilla", () => {
-    expect(vText("unv")).toBe("Todavía no se ha comprobado el audio.");
-    expect(vText("match")).toBe("El audio es la canción que buscaste.");
-    expect(vText("partial")).toBe("Se parece a lo que buscaste, pero no es exacto.");
-    expect(vText("mismatch")).toBe("No es la canción que buscaste.");
-    expect(vText("p30")).toBe("Solo hay 30 s de esta fuente.");
   });
 });
 

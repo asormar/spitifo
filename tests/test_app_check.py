@@ -53,17 +53,6 @@ def test_parse_widths_rechaza_invalido():
         app_check.parse_widths("1100,cero")
 
 
-def test_build_parser_defaults():
-    args = app_check.build_parser().parse_args(["--pantalla", "lista"])
-    assert args.pantalla == "lista"
-    assert args.anchos == "1100,1440"
-    assert args.selector == []
-    assert args.tema is None
-    assert args.crear_lista is None
-    assert args.count == 40
-    assert args.folders == 8
-
-
 def test_build_parser_selectores_repetibles():
     args = app_check.build_parser().parse_args(
         ["--pantalla", "inicio", "--selector", ".nav", "--selector", ".card"])

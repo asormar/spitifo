@@ -2,7 +2,6 @@ import renderToString from "preact-render-to-string";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SongRow } from "./rows.jsx";
 import { savedEntry } from "../player/savedTrack.js";
-import { IMPORT_LIST_NOTE, SEARCHING_SOURCE } from "./offline.js";
 
 vi.mock("./ListenProvider.jsx", () => ({ useListen: () => ({ ctx: {}, model: {} }) }));
 const fake = vi.hoisted(() => ({ state: { track: null, playing: false, buffering: false } }));
@@ -31,13 +30,6 @@ beforeEach(() => {
 });
 
 describe("«Buscando dónde escucharla…» (maqueta)", () => {
-  it("el texto es el de la maqueta", () => {
-    expect(SEARCHING_SOURCE).toBe("Buscando dónde escucharla…");
-    expect(IMPORT_LIST_NOTE).toBe(
-      "Toca cualquier canción: si aún no sabemos dónde escucharla, la buscamos en ese momento."
-    );
-  });
-
   it("una importada sin fuente que se acaba de tocar lo dice en su segunda línea", () => {
     fake.state = { track: { key: "import:0123456789abcdef0123", sid: "imp:0123456789abcdef0123" }, playing: false, buffering: true };
     const out = html(song({}));

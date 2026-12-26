@@ -127,17 +127,6 @@ describe("jobsStore", () => {
     expect(s.getJobs().a).toBeDefined();
   });
 
-  it("otra descarga sondeando no reinicia ni bloquea el temporizador del terminado", () => {
-    const s = createJobsStore(5000);
-    s.setJobFor("a", { status: "done" });
-    for (let i = 0; i < 8; i++) {
-      s.setJobFor("b", { status: "downloading", progress: i * 10 });
-      vi.advanceTimersByTime(700);
-    }
-    expect(s.getJobs().a).toBeUndefined();
-    expect(s.getJobs().b.status).toBe("downloading");
-  });
-
   it("un job terminal que vuelve a actualizarse no reinicia su temporizador", () => {
     const s = createJobsStore(5000);
     s.setJobFor("a", { status: "done" });

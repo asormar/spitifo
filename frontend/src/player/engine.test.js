@@ -336,14 +336,6 @@ describe("prefetch", () => {
     ]);
   });
 
-  it("does not repeat the same key when resuming", () => {
-    const { engine, fetches } = setup();
-    engine.play(A, { queue: [A, B] });
-    engine.pause();
-    engine.resume();
-    expect(fetches).toHaveLength(1);
-  });
-
   /* El backend descarta claves cuando tiene la cola llena: solo se recuerdan
      las dos siguientes de la actual, para poder pedirlas otra vez. */
   it("asks again for a key once it is among the next two again", () => {

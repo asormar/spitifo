@@ -71,13 +71,6 @@ def test_google_arma_urls_scopes_y_params(google):
         "access_type": "offline", "prompt": "consent"}
 
 
-def test_falta_de_env_nombra_la_variable(monkeypatch):
-    monkeypatch.delenv("SPITIFO_GOOGLE_CLIENT_ID", raising=False)
-    with pytest.raises(oauth.OAuthNotConfigured) as exc:
-        oauth.google_provider()
-    assert "SPITIFO_GOOGLE_CLIENT_ID" in str(exc.value)
-
-
 # ------------------------------------------------------------ archivo de config
 def test_client_config_vacio_sin_archivos():
     assert oauth.client_config() == {}

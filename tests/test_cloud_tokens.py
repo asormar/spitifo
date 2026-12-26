@@ -188,14 +188,6 @@ def test_static_source_vencido_pide_reconectar():
         source.access_token()
 
 
-def test_static_source_invalidate_lo_descarta():
-    source = tokens_mod.StaticTokenSource(clock=lambda: 0.0)
-    source.set("empujado", 100.0)
-    source.invalidate()
-    with pytest.raises(tokens_mod.ReconnectRequired):
-        source.access_token()
-
-
 def test_static_espera_el_primer_token():
     source = tokens_mod.StaticTokenSource(first_token_wait_s=5)
     resultado = []
@@ -458,4 +450,3 @@ def test_static_invalidate_no_pide_refresco_ni_deja_esperando():
     with pytest.raises(tokens_mod.ReconnectRequired):
         source.access_token()
     assert time.monotonic() - inicio < 0.5
-

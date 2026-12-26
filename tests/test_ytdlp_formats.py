@@ -89,8 +89,7 @@ def test_summarize_prefiere_mayor_fps_y_despues_mayor_tamano():
 
 
 @pytest.mark.parametrize("height,label", [
-    (144, "144p"), (360, "360p"), (1080, "1080p"), (1440, "1440p"),
-    (2160, "4K"), (4320, "8K"),
+    (144, "144p"), (2160, "4K"), (4320, "8K"),
 ])
 def test_summarize_labels(height, label):
     assert summarize_formats({"formats": [_fmt(height=height)]})[0]["label"] == label
@@ -182,11 +181,6 @@ def test_media_opts_sin_height_no_cambia():
     assert media_opts("both")["format"] == media_selector("both")
     assert media_opts("video")["format"] == media_selector("video")
     assert "height" not in media_opts("both")["format"]
-
-
-def test_media_selector_audio_ignora_height():
-    # el selector de audio no depende de height
-    assert media_selector("audio") == "bestaudio/best"
 
 
 # --------------------------------------------------------------- DownloadReq

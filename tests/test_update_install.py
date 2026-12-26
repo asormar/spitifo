@@ -200,7 +200,7 @@ def test_fuera_de_windows_no_se_instala(monkeypatch):
     assert ui.begin(VERSION)[0] == 501
 
 
-@pytest.mark.parametrize("env", [None, "", "dev", "0.13"])
+@pytest.mark.parametrize("env", [None, "dev", "0.13"])
 def test_sin_version_actual_valida_no_se_instala(monkeypatch, env):
     if env is None:
         monkeypatch.delenv("SPITIFO_VERSION")

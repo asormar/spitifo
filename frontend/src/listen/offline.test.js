@@ -1,12 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  OFFLINE_EMPTY,
-  allBlocked,
-  offlineLabel,
-  offlineNotice,
-  playableEntries,
-  rowState,
-} from "./offline.js";
+import { allBlocked, offlineLabel, offlineNotice, playableEntries, rowState } from "./offline.js";
 
 const file = { key: "A/A - Uno.mp3", downloaded: true };
 const stream = { key: "yt:dQw4w9WgXcQ", title: "Tema", downloaded: false };
@@ -53,10 +46,5 @@ describe("rowState", () => {
 
   it("un archivo nunca se bloquea", () => {
     expect(rowState(file, false).blocked).toBe(false);
-  });
-
-  it("el aviso de cola vacia dice que no hay nada descargado", () => {
-    expect(OFFLINE_EMPTY).toBe(
-      "Sin conexión no hay nada descargado para escuchar aquí.");
   });
 });

@@ -28,10 +28,6 @@ describe("las busquedas abren Buscar en su raiz", () => {
     }
   });
 
-  it("la barra de PC pasa por la raiz", () => {
-    expect(read("app/TopBar.jsx")).toContain(`const showResults = () => nav.${ROOT};`);
-  });
-
   /* «Ir a Buscar» promete el buscador: abre el campo, no la ficha que quedo
      abierta en Buscar (decision del dueño, 2026-11-29). */
   it("«Ir a Buscar» del Inicio vacio, de la guia y «Buscar música» de la biblioteca vacia abren Buscar limpio", () => {

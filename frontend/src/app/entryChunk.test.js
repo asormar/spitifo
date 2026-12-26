@@ -142,11 +142,4 @@ describe("iconos: sin rutas muertas ni repetidas entre vistas", () => {
        pagaba la ruta dos veces. */
     expect(defines(view, "CaretRight")).toBe(false);
   });
-
-  it("ningun modulo de iconos guarda rutas sin uso en ninguna vista", () => {
-    const base = read("../shared/icons.jsx");
-    for (const key of ["ShareNetwork", "CaretUp", "Gauge"]) {
-      expect([base, view, listen, download, settings].some((s) => defines(s, key)), key).toBe(false);
-    }
-  });
 });

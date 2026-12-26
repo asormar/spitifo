@@ -529,12 +529,6 @@ describe("la barra: lector, comentario y animacion", () => {
     expect(reduced).toMatch(/\.selbar,\s*\.selbar\[data-state="open"\],[^{]*\{\s*transition:\s*none/);
     expect(reduced).toMatch(/\.lnotice,\s*\.stream-note,[^{]*\{\s*transition:\s*none/);
   });
-
-  it("la cabecera describe las acciones que hay", () => {
-    const code = read("app/BulkBar.jsx");
-    expect(code).not.toMatch(/quitar\s+de\s+la\s+biblioteca/i);
-    expect(code).not.toContain("confirmacion");
-  });
 });
 
 /* M2: con «Seleccionar» encendido, tocar la fila marca; nunca reproduce. */

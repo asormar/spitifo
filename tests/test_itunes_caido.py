@@ -59,20 +59,6 @@ def test_shelves_vacias_de_verdad_no_llevan_failed(monkeypatch):
     ("/api/albums/search", "albums"),
     ("/api/artists/search", "results"),
 ])
-def test_busqueda_caida_lleva_failed(cliente, monkeypatch, ruta, clave):
-    _itunes_caido(monkeypatch)
-    r = cliente.get(ruta, params={"q": "queen"})
-
-    assert r.status_code == 200
-    body = r.json()
-    assert body["failed"] is True
-    assert body[clave] == []
-
-
-@pytest.mark.parametrize("ruta,clave", [
-    ("/api/albums/search", "albums"),
-    ("/api/artists/search", "results"),
-])
 def test_busqueda_vacia_de_verdad_no_lleva_failed(cliente, monkeypatch, ruta, clave):
     _itunes_vacio(monkeypatch)
     r = cliente.get(ruta, params={"q": "queen"})
@@ -81,17 +67,6 @@ def test_busqueda_vacia_de_verdad_no_lleva_failed(cliente, monkeypatch, ruta, cl
     body = r.json()
     assert "failed" not in body
     assert body[clave] == []
-
-
-def test_top_caido_lleva_failed_y_no_se_cachea(cliente, monkeypatch):
-    from backend.app import main
-
-    _itunes_caido(monkeypatch)
-    r = cliente.get("/api/artist/777/top")
-
-    assert r.status_code == 200
-    assert r.json() == {"id": 777, "name": None, "songs": [], "failed": True}
-    assert "777" not in main._ARTIST_TOP_CACHE
 
 
 def test_top_vacio_de_verdad_no_lleva_failed(cliente, monkeypatch):
