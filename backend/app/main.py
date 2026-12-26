@@ -2557,12 +2557,13 @@ async def stream_audio(request: Request):
                     # Lo que falta sale a la red; la cabecera ya se mando, asi
                     # que un fallo aca solo corta la respuesta (el <audio> pide
                     # el resto con un rango nuevo).
-                    info = await stream_mod.resolve(canon, **opciones)
+                    info = await stream_mod.resolve_patiently(canon, **opciones)
                     if not guardado.matches(info):
                         stream_mod.drop_bytes(clave)
                         raise RuntimeError("el formato cambio: la cache no sirve")
                     up = stream_mod.Upstream(info, cliente, pos, last,
-                                             cache=guardado, renew=renew)
+                                             cache=guardado, renew=renew,
+                                             resilient=True)
                     async for piece in up.body():
                         yield piece
                     return
@@ -2591,7 +2592,8 @@ async def stream_audio(request: Request):
 
     for intento in range(stream_mod.Upstream.MAX_RENEW + 1):
         up = stream_mod.Upstream(info, cliente, start, end,
-                                 cache=stream_mod.bytes_entry(clave, info), renew=renew)
+                                 cache=stream_mod.bytes_entry(clave, info), renew=renew,
+                                 resilient=True, gone=request.is_disconnected)
         try:
             await up.open()
             break
