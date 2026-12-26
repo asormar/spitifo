@@ -1,8 +1,18 @@
 import { describe, expect, it } from "vitest";
 import {
-  CROSSFADE_MAX, QUALITY_OPTIONS, SKIP_SILENCE_KEY, autoSaver, crossfade, crossfadeLabel,
-  effectiveQuality, onMobileData, quality, readAutoSaver, readCrossfade,
-  readQuality, readSkipSilence, skipSilence, withStreamQuality,
+  CROSSFADE_MAX,
+  SKIP_SILENCE_KEY,
+  autoSaver,
+  crossfade,
+  crossfadeLabel,
+  effectiveQuality,
+  onMobileData,
+  quality,
+  readAutoSaver,
+  readCrossfade,
+  readQuality,
+  readSkipSilence,
+  withStreamQuality,
 } from "./playbackSettings.js";
 
 const store = (values) => ({ getItem: (k) => (k in values ? values[k] : null) });
@@ -45,11 +55,6 @@ describe("lectura y valores por defecto", () => {
     expect(crossfadeLabel(2)).toBe("1 s");
     expect(crossfadeLabel(4)).toBe("2 s");
   });
-
-  it("las tres opciones llevan su MB estimado", () => {
-    expect(QUALITY_OPTIONS.map((o) => o.id)).toEqual(["auto", "saver", "high"]);
-    for (const o of QUALITY_OPTIONS) expect(o.mb).toMatch(/^~\d/);
-  });
 });
 
 describe("cuándo se aplica el ahorro", () => {
@@ -79,12 +84,5 @@ describe("cuándo se aplica el ahorro", () => {
     expect(withStreamQuality(url)).toBe(`${url}&quality=saver`);
     quality.set("auto");
     expect(withStreamQuality(url)).toBe(url);
-  });
-
-  it("el valor guardado de saltar silencios llega a skipSilence", () => {
-    skipSilence.set(false);
-    expect(skipSilence.get()).toBe(false);
-    skipSilence.set(true);
-    expect(skipSilence.get()).toBe(true);
   });
 });

@@ -81,6 +81,20 @@ PREFIJO_TEMPORALES = "spitifo-tests-"
 EDAD_SOBRANTES = 24 * 3600  # segundos
 
 
+def esperar_escaneo_inicial(client, plazo: float = 10.0) -> None:
+    """Espera a que termine el escaneo que lanza el arranque de la app.
+
+    Un test que crea archivos con la app ya abierta compite con ese escaneo: si
+    ve solo los primeros, esa lista a medias se reutiliza durante
+    `LIBRARY_SIGNATURE_TTL_S` y el primer `/api/library` sale incompleto.
+    """
+    fin = time.monotonic() + plazo
+    tarea = client.app.state.library_state._task
+    while tarea is not None and not tarea.done():
+        assert time.monotonic() < fin, "el escaneo del arranque no termino"
+        time.sleep(0.001)
+
+
 def _reintentar_sin_solo_lectura(func, path, exc) -> None:
     """Manejador de `shutil.rmtree`: en Windows `unlink` falla con
     PermissionError si el archivo es de solo lectura. Le quita el atributo y

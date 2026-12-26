@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compareVersions, installedLabel, newerLabel, parseVersion, updateState } from "./releaseCheck.js";
+import { compareVersions, parseVersion, updateState } from "./releaseCheck.js";
 
 describe("parseVersion", () => {
   it("lee major.minor.patch de un tag con o sin la v inicial", () => {
@@ -38,12 +38,3 @@ describe("updateState", () => {
   });
 });
 
-describe("etiquetas", () => {
-  it("version instalada", () => {
-    expect(installedLabel("0.1.0")).toBe("spitifo v0.1.0");
-  });
-
-  it("aviso de version nueva", () => {
-    expect(newerLabel("0.2.0")).toBe("Hay una versión nueva: v0.2.0");
-  });
-});

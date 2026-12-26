@@ -153,7 +153,7 @@ def test_un_ytdlp_lento_no_bloquea_storage():
 # ---------------------------------------------------- timeouts de red yt-dlp
 def test_search_candidates_corta_por_timeout(monkeypatch, ydl_lento):
     monkeypatch.setattr(ys, "YTDLP_CALL_TIMEOUT_S", 0.05)
-    ydl_lento.duracion = 1.0
+    ydl_lento.duracion = 0.3
     src = ys.YtDlpSource()
 
     with pytest.raises(asyncio.TimeoutError):
@@ -163,7 +163,7 @@ def test_search_candidates_corta_por_timeout(monkeypatch, ydl_lento):
 def test_search_corta_por_timeout_y_lo_mapea_a_runtime_error(monkeypatch, ydl_lento):
     monkeypatch.setenv("YTDLP_ENABLED", "1")
     monkeypatch.setattr(ys, "YTDLP_CALL_TIMEOUT_S", 0.05)
-    ydl_lento.duracion = 1.0
+    ydl_lento.duracion = 0.3
     src = ys.YtDlpSource()
 
     with pytest.raises(RuntimeError, match="timeout"):
@@ -174,7 +174,7 @@ def test_resolve_corta_por_timeout_y_lo_mapea_a_runtime_error(monkeypatch, ydl_l
     from backend.app.models import Track
 
     monkeypatch.setattr(ys, "YTDLP_CALL_TIMEOUT_S", 0.05)
-    ydl_lento.duracion = 1.0
+    ydl_lento.duracion = 0.3
     src = ys.YtDlpSource()
     track = Track(source="ytdlp", source_id="x", title="x", artist="x",
                   extra={"webpage_url": "https://youtu.be/x"})
@@ -185,7 +185,7 @@ def test_resolve_corta_por_timeout_y_lo_mapea_a_runtime_error(monkeypatch, ydl_l
 
 def test_probe_info_corta_por_timeout(monkeypatch, ydl_lento):
     monkeypatch.setattr(ys, "PROBE_TIMEOUT_S", 0.05)
-    ydl_lento.duracion = 1.0
+    ydl_lento.duracion = 0.3
 
     with pytest.raises(RuntimeError, match="timeout"):
         asyncio.run(ys.probe_info("https://youtu.be/x"))

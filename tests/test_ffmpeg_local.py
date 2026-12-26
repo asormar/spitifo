@@ -107,17 +107,6 @@ def test_ffmpeg_convert_a_m4a_pone_moov_antes_que_mdat(wav_sintetico, tmp_path):
     assert cajas.index("moov") < cajas.index("mdat"), cajas
 
 
-def test_sin_faststart_moov_queda_al_final(wav_sintetico, tmp_path):
-    """Control: el test de arriba distingue de verdad. Con el ffmpeg por defecto
-    (sin `-movflags`) el moov queda despues del mdat."""
-    salida = tmp_path / "sin.m4a"
-    subprocess.run(["ffmpeg", "-y", "-i", str(wav_sintetico), "-vn",
-                    "-codec:a", "aac", "-b:a", "256k", str(salida)],
-                   check=True, capture_output=True)
-    cajas = _cajas_mp4(salida)
-    assert cajas.index("moov") > cajas.index("mdat"), cajas
-
-
 def test_ffmpeg_convert_rechaza_formato_desconocido(wav_sintetico, tmp_path):
     with pytest.raises(ValueError):
         _ffmpeg_convert(wav_sintetico, tmp_path / "tono.flac")

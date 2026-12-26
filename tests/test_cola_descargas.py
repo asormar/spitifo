@@ -384,7 +384,8 @@ def test_wait_vence_el_plazo_y_no_se_cuelga(cliente, monkeypatch, fake,
     ese job_id, como ya hace para una descarga sin wait."""
     storage_temporal(tmp_path / "lib")
     monkeypatch.setattr(d, "WAIT_ITEM_TIMEOUT_S", 0.05)
-    fake.DURACION = 1.0
+    # Con monkeypatch: asignado a mano se quedaba para los tests siguientes.
+    monkeypatch.setattr(fake, "DURACION", 0.6)
     monkeypatch.setenv("YTDLP_ENABLED", "1")
     monkeypatch.setitem(sys.modules, "yt_dlp", _modulo_falso())
     from backend.app.sources import _register_ytdlp
@@ -402,7 +403,7 @@ def test_wait_vence_el_plazo_y_no_se_cuelga(cliente, monkeypatch, fake,
     datos = r.json()
     assert datos["ok"] is True and datos["job_id"]
     assert "key" not in datos, "no debe inventar un resultado: el job sigue corriendo"
-    assert tardo < 1.0, "la respuesta no debe esperar a que el job termine"
+    assert tardo < 0.6, "la respuesta no debe esperar a que el job termine"
 
     deadline = time.time() + 5
     while (time.time() < deadline

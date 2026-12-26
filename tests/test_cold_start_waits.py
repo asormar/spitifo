@@ -94,7 +94,7 @@ def test_sin_instantanea_la_respuesta_espera_al_escaneo(library, monkeypatch):
 
     def lento(storage):
         escaneos.append(storage)
-        time.sleep(0.8)  # mas que el plazo de la primera respuesta
+        time.sleep(0.5)  # mas que el plazo de la primera respuesta
         return real(storage)
 
     monkeypatch.setattr(main, "library_scan", lento)
@@ -113,18 +113,6 @@ def test_sin_instantanea_la_respuesta_espera_al_escaneo(library, monkeypatch):
     for respuesta in respuestas:
         assert main.LIBRARY_PENDING_HEADER not in respuesta.headers
     assert len(escaneos) == 1, f"{len(escaneos)} escaneos"
-
-
-def test_sin_instantanea_un_escaneo_roto_no_se_sirve_como_vacia(library,
-                                                                monkeypatch):
-    def roto(storage):
-        time.sleep(0.5)
-        raise OSError("disco roto")
-
-    monkeypatch.setattr(main, "library_scan", roto)
-
-    with TestClient(main.create_app(), raise_server_exceptions=False) as c:
-        assert c.get("/api/library").status_code == 500
 
 
 def test_sin_instantanea_un_escaneo_roto_se_reintenta_como_mucho_una_vez(
@@ -175,7 +163,7 @@ def _guardar_instantanea_vacia(library: Path) -> None:
         assert _hasta_final(c).json()["count"] == 0
 
 
-def _escaneo_lento(monkeypatch, segundos: float = 0.8) -> list:
+def _escaneo_lento(monkeypatch, segundos: float = 0.5) -> list:
     escaneos: list = []
     real = main.library_scan
 

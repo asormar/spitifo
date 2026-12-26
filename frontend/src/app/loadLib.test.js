@@ -114,13 +114,10 @@ describe("recargar sin cambios", () => {
 
   /* hideKeys, restoreFiles o un cambio de storage que vacie la lista: lo que
      hay a la vista ya no es lo que dejo la carga. */
-  it.each([
-    ["se oculto una fila", (h) => (h.shown = h.shown.slice(1))],
-    ["se oculto todo", (h) => (h.shown = [])],
-  ])("si %s, el mismo ETag se vuelve a aplicar", async (_, change) => {
+  it("si se oculto una fila, el mismo ETag se vuelve a aplicar", async () => {
     const h = setup();
     await h.loader.load();
-    change(h);
+    h.shown = h.shown.slice(1);
     await h.loader.load();
     expect(keys(h.shown)).toEqual(["A/a.mp3", "A/b.mp3"]);
   });

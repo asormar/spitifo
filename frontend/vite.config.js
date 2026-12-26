@@ -59,6 +59,11 @@ export default defineConfig({
     },
     lightningcss: { targets: { chrome: 111 << 16 } },
   },
+  test: {
+    /* En hilos cada archivo se carga antes que en un proceso aparte. Sin
+       aislar seria aun mas rapido, pero los tests comparten estado y fallan. */
+    pool: "threads",
+  },
   server: {
     port: 5173,
     proxy: {

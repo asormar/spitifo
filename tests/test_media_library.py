@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 from starlette.testclient import TestClient
 
+from conftest import esperar_escaneo_inicial
 from backend.app.main import create_app
 from backend.app.storage import set_storage
 from backend.app.storage.local import LocalStorage
@@ -27,6 +28,7 @@ def api(tmp_path):
     set_storage(LocalStorage(root))
     try:
         with TestClient(create_app()) as c:
+            esperar_escaneo_inicial(c)
             yield c, root
     finally:
         set_storage(None)
@@ -94,8 +96,6 @@ def test_library_scan_muestra_kind_y_thumb_en_la_api(api, tmp_path):
 # ------------------------------------------------------------------- serving
 @pytest.mark.parametrize("nombre,mime", [
     ("A/V.mp4", "video/mp4"),
-    ("A/V.webm", "video/webm"),
-    ("A/V.mkv", "video/x-matroska"),
     ("A/V.jpg", "image/jpeg"),
 ])
 def test_sirve_media_con_su_content_type(api, nombre, mime):

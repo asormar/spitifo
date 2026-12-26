@@ -74,6 +74,8 @@ NONE_TTL_S = 7 * 24 * 3600
 #: suena) y mas corta si es lo que el usuario tiene a la vista.
 SRC_PAUSE_S = 1.5
 SRC_PAUSE_PRIORITY_S = 0.5
+# How often the source worker looks again when it has nothing to search.
+SRC_IDLE_S = 1.0
 #: Una fuente de fondo no se reintenta antes de esto si nada cambio.
 SRC_COOLDOWN_S = 60.0
 #: Un lote sin dueño a la vista (se perdio su registro: reinstalar, movil nuevo)
@@ -1793,13 +1795,13 @@ class Worker:
                     if self.find_source is None or idle:
                         if self._pending_src and self.storage_fn:
                             await self._flush(self.storage_fn())
-                        await asyncio.sleep(1)
+                        await asyncio.sleep(SRC_IDLE_S)
                         continue
                     storage = self.storage_fn()
                     picked = await self._pick_sources(storage, busy)
                     if not picked:
                         await self._flush(storage)
-                        await asyncio.sleep(1)
+                        await asyncio.sleep(SRC_IDLE_S)
                         continue
                     tasks = []
                     for s, prio in picked:

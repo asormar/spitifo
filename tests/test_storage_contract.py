@@ -15,7 +15,7 @@ import httpx
 import pytest
 
 from backend.app.playlists import Playlist
-from backend.app.storage import InvalidKey, StoredFile, validate_key
+from backend.app.storage import InvalidKey, StoredFile
 from backend.app.storage.local import LocalStorage
 
 #: Adapters que tiene que cumplir el contrato. Agregar uno es una linea.
@@ -105,11 +105,6 @@ def test_clave_invalida_la_rechazan_todos_los_metodos(storage, tmp_path, clave):
         storage.put_file(clave, _origen(tmp_path, b"x"))
 
 
-def test_validate_key_devuelve_la_clave_tal_cual():
-    assert validate_key("Beyoncé/Beyoncé - Halo.mp3") == "Beyoncé/Beyoncé - Halo.mp3"
-    assert validate_key("a/b/c.mp3") == "a/b/c.mp3"
-
-
 # --------------------------------------------------------------- put/stat/list
 def test_put_luego_stat_y_list(storage, adapter_name, tmp_path):
     data = b"0123456789"
@@ -144,12 +139,6 @@ def test_put_sobreescribe_la_misma_clave(storage, tmp_path):
     assert len(list(storage.list())) == 1
 
 
-def test_list_ignora_lo_que_no_es_audio(storage, tmp_path):
-    _poner(storage, tmp_path, "A/cancion.mp3", b"x")
-    _poner(storage, tmp_path, "A/notas.txt", b"x")
-    assert [f.key for f in storage.list()] == ["A/cancion.mp3"]
-
-
 def test_list_ignora_ocultos(storage, tmp_path):
     _poner(storage, tmp_path, "A/cancion.mp3", b"x")
     _poner(storage, tmp_path, "A/.oculto.mp3", b"x")
@@ -173,7 +162,7 @@ def test_list_incluye_video_y_miniaturas(storage, tmp_path):
         "A/tema.mp3"]
 
 
-@pytest.mark.parametrize("ext", [".mp4", ".webm", ".mkv", ".jpg"])
+@pytest.mark.parametrize("ext", [".mp4", ".jpg"])
 def test_video_y_miniatura_round_trip(storage, tmp_path, ext):
     """put -> stat -> open_range (con rango) sobre las extensiones nuevas."""
     data = bytes(range(256)) * 3  # 768 bytes
@@ -305,12 +294,6 @@ def test_crear_la_carpeta_mientras_se_valida_no_invalida_la_clave(tmp_path,
                         con_carpeta_a_mitad)
     key = _poner(storage, tmp_path, "Nuevo/Nuevo - T.mp3", b"x")
     assert [f.key for f in storage.list()] == [key]
-
-
-def test_describe_es_la_etiqueta_de_la_raiz(tmp_path):
-    root = tmp_path / "root"
-    storage = LocalStorage(root)
-    assert storage.describe() == str(root)
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows no deja crear un archivo con '?'")

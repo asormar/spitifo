@@ -13,6 +13,7 @@ import httpx
 import pytest
 from starlette.testclient import TestClient
 
+from conftest import esperar_escaneo_inicial
 from backend.app.main import create_app
 from backend.app.storage import get_storage, set_storage
 from backend.app.storage.local import LocalStorage
@@ -28,6 +29,7 @@ def api(tmp_path):
     set_storage(LocalStorage(root))
     try:
         with TestClient(create_app()) as c:
+            esperar_escaneo_inicial(c)
             yield c, root
     finally:
         set_storage(None)

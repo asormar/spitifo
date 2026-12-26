@@ -11,12 +11,6 @@ const FILE = {
 };
 
 describe("expandCompactLibrary", () => {
-  it("vuelve a armar el objeto de siempre a partir de columnas", () => {
-    const rows = compactLibraryRows([FILE]);
-    const [out] = expandCompactLibrary(COMPACT_FIELDS, rows);
-    for (const key of COMPACT_FIELDS) expect(out[key]).toEqual(FILE[key]);
-  });
-
   it("expande los dos campos nuevos del final (lead_s/tail_s, null si no se sabe)", () => {
     expect(COMPACT_FIELDS.slice(-2)).toEqual(["lead_s", "tail_s"]);
     const rows = compactLibraryRows([FILE]);

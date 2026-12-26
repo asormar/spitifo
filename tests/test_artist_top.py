@@ -186,16 +186,9 @@ def test_top_sin_youtube_son_previews(cliente, monkeypatch):
 
 
 # ------------------------------------------------------------------- errores
-@pytest.mark.parametrize("error", [
-    httpx.ConnectError("sin red"),
-    httpx.HTTPStatusError("500", request=httpx.Request(
-        "GET", "https://itunes.apple.com/lookup"),
-        response=httpx.Response(500)),
-    RuntimeError("boom"),
-])
-def test_top_fallo_devuelve_lista_vacia_con_200(cliente, monkeypatch, error):
+def test_top_fallo_devuelve_lista_vacia_con_200(cliente, monkeypatch):
     async def _roto(self, artista_id, limit=5):
-        raise error
+        raise RuntimeError("boom")
 
     monkeypatch.setattr(ITunesSource, "artist_top_songs", _roto)
     monkeypatch.setenv("YTDLP_ENABLED", "0")

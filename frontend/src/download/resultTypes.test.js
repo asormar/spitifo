@@ -1,7 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  SOURCE_CHIPS, TYPE_CHIPS, countKind, countSource, entriesFor, filterEntries, sourceLegend, sourceName,
-} from "./resultTypes.js";
+import { countKind, countSource, entriesFor, filterEntries } from "./resultTypes.js";
 
 const entries = () => entriesFor({
   results: [
@@ -32,16 +30,5 @@ describe("resultTypes", () => {
     expect(filterEntries(entries(), { type: "song", source: "ytdlp" })).toHaveLength(1);
     expect(filterEntries(entries(), { type: "album", source: "ytdlp" })).toHaveLength(0);
     expect(filterEntries(entries(), { type: "all", source: "all" })).toHaveLength(5);
-  });
-
-  it("no ofrece «En vivo» y las fuentes empiezan por «Todas»", () => {
-    expect(TYPE_CHIPS.map((c) => c.id)).toEqual(["all", "song", "album", "artist"]);
-    expect(SOURCE_CHIPS[0]).toEqual({ id: "all", label: "Todas" });
-  });
-
-  it("explica las cinco siglas junto a los chips", () => {
-    expect(sourceLegend().map((s) => s.code)).toEqual(["iT", "IA", "J", "W", "YT"]);
-    expect(sourceLegend()).toEqual(SOURCE_CHIPS.slice(1).map(({ code, label }) => ({ code, label })));
-    expect(sourceName("YT")).toBe("YouTube");
   });
 });

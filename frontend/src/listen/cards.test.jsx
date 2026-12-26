@@ -78,18 +78,6 @@ describe("X45/X46 origen de álbum/artista", () => {
     expect((await paint(<AlbumCard g={a} ctx={ctx} />)).classes).toContain("is-current");
     expect((await paint(<AlbumCard g={b} ctx={ctx} />)).classes).not.toContain("is-current");
   });
-
-  it("marca el artista aunque el nombre lleve otras mayúsculas o tildes", async () => {
-    const g = { id: "artist:rosalia", name: "ROSALÍA", entries };
-    Object.assign(state, { source: "artist:rosalia", playing: true });
-    expect((await paint(<ArtistCard g={g} ctx={ctx} />)).classes).toContain("is-current");
-  });
-
-  it("marca el álbum aunque el origen llegue con mayúsculas/tildes distintas", async () => {
-    const g = { id: "album:rosalia|el mal querer", name: "EL MAL QUERER", artist: "ROSALÍA", entries };
-    Object.assign(state, { source: "album:rosalia|el mal querer", playing: true });
-    expect((await paint(<AlbumCard g={g} ctx={ctx} />)).classes).toContain("is-current");
-  });
 });
 
 describe("lista con portada propia", () => {

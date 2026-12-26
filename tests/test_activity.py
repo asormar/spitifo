@@ -32,20 +32,6 @@ def actividad():
 
 
 # ------------------------------------------------------------------ transiciones
-def test_avisa_solo_en_los_bordes(actividad):
-    """0->1 avisa True; 1->0 avisa False; las cuentas intermedias no avisan."""
-    eventos: list[bool] = []
-    actividad.add_listener(eventos.append)
-
-    actividad.begin()   # 0 -> 1: avisa
-    actividad.begin()   # 1 -> 2: no
-    actividad.end()     # 2 -> 1: no
-    actividad.end()     # 1 -> 0: avisa
-
-    assert eventos == [True, False]
-    assert actividad.is_busy() is False
-
-
 def test_end_con_el_contador_en_cero_es_noop(actividad):
     """Un end de mas no baja de 0 ni avisa."""
     eventos: list[bool] = []

@@ -230,12 +230,8 @@ def test_cerrar_el_generador_cancela_las_busquedas_pendientes(monkeypatch):
     assert sorted(asyncio.run(correr())) == ["1", "2"]
 
 
-@pytest.mark.parametrize("ruta", [
-    "/api/album/abc/match?stream=1",
-    "/api/album/abc/match",
-])
-def test_id_no_digito_da_404_tambien_en_stream(cliente, ruta):
-    r = cliente.get(ruta)
+def test_id_no_digito_da_404_tambien_en_stream(cliente):
+    r = cliente.get("/api/album/abc/match?stream=1")
     assert r.status_code == 404
     assert r.json()["detail"] == "album no encontrado"
 

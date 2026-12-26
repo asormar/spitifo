@@ -28,7 +28,7 @@ class SlowStorage(LocalStorage):
     Si Discover no cachea los insumos, cada GET paga `delay` cuatro veces.
     """
 
-    delay = 0.2
+    delay = 0.1
 
     def _slow(self) -> None:
         time.sleep(self.delay)

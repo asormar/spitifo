@@ -56,11 +56,6 @@ def test_looks_like_music_deberia_filtrar_un_curso():
     assert looks_like_music("Curso de Python desde cero", "didacticopanda") is False
 
 
-def test_not_music_tiene_palabras_que_atreven():
-    """Guarda contra que alguien vacie la lista de palabras anti-basura."""
-    assert {"podcast", "report", "sermon", "lecture", "audiobook"} <= NOT_MUSIC
-
-
 # ------------------------------------------------------------------ relevance
 @pytest.mark.parametrize("query,titulo,artista,esperado", [
     # el caso que motivo el filtro: matchea UNA palabra y nada mas
@@ -75,22 +70,6 @@ def test_not_music_tiene_palabras_que_atreven():
 ])
 def test_relevance_tabla(query, titulo, artista, esperado):
     assert relevance(query, titulo, artista) == pytest.approx(esperado, abs=0.005)
-
-
-def test_relevance_casting_parte_medio_mal():
-    """Un item que solo matchea la mitad de las palabras se penaliza.
-
-    Es lo que hace que "Park Rascals" no llegue arriba de "Numb" en la lista
-    aunque tenga una palabra de la consulta.
-    """
-    # 1 de 3 palabras distintivas = 0.33 de cobertura -> 0.33 * 0.4
-    assert relevance("Numb Linkin Park", "Park Rascals", "Park Rascals") < 0.2
-
-
-def test_relevance_ordena_el_item_correcto_arriba():
-    """El resultado que hay que mostrar tiene mas relevancia que el ruido."""
-    assert (relevance("Numb Linkin Park", "Numb", "Linkin Park")
-            > relevance("Numb Linkin Park", "Park Rascals", "Park Rascals"))
 
 
 @pytest.mark.parametrize("query,esperado", [

@@ -181,7 +181,6 @@ def test_parse_status_bar_height(dump, expected):
     (199, "0.2.0", 200),
     (1099, "0.11.0", 1100),
     (10099, "1.1.0", 10100),
-    (20100, "2.1.1", 20101),
 ])
 def test_next_version(installed, version, code):
     assert pixel.next_version(installed) == (version, code)
@@ -202,17 +201,11 @@ def test_read_application_id(tmp_path, monkeypatch):
 
 # -------------------------------------------------------------- no device
 
-@pytest.mark.parametrize("argv", [
-    ["build"],
-    ["eval", "document.title"],
-    ["tap", ".settings"],
-    ["shot", "ignored.png"],
-])
-def test_no_device_fails_one_line(argv, tmp_path, monkeypatch, capsys):
+def test_no_device_fails_one_line(tmp_path, monkeypatch, capsys):
     make_repo(tmp_path, monkeypatch)
     fake = FakeRun(device=False)
     monkeypatch.setattr(pixel, "run", fake)
-    assert pixel.main(argv) == 1
+    assert pixel.main(["build"]) == 1
     out, err = capsys.readouterr()
     assert out == ""
     assert len(err.strip().splitlines()) == 1

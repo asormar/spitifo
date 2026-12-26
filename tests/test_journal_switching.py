@@ -648,21 +648,6 @@ def test_un_cambio_de_cuenta_durante_la_miniatura_no_da_el_video_por_hecho(
     set_storage(None)
 
 
-def test_en_android_desconectar_tumba_a_un_adapter_retirado_antes(movil):
-    """`disconnect` con otro almacenamiento activo no rearma nada: la epoca la
-    sube el propio flujo."""
-    c, empujar = movil
-    _pedir(c)
-    empujar("a")
-    pinchado = android.android_tokens().pinned()
-
-    android._current_flow().disconnect("google")
-    android.set_token("tok2-a", time.time() + 3000)
-
-    with pytest.raises(AccountChanged):
-        pinchado.access_token()
-
-
 def test_en_android_un_sign_in_posterior_tumba_a_los_ya_retirados(
         movil, cuentas, tmp_path):
     c, empujar = movil

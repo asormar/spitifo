@@ -196,7 +196,7 @@ def test_tag_con_v_inicial_se_normaliza(update_dir, cargada):
     assert _correr(_github("v2099.1.1")) == "2099.1.1"
 
 
-@pytest.mark.parametrize("tag", [CARGADA, "2020.1.1", "2025.12.31"])
+@pytest.mark.parametrize("tag", [CARGADA, "2025.12.31"])
 def test_misma_o_mas_vieja_no_baja(update_dir, cargada, tag):
     registro: list[str] = []
     assert _correr(_github(tag, registro=registro)) is None

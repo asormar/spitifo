@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import hashlib
 import threading
-import time
 
 import httpx
 import pytest
@@ -200,7 +199,7 @@ def test_retirado_en_vuelo_y_nuevo_no_crean_dos_archivos_con_el_mismo_nombre(
     hilo_nuevo = threading.Thread(
         target=correr, args=("nuevo", escribir_nuevo, nuevo), daemon=True)
     hilo_nuevo.start()
-    time.sleep(0.5)  # antes del arreglo el nuevo termina aca; despues, espera
+    hilo_nuevo.join(0.15)  # antes del arreglo el nuevo termina aca; despues, espera
     soltar.set()
     hilo_viejo.join(10)
     hilo_nuevo.join(10)

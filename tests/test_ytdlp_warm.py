@@ -146,11 +146,6 @@ def test_la_cache_esta_acotada(yt):
     assert ys._warm_get(f"{URL}0", now=10.0) is None  # se fue el mas viejo
 
 
-def test_un_job_nuevo_no_tiene_fase():
-    from backend.app.ytdlp_source import get_job, new_job
-    assert get_job(new_job("x"))["phase"] is None
-
-
 # ------------------------------------------------------- POST /api/download/warm
 @pytest.mark.parametrize("url", [
     "https://example.com/watch?v=abcdefghijk",

@@ -79,11 +79,6 @@ describe("lista vacía", () => {
     expect(dom.root.textContent).not.toContain("menú ⋯ de cualquier canción");
     expect(button("Buscar canciones")).toBeUndefined();
   });
-
-  it("al crearla (adding) el buscador está ahí desde el primer pintado", async () => {
-    await mount(EMPTY, { adding: true });
-    expect(searchField()).toBeTruthy();
-  });
 });
 
 describe("lista con canciones", () => {

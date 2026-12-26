@@ -7,7 +7,7 @@ The parts run on separate machines and each one runs in order: about thirty
 tests assert on elapsed time, so parallel processes on one machine
 (pytest-xdist) make them fail at random.
 
-SECONDS holds the slow files, measured in CI on 2026-12-22, and only balances
+SECONDS holds the slow files, measured in CI on 2026-12-26, and only balances
 the parts: a new or renamed file always lands in exactly one of them
 (tests/test_test_shard.py). Stdlib only.
 """
@@ -17,30 +17,30 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_S = 0.4
+DEFAULT_S = 0.2
 SECONDS = {
-    "test_import_hardening.py": 28.6,
-    "test_journal_switching.py": 19.2,
-    "test_cold_start_waits.py": 17.0,
-    "test_account_switch_leftovers.py": 8.9,
-    "test_journal_accounts.py": 8.6,
-    "test_discover_routes.py": 6.9,
-    "test_backend_async.py": 6.5,
-    "test_cola_descargas.py": 6.3,
-    "test_drive_merge.py": 5.5,
-    "test_downloads_pipeline.py": 4.4,
-    "test_drive_retired_small_dupes.py": 3.6,
-    "test_silence.py": 3.2,
-    "test_storage_switch_payload.py": 3.1,
-    "test_cloud_oauth.py": 3.1,
-    "test_api_storage.py": 3.0,
-    "test_storage_switch_stale.py": 2.8,
-    "test_cloud_connect_flow.py": 2.7,
-    "test_embedding.py": 2.4,
+    "test_cold_start_waits.py": 12.7,
+    "test_import_hardening.py": 6.1,
+    "test_journal_switching.py": 5.7,
+    "test_discover_routes.py": 3.8,
+    "test_backend_async.py": 3.6,
+    "test_downloads_pipeline.py": 3.6,
+    "test_drive_merge.py": 2.8,
     "test_descargas_concurrentes.py": 2.4,
-    "test_library_delete.py": 2.3,
-    "test_cold_start_snapshot.py": 2.1,
+    "test_account_switch_leftovers.py": 2.3,
     "test_update_install.py": 2.1,
+    "test_journal_accounts.py": 2.0,
+    "test_silence.py": 1.9,
+    "test_embedding.py": 1.8,
+    "test_listens_drive.py": 1.8,
+    "test_cola_descargas.py": 1.6,
+    "test_cloud_tokens.py": 1.5,
+    "test_cola_espera_red.py": 1.5,
+    "test_drive_cache.py": 1.4,
+    "test_downloads_archive_progress.py": 1.3,
+    "test_ffmpeg_android_build.py": 1.3,
+    "test_cloud_android.py": 1.3,
+    "test_import_api.py": 1.2,
 }
 
 

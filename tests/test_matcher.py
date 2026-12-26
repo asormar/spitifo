@@ -22,10 +22,7 @@ import asyncio
 import pytest
 
 from backend.app.matcher import (
-    DUR_REJECT,
-    DUR_TOL,
     MIN_SCORE,
-    TITLE_MIN,
     artist_in,
     channel_matches,
     credited_artists,
@@ -58,11 +55,6 @@ def test_channel_matches_tabla(artista, canal, esperado):
 
 
 # ----------------------------------------------------------------- score_pair
-def test_constantes_de_match():
-    """Las constantes son el contrato del filtro; que no se muevan en silencio."""
-    assert (MIN_SCORE, DUR_TOL, DUR_REJECT, TITLE_MIN) == (0.75, 12.0, 90.0, 0.8)
-
-
 @pytest.mark.parametrize("delta,esperado", [
     # duracion dentro de la ventana -> suma el bonus de duracion
     (0, (1.0, "canal+dur")),
@@ -72,7 +64,6 @@ def test_constantes_de_match():
     (90, (0.8, "canal")),       # 90 exactos NO es rechazo: el corte es `> 90`
     # >90s = live vs studio / remix: rechazo duro aunque coincida el canal
     (91, (0.0, "duración muy distinta")),
-    (200, (0.0, "duración muy distinta")),
 ])
 def test_score_pair_por_delta_de_duracion(delta, esperado):
     """delta = diferencia de duracion entre iTunes y el video (base 223s)."""

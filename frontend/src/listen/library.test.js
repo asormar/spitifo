@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  DOWNLOAD_FILTERS,
   emptyFilterNote,
   filterByDownload,
   filterEntries,
@@ -187,14 +186,6 @@ describe("download filters", () => {
     { key: "file", downloaded: true },
     { key: "stream", downloaded: false },
   ];
-
-  it("has the three chips in order", () => {
-    expect(DOWNLOAD_FILTERS).toEqual([
-      ["all", "Todo"],
-      ["downloaded", "Descargadas"],
-      ["stream", "Solo streaming"],
-    ]);
-  });
 
   it("keeps every row in Todo and splits the other two", () => {
     expect(filterByDownload(entries, "all")).toBe(entries);

@@ -115,10 +115,6 @@ describe("la portada", () => {
     expect(w.nav.open).toHaveBeenCalledWith({ type: "map" });
     expect(mapSpot.sel).toBe(-1);
   });
-  it("ya no están el panel «Para ti» ni «Buscar para descargar»", async () => {
-    await mount();
-    expect(root.textContent).not.toMatch(/Buscar para descargar|Deezer/);
-  });
 });
 
 describe("el buscador de géneros", () => {

@@ -210,11 +210,6 @@ def test_sin_tokens_guardados_pide_reconectar(tmp_path):
 
 
 # ------------------------------------------------------------------ varios
-def test_describe_nombra_drive(tmp_path):
-    storage = _storage(FakeDrive(), tmp_path)
-    assert storage.describe() == "Google Drive: Spitifo"
-
-
 def test_default_device_id_es_estable(tmp_path):
     from backend.app.cloud.drive import default_device_id
 

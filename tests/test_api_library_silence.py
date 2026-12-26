@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 from starlette.testclient import TestClient
 
+from conftest import esperar_escaneo_inicial
 from backend.app import silence
 from backend.app.main import COMPACT_FIELDS, create_app
 from backend.app.silence import clean_record
@@ -29,6 +30,7 @@ def api(tmp_path):
     set_storage(storage)
     try:
         with TestClient(create_app()) as client:
+            esperar_escaneo_inicial(client)
             yield client, root, storage
     finally:
         set_storage(None)
