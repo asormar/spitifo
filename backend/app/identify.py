@@ -14,6 +14,7 @@ import unicodedata
 from functools import lru_cache
 from typing import Any
 
+from . import tls
 from .config import USER_AGENT
 
 log = logging.getLogger("spitifo.identify")
@@ -35,7 +36,8 @@ def client() -> httpx.AsyncClient:
     if _client is None or _client.is_closed:
         _client = httpx.AsyncClient(
             timeout=httpx.Timeout(TIMEOUT_S, connect=10.0),
-            follow_redirects=True, headers={"User-Agent": USER_AGENT})
+            follow_redirects=True, headers={"User-Agent": USER_AGENT},
+            **tls.options())
     return _client
 
 

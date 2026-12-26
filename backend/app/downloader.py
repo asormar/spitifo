@@ -15,7 +15,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from .config import AUDIO_EXTS, IMAGE_EXTS, USER_AGENT, VIDEO_EXTS
-from . import downloads, fileinfo
+from . import downloads, fileinfo, tls
 from .executors import run_storage
 from .models import Track, safe_name
 from .silence import detect_silence, make_record, save_record
@@ -67,7 +67,8 @@ async def _download_to(url: str, dest: Path,
     import httpx  # perezoso: descargar no es parte del arranque
     timeout = httpx.Timeout(300.0, connect=15.0, read=60.0)
     async with httpx.AsyncClient(timeout=timeout, follow_redirects=True,
-                                 headers={"User-Agent": USER_AGENT}) as c:
+                                 headers={"User-Agent": USER_AGENT},
+                                 **tls.options()) as c:
         async with c.stream("GET", url) as r:
             r.raise_for_status()
             total = int(r.headers.get("content-length") or 0) or None

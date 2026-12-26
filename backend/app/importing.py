@@ -38,6 +38,7 @@ from pathlib import Path
 from typing import Awaitable, Callable
 
 from . import importers as im
+from . import tls
 from .playlists import MAX_KEYS, MAX_NAME_LEN, Playlist
 from .saved import SOURCE_IMPORT, SavedBook, SavedSong
 
@@ -649,7 +650,7 @@ def _client():
         _CLIENT = httpx.AsyncClient(
             timeout=httpx.Timeout(15.0, connect=8.0),
             headers={"User-Agent": USER_AGENT},
-            limits=httpx.Limits(max_connections=10))
+            limits=httpx.Limits(max_connections=10), **tls.options())
     return _CLIENT
 
 

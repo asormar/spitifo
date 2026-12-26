@@ -15,6 +15,7 @@ import time
 import weakref
 from typing import TYPE_CHECKING
 
+from . import tls
 from .config import USER_AGENT
 from .identify import fold, similarity
 
@@ -47,7 +48,7 @@ def _make_client() -> httpx.AsyncClient:
     import httpx  # perezoso: las letras no son parte del arranque
     timeout = httpx.Timeout(REQUEST_TIMEOUT_S, connect=CONNECT_TIMEOUT_S)
     return httpx.AsyncClient(timeout=timeout, follow_redirects=True,
-                             headers=_HEADERS)
+                             headers=_HEADERS, **tls.options())
 
 
 # --------------------------------------------------------------- parsing LRC

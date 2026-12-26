@@ -29,6 +29,7 @@ import weakref
 from pathlib import Path
 from typing import Any, Callable
 
+from . import tls
 from .config import AUDIO_EXTS, USER_AGENT, VIDEO_EXTS
 from .executors import run_storage, run_ytdlp
 from .models import Track, safe_name
@@ -942,7 +943,8 @@ async def fetch_thumb(video_id: str | None, key: str, work: Path,
         url = thumbnail_url(video_id)
         timeout = httpx.Timeout(THUMB_TIMEOUT_S)
         async with httpx.AsyncClient(timeout=timeout, follow_redirects=True,
-                                     headers={"User-Agent": USER_AGENT}) as c:
+                                     headers={"User-Agent": USER_AGENT},
+                                     **tls.options()) as c:
             r = await c.get(url)
             r.raise_for_status()
             data = r.content
