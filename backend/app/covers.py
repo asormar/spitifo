@@ -20,6 +20,7 @@ from urllib.parse import urljoin, urlsplit
 
 import httpx
 
+from . import tls
 from .config import USER_AGENT
 
 log = logging.getLogger("spitifo.covers")
@@ -48,7 +49,8 @@ def client() -> httpx.AsyncClient:
     if _client is None or _client.is_closed:
         _client = httpx.AsyncClient(timeout=httpx.Timeout(TIMEOUT_S),
                                     follow_redirects=False,
-                                    headers={"User-Agent": USER_AGENT})
+                                    headers={"User-Agent": USER_AGENT},
+                                    **tls.options())
     return _client
 
 

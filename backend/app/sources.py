@@ -18,6 +18,7 @@ import time
 from collections import OrderedDict
 from typing import Any
 
+from . import tls
 from .config import USER_AGENT
 from .identify import fold
 from .models import Track
@@ -31,7 +32,8 @@ def _client() -> httpx.AsyncClient:
     return httpx.AsyncClient(timeout=httpx.Timeout(20.0, connect=10.0),
                              follow_redirects=True,
                              headers={"User-Agent": USER_AGENT},
-                             limits=httpx.Limits(max_connections=16))
+                             limits=httpx.Limits(max_connections=16),
+                             **tls.options())
 
 
 _STOP_Q = {"the", "a", "an", "de", "la", "el", "y", "en", "of"}

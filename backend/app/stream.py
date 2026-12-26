@@ -32,7 +32,7 @@ from urllib.parse import parse_qs, urlparse
 
 import httpx
 
-from . import stream_direct
+from . import stream_direct, tls
 from .config import USER_AGENT
 from .executors import run_ytdlp
 
@@ -836,7 +836,8 @@ def make_client() -> httpx.AsyncClient:
     return httpx.AsyncClient(timeout=httpx.Timeout(30.0, read=60.0),
                              limits=httpx.Limits(max_keepalive_connections=16,
                                                  keepalive_expiry=KEEPALIVE_S),
-                             follow_redirects=True, headers={"User-Agent": USER_AGENT})
+                             follow_redirects=True, headers={"User-Agent": USER_AGENT},
+                             **tls.options())
 
 
 _client: httpx.AsyncClient | None = None

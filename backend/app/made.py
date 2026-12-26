@@ -34,6 +34,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 
+from . import tls
 from .artistinfo import MB_RETRY_S, fold, shared_musicbrainz, split_artists
 from .importing import Busy, Offline, RateLimiter, _read_json, _write_json
 from .made_book import MadeBook
@@ -122,7 +123,7 @@ class ListenBrainzApi:
             from .config import USER_AGENT
             self._client = httpx.AsyncClient(
                 timeout=httpx.Timeout(LB_TIMEOUT_S, connect=8.0),
-                headers={"User-Agent": USER_AGENT})
+                headers={"User-Agent": USER_AGENT}, **tls.options())
         import httpx
         try:
             if body is None:

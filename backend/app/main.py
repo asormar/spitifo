@@ -40,7 +40,7 @@ from starlette.responses import JSONResponse, RedirectResponse, Response, Stream
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from . import (activity, downloads, lyrics, release_check, silence, update,
+from . import (activity, downloads, lyrics, release_check, silence, tls, update,
                ytdlp_update)
 from .config import AUDIO_EXTS, IMAGE_EXTS, USER_AGENT, VIDEO_EXTS
 from .executors import run_image, run_prefetch, run_storage
@@ -426,6 +426,9 @@ async def _warm_after_first_library() -> None:
     `/api/library` los deja fuera del camino critico (P-cold-start-4).
     """
     await FIRST_LIBRARY_SERVED.wait()
+    # Los certificados TLS de los clientes HTTP, en su hilo: la primera letra,
+    # caratula o descarga ya los encuentra cargados (ver `tls`).
+    tls.preload()
     # El zip actualizado se prueba aunque yt-dlp este desactivado, y antes de
     # calentar: si no importa, se descarta antes de que el precalentado lo use.
     comprobacion = start_ytdlp_zip_check()
@@ -4267,7 +4270,8 @@ def _art_client() -> httpx.AsyncClient:
     import httpx  # perezoso: las imagenes no estan en el primer pintado
     return httpx.AsyncClient(timeout=httpx.Timeout(ART_TIMEOUT_S),
                              follow_redirects=False,
-                             headers={"User-Agent": USER_AGENT})
+                             headers={"User-Agent": USER_AGENT},
+                             **tls.options())
 
 
 async def _art_get(client: httpx.AsyncClient, url: str, source: str) -> bytes:
