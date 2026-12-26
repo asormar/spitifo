@@ -994,7 +994,7 @@ def cortado(pedidos, plan, *, total=TOTAL):
 
 @pytest.fixture
 def sin_esperas(monkeypatch):
-    monkeypatch.setattr(stream, "RETRY_BACKOFF_S", (0.001,))
+    monkeypatch.setattr(stream, "RETRY_BACKOFF_S", (0.001,), raising=False)
 
 
 def _info(**kw):
