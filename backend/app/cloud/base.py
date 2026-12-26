@@ -35,7 +35,8 @@ from ..art import ArtBook, ArtFormatError
 from ..config import AUDIO_EXTS, IMAGE_EXTS, VIDEO_EXTS
 from ..discover import DISCOVER_PREFIX, DiscoverStorageMixin
 from ..fileinfo import FILEINFO_PREFIX, FileInfoStorageMixin
-from ..listens import AGG_PREFIX, MONTH_PREFIX, ListensStorageMixin
+from ..listens import (AGG_PREFIX, MONTH_PREFIX, ListensStorageMixin,
+                       PendingListens, event_id, validate_event)
 from ..made_book import MADE_PREFIX, MadeStorageMixin
 from ..playlists import PlaylistBook, PlaylistFormatError
 from ..saved import SavedBook, SavedFormatError
@@ -123,6 +124,19 @@ def _own_write_gen(name: str) -> int:
 def _note_own_write(name: str) -> None:
     with _small_write_lock:
         _own_write_gens[name] = _own_write_gens.get(name, 0) + 1
+
+#: Las escuchas se anotan en disco y suben juntas: cada subida manda el
+#: agregado entero (~2 MB con 10 000 canciones). Sube con tantos eventos...
+LISTENS_FLUSH_EVERY = 20
+#: ...o tanto despues de la ultima escucha (la sesion termino)...
+LISTENS_IDLE_S = 600.0
+#: ...o si lo mas viejo lleva esperando tanto.
+LISTENS_MAX_AGE_S = 3600.0
+#: Lo que dejo el proceso anterior sube poco despues de arrancar.
+LISTENS_START_S = 20.0
+#: Tras un fallo se reintenta solo, doblando la espera hasta el tope.
+LISTENS_RETRY_S = 60.0
+LISTENS_RETRY_MAX_S = 1800.0
 
 #: Tamano de cada lectura de `open_range`, igual que el adapter local.
 CHUNK = 64 * 1024
@@ -550,6 +564,17 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         self._journal_loaded = False
         # De que biblioteca es el journal en uso; None hasta la primera lectura.
         self._journal_library: str | None = None
+        # Escuchas aceptadas que aun no subieron, y cuando toca subirlas.
+        self._listens_log = PendingListens(
+            self._journal_dir / f"pending-listens-{device_id}.jsonl")
+        self._listens_timer_lock = threading.Lock()
+        self._listens_timer = None
+        self._listens_since: float | None = None
+        self._listens_retry_at = 0.0
+        self._listens_fails = 0
+        self._listens_checked = False
+        # La biblioteca a la que van las escuchas que se estan subiendo.
+        self._listens_target: str | None = None
         # La biblioteca de la que salieron las lineas del journal que se estan
         # subiendo (solo `flush_index`).
         self._index_target: str | None = None
@@ -609,6 +634,8 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         self._downloads: dict[tuple[str, str], _Download] = {}
         self.abandon_grace = ABANDON_GRACE
         self.abandon_stall = ABANDON_STALL
+        if self._listens_log.path.is_file():
+            self._listens_arm(LISTENS_START_S)
 
     # --------------------------------------------------------- HTTP con reintentos
     def _auth(self) -> dict[str, str]:
@@ -1216,6 +1243,10 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         """El proveedor lo llama antes de CREAR un archivo en `library`: un
         indice con cambios del journal solo se crea en la biblioteca de ese
         journal."""
+        expected = self._listens_target
+        if (expected and library != expected
+                and name.startswith((MONTH_PREFIX, AGG_PREFIX))):
+            raise LibraryChanged(f"{name} es de otra biblioteca")
         expected = self._index_target
         if expected and name == self._own_name() and library != expected:
             raise LibraryChanged(f"{name} es de otra biblioteca")
@@ -1493,6 +1524,9 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         el indice (lo que anote una descarga rezagada queda en el diario de su
         biblioteca) ni usa el token de otra cuenta (`pinned`).
         """
+        with self._listens_timer_lock:
+            if self._listens_timer is not None:
+                self._listens_timer.cancel()
         free = self._index_flush_lock.acquire(timeout=max(0.0, wait))
         try:
             self._retired = True
@@ -1846,6 +1880,148 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
     def _listens_delete(self, ref: str) -> None:
         self._trash(ref)
         self._forget_small(ref)
+
+    #: Reemplazable en los tests.
+    _listens_new_timer = staticmethod(threading.Timer)
+
+    def append_listens(self, events: list[dict],
+                       now: float | None = None) -> int:
+        """Anota las escuchas en disco (con `fsync`) y las deja por subir.
+
+        Subir en cada cancion mandaba el agregado entero cada vez. Otro
+        dispositivo las ve cuando suben: ver `_listens_plan`. Si no se pueden
+        anotar (disco lleno), se suben en el acto, como el adapter local.
+        """
+        clean = [validate_event(event) for event in events]
+        if not clean:
+            return 0
+        stamped = [{**event, "dev": self.device_id} for event in clean]
+        library = self._listens_library()
+        try:
+            self._listens_log.append(library, stamped)
+        except OSError as exc:
+            log.warning("no se pudieron anotar las escuchas: %s", exc)
+            self.flush_listens(now, extra=stamped)
+            return len(clean)
+        self._listens_plan(library)
+        return len(clean)
+
+    def _listens_library(self) -> str:
+        """De que biblioteca son las escuchas que llegan.
+
+        Un id de carpeta que solo viene del disco puede ser de la cuenta
+        anterior: se confirma con un listado, una vez por adapter. Sin red se
+        usa el del disco (la app pudo arrancar sin conexion). Sin ninguno hace
+        falta el listado: sin saber de que cuenta son no se guardan.
+        """
+        library = self._library_id()
+        if library is None:
+            self._listens_list()
+            return self._library_id() or ""
+        if self._folders_from_disk and not self._listens_checked:
+            self._listens_checked = True
+            try:
+                self._listens_list()
+            except Exception as exc:
+                log.info("escuchas sin confirmar la carpeta: %s", exc)
+            return self._library_id() or library
+        return library
+
+    def flush_listens(self, now: float | None = None,
+                      extra: list[dict] | None = None) -> None:
+        """Sube YA las escuchas pendientes de esta cuenta. Sin ellas, sin red.
+
+        Lo pendiente de otra cuenta se queda en disco hasta que vuelva.
+        """
+        with self._listens_lock():
+            pending = self._listens_log.read()
+            if not pending and not extra:
+                return
+            # Listado nuevo: confirma la carpeta y la cuenta de ahora.
+            files = {rf.name: rf.remote_id for rf in self._list_small(
+                MONTH_PREFIX, AGG_PREFIX, fresh=True)}
+            library = self._library_id() or ""
+            mine = {lib for lib in {lib for lib, _ in pending}
+                    if lib == library or self._listens_same_account(lib)}
+            events = [event for lib, event in pending if lib in mine]
+            events += extra or []
+            if not events:
+                return
+            stamp = int(now if now is not None else time.time())
+            self._listens_target = library or None
+            try:
+                self._sync_listens(files, events, stamp)
+            finally:
+                self._listens_target = None
+            self._listens_since = None
+            try:
+                self._listens_log.remove(mine, {event_id(e) for e in events})
+            except OSError as exc:
+                # Se vuelven a mandar la proxima vez, sin contarse dos veces.
+                log.warning("no se pudo vaciar lo ya subido: %s", exc)
+
+    def _listens_same_account(self, library: str) -> bool:
+        """True si la carpeta `library` (ya no es la que se usa) se ve con el
+        token de ahora: es de esta cuenta (juntada o recreada). La de otra
+        cuenta no existe para este token."""
+        find = getattr(self, "_metadata", None)
+        return bool(library) and find is not None and find(library) is not None
+
+    def _listens_pending_events(self) -> list[dict]:
+        library = self._library_id() or ""
+        try:
+            pending = self._listens_log.read()
+        except OSError as exc:
+            log.warning("no se pudieron leer las escuchas pendientes: %s", exc)
+            return []
+        return [event for lib, event in pending if lib == library]
+
+    def _listens_plan(self, library: str) -> None:
+        """Cuando subir: con `LISTENS_FLUSH_EVERY` eventos, `LISTENS_IDLE_S`
+        despues de la ultima escucha o `LISTENS_MAX_AGE_S` despues de la mas
+        vieja. Ademas suben al arrancar, al apagar y antes de cambiar de cuenta.
+        """
+        try:
+            count = sum(lib == library for lib, _ in self._listens_log.read())
+        except OSError:
+            count = LISTENS_FLUSH_EVERY
+        now = self._clock()
+        if self._listens_since is None:
+            self._listens_since = now
+        delay = 0.0 if count >= LISTENS_FLUSH_EVERY else min(
+            LISTENS_IDLE_S,
+            max(0.0, self._listens_since + LISTENS_MAX_AGE_S - now))
+        self._listens_arm(max(delay, self._listens_retry_at - now))
+
+    def _listens_arm(self, delay: float) -> None:
+        """Un solo temporizador: el nuevo reemplaza al anterior."""
+        with self._listens_timer_lock:
+            if self._retired:
+                return
+            if self._listens_timer is not None:
+                self._listens_timer.cancel()
+            self._listens_timer = self._listens_new_timer(delay,
+                                                          self._listens_due)
+            self._listens_timer.daemon = True
+            self._listens_timer.start()
+
+    def _listens_due(self) -> None:
+        """Lo que corre el temporizador."""
+        if self._retired:
+            return
+        try:
+            self.flush_listens()
+        except Exception as exc:
+            self._listens_fails += 1
+            wait = min(LISTENS_RETRY_S * 2 ** min(self._listens_fails - 1, 16),
+                       LISTENS_RETRY_MAX_S)
+            if self._listens_fails == 1:  # una racha se avisa una sola vez
+                log.warning("no se pudieron subir las escuchas: %s", exc)
+            self._listens_retry_at = self._clock() + wait
+            self._listens_arm(wait)
+        else:
+            self._listens_fails = 0
+            self._listens_retry_at = 0.0
 
     # --------------------------------------------------------------- artistinfo
     def _artistinfo_device(self) -> str:
@@ -2621,18 +2797,22 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         return dict(quota)
 
     def flush_all(self) -> None:
-        """Sube YA cualquier cambio del indice que haya quedado sin subir.
+        """Sube YA cualquier cambio del indice o escucha que haya quedado sin
+        subir.
 
         Para el apagado de la app y antes de cambiar de cuenta o de
         almacenamiento: `batch_index_writes` ya sube solo al salir de su bloque,
         pero esto es la red de seguridad si algo quedo a medio terminar (p. ej.
         el proceso no llego a salir del bloque).
         """
-        self.flush_index()
-        # Es el ultimo momento para que el indice de la nube no se quede sin los
-        # cambios que ya tiene el journal local.
-        if self._journal.stats()["pending"]:
-            self.compact_index_journal()
+        try:
+            self.flush_index()
+            # Es el ultimo momento para que el indice de la nube no se quede sin
+            # los cambios que ya tiene el journal local.
+            if self._journal.stats()["pending"]:
+                self.compact_index_journal()
+        finally:
+            self.flush_listens()
 
     # -------------------------------------------------------------------- hooks
     # Lo unico que cambia entre proveedores. Son chicos a proposito: el indice,

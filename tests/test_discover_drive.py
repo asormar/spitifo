@@ -92,6 +92,7 @@ def launch(tmp_path, monkeypatch):
     before.append_listens([{"t": int(time.time()), "k": "Alfa/Alfa - Uno.mp3",
                             "d": 120000, "l": 60000, "p": 60000, "r": "end",
                             "o": "play"}])
+    before.flush_listens()
 
     storage = _storage(fake, snap)
     set_storage(storage)
@@ -167,6 +168,7 @@ def test_el_listado_sigue_las_paginas_de_drive(launch):
     storage.append_listens([{"t": int(time.time()) - 40 * 86400,
                              "k": "Alfa/Alfa - Uno.mp3", "d": 120000,
                              "l": 60000, "p": 60000, "r": "end", "o": "play"}])
+    storage.flush_listens()
     fake.reset_calls()
 
     names = {name for _, name in storage._listens_list()}
