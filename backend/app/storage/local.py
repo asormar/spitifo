@@ -620,7 +620,8 @@ class LocalStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         self._bump_signature_generation()
 
     def delete_files(self, keys: list[str],
-                     followers: dict[str, list[str]] | None = None,
+                     followers: dict[str, list[str]] | None = None, *,
+                     journal: bool = False,
                      ) -> dict[str, Exception]:
         """`delete` de cada clave y de sus seguidores; aqui no hay indice."""
         failed: dict[str, Exception] = {}

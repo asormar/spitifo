@@ -3538,7 +3538,7 @@ def _delete_library_files(storage, keys: list[str],
     sides_of = {key: [_thumb_sidecar(key), thumb_small_sidecar(key)]
                 for key in keys if _media_stem(key) not in stems}
     try:
-        errors = storage.delete_files(keys, sides_of)
+        errors = storage.delete_files(keys, sides_of, journal=True)
     except Exception as exc:
         # La escritura del indice fallo: nada se da por borrado.
         errors = {key: exc for key in keys}
@@ -3628,6 +3628,10 @@ async def library_delete(request: Request):
     gone: list[str] = []
     deleted, failed = await asyncio.to_thread(
         _delete_library_files, storage, keys, gone)
+    # En la nube las lapidas quedaron en el diario: se suben ya, sin que la
+    # respuesta espere. Si la papelera respondio hay red: no se espera a que
+    # venza la racha de fallos de antes.
+    downloads.compact_when_due(reset=bool(deleted))
     activity.removed(gone)
     if deleted:
         # Discover guarda un escaneo de la biblioteca: sin esto seguiria
