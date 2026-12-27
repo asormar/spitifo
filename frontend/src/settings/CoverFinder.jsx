@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { Icon } from "./icons.jsx";
-import { API, JSON_HEADERS, errMsg, fetchErr } from "../shared/api.js";
+import { API, jsonBody, jsonOf, errMsg, fetchErr } from "../shared/api.js";
 import { candidateMeta, finderReducer, initialFinder, previewUrl } from "./coverFinder.js";
 import SettingsSkeleton from "./SettingsSkeleton.jsx";
 import RetryError from "./RetryError.jsx";
@@ -121,7 +121,7 @@ function Finder({ onClose, onSaved, onReload }) {
     (async () => {
       try {
         const r = await fetch(`${API}/covers/missing`, { signal: ctl.signal });
-        const d = await r.json().catch(() => ({}));
+        const d = await jsonOf(r);
         if (!r.ok) throw new Error(errMsg(d, "No se pudo leer la biblioteca."));
         dispatch({ type: "loaded", items: d.items });
       } catch (e) {
@@ -143,7 +143,7 @@ function Finder({ onClose, onSaved, onReload }) {
     try {
       const params = new URLSearchParams({ key, q });
       const r = await fetch(`${API}/covers/candidates?${params}`, { signal: ctl.signal });
-      const d = await r.json().catch(() => ({}));
+      const d = await jsonOf(r);
       if (ctl.signal.aborted) return;
       /* Ya tiene portada (otro dispositivo) o ya no esta: se pasa al siguiente. */
       if (r.status === 409) return dispatch({ type: "taken" });
@@ -193,12 +193,8 @@ function Finder({ onClose, onSaved, onReload }) {
     setErr(null);
     setNotice(null);
     try {
-      const r = await fetch(`${API}/covers/apply`, {
-        method: "POST",
-        headers: JSON_HEADERS,
-        body: JSON.stringify({ key: item.key, artwork_url: picked }),
-      });
-      const d = await r.json().catch(() => ({}));
+      const r = await fetch(`${API}/covers/apply`, jsonBody({ key: item.key, artwork_url: picked }));
+      const d = await jsonOf(r);
       if (r.ok) {
         onSaved?.();
         return dispatch({ type: "saved" });

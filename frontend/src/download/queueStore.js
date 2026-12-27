@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { API, JSON_HEADERS, errMsg, rowKey } from "../shared/api.js";
+import { API, jsonBody, jsonOf, errMsg, rowKey } from "../shared/api.js";
 import { dismissJob, setJobFor } from "./jobsStore.js";
 import { verdictStore } from "./verdict.js";
 import { groupToast, reattachText } from "./albumText.js";
@@ -197,11 +197,7 @@ export function networkPayload() {
 
 async function reportNetwork(fetchImpl) {
   try {
-    await fetchImpl(`${API}/downloads/network`, {
-      method: "POST",
-      headers: JSON_HEADERS,
-      body: JSON.stringify(networkPayload()),
-    });
+    await fetchImpl(`${API}/downloads/network`, jsonBody(networkPayload()));
   } catch { /* sin red, la cola sigue con el ultimo estado */ }
 }
 
@@ -540,7 +536,7 @@ export function createQueueStore(fetchImpl = defaultFetch) {
   const request = async (url, init) => {
     const r = await fetchImpl(url, init);
     if (!r.ok && r.status !== 404 && r.status !== 409) {
-      const d = await r.json().catch(() => ({}));
+      const d = await jsonOf(r);
       throw new Error(errMsg(d, "no se pudo actualizar la descarga"));
     }
     poll();
@@ -549,12 +545,8 @@ export function createQueueStore(fetchImpl = defaultFetch) {
 
   const enqueue = async ({ items = [], group } = {}) => {
     try {
-      const r = await fetchImpl(`${API}/downloads`, {
-        method: "POST",
-        headers: JSON_HEADERS,
-        body: JSON.stringify({ items, ...(group ? { group } : {}) }),
-      });
-      const d = await r.json().catch(() => ({}));
+      const r = await fetchImpl(`${API}/downloads`, jsonBody({ items, ...(group ? { group } : {}) }));
+      const d = await jsonOf(r);
       if (!r.ok) throw new Error(errMsg(d, "no se pudo encolar la descarga"));
       poll();
       return d.items || [];
@@ -578,11 +570,7 @@ export function createQueueStore(fetchImpl = defaultFetch) {
   };
 
   const cancelGroup = (groupId) =>
-    request(`${API}/downloads/cancel`, {
-      method: "POST",
-      headers: JSON_HEADERS,
-      body: JSON.stringify({ group_id: groupId }),
-    });
+    request(`${API}/downloads/cancel`, jsonBody({ group_id: groupId }));
 
   const retry = (id) => request(`${API}/downloads/${encodeURIComponent(id)}/retry`, { method: "POST" });
 

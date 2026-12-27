@@ -5,6 +5,10 @@ export const API = "/api";
 /* Cabecera de las peticiones con cuerpo JSON: un solo objeto para todos los
    que escriben; fetch no lo muta al leerlo. */
 export const JSON_HEADERS = { "Content-Type": "application/json" };
+/* Las opciones de fetch para mandar `body` como JSON. */
+export const jsonBody = (body, method = "POST") => ({ method, headers: JSON_HEADERS, body: JSON.stringify(body) });
+/* El cuerpo de una respuesta; {} si no trae JSON. */
+export const jsonOf = (r) => r.json().catch(() => ({}));
 /* El `detail` de FastAPI no siempre es un string: en un 422 es un array de
    {loc, msg, type}. Con `new Error(detail)` eso se convierte en
    "[object Object]" y el usuario lee eso en el aviso. Aplanar a los `msg`.

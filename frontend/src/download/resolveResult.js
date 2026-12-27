@@ -1,4 +1,4 @@
-import { API, JSON_HEADERS, errMsg } from "../shared/api.js";
+import { API, jsonBody, errMsg } from "../shared/api.js";
 
 /* ---------------------------------------------------------------------------
    RESOLUCION DE UN RESULTADO
@@ -28,11 +28,7 @@ export async function resolveResult(t, query = "", fetchFn = (...a) => fetch(...
   if (!needsResolve(t)) return t;
   /* Las canciones de las listas tienen su propia busqueda (made/match.js). */
   if (t.source === "listenbrainz") return (await import("../made/match.js")).matchSong(t);
-  const r = await fetchFn(`${API}/resolve?query=${encodeURIComponent(query || "")}`, {
-    method: "POST",
-    headers: JSON_HEADERS,
-    body: JSON.stringify(t),
-  });
+  const r = await fetchFn(`${API}/resolve?query=${encodeURIComponent(query || "")}`, jsonBody(t));
   if (!r.ok) {
     throw new Error(errMsg(await r.json().catch(() => ({})), "no se pudo resolver"));
   }
