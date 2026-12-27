@@ -51,7 +51,7 @@ def drop(directory: Path) -> None:
 
 class LaunchCopyMixin:
     """Lo que usa `CloudStorage`: `_snap` (donde se guarda), `_index`,
-    `_library_id` y `_retired` son suyos."""
+    `_index_incomplete`, `_library_id` y `_retired` son suyos."""
 
     #: El indice ya se cargo una vez (o su carga fallo y hay que contarlo): desde
     #: ahi contesta siempre el camino de siempre.
@@ -103,6 +103,9 @@ class LaunchCopyMixin:
             library = self._library_id()
             if (generation != _generation or self._retired or not library
                     or self._index is None or mark != account_mark()):
+                return
+            if self._index_incomplete:
+                # Un corte dejo fuera algun indice: vale mas la copia anterior.
                 return
             head = json.dumps({
                 "v": VERSION, "mark": mark, "library": library, "etag": etag,

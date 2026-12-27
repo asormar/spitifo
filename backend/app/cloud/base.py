@@ -578,6 +578,8 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
             self._folders_from_disk = bool(self._folders)
         self._index: LibraryIndex | None = None
         self._index_at = float("-inf")
+        #: La ultima carga no pudo bajar algun indice: faltan canciones.
+        self._index_incomplete = False
         self._own = LibraryIndex()
         self._own_index_id: str | None = None
         # True si el indice PROPIO existe pero no se pudo leer: escribirlo asi
@@ -1066,6 +1068,7 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
             own = LibraryIndex()
             own_id: str | None = None
             own_unreadable = False
+            incomplete = False
             files = [rf for rf in self._list_small(INDEX_PREFIX, fresh=force)
                      if rf.name.startswith(INDEX_PREFIX)]
             blobs = self._read_many(files)
@@ -1076,6 +1079,7 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
                                                LibraryIndex.from_bytes)
                 except (httpx.HTTPError, IndexFormatError) as exc:
                     log.warning("indice ilegible %s: %s", name, exc)
+                    incomplete = incomplete or isinstance(exc, httpx.HTTPError)
                     if name == self._own_name():
                         own_id = remote_id
                         own_unreadable = True
@@ -1115,6 +1119,7 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
                 own = apply_changes(own, cambios)
                 merged = own.merge(merged)
             self._index = merged
+            self._index_incomplete = incomplete
             self._index_at = self._clock()
             self._own_index_id = own_id
             self._own = own

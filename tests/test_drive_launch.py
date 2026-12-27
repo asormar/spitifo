@@ -470,3 +470,30 @@ def test_borrar_sin_red_falla_y_no_pierde_nada(world):
         wait_load(client)
         assert keys_of(client.get("/api/library")) == [A, B]
     assert [f.key for f in world.adapter("third").list()] == [A, B]
+
+
+def test_una_lista_a_medias_no_reemplaza_la_copia(world):
+    """La red se corta al bajar un indice: esa lista incompleta no se guarda."""
+    world.first_session(A, B)
+    before = world.copy.read_bytes()
+    world.put(world.adapter("other"), "C/tres.mp3")
+
+    def fail(*_args):
+        raise httpx.ReadError("corte")
+
+    world.fake.on_download = fail
+    with world.app() as client:
+        saved = threading.Event()
+        keep = world.storage.keep_launch_library
+        world.storage.keep_launch_library = lambda *a: (keep(*a), saved.set())
+        assert keys_of(client.get("/api/library")) == [A, B]
+        wait_load(client)
+        client.get("/api/library")
+        assert saved.wait(5)
+        assert world.copy.read_bytes() == before
+    world.fake.on_download = None
+    with world.app() as client:
+        assert keys_of(client.get("/api/library")) == [A, B]
+        wait_load(client)
+        assert keys_of(client.get("/api/library")) == [A, B, "C/tres.mp3"]
+        wait_for(lambda: b"tres" in world.copy.read_bytes())
