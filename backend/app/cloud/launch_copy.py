@@ -80,6 +80,11 @@ class LaunchCopyMixin:
         except (OSError, ValueError, KeyError, TypeError):
             return None
 
+    def load_behind_launch_library(self) -> None:
+        """Carga el indice mientras se sirve la copia. Solo eso: la lista la
+        arma despues el pedido que la contesta."""
+        self._load_index()
+
     def end_launch_library(self) -> None:
         self._launch_over = True
 

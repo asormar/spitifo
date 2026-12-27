@@ -3361,7 +3361,7 @@ async def _launch_library(app: Starlette, storage,
 
 async def _load_after_launch_copy(storage) -> None:
     try:
-        await run_storage(library_scan, storage)
+        await run_storage(storage.load_behind_launch_library)
     except Exception as exc:
         log.info("no se pudo cargar la biblioteca por detras: %s", exc)
         # Sin red se sigue con la copia. Lo demas (hay que reconectar, ...) lo
