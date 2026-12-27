@@ -563,6 +563,10 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         # carpeta: lo anotado despues subio a la carpeta que se resolvio luego.
         self._folders_reset_seq = 0
         self._journal_compact_lock = threading.Lock()
+        # Borrados que solo estan en el journal (`delete_files(journal=True)`):
+        # no esperan al umbral de compactacion, se suben en cuanto se pueda.
+        self._deletes_noted = 0
+        self._deletes_sent = 0
         # Sube cada vez que un archivo chico se crea o se borra: un listado
         # combinado pedido ANTES de ese cambio no se guarda como fresco.
         self._small_gen = 0
@@ -1390,6 +1394,7 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
             own = self._own
             own_id = self._own_index_id
             library = self._journal_library
+            deletes = self._deletes_noted
         # Sin lineas del journal es solo la escritura en curso: se puede
         # crear aunque la carpeta haya sido reemplazada.
         self._index_target = library if cambios != {} else None
@@ -1418,6 +1423,7 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
                 self._own_dirty = False
             if seq:
                 self._journal.drop_applied(seq)
+                self._deletes_sent = deletes
         # Si `self._own` cambio de nuevo mientras esto subia, queda sucio:
         # el proximo `flush_index` (o el cierre de la app) lo termina.
 
@@ -1471,12 +1477,15 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         return self._journal.pending_upto(mark)
 
     def journal_due(self, *, leftover: bool = False) -> bool:
-        """True si ya toca compactar, por cantidad o por tiempo.
+        """True si ya toca compactar, por cantidad, por tiempo o porque hay un
+        borrado sin subir.
 
         Con `leftover`, tambien si hay lineas en disco aun sin contar: lo que
         dejo el proceso anterior.
         """
         return (leftover and self._journal_leftover()
+                or (self._deletes_noted > self._deletes_sent
+                    and self._journal.stats()["pending"] > 0)
                 or self._journal.should_compact())
 
     def _journal_leftover(self) -> bool:
@@ -2548,7 +2557,8 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
             raise failed[key]
 
     def delete_files(self, keys: list[str],
-                     followers: dict[str, list[str]] | None = None,
+                     followers: dict[str, list[str]] | None = None, *,
+                     journal: bool = False,
                      ) -> dict[str, Exception]:
         """Manda varios archivos a la papelera con UNA sola escritura del indice.
 
@@ -2561,6 +2571,11 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         estaba vuelve como FileNotFoundError, y el seguidor de una clave que
         fallo no aparece (no se intento). Si falla la escritura del indice, se
         levanta: lo ya enviado a la papelera queda ahi.
+
+        Con `journal=True` las lapidas van al journal local (en disco al volver)
+        y el indice se sube despues: quien llama avisa al compactador
+        (`downloads.compact_when_due`). Con el journal sin leer o sin escribir
+        se sube antes de volver, como sin el.
         """
         followers = followers or {}
         every = [*keys, *(f for key in keys for f in followers.get(key, ()))]
@@ -2587,7 +2602,12 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
                 for entry in gone:
                     own.remove(entry.key, now)
 
-            self._write_own(change, library=library)
+            # Sin poder leerlo no se sabe que lineas hay: se sube ya.
+            journal = journal and self._journal.snapshot()[0] is not None
+            self._write_own(change, journal=journal, library=library)
+            if journal:
+                with self._index_lock:
+                    self._deletes_noted += 1
             if self.cache is not None:
                 for entry in gone:
                     self.cache.unpin(entry.remote_id, entry.revision)

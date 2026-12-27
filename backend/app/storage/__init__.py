@@ -136,7 +136,8 @@ class Storage(Protocol):
     def delete(self, key: str) -> None: ...
 
     def delete_files(self, keys: list[str],
-                     followers: dict[str, list[str]] | None = None,
+                     followers: dict[str, list[str]] | None = None, *,
+                     journal: bool = False,
                      ) -> dict[str, Exception]:
         """Como `delete` para varios: en la nube, UNA sola escritura del indice.
 
@@ -144,6 +145,8 @@ class Storage(Protocol):
         portadas de un tema). Devuelve el error de cada clave o seguidor que no
         se borro (FileNotFoundError si no estaba); los que no aparecen se
         borraron, salvo los seguidores de una clave que fallo: no se intentan.
+
+        `journal`, como en `put_files`: el indice de la nube se sube despues.
         """
         ...
 
