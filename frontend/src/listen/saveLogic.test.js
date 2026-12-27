@@ -70,7 +70,9 @@ describe("ownedEntryFor", () => {
   it("finds the saved record by song id", () => {
     const t = ytResult();
     const entry = { key: "yt:dQw4w9WgXcQ", sid: "yt:dQw4w9WgXcQ", title: "Tema", artist: "Artista" };
-    expect(ownedEntryFor(t, [entry], new Map())).toBe(entry);
+    expect(ownedEntryFor(t, [entry], new Map([[entry.sid, { id: entry.sid }]]))).toBe(entry);
+    /* Quitada hace un momento: la fila que aun queda en la biblioteca no cuenta. */
+    expect(ownedEntryFor(t, [entry], new Map())).toBe(null);
   });
 
   it("matches an album slot already in the library", () => {

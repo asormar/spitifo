@@ -34,7 +34,15 @@ export function heartState({ kind = null, full = false, saved = false, owned = f
    traen otra cosa: made/owned.js pide ademas la misma duracion): el corazon lleno quita la cancion
    y borra su archivo, y «Creep» en directo no es «Creep». Con `byKey` (el mapa
    de la biblioteca) el id se busca sin recorrer todas las filas. */
-export function ownedEntryFor(t, entries = [], savedById = null, byKey = null) {
+export const ownedEntryFor = (t, entries = [], savedById = null, byKey = null) =>
+  stillSaved(findOwned(t, entries, savedById, byKey), savedById);
+
+/* La biblioteca se rehace despues de pintar (saved.js): hasta entonces aun
+   tiene la fila de una cancion sin archivo que se acaba de quitar. */
+export const stillSaved = (entry, savedById) =>
+  entry && !entry.downloaded && entry.sid && savedById?.has?.(entry.sid) === false ? null : entry;
+
+function findOwned(t, entries, savedById, byKey) {
   if (!t) return null;
   if (isMade(t)) return ownedMade(t, entries, savedById, byKey);
   const id = songIdOf(t);

@@ -130,7 +130,7 @@ export default function LibraryHome({ model, ctx }) {
   const nav = useNav();
   const tab = nav?.tab || "listen";
   const { index, lists, listsReady } = model;
-  const savedById = useSaved((s) => s.byId);
+  const savedById = useSaved((s) => s.book);
   const [filter, setFilter] = useState("all");
   const [map, setMap] = libraryView.use();
   const view = viewOf(map, tab, pc ? "grid" : "list");

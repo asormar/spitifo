@@ -1,14 +1,14 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { resultOf } from "../player/savedTrack.js";
 import { songFromResult, songIdOf } from "../shared/songId.js";
-import { resolveResult } from "../download/resolveResult.js";
+import { needsResolve, resolveResult } from "../download/resolveResult.js";
 import { trackSpec } from "../download/albumText.js";
 import { queueStore } from "../download/queueStore.js";
 import { autoDownload } from "../settings/autoDownload.js";
 import { removeEntry } from "./deleteSong.js";
 import { saved, useSaved } from "./saved.js";
 import { useListen } from "./ListenProvider.jsx";
-import { canSaveResult, heartState, ownedEntryFor, saveNotice, shouldEnqueue } from "./saveLogic.js";
+import { canSaveResult, heartState, ownedEntryFor, saveNotice, shouldEnqueue, stillSaved } from "./saveLogic.js";
 
 /* ---------------------------------------------------------------------------
    GUARDAR DESDE BUSCAR Y DESDE AHORA SUENA
@@ -76,72 +76,69 @@ export async function saveResults(results, query = "", lib = {}) {
    al tocarlo. */
 export function useSaveTarget({ t = null, track = null, query = "" } = {}) {
   const savedById = useSaved((s) => s.byId);
-  const listen = useListen();
-  const [busy, setBusy] = useState(false);
-  /* El corazon se llena en el mismo frame del toque (optimista): guardar de
-     verdad tarda un viaje de red. Se borra en cuanto la operacion termina
-     (exito: el estado real ya coincide; fallo: vuelve atras). */
-  const [optimistic, setOptimistic] = useState(null);
-  const result = track?.result || t || null;
-  const kind = track?.kind || (result ? "stream" : null);
-  const model = listen?.model;
+  const { ctx = {}, model = {} } = useListen() || {};
+  /* El corazon se llena en el mismo frame del toque: con id, por la foto
+     optimista de saved.js; sin el (hay que resolverlo), por este { key }, que
+     al guardarse aprende el id. `key`: el del reproductor cambia de cancion. */
+  const [liked, setLiked] = useState(null);
+  /* El ultimo toque de cada cancion: manda el, no el que tarde mas. */
+  const last = useRef({}).current;
+  const now = track || {};
+  const result = now.result || t || null;
+  const kind = now.kind || (result ? "stream" : null);
   /* Una fila de Buscar por resultado: la busqueda en la biblioteca se hace una
      vez por cambio de biblioteca o de registro, no en cada repintado. */
   const entry = useMemo(
     () => (track && !result
-      ? model?.byKey?.get(track.sid || track.key) || null
-      : ownedEntryFor(result, model?.entries, savedById, model?.byKey)),
+      ? stillSaved(model.byKey?.get(track.sid || track.key), savedById) || null
+      : ownedEntryFor(result, model.entries, savedById, model.byKey)),
     [track, result, model, savedById]
   );
-  const id = songIdOf(result) || (!result && track?.sid ? track.sid : null);
+  const key = now.key || result?.source_id;
+  const like = liked?.key === key ? liked : null;
+  const id = songIdOf(result) || (!result && now.sid) || like?.sid;
   const stored = Boolean(
-    (id && savedById.has(id)) ||
-      (track?.sid && savedById.has(track.sid)) ||
+    savedById.has(id) ||
+      savedById.has(now.sid) ||
       entry
   );
   const full = kind === "library" || (!track && canSaveResult(result)) ||
-    (track?.kind === "stream" && Boolean(track.sid || track.made));
+    (now.kind === "stream" && Boolean(now.sid || now.made));
   const realState = heartState({ kind, full, saved: stored, owned: Boolean(entry) });
-  const state = optimistic === null ? realState : { ...realState, filled: optimistic };
-  const title = track?.title || result?.title || entry?.title || "sin título";
+  const state = like && !like.sid ? { ...realState, filled: true } : realState;
+  const title = now.title || result?.title || entry?.title || "sin título";
   /* Quitarla borra su archivo: antes de hacerlo se pregunta (Overlays). */
   const asks = state.filled && Boolean(entry?.downloaded);
 
   const toggle = async (anchor) => {
-    if (busy) return;
     if (asks) {
       /* El menu que llama aqui se cierra en esta misma vuelta: la pregunta
          espera a que ya no este, o seria ella la que se cerrase. */
       await null;
-      listen.ctx.openMenu(entry.key, anchor?.isConnected ? anchor : null, "delsong");
+      ctx.openMenu(entry.key, anchor?.isConnected ? anchor : null, "delsong");
       return;
     }
-    setBusy(true);
-    setOptimistic(!realState.filled);
-    const deps = {
-      show: listen?.ctx?.show,
-      hideKeys: listen?.ctx?.hideKeys,
-      restoreFiles: listen?.ctx?.restoreFiles,
-      refreshLibrary: listen?.ctx?.refreshLibrary,
-    };
-    if (realState.filled) {
-      removeEntry(
-        entry || (track ? { key: track.key, sid: track.sid, title, downloaded: false } : null),
-        deps
-      );
-      setBusy(false);
-      setOptimistic(null);
+    const me = (last[key] = { on: !state.filled });
+    if (!me.on) {
+      setLiked(null);
+      if (realState.filled) removeEntry(entry || { sid: savedById.has(id) ? id : now.sid, title }, ctx);
       return;
     }
-    if (!(await saveResults([result], query, { entries: model?.entries, byKey: model?.byKey }))?.keys.length) {
-      deps.show?.(saveNotice.fail(title));
-      setOptimistic(null);
-      setBusy(false);
+    setLiked({ key, sid: !needsResolve(result) && id });
+    const out = await saveResults([result], query, model);
+    const sid = out?.fresh[0];
+    if (last[key] !== me) {
+      /* Se toco otra vez antes de saber que cancion era. */
+      if (!last[key].on && saved.getState().byId.has(sid)) removeEntry({ sid, title }, ctx);
       return;
     }
-    deps.show?.(saveNotice.ok);
-    setOptimistic(null);
-    setBusy(false);
+    if (!out?.keys.length) {
+      ctx.show?.(saveNotice.fail(title));
+      setLiked(null);
+      return;
+    }
+    ctx.show?.(saveNotice.ok);
+    setLiked(sid ? { key, sid } : null);
   };
 
   return { ...state, title, asks, toggle };

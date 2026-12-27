@@ -96,3 +96,42 @@ describe("mergeLibrary names", () => {
     expect(entries[0].search).toContain("disco");
   });
 });
+
+/* Las filas ya hechas se reutilizan: lo que sale tiene que ser lo mismo que
+   juntando de cero (con copias, que no estan en la cache). */
+describe("mergeLibrary reuses the rows it already made", () => {
+  const file = (n) => ({ key: `N/${n}.mp3`, kind: "audio", title: `T${n}`, artist: `Á${n % 3}`, album: n % 2 ? "Disco" : "", modified: n });
+  const song = (n, key = null, extra) => ({ id: `yt:${n}`, title: `Guardada ${n}`, artist: `Ñ${n % 4}`, album: null, file_key: key, added_at: n, ...extra });
+  const scratch = (files, book) => mergeLibrary(structuredClone(files), new Map(structuredClone([...book])));
+
+  it("gives the same result as from scratch through 400 random changes", () => {
+    let seed = 7;
+    const rnd = (n) => (seed = (seed * 16807) % 2147483647) % n;
+    let files = Array.from({ length: 12 }, (_, n) => file(n));
+    let book = new Map();
+    for (let i = 0; i < 400; i++) {
+      const n = rnd(16);
+      const act = rnd(6);
+      if (act === 0) files = files.filter((f) => f.key !== `N/${n}.mp3`);
+      else if (act === 1) files = [...files.filter((f) => f.key !== `N/${n}.mp3`), file(n)];
+      else {
+        book = new Map(book);
+        if (act === 2) book.delete(`yt:${n}`);
+        else book.set(`yt:${n}`, song(n, act === 3 ? null : `N/${rnd(16)}.mp3`, act === 5 ? { title: `Otra ${i}` } : {}));
+      }
+      const got = mergeLibrary(files, book);
+      const want = scratch(files, book);
+      expect(got).toEqual(want);
+      expect([...got.byKey.keys()]).toEqual([...want.byKey.keys()]);
+    }
+  });
+
+  it("keeps the row object of every song that did not change", () => {
+    const files = [file(1), file(2)];
+    const book = new Map([1, 5].map((n) => [`yt:${n}`, song(n, `N/${n}.mp3`)]));
+    const before = mergeLibrary(files, book).entries;
+    const after = mergeLibrary(files, new Map([...book, ["yt:9", song(9)]])).entries;
+    expect(after.slice(0, 3).every((e, i) => e === before[i])).toBe(true);
+    expect(after).toHaveLength(4);
+  });
+});

@@ -10,8 +10,18 @@ import { savedEntry } from "../player/savedTrack.js";
    resolucion. modulo puro, sin React ni DOM: se prueba en Node.
    ------------------------------------------------------------------------- */
 
+/* Guardar o quitar una cancion junta todo otra vez con la misma lista y los
+   mismos registros menos uno: cada fila sale de su registro y su archivo, que
+   no se mutan, asi que la que ya se hizo vale (y la fila pintada no cambia). */
+const made = new WeakMap();
+const once = (from, file, make) => {
+  let hit = made.get(from);
+  if (!hit || hit.file !== file) made.set(from, (hit = { file, row: make() }));
+  return hit.row;
+};
+
 export function mergeLibrary(files, savedById) {
-  const base = normalizeLibrary(files);
+  const base = files ? once(files, null, () => normalizeLibrary(files)) : [];
   const fileByKey = new Map(base.map((e) => [e.key, e]));
   const records = savedById && typeof savedById.values === "function"
     ? [...savedById.values()]
@@ -27,14 +37,16 @@ export function mergeLibrary(files, savedById) {
        etiquetas como «Tema (Official Video)» y la fila no puede cambiar de
        nombre al bajarla. Lo que el registro no tenga sale del archivo. */
     const f = fileByKey.get(song.file_key);
-    const title = song.title || f.title;
-    const artist = song.artist || f.artist;
-    const album = song.album || f.album;
-    linked.set(song.file_key, {
-      ...f, title, artist, album, sid: song.id, song,
-      search: fold(`${title} ${artist} ${album}`),
-      titleKey: fold(title),
-    });
+    linked.set(song.file_key, once(song, f, () => {
+      const title = song.title || f.title;
+      const artist = song.artist || f.artist;
+      const album = song.album || f.album;
+      return {
+        ...f, title, artist, album, sid: song.id, song,
+        search: fold(`${title} ${artist} ${album}`),
+        titleKey: fold(title),
+      };
+    }));
   }
 
   const entries = base.map((e) => linked.get(e.key) || e);
@@ -42,11 +54,11 @@ export function mergeLibrary(files, savedById) {
     if (!song?.id || (song.file_key && linked.has(song.file_key))) continue;
     /* Sin archivo vivo: la fila es el stream. La fecha del registro manda en
        "Anadido hace poco", no la de un archivo que ya no esta. */
-    entries.push({
+    entries.push(once(song, null, () => ({
       ...savedEntry(song),
       added: Number(song.added_at) || 0,
       downloaded: false,
-    });
+    })));
   }
 
   const byKey = new Map();

@@ -594,16 +594,21 @@ export default function App() {
     const gone = new Set(keys);
     const current = libRef.current || [];
     const removedFiles = current.filter((f) => gone.has(f.key));
-    const removedSongs = [...saved.getState().byId.values()].filter((s) => gone.has(s.id));
-    const next = current.filter((f) => !gone.has(f.key));
+    const { byId } = saved.getState();
+    const removedSongs = [...gone].map((k) => byId.get(k)).filter(Boolean);
     /* Solo lo que estaba a la vista: es lo que restoreFiles va a soltar. */
     pendingDeletes.current.hide([
       ...removedFiles.map((f) => f.key),
       ...removedSongs.map((s) => s.id),
     ]);
     if (removedSongs.length) saved.hide(removedSongs.map((s) => s.id));
-    libRef.current = next;
-    setLib(next);
+    /* Sin archivos la lista no cambia: otra igual rehace la biblioteca entera. */
+    if (removedFiles.length) {
+      const next = current.filter((f) => !gone.has(f.key));
+      libRef.current = next;
+      setLib(next);
+      saved.settle();
+    }
     /* Las guardadas vuelven con su registro en `song`, sin otra consulta. */
     return [...removedFiles, ...removedSongs.map((s) => ({ key: s.id, song: s }))];
   }, []);
@@ -619,6 +624,7 @@ export default function App() {
     const next = [...current, ...files.filter((f) => !have.has(f.key))];
     libRef.current = next;
     setLib(next);
+    saved.settle();
   }, []);
 
   /* Cambiar donde vive la biblioteca cambia lo que lista /api/library y la

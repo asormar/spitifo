@@ -11,19 +11,30 @@ import { saveNotice } from "./saveLogic.js";
    esta aqui, con sus dependencias pequeñas (deleteKeys, saved y el motor).
    ------------------------------------------------------------------------- */
 
+/* id -> su ultimo borrado con deshacer: si se vuelve a guardar y a quitar, el
+   aviso anterior ya no decide. */
+const owners = new Map();
+
 /* La misma secuencia para una cancion y para un album: ocultar las filas ya
    (archivos e ids guardados), ensenar el aviso con Deshacer y mandar las
    peticiones SOLO si vence la ventana. Si falla algo, vuelve solo lo que no
    se pudo quitar. */
 export function deferredDelete({ files = [], sids = [], name, notice, show, hideKeys, restoreFiles, refreshLibrary }) {
-  const allKeys = [...files, ...sids];
-  const removed = hideKeys(allKeys);
+  const removed = hideKeys([...files, ...sids]);
+  sids.forEach((id) => owners.set(id, removed));
   show(notice, {
     label: "Deshacer",
     run: () => restoreFiles(removed),
     commit: async () => {
       try {
         const bad = new Set();
+        const ours = sids.filter((id) => owners.get(id) === removed);
+        /* La que se volvio a guardar en este rato se queda. */
+        const gone = ours.filter((id) => !saved.getState().byId.has(id));
+        const allKeys = [...files, ...ours];
+        /* Sin archivos no hay nada que mirar antes: se quita y luego se
+           recarga, o la recarga la traeria de vuelta un momento. */
+        const early = !files.length && (await saved.remove(gone));
         if (files.length) {
           const { failed } = await deleteKeys(files);
           failed.forEach((f) => bad.add(f.key));
@@ -34,10 +45,10 @@ export function deferredDelete({ files = [], sids = [], name, notice, show, hide
            claves pendientes, guardadas incluidas. */
         const fresh = await refreshLibrary({ release: allKeys });
         if (fresh) fresh.forEach((f) => files.includes(f.key) && bad.add(f.key));
-        const savedOk = !sids.length || (!bad.size && (await saved.remove(sids)));
+        const savedOk = early || (files.length > 0 && !bad.size && (await saved.remove(gone)));
         const back = [
           ...removed.filter((r) => !r.song && bad.has(r.key)),
-          ...(savedOk ? [] : removed.filter((r) => r.song)),
+          ...(savedOk ? [] : removed.filter((r) => gone.includes(r.key))),
         ];
         if (back.length) {
           restoreFiles(back);

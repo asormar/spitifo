@@ -167,8 +167,8 @@ export default function NowPlaying({ mode, onClose, onReveal, onWide, onGo }) {
   const library = track.kind === "library";
   const id = songIdOf(track.result);
   const savedStream = Boolean(
-    (track.sid && listen.model.savedById.has(track.sid)) ||
-      (id && listen.model.savedById.has(id))
+    (track.sid && savedById.has(track.sid)) ||
+      (id && savedById.has(id))
   );
   const ficha = fichaText({
     kind: track.kind,

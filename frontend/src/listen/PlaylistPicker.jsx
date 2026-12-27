@@ -81,7 +81,7 @@ export function NameField({ value = "", label, placeholder = "Nombre de la lista
    reales; con menos de cuatro, una a toda la casilla. `tones` es el color de
    cada casilla y lo que queda si no hay ninguna portada. */
 export function ListMosaic({ p, byKey, tones = [] }) {
-  const savedById = useSaved((s) => s.byId);
+  const savedById = useSaved((s) => s.book);
   const found = p.cover_key
     ? [keyUrl(p.cover_key)]
     : byKey
