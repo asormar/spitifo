@@ -678,7 +678,8 @@ def drop(video_key: str, quality: str | None = None) -> None:
 
 def clear() -> None:
     """Solo para tests: limpia entradas y tareas en vuelo."""
-    global _client, _visitor_stale
+    global _client, _visitor_stale, _gave_up
+    _gave_up = float("-inf")
     with _lock:
         _cache.clear()
         _pending.clear()
@@ -861,6 +862,80 @@ async def aclose() -> None:
         _client = None
 
 
+# ---------------------------------------------------------------- cortes de red
+#: Espera entre reintentos de una peticion del reproductor cuando googlevideo no
+#: contesta o corta: sin esto la respuesta llegaba truncada, el <audio> pedia el
+#: resto, recibia un 502 y tiraba todo lo que ya tenia en el buffer.
+RETRY_BACKOFF_S = (0.5, 1.0, 2.0, 3.0)
+#: Hasta cuando se insiste. Sin nada mandado desde el byte 0 el usuario esta
+#: esperando el primer sonido: el error tiene que salir pronto. A mitad de
+#: cancion hay buffer y vale la pena aguantar.
+RETRY_FIRST_S = 4.0
+RETRY_MID_S = 180.0
+#: Tras rendirse, la peticion que el navegador hace por el resto no vuelve a
+#: esperar otros tres minutos.
+GIVE_UP_MEMO_S = 30.0
+#: Una lectura callada este rato se da por cortada (60 s el resto del proxy).
+READ_TIMEOUT_S = 15.0
+RETRY_CONNECT_S = 10.0
+#: Como suenan en yt-dlp los fallos de red (envuelve el error en el suyo).
+_NETWORK_MARKERS = ("transporterror", "getaddrinfo", "timed out", "timeout", "connection",
+                    "network is unreachable", "name resolution", "unable to download")
+_gave_up = float("-inf")
+
+
+def network_error(e: BaseException) -> bool:
+    """True si vale la pena reintentar: la red, no el video ni el servidor."""
+    if isinstance(e, (httpx.TransportError, OSError, asyncio.TimeoutError)):
+        return True
+    texto = str(e).lower()
+    return (not video_specific(e) and "http error" not in texto
+            and any(m in texto for m in _NETWORK_MARKERS))
+
+
+class _Retry:
+    """El reloj de un corte: cuanto esperar y cuando rendirse."""
+
+    def __init__(self) -> None:
+        self.deadline: float | None = None
+        self.tries = 0
+
+    def ok(self) -> None:
+        global _gave_up
+        self.deadline = None
+        self.tries = 0
+        _gave_up = float("-inf")
+
+    def pause(self, e: BaseException, limit: float) -> float:
+        """Segundos hasta el proximo intento; relanza `e` si ya no toca."""
+        global _gave_up
+        now = time.monotonic()
+        if self.deadline is None:
+            if now - _gave_up < GIVE_UP_MEMO_S:
+                limit = min(limit, RETRY_FIRST_S)
+            self.deadline = now + limit
+        left = self.deadline - now
+        if left <= 0:
+            if limit > RETRY_FIRST_S:
+                _gave_up = now
+            raise e
+        delay = RETRY_BACKOFF_S[min(self.tries, len(RETRY_BACKOFF_S) - 1)]
+        self.tries += 1
+        return min(delay, left)
+
+
+async def resolve_patiently(url: str, **opciones) -> StreamInfo:
+    """`resolve` a mitad de una respuesta: sin red se insiste en vez de cortar."""
+    retry = _Retry()
+    while True:
+        try:
+            return await resolve(url, **opciones)
+        except Exception as e:
+            if not network_error(e):
+                raise
+            await asyncio.sleep(retry.pause(e, RETRY_MID_S))
+
+
 # ------------------------------------------------------------- cache de bytes
 #: Lo ya bajado de cada pista, desde el byte 0 y sin huecos, en memoria. Con
 #: esto volver a la anterior, repetir o saltar a una que ya sono no sale a la
@@ -969,6 +1044,9 @@ class Upstream:
     `renew(info)` da una URL nueva del MISMO archivo si googlevideo niega un
     trozo despues de haber mandado bytes: sin esto el navegador recibia una
     respuesta cortada en el primer MiB y tenia que volver a pedirla.
+    `resilient` (solo el reproductor) reabre desde el byte siguiente si la red
+    se corta; las preparaciones fallan a la primera. `gone()` dice si el cliente
+    ya se fue, para no insistir antes de que haya respuesta.
     """
 
     #: Renovaciones de la URL dentro de una misma respuesta.
@@ -976,7 +1054,8 @@ class Upstream:
 
     def __init__(self, info: StreamInfo, client: httpx.AsyncClient,
                  start: int = 0, end: int | None = None, *,
-                 cache: Bytes | None = None, renew=None) -> None:
+                 cache: Bytes | None = None, renew=None,
+                 resilient: bool = False, gone=None) -> None:
         self.info = info
         self.client = client
         self.start = start
@@ -985,6 +1064,11 @@ class Upstream:
         self.pos = start
         self.cache = cache
         self.renew = renew
+        self.resilient = resilient
+        self.gone = gone
+        self._retry = _Retry()
+        #: El total que dijo googlevideo: si cambia, ya es otro archivo.
+        self._upstream_total: int | None = None
         self._renewed = 0
         self._cm = None
         self._resp = None
@@ -995,8 +1079,12 @@ class Upstream:
             last = min(last, self.end)
         headers = dict(self.info.headers)
         headers["Range"] = f"bytes={self.pos}-{last}"
-        cm = self.client.stream("GET", self.info.url, headers=headers)
-        return cm
+        opciones = {}
+        if self.resilient:
+            opciones["timeout"] = httpx.Timeout(
+                30.0, read=READ_TIMEOUT_S,
+                connect=30.0 if self._retry.deadline is None else RETRY_CONNECT_S)
+        return self.client.stream("GET", self.info.url, headers=headers, **opciones)
 
     async def _enter(self, cm):
         resp = await cm.__aenter__()
@@ -1006,20 +1094,51 @@ class Upstream:
         if resp.status_code not in (200, 206):
             await cm.__aexit__(None, None, None)
             raise RuntimeError(f"upstream {resp.status_code}")
-        if self.total is None:
-            cr = resp.headers.get("content-range", "")
-            if "/" in cr:
-                try:
-                    self.total = int(cr.rsplit("/", 1)[1])
-                except (TypeError, ValueError):
-                    pass
+        cr = resp.headers.get("content-range", "")
+        total = None
+        if "/" in cr:
+            try:
+                total = int(cr.rsplit("/", 1)[1])
+            except (TypeError, ValueError):
+                pass
+        if (resp.status_code == 200 and self.pos > 0) or (
+                total is not None and self._upstream_total not in (None, total)):
+            await cm.__aexit__(None, None, None)
+            raise RuntimeError("upstream: el rango o el archivo cambiaron")
+        if total is not None:
+            self._upstream_total = total
+            if self.total is None:
+                self.total = total
         self._cm, self._resp = cm, resp
         return resp
 
     async def open(self) -> int | None:
         """Abre el primer trozo para conocer el total antes de enviar headers."""
-        await self._enter(self._open_chunk())
-        return self.total
+        if self.gone is None:
+            return await self._open_first()
+        # Starlette no cancela el endpoint si el cliente se va antes de que
+        # haya respuesta: se mira aca para no seguir insistiendo solo.
+        tarea = asyncio.ensure_future(self._open_first())
+        try:
+            while not (await asyncio.wait({tarea}, timeout=0.25))[0]:
+                if await self.gone():
+                    raise RuntimeError("el cliente se fue")
+            return tarea.result()
+        finally:
+            tarea.cancel()
+
+    async def _open_first(self) -> int | None:
+        # Un rango que no empieza en 0 es un salto dentro de algo que ya suena.
+        limite = RETRY_MID_S if self.start > 0 else RETRY_FIRST_S
+        while True:
+            try:
+                await self._enter(self._open_chunk())
+                self._retry.ok()
+                return self.total
+            except httpx.TransportError as e:
+                if not self.resilient:
+                    raise
+                await asyncio.sleep(self._retry.pause(e, limite))
 
     async def _open_more(self) -> None:
         """Abre el trozo siguiente; con un 403 renueva la URL y reintenta.
@@ -1033,8 +1152,15 @@ class Upstream:
             except UpstreamGone:
                 if self.renew is None or self._renewed >= self.MAX_RENEW:
                     raise
+                try:
+                    nueva = await self.renew(self.info)
+                except Exception as e:
+                    if not (self.resilient and network_error(e)):
+                        raise
+                    # La URL vencio y no hay red para pedir otra: se reintenta
+                    # como cualquier corte, sin gastar renovaciones.
+                    raise httpx.ConnectError(f"renovar la URL: {e}") from e
                 self._renewed += 1
-                nueva = await self.renew(self.info)
                 if nueva is None or nueva.ext != self.info.ext or (
                         self.total is not None
                         and nueva.filesize not in (None, self.total)):
@@ -1042,34 +1168,57 @@ class Upstream:
                 log.info("stream: URL renovada a mitad de la respuesta (byte %d)", self.pos)
                 self.info = nueva
 
+    async def _close(self) -> None:
+        cm, self._cm, self._resp = self._cm, None, None
+        if cm is not None:
+            await cm.__aexit__(None, None, None)
+
+    def _done(self) -> bool:
+        return ((self.total is not None and self.pos >= self.total)
+                or (self.end is not None and self.pos > self.end))
+
     async def body(self):
+        """Los bytes de `start` a `end`. `pos` avanza con cada trozo entregado,
+        asi que tras un corte se sigue justo ahi: ni repite ni salta."""
         try:
             while True:
-                if self._resp is None:
-                    if self.end is not None and self.pos > self.end:
-                        break
-                    await self._open_more()
-                got = 0
-                async for piece in self._resp.aiter_bytes(65536):
+                try:
+                    if self._resp is None:
+                        if self._done():
+                            break
+                        await self._open_more()
+                    got = 0
+                    async for piece in self._resp.aiter_bytes(65536):
+                        if self.cache is not None:
+                            self.cache.add(self.pos, piece)
+                        got += len(piece)
+                        self.pos += len(piece)
+                        self._retry.ok()
+                        yield piece
+                    await self._close()
                     if self.cache is not None:
-                        self.cache.add(self.pos + got, piece)
-                    got += len(piece)
-                    yield piece
-                await self._cm.__aexit__(None, None, None)
-                self._cm, self._resp = None, None
-                if self.cache is not None:
-                    trim_bytes(self.cache)
-                if got == 0:
-                    break
-                self.pos += got
-                if self.total is not None and self.pos >= self.total:
-                    break
-                if self.end is not None and self.pos > self.end:
-                    break
+                        trim_bytes(self.cache)
+                    if got == 0:
+                        if self.resilient and self.total is not None and not self._done():
+                            raise httpx.RemoteProtocolError("cuerpo vacio antes del final")
+                        break
+                    if self._done():
+                        break
+                except httpx.TransportError as e:
+                    if not self.resilient:
+                        raise
+                    try:
+                        await self._close()
+                    except httpx.TransportError:
+                        pass
+                    if self._done():
+                        break
+                    espera = self._retry.pause(e, RETRY_MID_S)
+                    log.info("stream: corte en %d de %s (%r), reintento en %.1f s",
+                             self.pos, self.total, e, espera)
+                    await asyncio.sleep(espera)
         except Exception as e:
             log.warning("stream: upstream cortado en %d de %s: %r", self.pos, self.total, e)
             raise
         finally:
-            if self._resp is not None:
-                await self._cm.__aexit__(None, None, None)
-                self._cm, self._resp = None, None
+            await self._close()

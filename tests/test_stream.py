@@ -7,15 +7,17 @@ YouTube ni googlevideo.
 from __future__ import annotations
 
 import asyncio
+import random
 import re
 import time
 from contextlib import contextmanager
+from urllib.parse import urlencode
 
 import httpx
 import pytest
 from starlette.testclient import TestClient
 
-from backend.app import stream, ytdlp_source
+from backend.app import sources, stream, ytdlp_source
 from backend.app.main import create_app
 
 URL = "https://www.youtube.com/watch?v=abcdefghijk"
@@ -948,3 +950,296 @@ def test_info_dice_el_formato_ya_resuelto_sin_salir_a_la_red(api, monkeypatch):
 def test_info_sin_codec_ni_bitrate_no_inventa():
     info = stream._from_info(format_info(), "full")
     assert info.codec is None and info.bitrate is None
+
+
+# ------------------------------------------------------------- cortes de red
+class _Cuerpo(httpx.AsyncByteStream):
+    """Un cuerpo que entrega `datos` en trozos y, si se pide, termina en error."""
+
+    def __init__(self, datos, error=None):
+        self.datos, self.error = datos, error
+
+    async def __aiter__(self):
+        for i in range(0, len(self.datos), 50_000):
+            yield self.datos[i:i + 50_000]
+        if self.error is not None:
+            raise self.error
+
+
+def cortado(pedidos, plan, *, total=TOTAL):
+    """Upstream que falla segun `plan(n, a, b)`: None (bien), "caido" (no se
+    conecta), ("corta", k), ("protocolo", k), ("corto", k) o un status."""
+
+    def handler(request):
+        a, b = map(int, request.headers["range"][6:].split("-"))
+        b = min(b, total - 1)
+        pedidos.append((a, request.extensions.get("timeout", {}), str(request.url)))
+        fallo = plan(len(pedidos) - 1, a, b)
+        if fallo == "caido":
+            raise httpx.ConnectError("sin red")
+        if isinstance(fallo, int):
+            return httpx.Response(fallo)
+        datos, error = PAYLOAD[a:b + 1], None
+        if fallo:
+            clase, k = fallo
+            datos = datos[:k]
+            error = {"corta": httpx.ReadError("cortado"),
+                     "protocolo": httpx.RemoteProtocolError("cuerpo corto"),
+                     "corto": None}[clase]
+        return httpx.Response(206, stream=_Cuerpo(datos, error),
+                              headers={"Content-Range": f"bytes {a}-{b}/{total}"})
+
+    return httpx.MockTransport(handler)
+
+
+@pytest.fixture
+def sin_esperas(monkeypatch):
+    monkeypatch.setattr(stream, "RETRY_BACKOFF_S", (0.001,), raising=False)
+
+
+def _info(**kw):
+    datos = dict(url=URL, headers={}, ext="webm", mime="audio/webm", filesize=TOTAL,
+                 duration=180, expires_at=time.time() + 3600, path="fast")
+    return stream.StreamInfo(**{**datos, **kw})
+
+
+def _bajar(transport, start=0, end=None, **kw):
+    async def correr():
+        async with httpx.AsyncClient(transport=transport) as c:
+            up = stream.Upstream(_info(), c, start, end, **{"resilient": True, **kw})
+            await up.open()
+            return b"".join([p async for p in up.body()])
+
+    return asyncio.run(correr())
+
+
+def test_un_corte_a_mitad_no_corta_la_respuesta(api, monkeypatch, sin_esperas):
+    """El fallo de partida: la respuesta llegaba truncada y la cancion paraba."""
+    sembrar()
+    pedidos = []
+    plan = {0: ("corta", 300_000), 1: "caido", 2: "caido"}
+    instalar_cliente(monkeypatch, cortado(pedidos, lambda n, a, b: plan.get(n)))
+    r = api.get("/api/stream", params={"url": URL})
+    assert r.content == PAYLOAD
+    assert r.headers["content-length"] == str(TOTAL)
+
+
+@pytest.mark.parametrize("semilla", range(25))
+def test_cortes_al_azar_no_repiten_ni_saltan_un_byte(sin_esperas, semilla):
+    azar = random.Random(semilla)
+    start = azar.choice([0, azar.randrange(TOTAL - 1)])
+    end = azar.choice([None, azar.randrange(start, TOTAL)])
+
+    def plan(n, a, b):
+        if n > 40:
+            return None
+        clase = azar.choice(["bien", "caido", "corta", "protocolo", "corto"])
+        if clase == "bien":
+            return None
+        if clase == "caido":
+            return "caido"
+        return (clase, azar.choice([0, 1, azar.randrange(b - a + 2)]))
+
+    entry = stream.bytes_entry("x", _info())
+    salida = _bajar(cortado([], plan), start, end, cache=entry)
+    assert salida == PAYLOAD[start:None if end is None else end + 1]
+    assert bytes(entry.data) == PAYLOAD[:entry.have]
+
+
+def test_varias_canciones_fallando_a_la_vez_se_recuperan(sin_esperas):
+    plan = cortado([], lambda n, a, b: "caido" if n < 30 else None)
+
+    async def correr():
+        async with httpx.AsyncClient(transport=plan) as c:
+            async def una():
+                up = stream.Upstream(_info(), c, resilient=True)
+                await up.open()
+                return b"".join([p async for p in up.body()])
+
+            return await asyncio.gather(*(una() for _ in range(10)))
+
+    assert asyncio.run(correr()) == [PAYLOAD] * 10
+
+
+def test_una_preparacion_falla_a_la_primera():
+    pedidos = []
+
+    async def correr():
+        async with httpx.AsyncClient(transport=cortado(pedidos, lambda *a: "caido")) as c:
+            up = stream.Upstream(_info(), c, 0, 1000)
+            await up.open()
+
+    with pytest.raises(httpx.ConnectError):
+        asyncio.run(correr())
+    assert len(pedidos) == 1
+
+    pedidos.clear()
+    stream.clear()
+
+    async def cabeza():
+        stream._client = httpx.AsyncClient(
+            transport=cortado(pedidos, lambda *a: ("corta", 100_000)))
+        await stream.prefetch_head(VID, _info())
+
+    with pytest.raises(httpx.ReadError):
+        asyncio.run(cabeza())
+    assert len(pedidos) == 1
+
+
+def test_sin_red_y_sin_nada_mandado_el_error_sale_pronto(api, monkeypatch):
+    sembrar()
+    pedidos = []
+    monkeypatch.setattr(stream, "RETRY_FIRST_S", 0.2)
+    monkeypatch.setattr(stream, "RETRY_BACKOFF_S", (0.05,))
+    instalar_cliente(monkeypatch, cortado(pedidos, lambda *a: "caido"))
+    t0 = time.monotonic()
+    assert api.get("/api/stream", params={"url": URL}).status_code == 502
+    assert 0.2 <= time.monotonic() - t0 < 2
+    assert len(pedidos) > 1
+
+
+def test_si_la_red_no_vuelve_se_rinde_y_el_siguiente_pedido_no_espera_igual(monkeypatch):
+    monkeypatch.setattr(stream, "RETRY_MID_S", 0.3)
+    monkeypatch.setattr(stream, "RETRY_FIRST_S", 0.05)
+    monkeypatch.setattr(stream, "RETRY_BACKOFF_S", (0.01,))
+    transport = cortado([], lambda n, a, b: ("corta", 200_000) if n == 0 else "caido")
+    t0 = time.monotonic()
+    with pytest.raises(httpx.ConnectError):
+        _bajar(transport)
+    assert time.monotonic() - t0 >= 0.3
+    t0 = time.monotonic()
+    with pytest.raises(httpx.ConnectError):
+        _bajar(transport, start=200_000)  # lo que pide el navegador tras el corte
+    assert time.monotonic() - t0 < 0.3
+
+
+@pytest.mark.parametrize("fallo", [500, 404, 416])
+def test_un_error_http_sigue_fallando_como_antes(sin_esperas, fallo):
+    pedidos = []
+    with pytest.raises(RuntimeError, match=str(fallo)):
+        _bajar(cortado(pedidos, lambda n, a, b: fallo if n else None))
+    assert len(pedidos) == 2
+
+
+@pytest.mark.parametrize("respuesta", [
+    httpx.Response(200, content=PAYLOAD),
+    httpx.Response(206, content=b"x", headers={"Content-Range": f"bytes 0-0/{TOTAL + 9}"}),
+], ids=["ignora-el-rango", "otro-total"])
+def test_si_el_archivo_cambia_tras_el_corte_no_se_mezcla(sin_esperas, respuesta):
+    normal = cortado([], lambda *a: ("corta", 200_000))
+    pedidos = []
+
+    def handler(request):
+        pedidos.append(1)
+        return respuesta if len(pedidos) > 1 else normal.handler(request)
+
+    with pytest.raises(RuntimeError, match="cambiaron"):
+        _bajar(httpx.MockTransport(handler))
+
+
+def test_url_vencida_durante_el_corte_se_renueva_aunque_falte_la_red(sin_esperas):
+    renovaciones = []
+
+    async def renew(viejo):
+        renovaciones.append(1)
+        if len(renovaciones) < 6:  # todavia sin red: yt-dlp no llega a YouTube
+            raise RuntimeError("Unable to download API page (caused by TransportError)")
+        return _info(url="https://googlevideo.test/nuevo.webm")
+
+    def plan(n, a, b):
+        if n == 0:
+            return ("corta", 200_000)
+        return None if len(renovaciones) >= 6 else 403
+
+    assert _bajar(cortado([], plan), renew=renew) == PAYLOAD
+    assert len(renovaciones) == 6 > stream.Upstream.MAX_RENEW
+
+
+def test_renovar_que_falla_por_el_video_no_se_reintenta(sin_esperas):
+    async def renew(viejo):
+        raise RuntimeError("Video unavailable")
+
+    with pytest.raises(RuntimeError, match="unavailable"):
+        _bajar(cortado([], lambda n, a, b: 403 if n else None), renew=renew)
+
+
+def test_resolver_a_mitad_espera_a_la_red(monkeypatch, sin_esperas):
+    errores = [asyncio.TimeoutError(), RuntimeError("urlopen error getaddrinfo failed")]
+
+    async def resolve(url, **kw):
+        if errores:
+            raise errores.pop()
+        return "ok"
+
+    monkeypatch.setattr(stream, "resolve", resolve)
+    assert asyncio.run(stream.resolve_patiently(URL)) == "ok"
+    errores.append(RuntimeError("HTTP Error 429: Unable to download"))
+    with pytest.raises(RuntimeError, match="429"):
+        asyncio.run(stream.resolve_patiently(URL))
+
+
+def test_la_cabeza_en_memoria_tambien_aguanta_el_corte(api, monkeypatch, sin_esperas):
+    sembrar()
+    pedidos = []
+    instalar_cliente(monkeypatch, cortado(
+        pedidos, lambda n, a, b: "caido" if n in (1, 2, 3) else None))
+    asyncio.run(stream.prefetch_head(VID, stream._cache[VID], size=300_000))
+    stream._client = None
+    assert api.get("/api/stream", params={"url": URL}).content == PAYLOAD
+
+
+def test_una_lectura_colgada_se_corta_antes_en_el_reproductor():
+    pedidos = []
+    _bajar(cortado(pedidos, lambda *a: None))
+    assert pedidos[0][1]["read"] == stream.READ_TIMEOUT_S
+
+
+@pytest.mark.parametrize("antes_de_la_respuesta", [False, True],
+                         ids=["a-mitad", "antes-de-la-respuesta"])
+def test_si_el_cliente_se_va_durante_el_corte_se_deja_de_insistir(
+        monkeypatch, antes_de_la_respuesta):
+    """Saltar de cancion o cerrar durante el corte no deja reintentos sueltos."""
+    monkeypatch.setenv("YTDLP_ENABLED", "1")
+    monkeypatch.setattr(stream, "RETRY_BACKOFF_S", (0.02,))
+    sources._register_ytdlp()  # sin lifespan nadie registra la fuente
+    sembrar()
+    pedidos, enviados = [], []
+
+    def plan(n, a, b):
+        return ("corta", 200_000) if n == 0 and not antes_de_la_respuesta else "caido"
+
+    instalar_cliente(monkeypatch, cortado(pedidos, plan))
+    rango = b"bytes=1000-" if antes_de_la_respuesta else b"bytes=0-"
+    scope = {
+        "type": "http", "asgi": {"version": "3.0", "spec_version": "2.3"},
+        "http_version": "1.1", "method": "GET", "scheme": "http",
+        "path": "/api/stream", "raw_path": b"/api/stream", "root_path": "",
+        "query_string": urlencode({"url": URL}).encode(),
+        "headers": [(b"host", b"test"), (b"range", rango)],
+        "client": ("127.0.0.1", 1), "server": ("test", 80),
+    }
+
+    async def correr():
+        fuera = asyncio.Event()
+        primero = [{"type": "http.request", "body": b"", "more_body": False}]
+
+        async def receive():
+            if primero:
+                return primero.pop()
+            await fuera.wait()
+            return {"type": "http.disconnect"}
+
+        async def send(message):
+            enviados.append(message["type"])
+
+        tarea = asyncio.create_task(create_app()(scope, receive, send))
+        await asyncio.sleep(0.4)
+        assert len(pedidos) > 3, "seguia insistiendo"
+        fuera.set()
+        await asyncio.wait_for(tarea, 2)
+        vistos = len(pedidos)
+        await asyncio.sleep(0.2)
+        assert len(pedidos) == vistos
+        assert len(asyncio.all_tasks()) == 1, "ninguna tarea suelta"
+
+    asyncio.run(correr())
