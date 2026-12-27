@@ -2536,6 +2536,15 @@ async def stream_audio(request: Request):
             nueva = await stream_mod.resolve(canon, force=True, **opciones)
         return nueva
 
+    pedido = stream_mod.parse_range(request.headers.get("range"))
+    desde = 0 if pedido == "insatisfacible" else pedido[0]
+    if stream_mod.changed(clave):
+        # El navegador tiene bytes del archivo anterior: mezclarlos romperia el
+        # audio. Se le niega el resto: la UI reintenta sola y empieza de cero.
+        if desde > 0:
+            raise HTTPException(502, "stream: el archivo cambio")
+        stream_mod.forget_change(clave)
+
     guardado = stream_mod.cached_bytes(clave)
     if guardado is not None and guardado.total is not None:
         rango = stream_mod.parse_range(request.headers.get("range"), guardado.total)
@@ -2559,7 +2568,7 @@ async def stream_audio(request: Request):
                     # el resto con un rango nuevo).
                     info = await stream_mod.resolve_patiently(canon, **opciones)
                     if not guardado.matches(info):
-                        stream_mod.drop_bytes(clave)
+                        stream_mod.mark_changed(clave)
                         raise RuntimeError("el formato cambio: la cache no sirve")
                     up = stream_mod.Upstream(info, cliente, pos, last,
                                              cache=guardado, renew=renew,
@@ -2591,6 +2600,11 @@ async def stream_audio(request: Request):
     start, end, partial = rango
 
     for intento in range(stream_mod.Upstream.MAX_RENEW + 1):
+        if guardado is not None and not guardado.matches(info):
+            if desde > 0:
+                stream_mod.mark_changed(clave)
+                raise HTTPException(502, "stream: el archivo cambio")
+            guardado = None
         up = stream_mod.Upstream(info, cliente, start, end,
                                  cache=stream_mod.bytes_entry(clave, info), renew=renew,
                                  resilient=True, gone=request.is_disconnected)
