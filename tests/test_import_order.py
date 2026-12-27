@@ -360,3 +360,30 @@ def test_la_que_pierde_su_turno_va_en_el_siguiente(env):
         await _until(lambda: not _left(storage))
     _run(storage, scenario)
     assert [t.split()[-1] for t in net.terms[:4]] == ["87", "81", "84", "0"]
+
+
+def test_una_que_falla_en_la_pasada_no_corta_el_turno_de_itunes(env, monkeypatch):
+    net, storage = env
+    _commit(storage, _tracks(90))
+    complete, tried, cut = importing.Worker._complete, [], []
+
+    async def flaky(self, song):
+        if song.title == "fast 40":             # fuera de la primera ventana
+            tried.append(song.id)
+            raise ValueError("dato roto")
+        try:
+            await complete(self, song)
+        except asyncio.CancelledError:
+            cut.append(song.title)
+            raise
+    monkeypatch.setattr(importing.Worker, "_complete", flaky)
+
+    async def scenario(w):
+        net.itunes_open = asyncio.Event()       # iTunes, a mitad de su turno
+        await _until(lambda: _left(storage, "fast") == ["fast 40"], timeout=5)
+        assert len(tried) == 1                  # no se insiste en la misma pasada
+        assert cut == []
+        net.itunes_open.set()
+        await _until(lambda: not _left(storage))
+    _run(storage, scenario)
+    assert _meta(storage)["fast 40"] == "none"  # al tercer fallo no bloquea mas

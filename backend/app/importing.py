@@ -1499,13 +1499,16 @@ class Worker:
                             fresh.move_to_end(sid, last=False)
                     window, known, answered = await self._ask_open(
                         list(islice(fresh.values(), OPEN_AHEAD)))
-                    await asyncio.gather(*(self._complete(s) for s in known))
-                    for s in known:
-                        done.add(s.id)
-                        self.priority.pop(s.id, None)
-                    for s in window:
-                        if answered or s.id in done:
-                            del fresh[s.id]
+                    results = await asyncio.gather(
+                        *(self._complete(s) for s in known), return_exceptions=True)
+                    # La que falla no corta el turno de iTunes: vuelve en la
+                    # siguiente tanda, que cuenta los fallos (`_digest`).
+                    for s, r in zip(known, results):
+                        if not isinstance(r, BaseException):
+                            done.add(s.id)
+                            self.priority.pop(s.id, None)
+                    for s in window if answered else known:
+                        fresh.pop(s.id, None)
                     more = bool(window) and (answered or bool(known))
                 else:           # lo acumulado no espera a que iTunes termine
                     await asyncio.wait({task}, timeout=_flush_interval(storage))
