@@ -3971,7 +3971,11 @@ async def saved_list(request: Request):
 
 
 async def saved_save(request: Request):
-    """PUT /api/saved: upsert de un lote (fechas puestas por el servidor)."""
+    """PUT /api/saved: upsert de un lote (fechas puestas por el servidor).
+
+    Responde solo las guardadas de este lote, no la lista entera (que con miles
+    de canciones son megas en cada «me gusta»): el cliente las mezcla en la suya.
+    La lista completa es GET /api/saved."""
     storage = get_storage()
     body = await _json_body(request)
     try:
@@ -4004,13 +4008,18 @@ async def saved_save(request: Request):
             for song in built:
                 b.upsert(song)
 
-        return _saved_list_payload(storage.save_saved(change))
+        stored = storage.save_saved(change).songs
+        return _saved_list_payload(SavedBook(songs={
+            song.id: stored[song.id] for song in built if song.id in stored}))
 
     return JSONResponse(await asyncio.to_thread(_save))
 
 
 async def saved_remove(request: Request):
-    """POST /api/saved/remove: tombstone de las ids dadas."""
+    """POST /api/saved/remove: tombstone de las ids dadas.
+
+    Responde `removed`, nunca `songs`: una lista vacia o parcial con ese nombre
+    se podria tomar por la biblioteca entera."""
     storage = get_storage()
     body = await _json_body(request)
     ids = body.get("ids")
@@ -4032,11 +4041,11 @@ async def saved_remove(request: Request):
                 old = b.songs.get(sid)
                 b.remove(sid, _next_saved_updated_at(old, now))
 
-        result = _saved_list_payload(storage.save_saved(change))
+        storage.save_saved(change)
         # Una cancion quitada no puede seguir en una lista: ya no estaria en
         # la biblioteca y la fila no se podria resolver.
         _drop_playlist_keys(storage, set(ids), now)
-        return result
+        return {"removed": ids}
 
     return JSONResponse(await asyncio.to_thread(_remove))
 

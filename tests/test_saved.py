@@ -344,6 +344,36 @@ def test_remove_saca_el_id_de_las_listas(api):
     assert lists["p2"]["keys"] == ["A/t.mp3"]
 
 
+def test_put_responde_solo_lo_guardado_no_la_biblioteca(api):
+    """Con miles de guardadas, la lista entera eran megas en cada «me gusta»."""
+    c, _root = api
+    c.put("/api/saved", json={"songs": [
+        _record(id=f"yt:{i:011d}", source_id=f"{i:011d}") for i in range(50)]})
+    before = c.get("/api/saved").json()["songs"]
+
+    r = c.put("/api/saved", json={"songs": [_record(), _record(title="Dos")]})
+    after = c.get("/api/saved").json()["songs"]
+    # Una sola vez aunque el lote la repita, igual que la lista completa.
+    assert r.json() == {"songs": [s for s in after if s["id"] == YT]}
+    assert r.json()["songs"][0]["title"] == "Dos"
+    assert len(r.content) < 600
+    # Mezclando la respuesta en la lista que ya se tenia sale la completa.
+    merged = {s["id"]: s for s in before}
+    merged.update({s["id"]: s for s in r.json()["songs"]})
+    assert merged == {s["id"]: s for s in after}
+
+
+def test_remove_responde_solo_los_ids_y_nunca_una_lista(api):
+    """Un «songs» vacio o parcial se podria tomar por la biblioteca entera."""
+    c, _root = api
+    ia = _record(id=IA, source="archive",
+                 source_id="olivia-1969/01 Olivia.mp3")
+    c.put("/api/saved", json={"songs": [_record(), ia]})
+    r = c.post("/api/saved/remove", json={"ids": [YT]})
+    assert r.json() == {"removed": [YT]}
+    assert [s["id"] for s in c.get("/api/saved").json()["songs"]] == [IA]
+
+
 def test_volver_a_guardar_algo_quitado_cuenta_como_nuevo(api, monkeypatch):
     """Vuelve arriba de "Añadido hace poco": no conserva la fecha vieja."""
     c, _root = api
