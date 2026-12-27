@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import socket
 import threading
+import time
 import types
 
 import httpcore._sync.http11 as http11
@@ -22,12 +23,14 @@ class Servidor:
 
     `falla` es lo que le pasa a una conexion YA usada: `calla` (no contesta
     nunca, como tras cambiar de red), `corta` (la cierra al recibir) o `cierra`
-    (la cierra el servidor nada mas contestar). `lento` no contesta nunca.
+    (la cierra el servidor nada mas contestar). `lento` no contesta nunca;
+    `demora` es lo que tarda en contestar.
     """
 
     def __init__(self) -> None:
         self.falla: str | None = None
         self.lento = False
+        self.demora = 0.0
         self.conexiones = 0
         self.pedidos: list[str] = []
         self._abiertas: list[socket.socket] = []
@@ -68,6 +71,7 @@ class Servidor:
                         return
                     if usos > 1 and self.falla == "corta":
                         return
+                    time.sleep(self.demora)
                     conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n"
                                  b"\r\nok")
                     if self.falla == "cierra":
@@ -113,7 +117,7 @@ def reloj(monkeypatch):
 @pytest.fixture
 def cliente(monkeypatch):
     """El cliente que arma la app, con esperas de prueba."""
-    monkeypatch.setattr(keepalive, "REUSED_TIMEOUT_S", 0.3)
+    monkeypatch.setattr(keepalive, "MIN_WAIT_S", 1.0)
     monkeypatch.setenv("SPITIFO_GOOGLE_CLIENT_ID", "de-prueba")
     monkeypatch.setenv("SPITIFO_GOOGLE_CLIENT_SECRET", "de-prueba")
     storage = drive_storage_from_env()
@@ -212,3 +216,76 @@ def test_sin_red_falla_al_primer_intento(cliente, servidor):
 
     with pytest.raises(httpx.ConnectError):
         cliente.get(servidor.url.replace("/x", "/y"))
+
+
+@pytest.mark.parametrize("tardanzas, espera", [
+    ([], 5.0),                    # sin medidas todavia: el tope
+    ([0.05, 0.3], 1.2),           # rapido: el suelo
+    ([0.9, 0.9, 0.9], 2.7),       # tres veces la mediana
+    ([0.3, 0.3, 4.0], 1.2),       # una lenta suelta no la mueve
+    ([4.0, 3.0], 5.0),            # nunca mas del tope
+])
+def test_la_espera_sigue_a_lo_que_suele_tardar_drive(tardanzas, espera):
+    cliente = keepalive.KeepAliveClient()
+    cliente._waits.extend(tardanzas)
+
+    assert cliente._patience() == pytest.approx(espera)
+    cliente.close()
+
+
+def test_una_conexion_muerta_tras_respuestas_rapidas_se_suelta_pronto(
+        servidor, reloj, cliente, monkeypatch):
+    monkeypatch.setattr(keepalive, "MAX_WAIT_S", 60.0)
+    servidor.falla = "calla"
+    cliente.get(servidor.url)
+    reloj[0] += 60
+
+    antes = time.perf_counter()
+    assert cliente.get(servidor.url).text == "ok"
+
+    assert time.perf_counter() - antes < 15
+
+
+def test_con_drive_lento_no_se_repite(servidor, reloj, cliente, monkeypatch):
+    monkeypatch.setattr(keepalive, "MIN_WAIT_S", 0.3)
+    servidor.demora = 0.5
+    cliente.get(servidor.url)
+
+    for _ in range(2):
+        reloj[0] += 60
+        cliente.get(servidor.url)
+
+    assert len(servidor.pedidos) == 3
+    assert servidor.conexiones == 1
+
+
+@pytest.mark.parametrize("en_streaming", [False, True])
+def test_una_lectura_lenta_pero_viva_gana_a_la_repetida(servidor, cliente,
+                                                        monkeypatch,
+                                                        en_streaming):
+    monkeypatch.setattr(keepalive, "MIN_WAIT_S", 0.3)
+    cliente.get(servidor.url)
+    servidor.demora = 1.0
+    grupo = cliente._reads
+
+    if en_streaming:
+        with cliente.stream("GET", servidor.url) as resp:
+            cuerpo = resp.read()
+    else:
+        cuerpo = cliente.get(servidor.url).content
+
+    assert cuerpo == b"ok"
+    assert len(servidor.pedidos) == 3, "se pidio tambien por una nueva"
+    # Contesto antes la primera: sus conexiones siguen en uso.
+    assert cliente._reads is grupo
+
+
+def test_si_la_repetida_falla_se_espera_a_la_primera(servidor, cliente,
+                                                     monkeypatch):
+    monkeypatch.setattr(keepalive, "MIN_WAIT_S", 0.3)
+    cliente.get(servidor.url)
+    # Mas de lo que tarda Windows en rechazar una conexion (unos 2 s).
+    servidor.demora = 3.5
+    servidor._sock.close()      # ya no se aceptan conexiones nuevas
+
+    assert cliente.get(servidor.url).text == "ok"
