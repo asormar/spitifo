@@ -6,6 +6,10 @@ Todo OFFLINE: el modelo es puro (`backend/app/saved.py`), la API corre sobre un
 from __future__ import annotations
 
 import json
+import os
+import threading
+from dataclasses import replace
+from pathlib import Path
 
 import httpx
 import pytest
@@ -532,3 +536,150 @@ def test_link_saved_download_escribe_file_key_una_sola_vez(tmp_path, monkeypatch
         assert len(writes) == 1
     finally:
         set_storage(None)
+
+
+# --------------------------------------------- libro en memoria (LocalStorage)
+def _put(storage, *songs):
+    def change(book):
+        for song in songs:
+            book.upsert(song)
+
+    return storage.save_saved(change)
+
+
+@pytest.fixture
+def parses(monkeypatch):
+    """Cuenta las veces que se parsea un libro de guardadas entero."""
+    seen = []
+    real = SavedBook.from_bytes.__func__
+
+    def counting(cls, data):
+        seen.append(len(data))
+        return real(cls, data)
+
+    monkeypatch.setattr(SavedBook, "from_bytes", classmethod(counting))
+    return seen
+
+
+def test_local_no_vuelve_a_parsear_lo_que_no_cambio(tmp_path, parses):
+    _put(LocalStorage(tmp_path), _song(YT))
+    storage = LocalStorage(tmp_path)
+    storage.load_saved()
+    _put(storage, _ia_song())
+    for _ in range(3):
+        assert set(storage.load_saved().songs) == {YT, IA}
+    assert len(parses) == 1
+
+
+def test_local_ve_un_cambio_de_fuera_con_la_misma_fecha_y_tamano(tmp_path):
+    storage = LocalStorage(tmp_path)
+    _put(storage, _song(YT, "Uno"))
+    assert storage.load_saved().songs[YT].title == "Uno"
+    path = tmp_path / ".spitifo" / "library.json"
+    stat = path.stat()
+    path.write_bytes(path.read_bytes().replace(b'"Uno"', b'"Dos"'))
+    os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    assert path.stat().st_size == stat.st_size
+    assert storage.load_saved().songs[YT].title == "Dos"
+    path.unlink()
+    assert storage.load_saved().songs == {}
+
+
+def test_local_el_libro_en_memoria_es_el_que_daria_releer_el_archivo(tmp_path):
+    storage = LocalStorage(tmp_path)
+    _put(storage, _song(YT))
+    imp = {"meta": "ok", "src": "none", "orig": {"title": "a"}}
+    rotten = replace(_ia_song(), title="t" * 301)    # releer la descartaria
+    mine = replace(_song("imp:" + "0" * 20, source="import",
+                         source_id="0" * 20, duration=3), imp=imp)
+    returned = _put(storage, rotten, mine)
+    imp["orig"]["title"] = "cambiado fuera"
+    fresh = LocalStorage(tmp_path).load_saved()
+    assert storage.load_saved() == fresh == returned
+    assert set(fresh.songs) == {YT, mine.id}
+    assert type(storage.load_saved().songs[mine.id].duration) is float
+
+
+def test_local_cada_lectura_es_un_libro_propio(tmp_path):
+    storage = LocalStorage(tmp_path)
+    returned = _put(storage, _song(YT))
+    returned.songs.clear()
+    storage.load_saved().songs.clear()
+    assert set(storage.load_saved().songs) == {YT}
+
+
+def test_local_un_cambio_que_revienta_a_medias_no_deja_rastro(tmp_path):
+    storage = LocalStorage(tmp_path)
+    _put(storage, _song(YT))
+
+    def change(book):
+        book.upsert(_ia_song())
+        book.remove(YT, now=99.0)
+        raise KeyError("boom")
+
+    with pytest.raises(KeyError):
+        storage.save_saved(change)
+    assert storage.load_saved() == LocalStorage(tmp_path).load_saved()
+    assert [s.id for s in storage.load_saved().live()] == [YT]
+
+
+def test_local_si_la_escritura_falla_la_memoria_sigue_como_el_disco(
+        tmp_path, monkeypatch):
+    storage = LocalStorage(tmp_path)
+    _put(storage, _song(YT))
+
+    def full_disk(*_args):
+        raise OSError("disco lleno")
+
+    with monkeypatch.context() as m:
+        m.setattr(os, "replace", full_disk)
+        with pytest.raises(OSError):
+            _put(storage, _ia_song())
+    assert set(storage.load_saved().songs) == {YT}
+    assert list((tmp_path / ".spitifo").glob(".saved-*")) == []
+
+
+def test_local_cacheado_y_despues_ilegible_no_se_pisa(tmp_path, monkeypatch):
+    storage = LocalStorage(tmp_path)
+    _put(storage, _song(YT))
+    path = tmp_path / ".spitifo" / "library.json"
+    good = path.read_bytes()
+    real = Path.read_bytes
+
+    def denied(self):
+        if self == path:
+            raise PermissionError("no")
+        return real(self)
+
+    with monkeypatch.context() as m:
+        m.setattr(Path, "read_bytes", denied)
+        assert storage.load_saved().songs == {}
+        with pytest.raises(RuntimeError):
+            _put(storage, _ia_song())
+    assert path.read_bytes() == good
+    path.write_bytes(b"{roto")
+    assert storage.load_saved().songs == {}
+    with pytest.raises(RuntimeError):
+        _put(storage, _ia_song())
+    assert path.read_bytes() == b"{roto"
+
+
+def test_local_una_lectura_durante_un_guardado_no_ve_la_mitad(tmp_path):
+    storage = LocalStorage(tmp_path)
+    _put(storage, _song(YT))
+    seen: list[set] = []
+    reader = threading.Thread(
+        target=lambda: seen.append(set(storage.load_saved().songs)))
+    waited = []
+
+    def change(book):
+        book.upsert(_ia_song())
+        reader.start()
+        reader.join(timeout=0.2)
+        waited.append(reader.is_alive())
+        book.upsert(_song("yt:aaaaaaaaaaa", source_id="aaaaaaaaaaa"))
+
+    storage.save_saved(change)
+    reader.join(timeout=5)
+    assert waited == [True]
+    assert seen == [{YT, IA, "yt:aaaaaaaaaaa"}]

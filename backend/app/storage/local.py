@@ -152,6 +152,9 @@ class LocalStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         # Lectura-modificacion-escritura de canciones guardadas, igual que de
         # playlists: dos requests a la vez no pueden perder el cambio de la otra.
         self._saved_lock = threading.Lock()
+        # (huella del archivo, libro parseado): parsear miles de guardadas en
+        # cada lectura y en cada «me gusta» cuesta cientos de ms. Bajo el lock.
+        self._saved_cache: tuple[bytes, SavedBook] | None = None
         # Lectura-modificacion-escritura del registro de imagenes, igual que
         # saved: dos requests a la vez no pueden perder el cambio de la otra.
         self._art_lock = threading.Lock()
@@ -732,6 +735,11 @@ class LocalStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         Igual que playlists: un archivo ausente es un libro vacio (normal); uno
         que no se puede leer o parsear se devuelve vacio pero marcado ilegible
         para NO sobreescribirlo con una copia casi vacia.
+
+        El archivo se lee siempre; solo se ahorra el parseo si sus bytes son
+        los mismos, asi un cambio hecho por fuera se ve aunque conserve fecha y
+        tamano. Quien lo pide recibe su propio `dict` de canciones; los `itunes`
+        e `imp` de cada una son los de la cache y se copian antes de cambiarlos.
         """
         path = self._saved_path()
         try:
@@ -741,11 +749,14 @@ class LocalStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         except OSError as exc:
             log.warning("canciones guardadas ilegibles %s: %s", path, exc)
             return SavedBook(), True
-        try:
-            return SavedBook.from_bytes(data), False
-        except SavedFormatError as exc:
-            log.warning("canciones guardadas ilegibles %s: %s", path, exc)
-            return SavedBook(), True
+        digest = hashlib.sha1(data).digest()
+        if self._saved_cache is None or self._saved_cache[0] != digest:
+            try:
+                self._saved_cache = (digest, SavedBook.from_bytes(data))
+            except SavedFormatError as exc:
+                log.warning("canciones guardadas ilegibles %s: %s", path, exc)
+                return SavedBook(), True
+        return self._saved_cache[1].copy(), False
 
     def load_saved(self) -> SavedBook:
         with self._saved_lock:
@@ -766,11 +777,17 @@ class LocalStorage(ListensStorageMixin, ArtistInfoStorageMixin,
             if unreadable:
                 raise RuntimeError(
                     f"no se pudieron leer {SAVED_FILE}: no se sobrescribe")
+            known = self._saved_cache[1].songs if self._saved_cache else {}
             change(book)
-            self._write_saved(book)
-            return book
+            data = book.to_bytes()
+            self._write_saved(data)
+            # Solo tras escribir: si algo falla antes, la cache sigue siendo lo
+            # que hay en disco.
+            stored = book.as_reloaded(known)
+            self._saved_cache = (hashlib.sha1(data).digest(), stored)
+            return stored.copy()
 
-    def _write_saved(self, book: SavedBook) -> None:
+    def _write_saved(self, data: bytes) -> None:
         """Temporal en la misma carpeta + `os.replace`: nunca queda a medias."""
         path = self._saved_path()
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -778,7 +795,7 @@ class LocalStorage(ListensStorageMixin, ArtistInfoStorageMixin,
                                    suffix=".tmp")
         try:
             with os.fdopen(fd, "wb") as f:
-                f.write(book.to_bytes())
+                f.write(data)
             os.replace(tmp, path)
         except BaseException:
             try:
