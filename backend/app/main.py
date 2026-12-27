@@ -3327,17 +3327,29 @@ async def library(request: Request):
         FIRST_LIBRARY_SERVED.set()
 
 
+#: Lo mas que un reintento espera a la carga que corre detras de la copia.
+LIBRARY_LAUNCH_WAIT_S = 10.0
+
+
 async def _launch_library(app: Starlette, storage,
                           compact: bool) -> tuple[bytes, str] | None:
     """La biblioteca de la sesion anterior de `storage`, si la puede servir
     (ver cloud/launch_copy.py). Deja cargando el indice por detras, de a una
-    vez: el reintento de la UI ya lo encuentra, o lanza otra si no hubo red."""
+    vez. El reintento de la UI, que ya tiene la copia a la vista, espera a esa
+    carga (como espera la firma en el disco local): sin eso lo nuevo llegaba
+    con el salto del reintento, no al terminar. Sin red lanza otra."""
     read = getattr(storage, "launch_library", None)
     if read is None:
         return None
+    previa = getattr(app.state, "library_launch", None)
+    en_marcha = (previa is not None and previa[0] is storage
+                 and not previa[1].done())
+    if en_marcha:
+        await asyncio.wait([previa[1]], timeout=LIBRARY_LAUNCH_WAIT_S)
     copia = await asyncio.to_thread(read, compact)
     if copia is None:
         return None
+    # Una sola carga: otro pedido pudo lanzarla mientras se leia la copia.
     previa = getattr(app.state, "library_launch", None)
     if previa is None or previa[0] is not storage or previa[1].done():
         tarea = asyncio.create_task(_load_after_launch_copy(storage))

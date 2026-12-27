@@ -96,6 +96,8 @@ class World:
 @pytest.fixture
 def world(tmp_path, monkeypatch):
     monkeypatch.setattr(silence, "BACKFILL_DELAY_S", 0.0)
+    # Con la red parada a proposito, el reintento no tiene por que esperar 10 s.
+    monkeypatch.setattr(main, "LIBRARY_LAUNCH_WAIT_S", 0.2)
     return World(tmp_path)
 
 
@@ -325,3 +327,146 @@ def test_tocar_una_cancion_que_ya_no_esta_espera_y_da_404(world):
         finally:
             release.set()
         assert play.result().status_code == 404
+
+
+def test_el_reintento_espera_a_la_carga_y_trae_lo_nuevo(world, monkeypatch):
+    """Sin esperar, lo nuevo llegaba con el salto del reintento de la UI."""
+    world.first_session(A)
+    world.put(world.adapter("other"), B)
+    monkeypatch.setattr(main, "LIBRARY_LAUNCH_WAIT_S", 8.0)
+    release = world.block_network()
+    with world.app() as client:
+        assert keys_of(client.get("/api/library")) == [A]
+        retry = Call(lambda: client.get("/api/library"))
+        try:
+            assert not retry.returned(0.3)
+        finally:
+            release.set()
+        response = retry.result()
+        assert keys_of(response) == [A, B] and PENDING not in response.headers
+
+
+# ------------------------------------------------------- las cuentas no se mezclan
+def test_otra_cuenta_nunca_ve_la_biblioteca_anterior(world):
+    """Dos cuentas, mismo nombre de carpeta y misma carpeta de datos."""
+    world.first_session(A)
+    world.fake = FakeDrive(id_prefix="otra")
+    new_account_epoch()  # lo que hace desconectar o iniciar sesion
+    world.put(world.adapter("cuenta-b"), B)
+    release = world.block_network()
+    with world.app() as client:
+        first = Call(lambda: client.get("/api/library"))
+        try:
+            assert not first.returned(0.3), "contesto sin la red de la cuenta B"
+        finally:
+            release.set()
+        assert keys_of(first.result()) == [B]
+
+
+def test_un_cambio_de_cuenta_a_mitad_de_la_carga_no_guarda_nada(world):
+    world.first_session(A)
+    world.copy.unlink()
+    storage = world.adapter()
+    stamp = storage.launch_stamp()
+    storage.list()
+    new_account_epoch()
+    storage.keep_launch_library(stamp, False, b"{}", 'W/"x"', False)
+    assert not world.copy.exists()
+
+
+def test_iniciar_sesion_desde_la_consola_cambia_la_marca(tmp_path, monkeypatch):
+    from backend.app.cloud import connect
+    from backend.app.cloud.tokens import account_mark
+
+    class Receiver:
+        redirect_uri = "http://127.0.0.1:1"
+
+        def __init__(self, _host):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return False
+
+        def wait(self, _state, timeout):
+            return "code"
+
+    class Store:
+        def load(self, _name):
+            return None
+
+        def save(self, _name, _tokens):
+            pass
+
+    monkeypatch.setattr(connect, "LoopbackReceiver", Receiver)
+    monkeypatch.setattr(connect, "authorize_url", lambda *a: "url")
+    monkeypatch.setattr(connect, "exchange_code", lambda *a: object())
+    before = account_mark()
+    provider = type("P", (), {"redirect_host": "127.0.0.1"})()
+    connect.sign_in(provider, Store(), "google", browser=lambda url: None,
+                    out=lambda line: None)
+    assert account_mark() != before
+
+
+# ------------------------------- ninguna escritura parte de la copia ni la pisa
+def test_servir_la_copia_no_llena_el_indice(world):
+    world.first_session(A)
+    release = world.block_network()
+    with world.app() as client:
+        try:
+            assert keys_of(client.get("/api/library")) == [A]
+            assert world.storage._index is None
+            assert world.storage._own.entries == {}
+        finally:
+            release.set()
+
+
+def test_una_subida_antes_de_cargar_espera_y_no_pisa_nada(world):
+    world.first_session(A)
+    other = world.adapter("other")
+    other.list()
+    other.delete(A)
+    world.put(other, B)
+    release = world.block_network()
+    with world.app() as client:
+        assert keys_of(client.get("/api/library")) == [A]
+        upload = Call(lambda: world.put(world.storage, "C/tres.mp3") or True)
+        try:
+            assert not upload.returned(0.3), "subio sin el indice de la nube"
+        finally:
+            release.set()
+        assert upload.result()
+    # Ni revive lo que el otro borro ni se lleva lo que anadio.
+    assert [f.key for f in world.adapter("third").list()] == [B, "C/tres.mp3"]
+
+
+def test_una_copia_vieja_no_llega_a_la_nube(world):
+    """Aunque el borrado de la copia fallara y quedara una antigua, lo que se
+    escribe parte del indice de la nube, tambien del propio."""
+    world.first_session(A)
+    old = world.copy.read_bytes()
+    world.put(world.adapter(), B)  # este dispositivo, despues de la copia
+    world.put(world.adapter("other"), "C/tres.mp3")
+    world.copy.write_bytes(old)
+    with world.app() as client:
+        assert keys_of(client.get("/api/library")) == [A]
+        assert client.post("/api/library/delete",
+                           json={"keys": [A]}).status_code == 200
+        assert keys_of(client.get("/api/library")) == [B, "C/tres.mp3"]
+    assert [f.key for f in world.adapter("third").list()] == [B, "C/tres.mp3"]
+
+
+def test_borrar_sin_red_falla_y_no_pierde_nada(world):
+    world.first_session(A, B)
+    world.offline()
+    with world.app() as client:
+        assert keys_of(client.get("/api/library")) == [A, B]
+        assert client.post("/api/library/delete",
+                           json={"keys": [B]}).status_code == 502
+        world.fake.fail_with = None
+        client.get("/api/library")
+        wait_load(client)
+        assert keys_of(client.get("/api/library")) == [A, B]
+    assert [f.key for f in world.adapter("third").list()] == [A, B]
