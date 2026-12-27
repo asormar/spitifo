@@ -455,3 +455,28 @@ def test_matar_el_proceso_antes_de_subir_no_resucita_el_tema(tmp_path):
     assert _keys(arranque) == []
     arranque.compact_index_journal()
     assert _vivas(_subido(nube)) == []
+
+
+# ------------------------------------------------------- tras una racha de fallos
+@pytest.mark.parametrize("papelera", [True, False], ids=["responde", "falla"])
+def test_solo_un_borrado_hecho_corta_la_espera_de_un_fallo_anterior(
+        fake, reloj, tmp_path, monkeypatch, papelera):
+    """La papelera respondio: hay red, la subida no espera la racha anterior."""
+    storage, key, _sides = _con_un_tema(fake, reloj, tmp_path)
+    if not papelera:
+        def sin_papelera(_remote_id):
+            raise httpx.ConnectError("sin red")
+
+        storage._trash = sin_papelera
+    avisos: list[bool] = []
+    monkeypatch.setattr(main.downloads, "compact_when_due",
+                        lambda **kw: avisos.append(kw.get("reset", False)))
+    set_storage(storage)
+    try:
+        with TestClient(create_app()) as c:
+            avisos.clear()
+            r = c.post("/api/library/delete", json={"keys": [key]})
+            assert r.status_code == 200
+            assert avisos[-1:] == [papelera]
+    finally:
+        set_storage(None)
