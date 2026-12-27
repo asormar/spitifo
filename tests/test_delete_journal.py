@@ -5,8 +5,12 @@ despues. Todo OFFLINE (Drive falso).
 """
 from __future__ import annotations
 
+import pickle
+import subprocess
+import sys
 import threading
 import time
+from pathlib import Path
 
 import httpx
 import pytest
@@ -17,6 +21,7 @@ from backend.app.cloud.index_journal import IndexJournal
 from backend.app.cloud.library_index import LibraryIndex
 from backend.app.main import create_app
 from backend.app.storage import set_storage
+from fake_drive import FakeDrive
 from test_index_journal_reload import (INDEX_TTL, _keys, _put, _Reloj,  # noqa: F401
                                        _storage, _subido, _vivas, fake, reloj)
 from test_journal_accounts import Token, _bajar, cuentas  # noqa: F401
@@ -301,3 +306,152 @@ def test_en_una_tanda_de_descarga_sube_al_cerrarla_como_antes(
 
     assert len(subidas) == 1
     assert _vivas(_subido(fake)) == []
+
+
+# ------------------------------------------- otro dispositivo escribe el indice
+@pytest.mark.parametrize("reloj_de_b", [-500.0, 0.0, 500.0],
+                         ids=["atrasado", "igual", "adelantado"])
+@pytest.mark.parametrize("duenio", ["A", "B"])
+def test_otro_dispositivo_que_escribe_antes_de_la_subida_no_lo_revive(
+        fake, reloj, tmp_path, duenio, reloj_de_b):
+    """B escribe su indice entre el borrado de A y su subida, sin saber nada
+    del borrado. Aunque la cancion sea de B (y su reloj vaya por delante),
+    no vuelve."""
+    reloj_b = _Reloj()
+    reloj_b.now = reloj.now + reloj_de_b
+    a = _storage(fake, tmp_path, reloj, "A")
+    b = _storage(fake, tmp_path, reloj_b, "B")
+    key, sides = _tema(a if duenio == "A" else b, tmp_path, "x")
+    reloj.now = max(reloj.now, reloj_b.now) + 1
+    assert key in _keys(a)
+
+    a.delete_files([key], sides, journal=True)
+    reloj_b.now += 10
+    _put(b, tmp_path, "B/otra.mp3", journal=False)  # B re-sube su indice
+    reloj.now += INDEX_TTL + 1
+    assert _keys(a) == ["B/otra.mp3"]
+
+    a.compact_index_journal()
+    reloj_b.now += 10
+    _put(b, tmp_path, "B/mas.mp3", journal=False)  # y otra vez despues
+    for quien in (a, b, _storage(fake, tmp_path, reloj, "A"),
+                  _storage(fake, tmp_path, reloj, "C")):
+        reloj.now += INDEX_TTL + 1
+        reloj_b.now += INDEX_TTL + 1
+        assert _keys(quien) == ["B/mas.mp3", "B/otra.mp3"]
+
+
+# ------------------------------------------------------ el journal, dos veces
+def test_repetir_el_journal_dos_veces_no_revive_nada(fake, reloj, tmp_path):
+    """Dos arranques sin red y, despues, un corte entre subir el indice y
+    vaciar el journal: las mismas lineas se vuelven a aplicar."""
+    storage, key, sides = _con_un_tema(fake, reloj, tmp_path)
+    storage.delete_files([key], sides, journal=True)
+    lineas = storage._journal.path.read_bytes()
+    for _ in range(2):
+        arranque = _storage(fake, tmp_path, reloj)
+        _sin_red(arranque)
+        assert _keys(arranque) == []
+        with pytest.raises(httpx.ConnectError):
+            arranque.compact_index_journal()
+
+    for _ in range(2):
+        arranque = _storage(fake, tmp_path, reloj)
+        arranque.compact_index_journal()
+        assert _keys(arranque) == [] and _vivas(_subido(fake)) == []
+        arranque._journal.path.write_bytes(lineas)
+
+
+def test_una_lapida_repetida_no_borra_la_copia_bajada_despues(
+        fake, reloj, tmp_path):
+    storage, key, sides = _con_un_tema(fake, reloj, tmp_path)
+    storage.delete_files([key], sides, journal=True)
+    lineas = storage._journal.path.read_bytes()
+    storage.compact_index_journal()
+    reloj.now += 1
+    _put(storage, tmp_path, key, b"otra version", journal=False)
+    storage._journal.path.write_bytes(lineas)
+
+    reiniciado = _storage(fake, tmp_path, reloj)
+    assert _keys(reiniciado) == [key]
+    reiniciado.compact_index_journal()
+    assert _vivas(_subido(fake)) == [key]
+
+
+# ------------------------------------------- lectura sin candado (play de cache)
+def test_lo_borrado_no_se_sirve_mientras_hay_una_relectura(
+        fake, reloj, tmp_path):
+    """`stat` lee la vista sin candado: la publicada tras borrar ya no lo da,
+    tampoco con una relectura de la nube (vieja) a medias."""
+    storage, key, sides = _con_un_tema(fake, reloj, tmp_path)
+    otro, _ = _tema(storage, tmp_path, "queda")
+    storage.delete_files([key], sides, journal=True)
+    leyendo, seguir = threading.Event(), threading.Event()
+    original = storage._read_many
+
+    def lenta(files):
+        blobs = original(files)
+        leyendo.set()
+        assert seguir.wait(10)
+        return blobs
+
+    storage._read_many = lenta
+    hilo = threading.Thread(target=storage._load_index,
+                            kwargs={"force": True})
+    hilo.start()
+    try:
+        assert leyendo.wait(10)
+        assert storage.stat(otro).size  # sin esperar la relectura
+        resultado: list[object] = []
+
+        def pedir():
+            try:
+                resultado.append(storage.stat(key))
+            except FileNotFoundError:
+                resultado.append("no esta")
+
+        lector = threading.Thread(target=pedir)
+        lector.start()
+        lector.join(0.3)
+        assert resultado in ([], ["no esta"])
+    finally:
+        seguir.set()
+    hilo.join(10)
+    lector.join(10)
+    assert resultado == ["no esta"]
+
+
+# ------------------------------------------------------- el proceso muere de golpe
+_HIJO = """
+import os, pickle, sys
+from pathlib import Path
+sys.path[:0] = [sys.argv[1], sys.argv[2]]
+from test_delete_journal import _con_un_tema, _Reloj, FakeDrive
+
+tmp = Path(sys.argv[3])
+fake, reloj = FakeDrive(), _Reloj()
+storage, key, sides = _con_un_tema(fake, reloj, tmp)
+assert storage.delete_files([key], sides, journal=True) == {}
+(tmp / "nube.pickle").write_bytes(
+    pickle.dumps((fake.files, fake._next_id, reloj.now, key)))
+os._exit(7)  # sin apagado, sin `flush_all`, sin cerrar nada
+"""
+
+
+def test_matar_el_proceso_antes_de_subir_no_resucita_el_tema(tmp_path):
+    pruebas = Path(__file__).parent
+    hijo = subprocess.run(
+        [sys.executable, "-c", _HIJO, str(pruebas.parent), str(pruebas),
+         str(tmp_path)], capture_output=True, text=True, timeout=60)
+    assert hijo.returncode == 7, hijo.stderr
+
+    nube, reloj = FakeDrive(), _Reloj()
+    nube.files, nube._next_id, reloj.now, key = pickle.loads(
+        (tmp_path / "nube.pickle").read_bytes())
+    assert key in _vivas(_subido(nube))  # la subida no llego a ocurrir
+
+    arranque = _storage(nube, tmp_path, reloj)
+    assert arranque.journal_due(leftover=True)
+    assert _keys(arranque) == []
+    arranque.compact_index_journal()
+    assert _vivas(_subido(nube)) == []
