@@ -37,7 +37,8 @@ class Servidor:
         self._cerrada = threading.Event()
         self._sock = socket.create_server(("127.0.0.1", 0))
         self.url = f"http://127.0.0.1:{self._sock.getsockname()[1]}/x"
-        threading.Thread(target=self._aceptar, daemon=True).start()
+        self._hilo = threading.Thread(target=self._aceptar, daemon=True)
+        self._hilo.start()
 
     def _aceptar(self) -> None:
         while True:
@@ -84,7 +85,14 @@ class Servidor:
 
     def close(self) -> None:
         self._cerrada.set()
+        # En Linux, `close` solo deja que el `accept` en espera admita una
+        # conexion mas; `shutdown` lo despierta. En Windows no hace falta y falla.
+        try:
+            self._sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
         self._sock.close()
+        self._hilo.join(5)
         for conn in self._abiertas:
             # `close` solo no corta mientras `makefile` la tenga abierta.
             try:
