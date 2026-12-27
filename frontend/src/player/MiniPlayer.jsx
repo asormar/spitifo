@@ -5,6 +5,7 @@ import { Icon } from "../shared/icons.jsx";
 import { DockArt, PlayButton } from "./controls.jsx";
 import { engine } from "./engine.js";
 import { useEngine, useEngineTime } from "./useEngine.js";
+import Fill from "./Fill.jsx";
 import useDock from "./useDock.js";
 
 /* El texto de streaming no se carga hasta que suena una pista de ese tipo: no
@@ -47,7 +48,7 @@ function MiniProgress({ duration, label }) {
       data-empty={duration ? undefined : ""}
     >
       <span className="scrub__rail">
-        <span className="scrub__fill" style={{ transform: `scaleX(${pct})` }} />
+        <Fill time={time} duration={duration} />
       </span>
     </div>
   );

@@ -96,6 +96,7 @@
    relleno se mueve con scaleX (nunca con width) y el tirador con `translate`.
    Mientras se arrastra no hay transicion: el dedo manda. */
 .scrub {
+  container-type: inline-size; /* cqw del tirador */
   position: relative;
   display: flex;
   flex: 1;
@@ -143,13 +144,13 @@
   border-radius: inherit;
   background: var(--sound);
   transform-origin: left center;
-  transition: transform var(--t-enter) var(--ease-linear), background-color var(--t-enter) var(--ease);
+  /* El movimiento lo pone Fill.jsx. */
+  transition: background-color var(--t-enter) var(--ease);
 }
 
-/* Scrub.jsx solo escribe --knob-x (el `pointermove` manda, sin pasar por
-   React): la escala la decide esta hoja, compuesta en el mismo `transform`
-   con var(), asi is-drag y el foco siguen funcionando sin que el JS tenga que
-   conocerlos. */
+/* Fill.jsx solo mueve `translate` (el `pointermove` manda, sin pasar por
+   React): la escala la decide esta hoja en `transform`, asi is-drag y el foco
+   siguen funcionando sin que el JS tenga que conocerlos. */
 .scrub__knob {
   position: absolute;
   top: 50%;
@@ -162,7 +163,7 @@
   background: var(--sound);
   box-shadow: var(--player-knob-shadow);
   opacity: 0;
-  transform: translateX(var(--knob-x, 0)) scale(var(--knob-scale, 0.6));
+  transform: scale(var(--knob-scale, 0.6));
   pointer-events: none;
   transition: opacity var(--t-quick) var(--ease), transform var(--t-quick) var(--ease);
 }

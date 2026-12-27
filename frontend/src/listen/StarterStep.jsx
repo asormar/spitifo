@@ -5,6 +5,7 @@ import { clock } from "../shared/format.js";
 import { STARTER_GENRE } from "../shared/starters.js";
 import { engine } from "../player/engine.js";
 import { useEngine, useEngineTime } from "../player/useEngine.js";
+import Fill from "../player/Fill.jsx";
 import { useListen } from "./ListenProvider.jsx";
 import "../shared/pinkPlay.css";
 import "./sampleCard.css";
@@ -97,7 +98,7 @@ export default function StarterStep() {
       {on && (
         <div className="scrub__rail smp-prog" role="progressbar" aria-label="Progreso del avance"
           aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct * 100)}>
-          <span className="scrub__fill" style={{ transform: `scaleX(${pct})` }} />
+          <Fill time={time} duration={duration} />
         </div>
       )}
       <ul className="mixes smp-q" role="list">

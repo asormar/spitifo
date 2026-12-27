@@ -3,7 +3,8 @@ import { cx, clamp } from "../shared/ui.jsx";
 import { clock } from "../shared/format.js";
 import { engine } from "./engine.js";
 import { useEngineTime } from "./useEngine.js";
-import { knobOffset, minuteOf, pctFromPointer } from "./scrubMath.js";
+import { glide, useRunning } from "./Fill.jsx";
+import { minuteOf, pctFromPointer } from "./scrubMath.js";
 import { HAPTIC, haptic } from "../shared/haptics.js";
 import { lostCapture } from "../shared/gestures.js";
 
@@ -28,8 +29,15 @@ import { lostCapture } from "../shared/gestures.js";
    arrastre a medias no pasa a la cancion siguiente.
    ------------------------------------------------------------------------- */
 
+/* Cambia una vez por segundo: reescribir lo mismo en cada aviso del reloj
+   obliga a medir el texto otra vez. */
+const write = (node, text) => {
+  if (node && node.textContent !== text) node.textContent = text;
+};
+
 export default function Scrub({ duration, label, children }) {
   const time = useEngineTime((s) => s.time);
+  const running = useRunning();
   const railRef = useRef(null);
   const fillRef = useRef(null);
   const knobRef = useRef(null);
@@ -52,12 +60,9 @@ export default function Scrub({ duration, label, children }) {
     } else {
       minuteRef.current = null;
     }
-    if (fillRef.current) fillRef.current.style.transform = `scaleX(${pct})`;
-    if (knobRef.current) {
-      const w = railRef.current?.clientWidth || 0;
-      /* --knob-x compone con la escala que decide player.css (reposo, foco,
-         is-drag): un `style.transform` directo la pisaria por completo. */
-      knobRef.current.style.setProperty("--knob-x", `${knobOffset(pct, w)}px`);
+    if (railRef.current) {
+      glide(fillRef.current, shown, duration, running, dragging);
+      glide(knobRef.current, shown, duration, running, dragging, true);
     }
     if (sliderRef.current) {
       sliderRef.current.setAttribute("aria-valuenow", String(Math.round(pct * 100)));
@@ -67,10 +72,8 @@ export default function Scrub({ duration, label, children }) {
       );
       sliderRef.current.classList.toggle("is-drag", Boolean(dragging));
     }
-    if (elapsedRef.current) elapsedRef.current.textContent = clock(shown);
-    if (remainingRef.current) {
-      remainingRef.current.textContent = duration ? `-${clock(duration - shown)}` : "--:--";
-    }
+    write(elapsedRef.current, clock(shown));
+    write(remainingRef.current, duration ? `-${clock(duration - shown)}` : "--:--");
   };
 
   /* Sigue el reloj del motor mientras no se arrastra: el `timeupdate` nativo
@@ -78,7 +81,7 @@ export default function Scrub({ duration, label, children }) {
   useEffect(() => {
     if (dragRef.current === null) paint(disabled ? 0 : clamp(time / duration, 0, 1), false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [time, duration, disabled]);
+  }, [time, duration, disabled, running]);
 
   const pctAt = (e) => {
     const r = railRef.current.getBoundingClientRect();
