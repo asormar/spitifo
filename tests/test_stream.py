@@ -17,7 +17,7 @@ import httpx
 import pytest
 from starlette.testclient import TestClient
 
-from backend.app import stream, ytdlp_source
+from backend.app import sources, stream, ytdlp_source
 from backend.app.main import create_app
 
 URL = "https://www.youtube.com/watch?v=abcdefghijk"
@@ -1201,6 +1201,7 @@ def test_si_el_cliente_se_va_durante_el_corte_se_deja_de_insistir(
     """Saltar de cancion o cerrar durante el corte no deja reintentos sueltos."""
     monkeypatch.setenv("YTDLP_ENABLED", "1")
     monkeypatch.setattr(stream, "RETRY_BACKOFF_S", (0.02,))
+    sources._register_ytdlp()  # sin lifespan nadie registra la fuente
     sembrar()
     pedidos, enviados = [], []
 
