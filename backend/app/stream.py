@@ -23,6 +23,7 @@ import asyncio
 import logging
 import queue
 import re
+import socket
 import threading
 import time
 from contextlib import contextmanager
@@ -32,7 +33,7 @@ from urllib.parse import parse_qs, urlparse
 
 import httpx
 
-from . import stream_direct, tls
+from . import stream_direct, stream_heads, tls
 from .config import USER_AGENT
 from .executors import run_ytdlp
 
@@ -685,6 +686,8 @@ def clear() -> None:
         _pending.clear()
         _refreshing.clear()
         _bytes.clear()
+    _changed.clear()
+    stream_heads.wipe()
     _rejected.clear()
     _client = None
     _visitor_stale = None
@@ -949,18 +952,36 @@ BYTES_BUDGET = 48 * 1024 * 1024
 HEAD_BYTES = 256 * 1024
 #: Trozos con que se sirve lo que ya esta en memoria.
 SERVE_PIECE = 64 * 1024
+#: Tope por pista en memoria (~14 min de opus): una mezcla de una hora se
+#: quedaba con todo el presupuesto, porque la que suena nunca se desaloja, y
+#: echaba a las demas. Pasado el tope, el resto se pide otra vez a la red.
+ENTRY_MAX = 16 * 1024 * 1024
 
 
 class Bytes:
     """El prefijo bajado de una pista. `total` es su tamano entero."""
 
-    __slots__ = ("data", "total", "ext", "mime")
+    __slots__ = ("data", "total", "ext", "mime", "key", "itag", "lmt",
+                 "from_disk", "verified", "confirmed", "played", "saved")
 
-    def __init__(self, total: int | None, ext: str, mime: str) -> None:
+    def __init__(self, total: int | None, ext: str, mime: str, *,
+                 key: str | None = None, itag: str | None = None,
+                 lmt: str | None = None) -> None:
         self.data = bytearray()
         self.total = total
         self.ext = ext
         self.mime = mime
+        self.key = key
+        self.itag = itag
+        self.lmt = lmt
+        #: Cargada de disco en otra sesion, y si ya se comparo con lo que
+        #: resuelve esta.
+        self.from_disk = False
+        self.verified = True
+        #: googlevideo confirmo `total`; la toco el reproductor; ya en disco.
+        self.confirmed = False
+        self.played = False
+        self.saved = False
 
     @property
     def have(self) -> int:
@@ -976,35 +997,126 @@ class Bytes:
             return
         if self.total is not None:
             piece = piece[:max(0, self.total - pos)]
-        self.data += piece
+        self.data += piece[:max(0, ENTRY_MAX - pos)]
+        self.keep()
+
+    def keep(self) -> None:
+        """Deja la cabeza en disco, una vez y solo de lo que se reprodujo."""
+        if (self.saved or not (self.played and self.confirmed and self.key)
+                or not (self.have >= HEAD_BYTES or self.complete)):
+            return
+        self.saved = True
+        stream_heads.save(self.key, {
+            "total": self.total, "ext": self.ext, "mime": self.mime,
+            "itag": self.itag, "lmt": self.lmt}, bytes(self.data[:HEAD_BYTES]))
 
     def matches(self, info: StreamInfo) -> bool:
         """El mismo archivo: otro formato (otra calidad, el camino completo
         eligiendo distinto) no puede continuar estos bytes."""
-        return info.ext == self.ext and (
-            self.total is None or info.filesize is None or info.filesize == self.total)
+        itag, lmt = file_id(info.url)
+        return (info.ext == self.ext
+                and (self.total is None or info.filesize is None
+                     or info.filesize == self.total)
+                and not (self.itag and itag and itag != self.itag)
+                and not (self.lmt and lmt and lmt != self.lmt))
+
+
+def file_id(url: str) -> tuple[str | None, str | None]:
+    """`itag` y `lmt` del URL de formato: que archivo es, sin nada firmado."""
+    query = parse_qs(urlparse(url or "").query)
+    return query.get("itag", [None])[0], query.get("lmt", [None])[0]
+
+
+def has_route() -> bool:
+    """False sin red (modo avion): conectar un UDP no manda nada, solo pregunta
+    al sistema si hay por donde salir."""
+    for family, address in ((socket.AF_INET, "8.8.8.8"),
+                            (socket.AF_INET6, "2001:4860:4860::8888")):
+        try:
+            with socket.socket(family, socket.SOCK_DGRAM) as s:
+                s.connect((address, 53))
+            return True
+        except OSError:
+            continue
+    return False
 
 
 _bytes: dict[str, Bytes] = {}
+#: Claves cuyo archivo cambio con una respuesta a medias: el navegador tiene
+#: bytes del viejo y solo se le vuelve a servir desde el byte 0.
+_changed: set[str] = set()
 
 
-def cached_bytes(key: str) -> Bytes | None:
-    """La entrada de la clave, si hay algo bajado; la marca como reciente."""
+def changed(key: str) -> bool:
+    return key in _changed
+
+
+def mark_changed(key: str) -> None:
+    log.warning("stream: el archivo de %s cambio, se empieza de nuevo", key)
+    drop_bytes(key)
+    _changed.add(key)
+
+
+def forget_change(key: str) -> None:
+    _changed.discard(key)
+
+
+def _from_disk(key: str) -> Bytes | None:
+    found = stream_heads.load(key)
+    if found is None:
+        return None
+    meta, data = found
+    entry = Bytes(meta["total"], meta["ext"], meta["mime"], key=key,
+                  itag=meta.get("itag"), lmt=meta.get("lmt"))
+    entry.data += data
+    entry.from_disk = entry.confirmed = entry.saved = True
+    entry.verified = False
+    return entry
+
+
+def _recall(key: str) -> Bytes | None:
+    """La entrada de memoria o, si no hay, la de disco."""
     with _lock:
         entry = _bytes.pop(key, None)
         if entry is not None:
             _bytes[key] = entry
-    return entry if entry is not None and entry.have else None
+            return entry
+    entry = _from_disk(key)
+    if entry is not None:
+        with _lock:
+            entry = _bytes.setdefault(key, entry)
+        trim_bytes(entry)
+    return entry
+
+
+def cached_bytes(key: str) -> Bytes | None:
+    """La entrada de la clave, si hay algo bajado; la marca como reciente."""
+    entry = _recall(key)
+    if entry is None or not entry.have:
+        return None
+    # Sin red, una cabeza de otra sesion sonaria unos segundos y se quedaria
+    # esperando: mejor el error inmediato de siempre.
+    if not (entry.verified or entry.complete or has_route()):
+        return None
+    return entry
 
 
 def bytes_entry(key: str, info: StreamInfo) -> Bytes:
     """La entrada donde guardar lo que se baje de `info` (nueva si no casa)."""
+    _recall(key)
     with _lock:
         entry = _bytes.pop(key, None)
-        if entry is None or not entry.matches(info):
-            entry = Bytes(info.filesize, info.ext, info.mime)
-        elif entry.total is None:
-            entry.total = info.filesize
+        if entry is not None and not entry.matches(info):
+            stream_heads.delete(key)
+            entry = None
+        if entry is None:
+            itag, lmt = file_id(info.url)
+            entry = Bytes(info.filesize, info.ext, info.mime,
+                          key=key, itag=itag, lmt=lmt)
+        else:
+            entry.verified = True
+            if entry.total is None:
+                entry.total = info.filesize
         _bytes[key] = entry
     return entry
 
@@ -1012,6 +1124,7 @@ def bytes_entry(key: str, info: StreamInfo) -> Bytes:
 def drop_bytes(key: str) -> None:
     with _lock:
         _bytes.pop(key, None)
+    stream_heads.delete(key)
 
 
 def trim_bytes(keep: Bytes | None = None) -> None:
@@ -1067,8 +1180,13 @@ class Upstream:
         self.resilient = resilient
         self.gone = gone
         self._retry = _Retry()
-        #: El total que dijo googlevideo: si cambia, ya es otro archivo.
-        self._upstream_total: int | None = None
+        #: El total que dijo googlevideo: si cambia, ya es otro archivo. Lo de
+        #: disco ya trae el suyo.
+        self._upstream_total: int | None = (
+            cache.total if cache is not None and cache.from_disk else None)
+        if cache is not None and resilient:
+            cache.played = True
+            cache.keep()
         self._renewed = 0
         self._cm = None
         self._resp = None
@@ -1104,11 +1222,16 @@ class Upstream:
         if (resp.status_code == 200 and self.pos > 0) or (
                 total is not None and self._upstream_total not in (None, total)):
             await cm.__aexit__(None, None, None)
+            if (self.cache is not None and self.cache.from_disk
+                    and total not in (None, self.cache.total)):
+                mark_changed(self.cache.key)
             raise RuntimeError("upstream: el rango o el archivo cambiaron")
         if total is not None:
             self._upstream_total = total
             if self.total is None:
                 self.total = total
+            if self.cache is not None and total == self.cache.total:
+                self.cache.confirmed = True
         self._cm, self._resp = cm, resp
         return resp
 
