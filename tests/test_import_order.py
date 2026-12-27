@@ -284,7 +284,7 @@ def test_itunes_limitando_no_frena_a_las_de_listenbrainz(env, monkeypatch):
 
 def test_itunes_limitando_descansa_mientras_listenbrainz_avanza(env, monkeypatch):
     net, storage = env
-    asked: list[str] = []
+    asked: list[int] = []                       # ventanas de LB ya pedidas
     monkeypatch.setattr(importing, "BACKOFF_FIRST_S", 60.0)
     lookup = net.open
 
@@ -293,7 +293,7 @@ def test_itunes_limitando_descansa_mientras_listenbrainz_avanza(env, monkeypatch
         return await lookup(songs)
 
     async def limited(self, path, params):
-        asked.append(params["term"])
+        asked.append(net.lb_calls)
         raise importing.Busy("503")
     monkeypatch.setattr(importing, "OPEN_LOOKUP", slow_open)
     monkeypatch.setattr(importing.Catalog, "_itunes", limited)
@@ -301,8 +301,12 @@ def test_itunes_limitando_descansa_mientras_listenbrainz_avanza(env, monkeypatch
 
     async def scenario(w):
         await _until(lambda: not _left(storage, "fast"), timeout=5)
+        # Sin nada que hacer en LB, iTunes vuelve a probar: eso si se quiere.
+        await _until(lambda: len(asked) == 4, timeout=5)
     _run(storage, scenario)
-    assert len(asked) == 2                      # una tanda, no una por ventana
+    assert net.lb_calls == 9
+    # Durante la pasada, una sola tanda y no una por ventana.
+    assert [n < 9 for n in asked] == [True, True, False, False]
 
 
 def test_la_que_se_mira_a_mitad_de_tanda_es_la_siguiente(env, monkeypatch):
