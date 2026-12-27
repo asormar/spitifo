@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import dataclass, field, replace
 from urllib.parse import parse_qs, urlparse
 
 from .storage import validate_key
@@ -345,7 +345,9 @@ def _song_from_dict(raw: object) -> SavedSong | None:
 
 def _song_to_dict(song: SavedSong) -> dict:
     """Dict de una cancion. Sin `imp`, los MISMOS bytes que antes de T115."""
-    out = asdict(song)
+    # Copia plana: `asdict` copia en profundidad cada `itunes` e `imp`, y aqui
+    # el dict solo sirve para serializar o para validarlo en otro nuevo.
+    out = dict(song.__dict__)
     if out.get("imp") is None:
         out.pop("imp", None)
     return out
@@ -387,6 +389,25 @@ class SavedBook:
             song = _song_from_dict(raw)
             if song is not None:
                 book.songs[song.id] = song
+        return book
+
+    def copy(self) -> SavedBook:
+        """Otro libro con las mismas canciones (`SavedSong` no se muta)."""
+        return SavedBook(songs=dict(self.songs), version=self.version)
+
+    def as_reloaded(self, known: dict[str, SavedSong]) -> SavedBook:
+        """El libro que daria `from_bytes(self.to_bytes())`, sin repetirlo.
+
+        `known` son canciones que ya salieron de una lectura: las que siguen
+        siendo el mismo objeto se dan por buenas y solo se validan las demas.
+        """
+        book = SavedBook(version=self.version)
+        for sid, song in self.songs.items():
+            if known.get(sid) is not song:
+                song = _song_from_dict(_song_to_dict(song))
+                if song is None:
+                    continue
+            book.songs[song.id] = song
         return book
 
     def upsert(self, song: SavedSong) -> None:
