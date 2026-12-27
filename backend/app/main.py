@@ -3343,6 +3343,53 @@ async def library(request: Request):
         FIRST_LIBRARY_SERVED.set()
 
 
+#: Lo mas que un reintento espera a la carga que corre detras de la copia.
+LIBRARY_LAUNCH_WAIT_S = 10.0
+
+
+async def _launch_library(app: Starlette, storage,
+                          compact: bool) -> tuple[bytes, str] | None:
+    """La biblioteca de la sesion anterior de `storage`, si la puede servir
+    (ver cloud/launch_copy.py). Deja cargando el indice por detras, de a una
+    vez. El reintento de la UI, que ya tiene la copia a la vista, espera a esa
+    carga (como espera la firma en el disco local): sin eso lo nuevo llegaba
+    con el salto del reintento, no al terminar. Sin red lanza otra."""
+    read = getattr(storage, "launch_library", None)
+    if read is None:
+        return None
+    previa = getattr(app.state, "library_launch", None)
+    en_marcha = (previa is not None and previa[0] is storage
+                 and not previa[1].done())
+    if en_marcha:
+        await asyncio.wait([previa[1]], timeout=LIBRARY_LAUNCH_WAIT_S)
+    copia = await asyncio.to_thread(read, compact)
+    if copia is None:
+        return None
+    # Una sola carga: otro pedido pudo lanzarla mientras se leia la copia.
+    previa = getattr(app.state, "library_launch", None)
+    if previa is None or previa[0] is not storage or previa[1].done():
+        tarea = asyncio.create_task(_load_after_launch_copy(storage))
+        app.state.library_launch = (storage, tarea)
+        BG_TASKS.add(tarea)
+        tarea.add_done_callback(BG_TASKS.discard)
+    return copia
+
+
+async def _load_after_launch_copy(storage) -> None:
+    try:
+        await run_storage(storage.load_behind_launch_library)
+    except Exception as exc:
+        log.info("no se pudo cargar la biblioteca por detras: %s", exc)
+        # Sin red se sigue con la copia. Lo demas (hay que reconectar, ...) lo
+        # tiene que ver el usuario: el proximo pedido va por el camino normal.
+        httpx = sys.modules.get("httpx")
+        if not (httpx and (isinstance(exc, httpx.TransportError) or (
+                isinstance(exc, httpx.HTTPStatusError)
+                and (exc.response.status_code == 429
+                     or exc.response.status_code >= 500)))):
+            storage.end_launch_library()
+
+
 async def _library_response(request: Request) -> Response:
     # Con Drive, el adapter se arma en segundo plano desde el lifespan.
     boot = getattr(request.app.state, "storage_boot", None)
@@ -3407,15 +3454,28 @@ async def _library_response(request: Request) -> Response:
     if partial is not None:
         pass  # el cuerpo ya esta armado
     elif vuelta is None:
-        # Drive (u otro storage sin firma barata): se mantiene el camino de
-        # siempre, que ya corre en el pool de storage.
-        files, records, silence_records = await asyncio.gather(
-            run_storage(library_scan, storage), _fileinfo_records(storage),
-            _silence_records(storage))
-        files = with_checks(files, records)
-        files = with_silence(files, silence_records)
-        body, etag = await run_storage(_library_body, storage.describe(),
-                                       files, compact)
+        # Drive (u otro storage sin firma barata). Nada mas abrir, la copia de
+        # la sesion anterior sale sin esperar a la red (marcada como pendiente);
+        # si no la hay, o ya se cargo el indice, el camino de siempre.
+        copia = await _launch_library(request.app, storage, compact)
+        if copia is not None:
+            (body, etag), pending = copia, True
+        else:
+            keep = getattr(storage, "keep_launch_library", None)
+            stamp = (await asyncio.to_thread(storage.launch_stamp)
+                     if keep else None)
+            files, records, silence_records = await asyncio.gather(
+                run_storage(library_scan, storage), _fileinfo_records(storage),
+                _silence_records(storage))
+            files = with_checks(files, records)
+            files = with_silence(files, silence_records)
+            body, etag = await run_storage(_library_body, storage.describe(),
+                                           files, compact)
+            if keep:
+                tarea = asyncio.create_task(asyncio.to_thread(
+                    keep, stamp, compact, body, etag, not files))
+                BG_TASKS.add(tarea)
+                tarea.add_done_callback(BG_TASKS.discard)
     else:
         body, etag = state.body(compact)
 

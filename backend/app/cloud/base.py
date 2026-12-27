@@ -48,6 +48,8 @@ from .index_journal import (adopt, apply_changes, has_journal_lines,
                             journal_path, newer_than, shared_journal)
 from .library_index import IndexEntry, IndexFormatError, LibraryIndex
 from .snapshot import RemoteFile, SmallFileSnapshot
+from . import launch_copy
+from .launch_copy import LaunchCopyMixin
 from .tokens import (AccountChanged, TokenSource, account_epoch,
                      default_data_dir)
 
@@ -476,7 +478,7 @@ def upload_ranges(total: int, chunk: int) -> list[tuple[int, int]]:
 # ------------------------------------------------------------------- adapter
 class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
                    DiscoverStorageMixin, MadeStorageMixin, FileInfoStorageMixin,
-                   SilenceStorageMixin):
+                   SilenceStorageMixin, LaunchCopyMixin):
     """`Storage` sobre una nube. El proveedor concreto implementa los hooks.
 
     Esta clase tiene todo lo que NO depende del proveedor: reintentos, el indice
@@ -582,6 +584,8 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
             self._folders_from_disk = bool(self._folders)
         self._index: LibraryIndex | None = None
         self._index_at = float("-inf")
+        #: La ultima carga no pudo bajar algun indice: faltan canciones.
+        self._index_incomplete = False
         self._own = LibraryIndex()
         self._own_index_id: str | None = None
         # True si el indice PROPIO existe pero no se pudo leer: escribirlo asi
@@ -1070,6 +1074,7 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
             own = LibraryIndex()
             own_id: str | None = None
             own_unreadable = False
+            incomplete = False
             files = [rf for rf in self._list_small(INDEX_PREFIX, fresh=force)
                      if rf.name.startswith(INDEX_PREFIX)]
             blobs = self._read_many(files)
@@ -1080,6 +1085,7 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
                                                LibraryIndex.from_bytes)
                 except (httpx.HTTPError, IndexFormatError) as exc:
                     log.warning("indice ilegible %s: %s", name, exc)
+                    incomplete = incomplete or isinstance(exc, httpx.HTTPError)
                     if name == self._own_name():
                         own_id = remote_id
                         own_unreadable = True
@@ -1119,6 +1125,7 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
                 own = apply_changes(own, cambios)
                 merged = own.merge(merged)
             self._index = merged
+            self._index_incomplete = incomplete
             self._index_at = self._clock()
             self._own_index_id = own_id
             self._own = own
@@ -1307,6 +1314,8 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
             # gruesa) el merge comun le daria la razon al valor viejo que ya
             # estaba en memoria.
             self._index = own.merge(self._index or LibraryIndex())
+            if self._snap is not None:
+                launch_copy.drop(self._snap.directory)
             self._index_at = self._clock()
             batching = self._index_batch_depth > 0
             if journal and pendientes is not None:
