@@ -34,6 +34,7 @@ import threading
 import time
 from collections import OrderedDict, deque
 from dataclasses import replace
+from itertools import islice
 from pathlib import Path
 from typing import Awaitable, Callable
 
@@ -65,6 +66,9 @@ FLUSH_EVERY_N = 2000
 #: Espera creciente cuando falla la red, un catalogo o YouTube: la primera y el tope.
 BACKOFF_FIRST_S = 10.0
 BACKOFF_MAX_S = 300.0
+#: ListenBrainz colgado cuesta la espera entera en cada tanda: tras un corte se
+#: le deja descansar (el doble cada vez, hasta `BACKOFF_MAX_S`).
+LB_BACKOFF_FIRST_S = 30.0
 SRC_BACKOFF_FIRST_S = 15.0
 #: Una cancion que falla por algo que no es de red se deja «sin datos» tras
 #: estos intentos, para que no bloquee a las demas.
@@ -752,6 +756,9 @@ class Catalog:
         self.pools: "OrderedDict[str, list]" = OrderedDict()
         self._loaded = False
         self._dirty = False
+        #: Hasta cuando no se vuelve a preguntar a ListenBrainz (`monotonic`).
+        self.lb_retry_at = 0.0
+        self.lb_backoff = _Backoff(lambda: LB_BACKOFF_FIRST_S)
 
     def _cache_path(self) -> Path:
         return _data_dir() / "catalog-cache.json"
@@ -806,10 +813,11 @@ class Catalog:
         self.load_cache()
         return self._cached(self._key(title, artist)) is not None
 
-    async def prepare(self, songs: list[tuple[str, str, float | None]]) -> None:
+    async def prepare(self, songs: list[tuple[str, str, float | None]]) -> bool:
         """Pregunta a ListenBrainz por muchas `(titulo, artista, duracion)`.
 
-        Si no contesta no pasa nada: queda iTunes. `Offline` sin red.
+        False si no contesta (caido, colgado o limitando): queda iTunes, que
+        ya avisa el mismo si lo que falta es la red.
         """
         self.load_cache()
         todo = {}
@@ -818,13 +826,20 @@ class Catalog:
             if title and artist and key not in self.asked and self._cached(key) is None:
                 todo.setdefault(key, (title, artist, duration))
         rows = list(todo.items())
+        if rows and time.monotonic() < self.lb_retry_at:
+            return False
         for i in range(0, len(rows), OPEN_BATCH):
             part = rows[i:i + OPEN_BATCH]
             try:
                 found = await OPEN_LOOKUP([(a, im.clean_title(t)) for _, (t, a, _) in part])
             except Busy as exc:
                 log.info("ListenBrainz no contesta: %s", exc)
-                return
+                return False
+            except Offline as exc:
+                log.info("ListenBrainz no contesta: %s", exc)
+                self.lb_retry_at = time.monotonic() + self.lb_backoff.next()
+                return False
+            self.lb_backoff.reset()
             for (key, (title, artist, duration)), cand in zip(part, found):
                 state = score(title, artist, duration, cand)[0] if cand else "none"
                 # Sin caratula se mira tambien en iTunes.
@@ -834,6 +849,7 @@ class Catalog:
                     self.asked[key] = cand
                     while len(self.asked) > MAX_CACHE:
                         self.asked.popitem(last=False)
+        return True
 
     async def _itunes(self, path: str, params: dict) -> list[dict]:
         """Filas de iTunes; `[]` es «no hay nada». Si limita o falla, `Busy`: no
@@ -1127,6 +1143,12 @@ class Worker:
         #: Lotes borrados: nada de ellos se vuelve a escribir.
         self._gone: set[str] = set()
         self._fails: dict[str, int] = {}
+        #: Ya preguntadas a ListenBrainz sin respuesta completa: solo iTunes
+        #: puede con ellas y no tapan a las que vienen detras.
+        self._only_itunes: set[str] = set()
+        #: iTunes limita: mientras ListenBrainz tenga trabajo, no se le insiste.
+        self._itunes_at = float("-inf")
+        self._bo_itunes = _Backoff(lambda: BACKOFF_FIRST_S)
         #: Lo que respondio «ocupado» descansa sin frenar a lo demas: hasta
         #: cuando, y cuantas veces fallo mientras el resto salia bien.
         self._later: dict[str, float] = {}
@@ -1181,6 +1203,8 @@ class Worker:
 
     def added(self, batch: str, songs: int, albums: int) -> None:
         self.progress[batch] = {"total": songs, "done": 0, "albums": albums}
+        self._only_itunes.clear()   # reimportar repite ids: se preguntan otra vez
+        self._itunes_at = float("-inf")
         self._more_sources()
         self._bo_data.reset()
         self._bo_src.reset()
@@ -1390,21 +1414,110 @@ class Worker:
         pend.sort(key=lambda s: -s.added_at)
         return out + pend[:limit - len(out)]
 
-    async def _ready(self, book: SavedBook) -> list[SavedSong]:
-        """La siguiente tanda: todas las que ListenBrainz ya resolvio o, si no
-        queda ninguna, unas pocas de las que van a iTunes."""
+    def _take(self, book: SavedBook, skip: set[str]) -> list[SavedSong]:
+        """Todo lo pendiente salvo `skip`: lo que se mira primero y, de lo
+        demas, lo mas nuevo. Cada cual sigue en la cola de prioridad hasta que
+        le toca (`_todo` la vacia)."""
         first = list(self.priority)
-        songs = self._todo(book, OPEN_AHEAD)
-        await self.catalog.prepare([(s.title, s.artist, s.duration) for s in songs])
-        out = [s for s in songs if s.title and self.catalog.known(s.title, s.artist)]
-        out = out or songs[:ITUNES_AT_ONCE]
-        # `_todo` saca de la cola lo que el usuario mira: lo que espera, vuelve.
-        taken = {s.id for s in out}
-        waiting = {s.id for s in songs} - taken
+        pend = self._todo(book, len(book.songs))
+        waiting = {s.id for s in pend}
         for sid in first:
             if sid in waiting:
                 self.priority[sid] = None
-        return out
+        return [s for s in pend if s.id not in skip]
+
+    async def _ask_open(self, pend: list[SavedSong]) -> tuple[list[SavedSong], list[SavedSong], bool]:
+        """Pregunta a ListenBrainz por la siguiente ventana. Devuelve la
+        ventana, las que ya no necesitan pedir nada y si contesto."""
+        window = [s for s in pend if s.id not in self._only_itunes][:OPEN_AHEAD]
+        answered = await self.catalog.prepare(
+            [(s.title, s.artist, s.duration) for s in window])
+        known = [s for s in window if s.title and self.catalog.known(s.title, s.artist)]
+        if answered:
+            done = {s.id for s in known}
+            self._only_itunes.update(s.id for s in window if s.id not in done)
+        return window, known, answered
+
+    async def _ready(self, book: SavedBook) -> tuple[list[SavedSong], list[SavedSong]]:
+        """La siguiente tanda: las que se completan ya (ListenBrainz las
+        resolvio) y unas pocas de las que solo puede completar iTunes."""
+        pend = self._take(book, set())
+        _, known, answered = await self._ask_open(pend)
+        done = {s.id for s in known}
+        slow = [s for s in pend if s.id not in done
+                and (not answered or s.id in self._only_itunes)][:ITUNES_AT_ONCE]
+        if known and time.monotonic() < self._itunes_at:
+            slow = []
+        for sid in done:
+            self.priority.pop(sid, None)
+        return known, slow
+
+    def _watched(self, book: SavedBook, done: set[str]) -> SavedSong | None:
+        """La que se acaba de mirar y solo puede completar iTunes."""
+        mine = _local_batches()
+        for sid in list(self.priority):
+            s = book.songs.get(sid)
+            if sid in self._only_itunes and sid not in done and sid not in self._pending \
+                    and s and not s.deleted and s.imp and s.imp.get("meta") == "pending" \
+                    and s.imp.get("batch") in mine:
+                return s
+        return None
+
+    async def _itunes_turns(self, book: SavedBook, slow: list[SavedSong],
+                            done: set[str]) -> tuple[list[SavedSong], list]:
+        """Las de iTunes, de una en una: en cada turno, antes que la tanda, lo
+        que el usuario haya empezado a mirar. Devuelve cuales y que dio cada una."""
+        queue, songs, results = list(slow), [], []
+        for _ in slow:
+            song = self._watched(book, done) or queue.pop(0)
+            done.add(song.id)
+            self.priority.pop(song.id, None)
+            songs.append(song)
+            try:
+                results.append(await self._complete(song))
+            except Exception as exc:
+                results.append(exc)
+        return songs, results
+
+    async def _meanwhile(self, storage, book: SavedBook, work: Awaitable,
+                         done: set[str]):
+        """Espera `work` (va al ritmo de iTunes) sin parar ListenBrainz: sigue
+        ventana a ventana con lo que no esta en `done`, y lo apunta ahi."""
+        task = asyncio.ensure_future(work)
+        more = True
+        # Se recorre el libro una sola vez, no una por ventana.
+        fresh: "OrderedDict[str, SavedSong] | None" = None
+        try:
+            await asyncio.wait({task}, timeout=0)
+            while not task.done():
+                if more:
+                    if fresh is None:
+                        fresh = OrderedDict((s.id, s) for s in self._take(book, done)
+                                            if s.id not in self._only_itunes)
+                    for sid in reversed(list(self.priority)):
+                        if sid in fresh:
+                            fresh.move_to_end(sid, last=False)
+                    window, known, answered = await self._ask_open(
+                        list(islice(fresh.values(), OPEN_AHEAD)))
+                    results = await asyncio.gather(
+                        *(self._complete(s) for s in known), return_exceptions=True)
+                    # La que falla no corta el turno de iTunes: vuelve en la
+                    # siguiente tanda, que cuenta los fallos (`_digest`).
+                    for s, r in zip(known, results):
+                        if not isinstance(r, BaseException):
+                            done.add(s.id)
+                            self.priority.pop(s.id, None)
+                    for s in window if answered else known:
+                        fresh.pop(s.id, None)
+                    more = bool(window) and (answered or bool(known))
+                else:           # lo acumulado no espera a que iTunes termine
+                    await asyncio.wait({task}, timeout=_flush_interval(storage))
+                await self._flush(storage)
+            return task.result()
+        finally:
+            if not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
 
     async def _run(self) -> None:
         try:
@@ -1419,18 +1532,31 @@ class Worker:
                             self._more_sources()
                     book = await self._read_book(storage)
                     self._resume(book)
-                    todo = await self._ready(book)
+                    known, slow = await self._ready(book)
+                    done = {s.id for s in known + slow}
                     # Las canciones antes que el album: uno que iTunes no quiere
                     # dar no las frena.
                     results = await asyncio.gather(
-                        *(self._complete(s) for s in todo), return_exceptions=True)
-                    songs_ok = any(not isinstance(r, BaseException) for r in results)
+                        *(self._complete(s) for s in known), return_exceptions=True)
+                    turns, got = [], []
+                    if slow:
+                        turns, got = await self._meanwhile(
+                            storage, book, self._itunes_turns(book, slow, done), done)
+                    todo, results = known + turns, results + got
                     busy_album: Busy | None = None
                     albums_done = False
                     try:
-                        albums_done = await self._albums(storage)
+                        albums_done = await self._meanwhile(
+                            storage, book, self._albums(storage), done)
                     except Busy as exc:
                         busy_album = exc
+                    # ListenBrainz siguio entre tanto
+                    bulk = bool(done - {s.id for s in known + slow + turns})
+                    songs_ok = bulk or any(not isinstance(r, BaseException) for r in results)
+                    if got and all(isinstance(r, Busy) for r in got) and (known or bulk):
+                        self._itunes_at = time.monotonic() + self._bo_itunes.next()
+                    elif any(not isinstance(r, BaseException) for r in got):
+                        self._bo_itunes.reset()
                     if not todo and not albums_done and busy_album is None:
                         # Se termina: se escribe ya lo de datos. Las fuentes
                         # solas esperan su turno (no se vuelca el libro entero
@@ -1456,7 +1582,7 @@ class Worker:
                             pass
                         continue
                     self._fresh_data = self._fresh_data or songs_ok or albums_done
-                    self._digest(todo, results, others_ok=albums_done)
+                    self._digest(todo, results, others_ok=albums_done or bulk)
                     if busy_album is not None and not songs_ok:
                         raise busy_album
                     self.offline = False
@@ -1502,6 +1628,8 @@ class Worker:
         """Un fallo pasajero: se escribe lo que haya y se espera cada vez mas."""
         if isinstance(exc, Offline):
             self.offline = not isinstance(exc, Busy)   # Busy: hay red
+            if self.offline and self.catalog:          # al volver la red, ya
+                self.catalog.lb_retry_at = 0.0
             log.info("el completado de importaciones espera: %s", exc)
         else:
             log.warning("el completado de importaciones fallo, se reintenta: %r", exc,
@@ -1575,17 +1703,19 @@ class Worker:
             imp["meta"] = "ok"
             songs.append(replace(s, duration=c["duration"], artwork_url=c["artwork_url"],
                                  imp=imp))
-        await self._read_book(storage)      # que termine un volcado en curso
-        book = await asyncio.to_thread(storage.load_saved)
-        known = _library_keys(book)
-        for s in self._new_songs:
-            known.setdefault((im.norm_artist(s.artist), im.norm_title(s.title)), s.id)
-        staged = {s.id for s in self._new_songs}
-        self._new_songs.extend(
-            s for s in songs
-            if (im.norm_artist(s.artist), im.norm_title(s.title)) not in known
-            and s.id not in staged
-            and (book.songs.get(s.id) is None or book.songs[s.id].deleted))
+        if self._flush_lock is None:
+            self._flush_lock = asyncio.Lock()
+        async with self._flush_lock:        # sin volcados mientras se compara
+            book = await asyncio.to_thread(storage.load_saved)
+            known = _library_keys(book)
+            for s in self._new_songs:
+                known.setdefault((im.norm_artist(s.artist), im.norm_title(s.title)), s.id)
+            staged = {s.id for s in self._new_songs}
+            self._new_songs.extend(
+                s for s in songs
+                if (im.norm_artist(s.artist), im.norm_title(s.title)) not in known
+                and s.id not in staged
+                and (book.songs.get(s.id) is None or book.songs[s.id].deleted))
 
     async def _flush(self, storage, force: bool = False) -> None:
         """Escribe de una vez lo acumulado: datos, fuentes, albumes.

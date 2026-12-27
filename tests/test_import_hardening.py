@@ -1103,6 +1103,9 @@ def test_t121_lo_que_mira_el_usuario_no_pierde_su_turno(tmp_path, monkeypatch):
         def known(self, title, artist):
             return title == book.songs[ids[0]].title
     w.catalog = Fake()
-    w.priority = importing.OrderedDict.fromkeys([ids[2], ids[0]])
-    assert [s.id for s in asyncio.run(w._ready(book))] == [ids[0]]
-    assert list(w.priority) == [ids[2]]
+    monkeypatch.setattr(importing, "ITUNES_AT_ONCE", 1)
+    w.priority = importing.OrderedDict.fromkeys([ids[2], ids[1], ids[0]])
+    known, slow = asyncio.run(w._ready(book))
+    assert [s.id for s in known] == [ids[0]]
+    assert [s.id for s in slow] == [ids[2]]     # la que se mira va ya a iTunes
+    assert list(w.priority) == [ids[2], ids[1]]  # salen de la cola al tocarles
