@@ -14,7 +14,6 @@ import httpx
 import pytest
 from starlette.testclient import TestClient
 
-from backend.app import silence
 from backend.app.cloud.cache import AudioCache
 from backend.app.cloud.drive import DriveStorage
 from backend.app.cloud.tokens import ReconnectRequired
@@ -42,9 +41,6 @@ class Tokens:
 
 @pytest.fixture
 def api(tmp_path, monkeypatch):
-    # La tarea que espera `esperar_precalentado` termina con el relleno de
-    # silencios: sus 60 s de cortesia eran 8 de los 11 minutos de la suite.
-    monkeypatch.setattr(silence, "BACKFILL_DELAY_S", 0.0)
     fake = FakeDrive()
     tokens = Tokens()
     storage = DriveStorage(tokens, httpx.Client(transport=httpx.MockTransport(fake)),
@@ -142,7 +138,6 @@ def test_drive_caido_es_502(api):
 @pytest.fixture
 def cached_api(tmp_path, monkeypatch):
     """Un tema ya en la cache y ocho portadas que solo estan en Drive."""
-    monkeypatch.setattr(silence, "BACKFILL_DELAY_S", 0.0)
     fake = FakeDrive()
     storage = DriveStorage(Tokens(), httpx.Client(transport=httpx.MockTransport(fake)),
                            "dev", sleep=lambda s: None,

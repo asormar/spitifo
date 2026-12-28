@@ -561,21 +561,6 @@ async def _warm_storage_after_ready(storage) -> None:
             await asyncio.to_thread(storage.resume_merge)
         except Exception as exc:
             log.info("no se pudo seguir juntando las carpetas: %s", exc)
-    # Relleno local de silencios de borde: en segundo plano y de a uno, solo
-    # archivos locales sin un registro valido. En la nube no hace nada (y
-    # jamas baja un archivo solo para analizarlo); devuelve enseguida.
-    # Listar el storage local es recorrer la carpeta entera, y el arranque ya
-    # lo hace para la instantanea y la firma: el relleno espera antes de
-    # tocar nada, para no sumar un recorrido al camino critico del arranque.
-    # La espera va aca (asyncio) y no en el hilo del relleno para que se
-    # cancele al cerrar la app; el hilo entra con delay_s=0 porque la espera
-    # ya paso. Se lee el atributo del modulo al momento de esperar, asi un
-    # test que baja silence.BACKFILL_DELAY_S a 0 lo ve aplicado.
-    await asyncio.sleep(max(0.0, silence.BACKFILL_DELAY_S))
-    try:
-        silence.start_local_backfill(storage, delay_s=0)
-    except Exception as exc:
-        log.info("no se pudo lanzar el relleno de silencios: %s", exc)
 
 
 @asynccontextmanager
@@ -5539,16 +5524,38 @@ async def audio(request: Request):
         headers={"Accept-Ranges": _UNIT, "Content-Length": str(size), **cache})
 
 
+#: Cuanto espera `/api/silence` un analisis antes de contestar 204. El pedido
+#: ocupa una de las pocas conexiones del navegador, que comparte con el audio;
+#: el analisis sigue y guarda el registro igual.
+SILENCE_WAIT_S = 5.0
+
+
+async def _measure_silence(request: Request, storage, key: str) -> dict | None:
+    """Mide `key` ahora si es un archivo local. None si no hay (todavia) dato."""
+    pending = await run_storage(silence.analyse_on_demand, storage, key)
+    if pending is None:
+        return None
+    done = asyncio.wrap_future(pending)
+    deadline = time.monotonic() + SILENCE_WAIT_S
+    while not done.done() and time.monotonic() < deadline:
+        await asyncio.wait({done}, timeout=0.2)
+        if not done.done() and await request.is_disconnected():
+            break
+    return done.result() if done.done() else None
+
+
 async def silence_route(request: Request):
     """GET /api/silence?key=...: el silencio de borde de UNA clave.
 
     Mismo control de acceso que `/api/audio` (el middleware de token cubre
     todo `/api/*`). 200 `{"lead_s", "tail_s"}` si hay un registro valido para
-    el archivo actual (mismo `bytes`); 204 si todavia no se conoce (sin
-    registro, o de otro contenido): se reproduce sin recortar; 400 clave
-    invalida; 404 si el archivo no existe. Existe porque con Drive el
-    recorte de la siguiente pista se analiza al terminar su precarga,
-    DESPUES de que la UI ya tiene la lista de `/api/library`.
+    el archivo actual (mismo `bytes`). Sin registro, un archivo local se mide
+    en el momento (la biblioteca no se barre entera: se mide lo que va a
+    sonar); 204 si no se conoce (no esta en este disco, no se pudo medir o
+    tarda de mas): se reproduce sin recortar; 400 clave invalida; 404 si el
+    archivo no existe. Con Drive el recorte de la siguiente pista se analiza
+    al terminar su precarga, DESPUES de que la UI ya tiene la lista de
+    `/api/library`.
 
     Un id de cancion guardada (`yt:`/`ia:`, lo que el motor pide para las
     entradas guardadas que se reproducen por streaming) no es una clave
@@ -5577,7 +5584,9 @@ async def silence_route(request: Request):
     except (FileNotFoundError, OSError):
         raise HTTPException(404, "no encontrado")
     record = (await _silence_records(storage)).get(key)
-    if record and record.get("bytes") == stat.size:
+    if not record or record.get("bytes") != stat.size:
+        record = await _measure_silence(request, storage, key)
+    if record:
         return JSONResponse({"lead_s": record["lead_s"],
                              "tail_s": record["tail_s"]})
     return Response(status_code=204)

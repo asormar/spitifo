@@ -685,7 +685,7 @@ async def _download_once(t: Track, fmt: str, on_destination=None,
         # tags), porque recien publicado el temporal se mueve o se sube y en
         # Drive los bytes ya no estan. El registro se guarda DESPUES de
         # publicar (abajo), best effort: si la subida falla no queda ningun
-        # registro huerfano y el relleno lo cubre. Solo audio.
+        # registro huerfano y se mide al reproducirlo. Solo audio.
         detected_silence = None
         if target_ext.lower() in AUDIO_EXTS:
             detected_silence = await run_storage(detect_silence, terminado)

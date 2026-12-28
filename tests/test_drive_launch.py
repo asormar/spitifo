@@ -15,7 +15,7 @@ import httpx
 import pytest
 from starlette.testclient import TestClient
 
-from backend.app import main, silence
+from backend.app import main
 from backend.app.cloud import launch_copy
 from backend.app.cloud.drive import DriveStorage
 from backend.app.cloud.snapshot import SmallFileSnapshot
@@ -95,7 +95,6 @@ class World:
 
 @pytest.fixture
 def world(tmp_path, monkeypatch):
-    monkeypatch.setattr(silence, "BACKFILL_DELAY_S", 0.0)
     # Con la red parada a proposito, el reintento no tiene por que esperar 10 s.
     monkeypatch.setattr(main, "LIBRARY_LAUNCH_WAIT_S", 0.2)
     return World(tmp_path)

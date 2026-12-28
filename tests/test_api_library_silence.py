@@ -6,14 +6,20 @@ la compacta), y `/api/silence` contesta 204: se reproduce sin recortar.
 """
 from __future__ import annotations
 
+import asyncio
+import io
+import subprocess
+import threading
 import time
+import wave
+from concurrent.futures import Future
 from pathlib import Path
 
 import pytest
 from starlette.testclient import TestClient
 
 from conftest import esperar_escaneo_inicial
-from backend.app import silence
+from backend.app import main, silence
 from backend.app.main import COMPACT_FIELDS, create_app
 from backend.app.silence import clean_record
 from backend.app.storage import set_storage
@@ -207,24 +213,114 @@ def test_silence_archivo_inexistente_es_404(api):
     assert r.status_code == 404
 
 
-def test_el_arranque_no_lanza_el_relleno_antes_de_la_espera(tmp_path,
-                                                            monkeypatch):
-    """Al arrancar, la instantanea y la firma ya recorren la carpeta: el
-    relleno no puede sumar otro recorrido al camino critico. Con la espera
-    en 60 el arranque sirve la biblioteca sin lanzarlo siquiera; la espera
-    vive en `main` y se lee del modulo `silence` al momento de esperar."""
+# ------------------------------------------------- analisis a pedido (sin relleno)
+@pytest.fixture
+def procesos(monkeypatch):
+    """Cada ffmpeg/ffprobe que arranca el analisis, contado y sin ejecutar."""
+    lanzados: list[str] = []
+    wav = io.BytesIO()
+    with wave.open(wav, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(1000)
+        w.writeframes(b"\0\0" * 2000 + b"\x10\x27" * 4000)
+
+    def run(command, **_kwargs):
+        lanzados.append(Path(command[0]).name)
+        salida = b"200.0\n" if command[0] == "ffprobe" else wav.getvalue()
+        return subprocess.CompletedProcess(command, 0, salida, b"")
+
+    monkeypatch.setattr(silence.shutil, "which", lambda name: name)
+    monkeypatch.setattr(silence.subprocess, "run", run)
+    return lanzados
+
+
+def test_al_arrancar_no_se_analiza_la_biblioteca(tmp_path, monkeypatch,
+                                                 procesos):
+    """Antes el arranque media TODAS las canciones sin registro (3 procesos
+    por cancion, 30.000 en una carpeta de 10.000), se fueran a oir o no."""
     root = tmp_path / "lib"
     root.mkdir()
-    _plantar(root, "A/a.mp3")
-    monkeypatch.setattr(silence, "BACKFILL_DELAY_S", 60.0)
-    lanzado: list = []
-    monkeypatch.setattr(silence, "start_local_backfill",
-                        lambda *a, **k: lanzado.append((a, k)))
+    for i in range(5):
+        _plantar(root, f"A/{i}.mp3")
+    monkeypatch.setattr(silence, "BACKFILL_DELAY_S", 0.0, raising=False)
     set_storage(LocalStorage(root, device_id="d1"))
     try:
         with TestClient(create_app()) as client:
             assert client.get("/api/library").status_code == 200
-            time.sleep(0.3)
-            assert lanzado == []
+            time.sleep(0.5)
+            assert procesos == []
     finally:
         set_storage(None)
+
+
+def test_silence_sin_registro_mide_en_el_momento(api, procesos):
+    client, root, storage = api
+    _plantar(root, "A/a.mp3")
+    _plantar(root, "A/b.mp3")
+
+    r = client.get("/api/silence", params={"key": "A/a.mp3"})
+    assert r.status_code == 200
+    assert r.json() == {"lead_s": 2.0, "tail_s": 0.0}
+    # Solo la pedida: ffprobe, cabeza y cola. La otra ni se toca.
+    assert len(procesos) == 3
+    assert list(storage.load_silence()) == ["A/a.mp3"]
+
+    assert client.get("/api/silence",
+                      params={"key": "A/a.mp3"}).status_code == 200
+    assert len(procesos) == 3
+
+
+def test_silence_registro_de_otro_tamano_se_vuelve_a_medir(api, procesos):
+    client, root, storage = api
+    _plantar(root, "A/a.mp3", size=8)
+    storage.save_silence("A/a.mp3", _registro(bytes=999))
+
+    r = client.get("/api/silence", params={"key": "A/a.mp3"})
+    assert r.status_code == 200 and len(procesos) == 3
+    assert storage.load_silence()["A/a.mp3"]["bytes"] == 8
+
+
+@pytest.mark.parametrize("key", ["../fuera.mp3", "A/cover.jpg", "A/no.mp3",
+                                 "yt:WT-VE9OyAJk"])
+def test_silence_no_mide_lo_que_no_es_audio_de_la_biblioteca(api, procesos, key):
+    client, root, _ = api
+    _plantar(root, "A/cover.jpg")
+    (root.parent / "fuera.mp3").write_bytes(b"x")
+
+    assert client.get("/api/silence",
+                      params={"key": key}).status_code in (204, 400, 404)
+    assert procesos == []
+
+
+def test_silence_si_tarda_contesta_204_y_guarda_igual(api, procesos,
+                                                       monkeypatch):
+    client, root, storage = api
+    _plantar(root, "A/a.mp3")
+    suelta = threading.Event()
+    real = silence.detect_silence
+    monkeypatch.setattr(silence, "detect_silence",
+                        lambda p: suelta.wait(10) and real(p))
+    monkeypatch.setattr(main, "SILENCE_WAIT_S", 0.1)
+
+    assert client.get("/api/silence",
+                      params={"key": "A/a.mp3"}).status_code == 204
+    suelta.set()
+    assert silence.analyse_on_demand(storage, "A/a.mp3").result(5)
+    assert client.get("/api/silence",
+                      params={"key": "A/a.mp3"}).status_code == 200
+    assert len(procesos) == 3
+
+
+def test_silence_deja_de_esperar_si_el_cliente_se_va(monkeypatch):
+    pendiente: Future = Future()
+    monkeypatch.setattr(silence, "analyse_on_demand", lambda *a: pendiente)
+
+    class Ido:
+        async def is_disconnected(self) -> bool:
+            return True
+
+    empieza = time.monotonic()
+    assert asyncio.run(main._measure_silence(Ido(), None, "A/a.mp3")) is None
+    assert time.monotonic() - empieza < 2
+    assert not pendiente.cancelled()  # el analisis sigue y guarda igual
