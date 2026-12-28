@@ -30,7 +30,7 @@ vi.mock("./playlists.js", async (original) => ({
   ...await original(), playlists: made, usePlaylists: (selector) => selector({ list: lists }),
 }));
 vi.mock("./art.js", () => ({ useArtRecord: () => null }));
-const savedState = { byId: new Map() };
+const savedState = { byId: new Map(), book: new Map() };
 vi.mock("./saved.js", () => ({ useSaved: (selector) => selector(savedState) }));
 let sounding = { source: null, playing: false };
 vi.mock("../player/engine.js", () => ({

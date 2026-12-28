@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Icon } from "./icons.jsx";
-import { API, fetchErr } from "../shared/api.js";
+import { API, jsonBody, fetchErr } from "../shared/api.js";
 import { connectErrorText, driveSub, mergeCounts, patience, plural } from "./storageInfo.js";
 import { isBackgrounded } from "../shared/screenState.js";
 import QuotaBar from "./QuotaBar.jsx";
@@ -221,11 +221,7 @@ export default function StorageSettings({ active, onChanged }) {
       setBusy(true);
       setErr(null);
       try {
-        const r = await fetch(`${API}/storage/${path}`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body ?? {}),
-        });
+        const r = await fetch(`${API}/storage/${path}`, jsonBody(body ?? {}));
         const d = await r.json().catch(() => ({}));
         if (!r.ok) {
           setErr(

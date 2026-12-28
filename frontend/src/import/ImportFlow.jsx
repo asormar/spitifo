@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { cx } from "../shared/ui.jsx";
-import { API, JSON_HEADERS } from "../shared/api.js";
+import { API, jsonBody, jsonOf } from "../shared/api.js";
 import { usePc } from "../shared/viewport.js";
 import { useNav } from "../app/useNav.js";
 import Sheet from "../shared/Sheet.jsx";
@@ -50,7 +50,7 @@ async function readFile(service, file, session) {
   } catch {
     return { error: { code: "red" } };
   }
-  const d = await r.json().catch(() => ({}));
+  const d = await jsonOf(r);
   if (!r.ok) return { error: { code: d.code || "danado", detected: d.detected } };
   return { preview: d };
 }
@@ -141,15 +141,11 @@ export default function ImportFlow({ onClose, start = null }) {
     let r;
     let d = {};
     try {
-      r = await fetch(`${API}/import/commit`, {
-        method: "POST",
-        headers: JSON_HEADERS,
-        body: JSON.stringify({
-          session: preview.session, likes: pick.likes, lists,
-          albums: pick.albums, artists: pick.artists,
-        }),
-      });
-      d = await r.json().catch(() => ({}));
+      r = await fetch(`${API}/import/commit`, jsonBody({
+        session: preview.session, likes: pick.likes, lists,
+        albums: pick.albums, artists: pick.artists,
+      }));
+      d = await jsonOf(r);
     } catch {
       r = null;
     }
@@ -480,7 +476,7 @@ function Result({ batch, onBack, onLibrary, onSearch, onNote }) {
 
   useEffect(() => {
     if (finished && id && !batch.seen) {
-      fetch(`${API}/import/seen`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ batch: id }) })
+      fetch(`${API}/import/seen`, jsonBody({ batch: id }))
         .then(() => imports.refresh()).catch(() => {});
     }
   }, [finished, id, batch?.seen]);
@@ -495,15 +491,13 @@ function Result({ batch, onBack, onLibrary, onSearch, onNote }) {
   }
   const answer = async (song, yes) => {
     setAnswered((a) => ({ ...a, [song.id]: true }));
-    const r = await fetch(`${API}/import/answer`, {
-      method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ id: song.id, yes }),
-    }).catch(() => null);
-    const d = r?.ok ? await r.json().catch(() => ({})) : {};
+    const r = await fetch(`${API}/import/answer`, jsonBody({ id: song.id, yes })).catch(() => null);
+    const d = r?.ok ? await jsonOf(r) : {};
     if (d.song) saved.restore([d.song]);
     onNote(yes ? "Añadida a tu biblioteca." : "Pasa a «Sin encontrar»: podrás buscarla a mano.");
   };
   const retry = async () => {
-    await fetch(`${API}/import/retry`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ batch: id }) }).catch(() => {});
+    await fetch(`${API}/import/retry`, jsonBody({ batch: id })).catch(() => {});
     imports.started();
     onNote("Las buscaremos otra vez en segundo plano.");
   };
@@ -607,9 +601,7 @@ function DeleteSheet({ batch, onClose, onDone }) {
   const [busy, setBusy] = useState(false);
   const del = async () => {
     setBusy(true);
-    const r = await fetch(`${API}/import/delete`, {
-      method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ batch: batch.id }),
-    }).catch(() => null);
+    const r = await fetch(`${API}/import/delete`, jsonBody({ batch: batch.id })).catch(() => null);
     setBusy(false);
     if (!r?.ok) {
       onDone("No se pudo borrar la importación. Inténtalo otra vez.");

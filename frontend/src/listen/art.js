@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { API, JSON_HEADERS, retrySwitch } from "../shared/api.js";
+import { API, jsonBody, jsonOf, retrySwitch } from "../shared/api.js";
 import { sameMap } from "../shared/mapEq.js";
 
 /* ---------------------------------------------------------------------------
@@ -35,7 +35,7 @@ export function createArt({ fetchFn: raw = (...a) => fetch(...a) } = {}) {
     if (state.ready && !force) return Promise.resolve();
     loading = fetchFn(`${API}/art`)
       .then(async (r) => {
-        const d = await r.json().catch(() => ({}));
+        const d = await jsonOf(r);
         if (!r.ok) throw new Error("http");
         const byTarget = new Map(Object.entries(d.art || {}));
         /* Misma razon que saved.js: una recarga forzada sin fotos nuevas no
@@ -59,13 +59,9 @@ export function createArt({ fetchFn: raw = (...a) => fetch(...a) } = {}) {
     else byTarget.delete(target);
     emit({ byTarget });
     try {
-      const r = await fetchFn(`${API}/art/${path}`, {
-        method: "POST",
-        headers: JSON_HEADERS,
-        body: JSON.stringify(body),
-      });
+      const r = await fetchFn(`${API}/art/${path}`, jsonBody(body));
       if (!r.ok) throw new Error("http");
-      const d = await r.json().catch(() => ({}));
+      const d = await jsonOf(r);
       const fresh = new Map(state.byTarget);
       if (d.art) {
         fresh.clear();

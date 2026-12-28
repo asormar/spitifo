@@ -92,7 +92,8 @@ export default function ListenProvider({ files, ready = true, nav, leaveNp, loca
 
   const lists = usePlaylists((s) => s.list);
   const listsReady = usePlaylists((s) => s.ready);
-  const savedById = useSaved((s) => s.byId);
+  /* `book`, no `byId`: juntar la biblioteca espera a que el corazon se pinte. */
+  const savedById = useSaved((s) => s.book);
   /* Selector sobre el Map estable (ver indexOf y note en history.js): un play/skip
      deja de re-renderizar siquiera ESTE componente, no solo de invalidar el
      memo de mas abajo (useSyncExternalStore compara por referencia y el Map

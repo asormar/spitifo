@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { API, JSON_HEADERS } from "../shared/api.js";
+import { API, jsonBody } from "../shared/api.js";
 import * as savedModule from "../listen/saved.js";
 
 /* ---------------------------------------------------------------------------
@@ -85,11 +85,7 @@ export function createImports({ fetchFn = (...a) => fetch(...a), store = null, t
     };
     const commit = async () => {
       const r = await Promise.resolve()
-        .then(() => fetchFn(`${API}/import/unfollow`, {
-          method: "POST",
-          headers: JSON_HEADERS,
-          body: JSON.stringify({ name }),
-        }))
+        .then(() => fetchFn(`${API}/import/unfollow`, jsonBody({ name })))
         .catch(() => null);
       if (r?.ok) followed = followed.filter((n) => n !== name);
       undo();
@@ -164,11 +160,7 @@ export function createImports({ fetchFn = (...a) => fetch(...a), store = null, t
       pending = [];
       pendingSources = false;
       askTimer = null;
-      fetchFn(`${API}/import/prioritize`, {
-        method: "POST",
-        headers: JSON_HEADERS,
-        body: JSON.stringify({ ids: batch, sources: withSources }),
-      })
+      fetchFn(`${API}/import/prioritize`, jsonBody({ ids: batch, sources: withSources }))
         /* Buscar fuentes es trabajo nuevo: hay que enterarse del resultado
            aunque no hubiera nada en marcha. */
         .then(() => withSources && refresh())

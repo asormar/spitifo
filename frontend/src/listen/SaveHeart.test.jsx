@@ -7,6 +7,7 @@ const listen = vi.hoisted(() => ({ value: null }));
 vi.mock("./ListenProvider.jsx", () => ({ useListen: () => listen.value }));
 
 import SaveHeart from "./SaveHeart.jsx";
+import { saved } from "./saved.js";
 
 /* G1: el corazon de una cancion con archivo pregunta antes de borrarlo. */
 const track = { key: "Nova/Volver.mp3", kind: "library", title: "Volver" };
@@ -44,6 +45,7 @@ describe("corazón de una canción guardada", () => {
   });
 
   it("sin archivo, la quita al momento con su Deshacer, como siempre", async () => {
+    saved.restore([{ id: SAVED.sid, title: "Volver" }]);
     const heart = mount(SAVED, { track: { key: SAVED.sid, sid: SAVED.sid, kind: "stream", title: "Volver" } });
     await press(heart);
     expect(ctx.openMenu).not.toHaveBeenCalled();

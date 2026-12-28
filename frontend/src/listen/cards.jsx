@@ -188,7 +188,7 @@ export const AlbumCard = ({ g, ctx, sub = g.artist }) => (
 /* `sub` por defecto: cuantas canciones suyas siguen en la biblioteca. */
 export function ListCard({ list, byKey, ctx, sub }) {
   const tones = useMemo(() => mosaicTones(list.keys, byKey), [list.keys, byKey]);
-  const savedById = useSaved((s) => s.byId);
+  const savedById = useSaved((s) => s.book);
   const srcs = useMemo(
     () => list.is_folder ? [] : mosaicSources(list.keys, byKey, savedById, keyUrl),
     [list, byKey, savedById]

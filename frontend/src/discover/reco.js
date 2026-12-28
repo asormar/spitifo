@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { API, JSON_HEADERS } from "../shared/api.js";
+import { API, jsonBody } from "../shared/api.js";
 
 /* ---------------------------------------------------------------------------
    RECOMENDACIONES ("PARA TI")
@@ -211,11 +211,7 @@ export function createReco({
     chain.tail = chain.tail.then(async () => {
       if (epoch !== chain.epoch) return;
       try {
-        const r = await fetchFn(`${API}/discover/dismiss`, {
-          method: "POST",
-          headers: JSON_HEADERS,
-          body: JSON.stringify(undo ? { name, undo: true } : { name }),
-        });
+        const r = await fetchFn(`${API}/discover/dismiss`, jsonBody(undo ? { name, undo: true } : { name }));
         if (!r.ok) throw new Error("http");
       } catch {
         chain.epoch += 1;

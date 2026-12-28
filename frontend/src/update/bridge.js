@@ -1,4 +1,4 @@
-import { API, JSON_HEADERS } from "../shared/api.js";
+import { API, jsonBody } from "../shared/api.js";
 
 /* ---------------------------------------------------------------------------
    PUERTA A LA INSTALACION (T100)
@@ -22,11 +22,7 @@ export async function install(info) {
     return;
   }
   try {
-    const res = await fetch(`${API}/update/install`, {
-      method: "POST",
-      headers: JSON_HEADERS,
-      body: JSON.stringify({ version: info.latest }),
-    });
+    const res = await fetch(`${API}/update/install`, jsonBody({ version: info.latest }));
     if (!res.ok) throw new Error(res.status);
   } catch {
     emit({ phase: "error", progress: 0, error: "other" });
