@@ -579,8 +579,18 @@ class DriveStorage(FolderMerge, CloudStorage):
         """`user.permissionId` de `about.get`: el mismo en cada inicio de sesion
         de una cuenta, tambien con el scope `drive.file`."""
         resp = self._request("GET", "https://www.googleapis.com/drive/v3/about",
-                             params={"fields": "user(permissionId)"})
-        return (resp.json().get("user") or {}).get("permissionId") or None
+                             params={"fields": "user(permissionId)"},
+                             timeout=10.0)
+        try:
+            found = resp.json()["user"]["permissionId"]
+        except (ValueError, KeyError, TypeError):
+            return None
+        return found if isinstance(found, str) and found else None
+
+    def _ref_alive(self, ref: str) -> bool:
+        meta = self._metadata(ref)
+        return bool(meta and not meta.get("trashed")
+                    and self._folders.get("") in (meta.get("parents") or []))
 
     def describe(self) -> str:
         return f"Google Drive: {self.folder_name}"

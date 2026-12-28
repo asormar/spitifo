@@ -49,6 +49,7 @@ import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -539,6 +540,34 @@ def summary(aggregates: list[ListenAggregate], now: float) -> dict:
 _PENDING_LOCK = threading.Lock()
 
 
+@contextmanager
+def file_lock(path: Path):
+    """Candado entre PROCESOS (dos apps sobre los mismos datos). `OSError` si
+    otro no lo suelta (en Windows, a los 10 s). Si el archivo no se puede ni
+    abrir (disco lleno) se sigue sin candado, como antes."""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        f = open(path, "a+b")
+    except OSError as exc:
+        log.warning("sin candado entre procesos: %s", exc)
+        yield
+        return
+    with f:
+        if os.name == "nt":
+            import msvcrt
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_LOCK, 1)
+            try:
+                yield
+            finally:
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(f.fileno(), fcntl.LOCK_EX)
+            yield           # se suelta al cerrar
+
+
 class PendingListens:
     """Escuchas anotadas en disco que todavia no subieron (solo la nube).
 
@@ -553,6 +582,13 @@ class PendingListens:
     def __init__(self, path: Path) -> None:
         self.path = Path(path)
         self.owners_path = self.path.with_suffix(".owners.json")
+        self._lock_path = self.path.with_suffix(".lock")
+        self.flush_lock_path = self.path.with_suffix(".flush.lock")
+
+    @contextmanager
+    def _locked(self):
+        with _PENDING_LOCK, file_lock(self._lock_path):
+            yield
 
     def owners(self) -> dict[str, str]:
         """`{marca: id de la cuenta}`. Ilegible = no se sabe nada."""
@@ -565,16 +601,15 @@ class PendingListens:
     def remember(self, mark: str, account: str) -> None:
         """Anota de que cuenta es `mark`. Lo primero que se supo no cambia. Si
         no se puede escribir, solo hay menos con que probar de quien es."""
-        with _PENDING_LOCK:
-            owners = self.owners()
-            if mark in owners:
-                return
-            owners[mark] = account
-            try:
-                self._replace(self.owners_path,
-                              json.dumps(owners).encode("utf-8"))
-            except OSError as exc:
-                log.warning("no se pudo anotar la cuenta: %s", exc)
+        try:
+            with self._locked():
+                owners = self.owners()
+                if mark not in owners:
+                    owners[mark] = account
+                    self._replace(self.owners_path,
+                                  json.dumps(owners).encode("utf-8"))
+        except OSError as exc:
+            log.warning("no se pudo anotar la cuenta: %s", exc)
 
     def _replace(self, path: Path, data: bytes) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -591,8 +626,7 @@ class PendingListens:
             json.dumps({"v": VERSION, "mark": mark, "e": event},
                        sort_keys=True, ensure_ascii=False).encode("utf-8")
             + b"\n" for event in events)
-        with _PENDING_LOCK:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self._locked():
             fd = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_APPEND
                          | getattr(os, "O_BINARY", 0), 0o600)
             try:
@@ -606,7 +640,9 @@ class PendingListens:
             finally:
                 os.close(fd)
 
-    def _lines(self) -> list[tuple[str, dict, bytes]]:
+    def _lines(self) -> list[tuple[str | None, dict | None, bytes]]:
+        """Las lineas que hay que conservar. `(None, None, linea)`: un objeto
+        que esta version no entiende (una mas nueva); la basura se descarta."""
         try:
             raw = self.path.read_bytes()
         except FileNotFoundError:
@@ -615,21 +651,26 @@ class PendingListens:
         for line in raw.splitlines():
             try:
                 item = json.loads(line.decode("utf-8"))
-                mark, event = item["mark"], _event_from_storage(item["e"])
-                if item["v"] == VERSION and isinstance(mark, str) and event:
-                    out.append((mark, event, line))
-            except (UnicodeDecodeError, ValueError, KeyError, TypeError):
+            except (UnicodeDecodeError, ValueError):
                 continue
+            if not isinstance(item, dict):
+                continue
+            mark, event = item.get("mark"), _event_from_storage(item.get("e"))
+            if item.get("v") == VERSION and isinstance(mark, str) and event:
+                out.append((mark, event, line))
+            else:
+                out.append((None, None, line))
         return out
 
     def read(self) -> list[tuple[str, dict]]:
         """`(marca, evento)`, en el orden en que se anotaron."""
         with _PENDING_LOCK:
-            return [(mark, event) for mark, event, _line in self._lines()]
+            return [(mark, event) for mark, event, _line in self._lines()
+                    if mark is not None]
 
     def remove(self, marks: set[str], ids: set[str]) -> None:
         """Saca lo ya subido; lo anotado mientras subia se queda."""
-        with _PENDING_LOCK:
+        with self._locked():
             keep = [line + b"\n" for mark, event, line in self._lines()
                     if mark not in marks or event_id(event) not in ids]
             if keep:

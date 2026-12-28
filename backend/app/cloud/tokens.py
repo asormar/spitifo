@@ -265,7 +265,10 @@ def _write_mark(path: Path, mark: str) -> bool:
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-        tmp.write_text(mark, encoding="utf-8")
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(mark)
+            f.flush()
+            os.fsync(f.fileno())    # las escuchas pendientes cuelgan de ella
         os.replace(tmp, path)
     except OSError as exc:
         log.warning("no se pudo guardar la marca de la sesion: %s", exc)

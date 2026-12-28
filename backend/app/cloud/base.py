@@ -36,7 +36,8 @@ from ..config import AUDIO_EXTS, IMAGE_EXTS, VIDEO_EXTS
 from ..discover import DISCOVER_PREFIX, DiscoverStorageMixin
 from ..fileinfo import FILEINFO_PREFIX, FileInfoStorageMixin
 from ..listens import (AGG_PREFIX, MONTH_PREFIX, ListensStorageMixin,
-                       PendingListens, event_id, validate_event)
+                       PendingListens, event_id, file_lock,
+                       validate_event)
 from ..made_book import MADE_PREFIX, MadeStorageMixin
 from ..playlists import PlaylistBook, PlaylistFormatError
 from ..saved import SavedBook, SavedFormatError
@@ -130,7 +131,7 @@ def _note_own_write(name: str) -> None:
 
 #: Las escuchas se anotan en disco y suben juntas: cada subida manda el
 #: agregado entero (~2 MB con 10 000 canciones). Sube con tantos eventos...
-LISTENS_FLUSH_EVERY = 20
+LISTENS_FLUSH_EVERY = 10
 #: ...o tanto despues de la ultima escucha (la sesion termino)...
 LISTENS_IDLE_S = 600.0
 #: ...o si lo mas viejo lleva esperando tanto.
@@ -574,6 +575,8 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         self._listens_timer_lock = threading.Lock()
         self._listens_timer = None
         self._listens_since: float | None = None
+        # Lo que este adapter escribio, `{nombre: ref}` (`flush_listens`).
+        self._listens_refs: dict[str, str] = {}
         self._listens_retry_at = 0.0
         self._listens_fails = 0
         # Marca del inicio de sesion con el que se armo, y si ya se pregunto
@@ -1910,7 +1913,13 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
 
     def _listens_write(self, name: str, data: bytes,
                        ref: str | None = None) -> str:
-        return self._store_small(name, data, ref)
+        ref = self._store_small(name, data, ref)
+        self._listens_refs[name] = ref
+        return ref
+
+    def _ref_alive(self, ref: str) -> bool:
+        """Hook: `ref` sigue en la carpeta de la biblioteca (red)."""
+        return False
 
     def _listens_delete(self, ref: str) -> None:
         self._trash(ref)
@@ -1960,7 +1969,8 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         except Exception as exc:
             log.info("aun no se sabe de que cuenta son las escuchas: %s", exc)
             return
-        if account:
+        # Si mientras se preguntaba entro otra cuenta, el id no es de la marca.
+        if account and account_mark() == self._listens_mark:
             self._listens_log.remember(self._listens_mark, account)
 
     def flush_listens(self, now: float | None = None,
@@ -1972,17 +1982,19 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         resto se queda en disco. La carpeta es la que se use hoy: si la de
         antes se borro, van a la nueva.
         """
-        with self._listens_lock():
+        with self._listens_lock(), file_lock(
+                self._listens_log.flush_lock_path):
             pending = self._listens_log.read()
             if not pending and not extra:
                 return
             try:
                 account = self._listens_account()
-            except httpx.HTTPStatusError as exc:
-                # La nube no da el id: queda la regla de la marca, que no deja
-                # todo sin subir. Sin red o sin token se reintenta.
-                status = exc.response.status_code
-                if status == 401 or not 400 <= status < 500:
+            except httpx.HTTPError as exc:
+                # La nube no da el id (negado, limite, caida, lento): queda la
+                # regla de la marca, que no deja todo sin subir. Sin red fallan
+                # las llamadas de abajo y se reintenta; sin token, ya.
+                if (isinstance(exc, httpx.HTTPStatusError)
+                        and exc.response.status_code == 401):
                     raise
                 account = None
             if account:
@@ -2002,6 +2014,11 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
                 return
             files = {rf.name: rf.remote_id for rf in self._list_small(
                 MONTH_PREFIX, AGG_PREFIX, fresh=True)}
+            # Un listado atrasado puede no traer lo recien creado: crearlo de
+            # nuevo lo duplicaria y contaria dos veces.
+            for name, ref in list(self._listens_refs.items()):
+                if name not in files and self._ref_alive(ref):
+                    files[name] = ref
             stamp = int(now if now is not None else time.time())
             self._listens_target = self._library_id()
             try:
@@ -2031,7 +2048,7 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         """Se dejo de escuchar (pausa larga, app oculta): lo pendiente sube ya,
         salvo que se este esperando para reintentar."""
         if self._listens_log.path.is_file():
-            self._listens_arm(max(0.0, self._listens_retry_at - self._clock()))
+            self._listens_arm(self._listens_backoff(self._clock()))
 
     def _listens_plan(self) -> None:
         """Cuando subir: con `LISTENS_FLUSH_EVERY` eventos, `LISTENS_IDLE_S`
@@ -2049,7 +2066,12 @@ class CloudStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         delay = 0.0 if count >= LISTENS_FLUSH_EVERY else min(
             LISTENS_IDLE_S,
             max(0.0, self._listens_since + LISTENS_MAX_AGE_S - now))
-        self._listens_arm(max(delay, self._listens_retry_at - now))
+        self._listens_arm(max(delay, self._listens_backoff(now)))
+
+    def _listens_backoff(self, now: float) -> float:
+        """Lo que falta para reintentar. Con tope: un reloj atrasado de golpe no
+        deja las subidas paradas."""
+        return min(max(0.0, self._listens_retry_at - now), LISTENS_RETRY_MAX_S)
 
     def _listens_arm(self, delay: float) -> None:
         """Un solo temporizador: el nuevo reemplaza al anterior."""

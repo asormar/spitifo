@@ -6,8 +6,11 @@ archivos chicos como en el telefono.
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 import threading
 import time
+from pathlib import Path
 
 import httpx
 import pytest
@@ -17,6 +20,7 @@ from backend.app.cloud import base
 from backend.app.cloud.drive import DriveStorage
 from backend.app.cloud.snapshot import SmallFileSnapshot
 from backend.app.cloud.tokens import new_account_epoch
+from backend.app.listens import PendingListens, event_id
 
 T0 = 1_771_000_000          # 2026-02
 MONTH = 31 * 86400
@@ -741,3 +745,185 @@ def test_dos_dispositivos_con_pendientes(tmp_path):
 
     assert _plays(one) == 4
     assert _plays(two) == 4
+
+
+# ------------------------------------------ Drive real distinto del de pruebas
+ABOUT = "/drive/v3/about"
+
+
+def _error(status: int, reason: str = "x"):
+    return httpx.Response(status, json={"error": {
+        "message": reason, "errors": [{"reason": reason}]}})
+
+
+def _timeout(request):
+    raise httpx.ReadTimeout("lento", request=request)
+
+
+def _with_about(net: _Net, answer, on: list | None = None):
+    """`net`, pero `about.get` contesta lo que diga `answer`."""
+    def transport(request):
+        if request.url.path == ABOUT and (on is None or on[0]):
+            return answer(request)
+        return net(request)
+    return transport
+
+
+@pytest.mark.parametrize("answer", [
+    lambda r: _error(403, "insufficientPermissions"),
+    lambda r: _error(403, "userRateLimitExceeded"),
+    lambda r: _error(404),
+    lambda r: _error(429),
+    lambda r: _error(500),
+    lambda r: _error(503),
+    lambda r: httpx.Response(200, content=b"<html>portal</html>"),
+    lambda r: httpx.Response(200, content=b""),
+    lambda r: httpx.Response(200, json=[]),
+    lambda r: httpx.Response(200, json={}),
+    lambda r: httpx.Response(200, json={"user": "x"}),
+    lambda r: httpx.Response(200, json={"user": {}}),
+    lambda r: httpx.Response(200, json={"user": {"permissionId": 7}}),
+    _timeout,
+], ids=["403-scope", "403-rate", "404", "429", "500", "503", "html", "empty",
+        "list", "no-user", "user-str", "no-id", "id-int", "timeout"])
+def test_about_raro_sube_una_vez_lo_de_esta_sesion(tmp_path, answer):
+    net = _Net()
+    storage = _storage(_with_about(net, answer), tmp_path)
+    _play(storage, _event(T0))
+
+    storage.flush_listens()
+    storage.flush_listens()
+
+    assert _times(net) == [T0]
+    assert _plays(storage) == 1
+    assert _pending(storage) == []
+    assert storage._listens_log.owners() == {}
+
+
+def test_about_401_no_sube_y_reintenta(tmp_path):
+    net, caido = _Net(), [True]
+    storage = _storage(_with_about(net, lambda r: _error(401), caido), tmp_path)
+    _play(storage, _event(T0))
+
+    with pytest.raises(httpx.HTTPStatusError):
+        storage.flush_listens()
+    assert net.live(FEB) == [] and _pending(storage) == [T0]
+
+    caido[0] = False
+    storage.flush_listens()
+    assert _times(net) == [T0]
+
+
+def test_con_about_caido_lo_de_otra_sesion_espera_y_sube_despues(tmp_path):
+    net, caido = _Net(), [False]
+    transport = _with_about(net, lambda r: _error(503), caido)
+    _play(_storage(transport, tmp_path), _event(T0))  # ya se sabe la cuenta
+    new_account_epoch()                             # reconecta la misma
+    caido[0] = True
+    storage = _storage(transport, tmp_path)
+    _play(storage, _event(T0 + 1))
+    storage.flush_listens()
+    assert _times(net) == [T0 + 1]
+    assert _pending(storage) == [T0]
+
+    caido[0] = False
+    storage.flush_listens()
+    assert _times(net) == [T0, T0 + 1]
+    assert _plays(storage) == 2
+    assert _pending(storage) == []
+
+
+def test_si_la_cuenta_cambia_mientras_contesta_about_no_se_anota(tmp_path):
+    net = _Net()
+
+    def cambia(request):
+        new_account_epoch()
+        return net(request)
+
+    storage = _storage(_with_about(net, cambia), tmp_path)
+    _play(storage, _event(T0))
+
+    assert storage._listens_log.owners() == {}
+    assert _pending(storage) == [T0]
+
+
+def test_un_listado_atrasado_no_duplica_archivos_ni_escuchas(tmp_path):
+    net = _Net()
+    storage = _storage(net, tmp_path)
+    _append(storage, _event(T0))
+    listing = storage._list_small_files
+    storage._list_small_files = lambda prefixes: [
+        rf for rf in listing(prefixes) if rf.name not in (FEB, AGG)]
+
+    _append(storage, _event(T0 + 1))
+    _append(storage, _event(T0 + 2))
+
+    assert _times(net) == [T0, T0 + 1, T0 + 2]      # un solo archivo del mes
+    assert len(net.live(AGG)) == 1
+    del storage._list_small_files
+    assert _plays(storage) == 3
+
+
+def test_lineas_de_una_version_nueva_no_se_borran(tmp_path):
+    net = _Net()
+    storage = _storage(net, tmp_path)
+    futuras = [b'{"v": 2, "mark": "x", "e": {"nuevo": 1}}',
+               b'{"v": 1, "mark": "x", "e": {"r": "queue"}}']
+    _play(storage, _event(T0))
+    with open(storage._listens_log.path, "ab") as f:
+        f.write(b"\x00" * 64 + b"\n\xff\xfe\n7\n" + b"\n".join(futuras))
+    _play(storage, _event(T0 + 1))
+    storage.flush_listens()
+
+    assert _times(net) == [T0, T0 + 1]
+    assert storage._listens_log.path.read_bytes().splitlines() == futuras
+
+
+def test_un_reloj_atrasado_no_deja_las_subidas_paradas(tmp_path):
+    net = _Net()
+    storage = _storage(net, tmp_path)
+    now = [1_000_000.0]
+    storage._clock = lambda: now[0]
+    net.fail = {AGG}
+    _play(storage, _event(T0))
+    _Timer.next().run()                             # falla: espera un minuto
+    now[0] -= 30 * 86400
+
+    storage.append_listens([])
+
+    assert _Timer.next().delay == base.LISTENS_RETRY_MAX_S
+
+
+def test_sin_archivo_de_candado_se_sigue_anotando(tmp_path):
+    net = _Net()
+    storage = _storage(net, tmp_path)
+    storage._listens_log._lock_path.mkdir(parents=True)  # no se puede abrir
+    storage._listens_log.flush_lock_path.mkdir()
+    _play(storage, _event(T0))
+    storage.flush_listens()
+
+    assert _times(net) == [T0]
+
+
+_OTRO_PROCESO = """
+import sys
+from backend.app.listens import PendingListens
+log = PendingListens(sys.argv[1])
+for t in range(300):
+    log.append("otro", [{"t": t, "k": "A/A - B.mp3", "d": 1, "l": 1, "p": 1,
+                         "r": "end", "o": "play", "dev": "d"}])
+"""
+
+
+def test_dos_procesos_sobre_el_mismo_diario_no_pierden_lineas(tmp_path):
+    journal = PendingListens(tmp_path / "pending.jsonl")
+    mine = [{**_event(t), "dev": D1} for t in range(T0, T0 + 50)]
+    other = subprocess.Popen(
+        [sys.executable, "-c", _OTRO_PROCESO, str(journal.path)],
+        cwd=Path(__file__).resolve().parents[1])
+    while other.poll() is None:                     # reescribe mientras anota
+        journal.append("yo", mine[:1])
+        journal.remove({"yo"}, {event_id(mine[0])})
+
+    assert other.returncode == 0
+    assert [e["t"] for _, e in journal.read()] == list(range(300))
