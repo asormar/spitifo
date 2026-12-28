@@ -467,20 +467,19 @@ def edges_from_samples(samples, rate: int) -> dict:
         return {"lead_s": 0.0, "tail_s": 0.0}
     window = max(1, int(round(rate * WINDOW_S)))
     duration = len(samples) / rate
-    first = last = None
-    for start in range(0, len(samples), window):
-        chunk = samples[start:start + window]
+    def loud(index: int) -> bool:
+        chunk = samples[index * window:(index + 1) * window]
         # max/min en C: a 44,1 kHz un bucle por muestra en Python pesa.
-        peak = max(max(chunk), -min(chunk))
-        if peak < SILENCE_PEAK:
-            continue
-        index = start // window
-        if first is None:
-            first = index
-        last = index
+        return max(max(chunk), -min(chunk)) >= SILENCE_PEAK
+
+    # Solo importan la primera y la ultima ventana que suenan: se barre
+    # desde cada extremo hacia adentro y se para ahi, sin mirar el medio.
+    count = (len(samples) + window - 1) // window
+    first = next(filter(loud, range(count)), None)
     if first is None:
         whole = round(duration, 3)
         return {"lead_s": whole, "tail_s": whole}
+    last = next(filter(loud, range(count - 1, first - 1, -1)))
     lead = first * window / rate
     if lead < MIN_SILENCE_S:
         lead = 0.0

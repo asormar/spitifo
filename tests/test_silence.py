@@ -8,19 +8,22 @@ archivo de la nube solo para analizarlo: ese es un contrato que se prueba.
 from __future__ import annotations
 
 import math
+import random
 import shutil
 import struct
 import subprocess
 import threading
 import time
 import wave
+from array import array
 from pathlib import Path
 
 import httpx
 import pytest
 
 from backend.app import silence
-from backend.app.silence import (SilenceBook, SilenceFormatError, analyse_key,
+from backend.app.silence import (MIN_SILENCE_S, SILENCE_PEAK, WINDOW_S,
+                                 SilenceBook, SilenceFormatError, analyse_key,
                                  backfill_local, clean_record, detect_silence,
                                  edges_from_samples, make_record,
                                  parse_silence_file, schedule_analysis,
@@ -111,6 +114,61 @@ def test_edges_un_borde_de_menos_de_un_decimo_es_cero():
         "lead_s": 0.0, "tail_s": 0.0}
     assert edges_from_samples(_tono(1) + _silencio(0.05), PURE_RATE) == {
         "lead_s": 0.0, "tail_s": 0.0}
+
+
+def _edges_barriendo_todo(samples, rate: int) -> dict:
+    """La version anterior, que miraba TODAS las ventanas: la referencia."""
+    if not rate or rate <= 0 or not samples:
+        return {"lead_s": 0.0, "tail_s": 0.0}
+    window = max(1, int(round(rate * WINDOW_S)))
+    duration = len(samples) / rate
+    first = last = None
+    for start in range(0, len(samples), window):
+        chunk = samples[start:start + window]
+        if max(max(chunk), -min(chunk)) < SILENCE_PEAK:
+            continue
+        index = start // window
+        first = index if first is None else first
+        last = index
+    if first is None:
+        return {"lead_s": round(duration, 3), "tail_s": round(duration, 3)}
+    lead = first * window / rate
+    tail = duration - min((last + 1) * window, len(samples)) / rate
+    return {"lead_s": round(0.0 if lead < MIN_SILENCE_S else lead, 3),
+            "tail_s": round(0.0 if tail < MIN_SILENCE_S else tail, 3)}
+
+
+def test_edges_desde_los_extremos_da_lo_mismo_que_barrer_todo():
+    azar = random.Random(7)
+    picos = [183, 184, 185, -184, -185, 30000, -32768, 32767]
+    casos = [([], 44100), ([0] * 4410, 0), ([9000] * 10, -1),
+             ([0] * 4410, 44100), ([9000] * 441, 44100), ([0], 44100),
+             ([-32768], 44100), ([0] * 882 + [9000], 44100),
+             ([9000] + [0] * 900, 44100), ([0, 9000, 0], 40)]
+    for _ in range(2000):
+        rate = azar.choice([1, 40, 100, 1000, 8000, 44100])
+        samples = [0] * azar.randrange(0, 6000)
+        for _ in range(azar.choice([0, 1, 2, 3, 20])):
+            if samples:
+                samples[azar.randrange(len(samples))] = azar.choice(picos)
+        casos.append((samples, rate))
+    for samples, rate in casos:
+        crudo = array("h", samples)
+        assert edges_from_samples(crudo, rate) == _edges_barriendo_todo(
+            crudo, rate), (len(samples), rate)
+
+
+def test_edges_no_mira_las_ventanas_del_medio():
+    class Contadas(list):
+        cortes = 0
+
+        def __getitem__(self, item):
+            type(self).cortes += 1
+            return super().__getitem__(item)
+
+    muestras = Contadas([9000] * 44100 * 10)  # 1000 ventanas, todas suenan
+    edges_from_samples(muestras, 44100)
+    assert Contadas.cortes == 2
 
 
 # ---------------------------------------------------------------- el registro
