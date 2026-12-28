@@ -462,6 +462,12 @@ export function createEngine({
             { leadS: Number(data?.lead_s), tailS: Number(data?.tail_s) },
             200
           );
+          /* Llego con la pista recien puesta: si aun va por su silencio
+             inicial no se ha oido nada de ella, y se salta ahora. */
+          if (state.track?.key === key) {
+            const [lead] = trimEdges(state.track);
+            if (audio?.currentTime < lead) audio.currentTime = lead;
+          }
         } else silenceUnknown.add(key);
       })
       .catch(() => silenceUnknown.add(key))
@@ -736,9 +742,6 @@ export function createEngine({
         buffering: false,
         playing: true,
       });
-      /* Sin dato todavia: re-preguntar justo antes del intercambio, sin
-         esperar (si no llega, el cambio va sin recortar). */
-      askSilence(track, true);
       audio.currentTime = startSec;
       audio.muted = state.muted;
       let seconds = crossfadeSeconds();
@@ -770,6 +773,10 @@ export function createEngine({
       if (!preloaded(upcoming())) dropPreload();
       assign(track.src, startSec);
     }
+
+    /* Sin dato todavia: preguntar, sin esperar (el backend la mide si no la
+       habia medido nunca). */
+    askSilence(track, true);
 
     /* Armar el adelanto de la cola tambien al cargar, no solo al oir `playing`:
        asi la primera pista y los saltos encuentran la red caliente. */
