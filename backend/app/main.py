@@ -2451,6 +2451,8 @@ async def download_warm(request: Request):
     YouTube: este endpoint no puede hacer que yt-dlp abra cualquier URL.
     204 si yt-dlp esta desactivado (no hay nada que adelantar).
     429 si no quedan plazas y este video se pierde: la UI lo repite una vez.
+    Con `media` "both"/"video" (la preferencia de descarga del dispositivo) se
+    adelanta la extraccion completa; sin el, basta la rapida de audio.
     """
     from . import ytdlp_source as ys
     from .ytdlp_source import parse_youtube_url, warm
@@ -2462,10 +2464,11 @@ async def download_warm(request: Request):
     ysrc = BY_NAME.get("ytdlp")
     if not ysrc or not ysrc.available():
         return Response(status_code=204)
+    video = body.get("media") in ("both", "video")
     descartado = (canon not in ys._WARM_TASKS
                   and len(ys._WARM_TASKS) >= ys.WARM_PARALLEL
-                  and ys._warm_get(canon) is None)
-    return JSONResponse({"warming": warm(canon)},
+                  and ys._warm_get(canon, video=video) is None)
+    return JSONResponse({"warming": warm(canon, video=video)},
                         status_code=429 if descartado else 202)
 
 

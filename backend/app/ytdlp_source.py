@@ -1002,6 +1002,10 @@ def pick_output(found: list[Path], fmt: str, media: str = "audio") -> Path | Non
 # descarga la reutiliza con `process_ie_result`. Se guarda el resultado SIN
 # procesar (`process=False`): la seleccion de formato la hace la descarga con
 # sus propias opciones (audio, m4a, video...).
+# Para audio basta la extraccion rapida del streaming (`stream.fast_raw`, una
+# peticion): la completa (clientes web y el reto de JavaScript, ~17 s en un PC
+# cargado) solo corre si la rapida no da nada, o si se va a bajar video, cuyas
+# alturas nadie comprobo en el cliente rapido.
 #: Cuanto vale una extraccion adelantada. Las URLs de formato de YouTube
 #: caducan a las ~6 h; 15 min cubre "abrir la ficha y decidirse" con margen.
 WARM_TTL_S = 900.0
@@ -1012,8 +1016,13 @@ WARM_PARALLEL = 3
 #: Cuanto espera una descarga a una extraccion adelantada que todavia corre.
 #: Pasado eso extrae por su cuenta, como antes.
 WARM_WAIT_S = 20.0
-_WARM: dict[str, tuple[float, dict]] = {}
+#: url -> (cuando, extraccion, es la rapida: vale solo para audio).
+_WARM: dict[str, tuple[float, dict, bool]] = {}
 _WARM_TASKS: dict[str, asyncio.Task] = {}
+#: URLs cuya tarea en curso es una extraccion completa sin haber probado antes
+#: la rapida (se pidio para video, o aun no habia visitor_data): una descarga de
+#: audio no la espera si la rapida contesta.
+_WARM_SIN_RAPIDA: set[str] = set()
 _WARM_LOCK = threading.Lock()
 
 
@@ -1023,7 +1032,8 @@ def clear_warm_cache() -> None:
         _WARM.clear()
 
 
-def _warm_get(url: str, now: float | None = None) -> dict | None:
+def _warm_get(url: str, now: float | None = None,
+              video: bool = False) -> dict | None:
     now = time.time() if now is None else now
     with _WARM_LOCK:
         hit = _WARM.get(url)
@@ -1032,23 +1042,27 @@ def _warm_get(url: str, now: float | None = None) -> dict | None:
         if now - hit[0] > WARM_TTL_S:
             del _WARM[url]
             return None
+        if video and hit[2]:
+            return None
         return hit[1]
 
 
-def _warm_put(url: str, raw: dict, now: float | None = None) -> None:
+def _warm_put(url: str, raw: dict, now: float | None = None,
+              rapida: bool = False) -> None:
     now = time.time() if now is None else now
     with _WARM_LOCK:
-        _WARM[url] = (now, raw)
+        _WARM[url] = (now, raw, rapida)
         if len(_WARM) > WARM_MAX:
             viejos = sorted(_WARM.items(), key=lambda kv: kv[1][0])
             for clave, _ in viejos[: len(_WARM) - WARM_MAX]:
                 del _WARM[clave]
 
 
-def _warm_take(url: str) -> dict | None:
+def _warm_take(url: str, video: bool = False) -> dict | None:
     """Saca la extraccion de la cache: se usa UNA vez. Una segunda descarga
-    del mismo video extrae de nuevo, con URLs de formato frescas."""
-    raw = _warm_get(url)
+    del mismo video extrae de nuevo, con URLs de formato frescas. Un video no
+    toca la rapida: queda para una descarga de audio."""
+    raw = _warm_get(url, video=video)
     if raw is not None:
         with _WARM_LOCK:
             _WARM.pop(url, None)
@@ -1063,43 +1077,67 @@ def _extract_raw(url: str) -> dict:
         return ydl.extract_info(url, download=False, process=False)
 
 
-def warm(url: str) -> bool:
+def warm(url: str, video: bool = False) -> bool:
     """Arranca en background la extraccion de `url` (canonica, de video).
 
     Se llama desde el loop de asyncio. No hace nada si ya esta en cache, si ya
     corre o si hay `WARM_PARALLEL` en curso. Un fallo (el muro de verificacion
     incluido) solo se registra: la descarga extraera por su cuenta y manejara
     las cookies como siempre. Devuelve si arranco una extraccion.
+
+    `video`: se va a bajar video, asi que va directo la extraccion completa.
     """
     if url in _WARM_TASKS or len(_WARM_TASKS) >= WARM_PARALLEL:
         return False
-    if _warm_get(url) is not None:
+    if _warm_get(url, video=video) is not None:
         return False
 
     async def _job():
         try:
-            raw = await run_ytdlp(_extract_raw, url)
+            from . import stream
+            raw = None
+            probada = not video and stream.cached_visitor() is not None
+            if not video:
+                raw = await stream.fast_raw(url)
+            rapida = raw is not None
+            if raw is None:
+                if not probada:
+                    _WARM_SIN_RAPIDA.add(url)
+                raw = await run_ytdlp(_extract_raw, url)
             if raw:
-                _warm_put(url, raw)
+                _warm_put(url, raw, rapida=rapida)
         except Exception as e:
             log.info("ytdlp warm fallo (la descarga extraera de nuevo): %s", e)
         finally:
             _WARM_TASKS.pop(url, None)
+            _WARM_SIN_RAPIDA.discard(url)
 
     _WARM_TASKS[url] = asyncio.create_task(_job())
     return True
 
 
-async def warmed_info(url: str, wait: float = WARM_WAIT_S) -> dict | None:
+async def warmed_info(url: str, wait: float = WARM_WAIT_S,
+                      video: bool = False) -> dict | None:
     """La extraccion adelantada de `url`, si la hay; espera a la que este en
-    curso hasta `wait` segundos. None si no hay: la descarga extrae sola."""
+    curso hasta `wait` segundos. None si no hay: la descarga extrae sola.
+
+    Con `video` solo vale una extraccion completa. Sin el, una completa que
+    sigue en curso no se espera si la rapida contesta."""
+    raw = _warm_take(url, video)
+    if raw is not None:
+        return raw
     task = _WARM_TASKS.get(url)
     if task is not None:
+        if not video and url in _WARM_SIN_RAPIDA:
+            from . import stream
+            raw = await stream.fast_raw(url)
+            if raw is not None:
+                return raw
         try:
             await asyncio.wait_for(asyncio.shield(task), wait)
         except Exception:
             pass
-    return _warm_take(url)
+    return _warm_take(url, video)
 
 
 # ------------------------------------------------- instancias para buscar
@@ -1583,7 +1621,8 @@ class YtDlpSource(Source):
                 # que sea, no cuenta como intento: se sigue por el camino de
                 # siempre, que extrae de cero con URLs de formato nuevas.
                 info = fp = None
-                raw = await warmed_info(parse_youtube_url(url) or url)
+                raw = await warmed_info(parse_youtube_url(url) or url,
+                                        video=kind == "video")
                 if raw is None and kind == "audio":
                     # Sin extraccion adelantada, el audio sale por el camino
                     # rapido del streaming (~0,2 s en vez de ~2 s). Si no hay o
