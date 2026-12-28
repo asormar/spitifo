@@ -413,9 +413,11 @@ def _reset_pool() -> None:
 def _new_youtube(visitor: str | None):
     import yt_dlp
 
+    from .ytdlp_player_cache import cache_prepared_player
     from .ytdlp_tls import share_ssl_contexts
 
     share_ssl_contexts()
+    cache_prepared_player()
 
     args: dict[str, Any] = {
         "youtube": {
