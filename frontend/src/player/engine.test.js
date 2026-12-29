@@ -2007,6 +2007,17 @@ describe("cambio sin silencio y crossfade (P-time-to-audio-8 / R1)", () => {
       expect(audio().paused).toBe(true);
     });
 
+    it("a restored track is never loaded, so it is asked ~20 s before its end", () => {
+      const { engine, audio, silenceFetches } = setup();
+      engine.restore(A, [A], 0, 30);
+      expect(silenceFetches).toEqual([]);
+      engine.resume();
+      tick(audio(), 100);
+      expect(silenceFetches).toEqual([]);
+      tick(audio(), 161);
+      expect(silenceFetches.map((f) => f.url)).toEqual(["/api/silence?key=a"]);
+    });
+
     it("a 204 for the current track leaves it untrimmed and is not repeated", async () => {
       const reply = (url) =>
         String(url).includes("/silence?")
