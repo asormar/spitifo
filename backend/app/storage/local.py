@@ -137,6 +137,23 @@ def _resolved(path: Path) -> Path:
     return Path(real.removeprefix("\\\\?\\"))
 
 
+def scan_cache_dir(root: Path) -> Path:
+    """Carpeta de las dos caches que se rehacen solas: etiquetas
+    (`media_cache.py`) e instantanea de `/api/library`.
+
+    En Android la biblioteca esta en la Music publica, donde el sistema solo
+    deja escribir audio, asi que la app pasa `SPITIFO_SCAN_CACHE_DIR`, una
+    carpeta privada. Dentro va una subcarpeta por biblioteca: las claves son
+    relativas y una carpeta no puede servir las fichas de otra. Sin la
+    variable (escritorio, servidor), `.spitifo/` como siempre.
+    """
+    base = os.getenv("SPITIFO_SCAN_CACHE_DIR")
+    if not base:
+        return Path(root) / STATE_DIR
+    digest = hashlib.sha256(os.fsencode(Path(root).resolve())).hexdigest()
+    return Path(base) / digest[:16]
+
+
 class LocalStorage(ListensStorageMixin, ArtistInfoStorageMixin,
                    DiscoverStorageMixin, MadeStorageMixin, FileInfoStorageMixin,
                    SilenceStorageMixin):
@@ -165,7 +182,7 @@ class LocalStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         # upsert por clave, no un volcado de toda la cache.
         self._media_pending: dict[str, dict] = {}
         self._media_gone: set[str] = set()
-        self._media_store = MediaCache(self.root / STATE_DIR)
+        self._media_store = MediaCache(scan_cache_dir(self.root))
         # Generacion de la firma de la biblioteca: sube con cada escritura de
         # la propia app que cambiaria la firma (altas, bajas y fichas de
         # fileinfo/silencio). `/api/library` la lee sin recorrer la carpeta
