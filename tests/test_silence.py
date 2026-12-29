@@ -8,24 +8,27 @@ archivo de la nube solo para analizarlo: ese es un contrato que se prueba.
 from __future__ import annotations
 
 import math
+import random
 import shutil
 import struct
 import subprocess
 import threading
 import time
 import wave
+from array import array
 from pathlib import Path
 
 import httpx
 import pytest
 
 from backend.app import silence
-from backend.app.silence import (SilenceBook, SilenceFormatError, analyse_key,
-                                 backfill_local, clean_record, detect_silence,
+from backend.app.silence import (MIN_SILENCE_S, SILENCE_PEAK, WINDOW_S,
+                                 SilenceBook, SilenceFormatError, analyse_key,
+                                 analyse_on_demand, clean_record, detect_silence,
                                  edges_from_samples, make_record,
                                  parse_silence_file, schedule_analysis,
                                  silence_file, silence_fields,
-                                 start_local_backfill, valid_record, with_silence)
+                                 valid_record, with_silence)
 from backend.app.storage.local import STATE_DIR, LocalStorage
 
 T0 = 1_760_000_000  # 2025-10-09, UTC
@@ -111,6 +114,61 @@ def test_edges_un_borde_de_menos_de_un_decimo_es_cero():
         "lead_s": 0.0, "tail_s": 0.0}
     assert edges_from_samples(_tono(1) + _silencio(0.05), PURE_RATE) == {
         "lead_s": 0.0, "tail_s": 0.0}
+
+
+def _edges_barriendo_todo(samples, rate: int) -> dict:
+    """La version anterior, que miraba TODAS las ventanas: la referencia."""
+    if not rate or rate <= 0 or not samples:
+        return {"lead_s": 0.0, "tail_s": 0.0}
+    window = max(1, int(round(rate * WINDOW_S)))
+    duration = len(samples) / rate
+    first = last = None
+    for start in range(0, len(samples), window):
+        chunk = samples[start:start + window]
+        if max(max(chunk), -min(chunk)) < SILENCE_PEAK:
+            continue
+        index = start // window
+        first = index if first is None else first
+        last = index
+    if first is None:
+        return {"lead_s": round(duration, 3), "tail_s": round(duration, 3)}
+    lead = first * window / rate
+    tail = duration - min((last + 1) * window, len(samples)) / rate
+    return {"lead_s": round(0.0 if lead < MIN_SILENCE_S else lead, 3),
+            "tail_s": round(0.0 if tail < MIN_SILENCE_S else tail, 3)}
+
+
+def test_edges_desde_los_extremos_da_lo_mismo_que_barrer_todo():
+    azar = random.Random(7)
+    picos = [183, 184, 185, -184, -185, 30000, -32768, 32767]
+    casos = [([], 44100), ([0] * 4410, 0), ([9000] * 10, -1),
+             ([0] * 4410, 44100), ([9000] * 441, 44100), ([0], 44100),
+             ([-32768], 44100), ([0] * 882 + [9000], 44100),
+             ([9000] + [0] * 900, 44100), ([0, 9000, 0], 40)]
+    for _ in range(2000):
+        rate = azar.choice([1, 40, 100, 1000, 8000, 44100])
+        samples = [0] * azar.randrange(0, 6000)
+        for _ in range(azar.choice([0, 1, 2, 3, 20])):
+            if samples:
+                samples[azar.randrange(len(samples))] = azar.choice(picos)
+        casos.append((samples, rate))
+    for samples, rate in casos:
+        crudo = array("h", samples)
+        assert edges_from_samples(crudo, rate) == _edges_barriendo_todo(
+            crudo, rate), (len(samples), rate)
+
+
+def test_edges_no_mira_las_ventanas_del_medio():
+    class Contadas(list):
+        cortes = 0
+
+        def __getitem__(self, item):
+            type(self).cortes += 1
+            return super().__getitem__(item)
+
+    muestras = Contadas([9000] * 44100 * 10)  # 1000 ventanas, todas suenan
+    edges_from_samples(muestras, 44100)
+    assert Contadas.cortes == 2
 
 
 # ---------------------------------------------------------------- el registro
@@ -413,38 +471,141 @@ def test_detect_silence_sobre_basura_devuelve_none(tmp_path):
     assert detect_silence(tmp_path / "no-esta.mp3") is None
 
 
-# ------------------------------------------------------------------- relleno
+# ------------------------------------------------------------------ a pedido
+def _libreria(tmp_path, n: int = 1) -> tuple[Path, LocalStorage, list[str]]:
+    root = tmp_path / "lib"
+    (root / "A").mkdir(parents=True)
+    keys = [f"A/f{i}.mp3" for i in range(n)]
+    for key in keys:
+        (root / key).write_bytes(b"x" * 8)
+    return root, LocalStorage(root, device_id="d1"), keys
+
+
+class _Medidor:
+    """`detect_silence` de mentira: cuenta, y puede quedarse parado."""
+
+    def __init__(self, resultado={"lead_s": 0.5, "tail_s": 1.0}):
+        self.resultado = resultado
+        self.rutas: list[str] = []
+        self.suelta = threading.Event()
+        self.suelta.set()
+        self.activos = self.maximo = 0
+        self._lock = threading.Lock()
+
+    def __call__(self, path, timeout=None):
+        with self._lock:
+            self.rutas.append(Path(path).name)
+            self.activos += 1
+            self.maximo = max(self.maximo, self.activos)
+        self.suelta.wait(10)
+        with self._lock:
+            self.activos -= 1
+        return self.resultado
+
+
+@pytest.fixture
+def medidor(monkeypatch):
+    doble = _Medidor()
+    monkeypatch.setattr(silence, "detect_silence", doble)
+    yield doble
+    doble.suelta.set()
+
+
+def _esperar(condicion) -> None:
+    limite = time.monotonic() + 5
+    while not condicion():
+        assert time.monotonic() < limite, "no llego"
+        time.sleep(0.005)
+
+
 @requiere_ffmpeg
-def test_el_relleno_local_analiza_una_sola_vez(tmp_path):
+def test_a_pedido_analiza_una_sola_vez(tmp_path):
     root = tmp_path / "lib"
     path = root / "A" / "tema.wav"
     _bordes(path)
     storage = LocalStorage(root, device_id="d1")
 
-    assert backfill_local(storage) == 1
-    rec = storage.load_silence()["A/tema.wav"]
+    rec = analyse_on_demand(storage, "A/tema.wav").result(30)
     assert rec["bytes"] == path.stat().st_size
     assert rec["lead_s"] == pytest.approx(1.0, abs=0.15)
     assert rec["tail_s"] == pytest.approx(3.0, abs=0.15)
-
-    # Ya hay registro valido para este tamano: no se reanaliza.
-    assert backfill_local(storage) == 0
-
-
-@requiere_ffmpeg
-def test_el_relleno_respeta_un_registro_ya_valido(tmp_path):
-    root = tmp_path / "lib"
-    path = root / "A" / "tema.wav"
-    data = _bordes(path)
-    storage = LocalStorage(root, device_id="d1")
-    storage.save_silence("A/tema.wav", clean_record(
-        _rec(lead_s=0.0, tail_s=0.0, bytes=len(data))))
-
-    assert backfill_local(storage) == 0
-    assert storage.load_silence()["A/tema.wav"]["tail_s"] == 0.0
+    assert storage.load_silence()["A/tema.wav"] == rec
+    assert analyse_on_demand(storage, "A/tema.wav").result(0) == rec
 
 
-def test_el_relleno_en_la_nube_no_toca_la_red(tmp_path):
+def test_a_pedido_el_mismo_archivo_no_se_mide_dos_veces_a_la_vez(tmp_path,
+                                                                 medidor):
+    _root, storage, keys = _libreria(tmp_path)
+    medidor.suelta.clear()
+
+    primero = analyse_on_demand(storage, keys[0])
+    assert analyse_on_demand(storage, keys[0]) is primero
+    medidor.suelta.set()
+
+    assert primero.result(5)["lead_s"] == 0.5
+    assert medidor.rutas == ["f0.mp3"]
+
+
+def test_a_pedido_de_a_dos_y_con_saltos_rapidos_suelta_los_viejos(tmp_path,
+                                                                   medidor):
+    _root, storage, keys = _libreria(tmp_path, 6)
+    medidor.suelta.clear()
+
+    futuros = [analyse_on_demand(storage, key) for key in keys[:2]]
+    _esperar(lambda: medidor.activos == 2)
+    futuros += [analyse_on_demand(storage, key) for key in keys[2:]]
+    # Quedan dos corriendo y dos esperando: los dos mas viejos de la espera
+    # se sueltan sin medir.
+    assert [f.result(1) for f in futuros[2:4]] == [None, None]
+    medidor.suelta.set()
+
+    for futuro in futuros[:2] + futuros[4:]:
+        assert futuro.result(5) is not None
+    assert medidor.maximo == 2
+    assert sorted(medidor.rutas) == ["f0.mp3", "f1.mp3", "f4.mp3", "f5.mp3"]
+    # Lo soltado no quedo marcado como imposible: se puede volver a pedir.
+    assert analyse_on_demand(storage, keys[2]).result(5) is not None
+
+
+def test_a_pedido_lo_que_no_se_pudo_medir_no_se_reintenta(tmp_path, medidor):
+    root, storage, keys = _libreria(tmp_path)
+    medidor.resultado = None
+
+    assert analyse_on_demand(storage, keys[0]).result(5) is None
+    assert analyse_on_demand(storage, keys[0]).result(0) is None
+    assert medidor.rutas == ["f0.mp3"]
+    assert storage.load_silence() == {}
+
+    # Otro contenido bajo la misma clave si se mide.
+    (root / keys[0]).write_bytes(b"x" * 9)
+    medidor.resultado = {"lead_s": 0.0, "tail_s": 0.0}
+    assert analyse_on_demand(storage, keys[0]).result(5)["bytes"] == 9
+
+
+def test_a_pedido_una_escritura_por_cancion_medida(tmp_path, medidor,
+                                                   monkeypatch):
+    _root, storage, keys = _libreria(tmp_path, 3)
+    escrituras = _contar_escrituras(monkeypatch)
+
+    analyse_on_demand(storage, keys[1]).result(5)
+
+    assert len(escrituras) == 1
+    assert list(storage.load_silence()) == [keys[1]]
+
+
+def test_a_pedido_solo_audio_que_existe_dentro_de_la_biblioteca(tmp_path,
+                                                                medidor):
+    root, storage, _keys = _libreria(tmp_path)
+    (root / "A" / "cover.jpg").write_bytes(b"x")
+    (tmp_path / "fuera.mp3").write_bytes(b"x")
+
+    for key in ("A/cover.jpg", "A/no-esta.mp3", "../fuera.mp3",
+                str(tmp_path / "fuera.mp3")):
+        assert analyse_on_demand(storage, key) is None
+    assert medidor.rutas == []
+
+
+def test_a_pedido_en_la_nube_no_mide_ni_toca_la_red(tmp_path, medidor):
     from backend.app.cloud.cache import AudioCache
     from fake_drive import FakeDrive
 
@@ -456,90 +617,9 @@ def test_el_relleno_en_la_nube_no_toca_la_red(tmp_path):
     storage.stat("A/x.mp3")  # indice tibio, como despues de un play
 
     fake.reset_calls()
-    assert backfill_local(storage) == 0
-    assert start_local_backfill(storage) is None
-    assert fake.calls == [], "el relleno jamas baja archivos para analizarlos"
-
-
-def test_el_relleno_guarda_por_tandas_y_no_de_a_uno(tmp_path, monkeypatch):
-    """120 canciones a tandas de 50: 3 escrituras, no 120.
-
-    Cada escritura a un `silence-*.json` invalida la firma de la biblioteca
-    y la siguiente `/api/library` vuelve a recorrer la carpeta entera; el
-    guardado de a uno convertiria el relleno en cientos de recorridos.
-    """
-    root = tmp_path / "lib"
-    (root / "A").mkdir(parents=True)
-    for i in range(120):
-        (root / "A" / f"f{i:03}.mp3").write_bytes(b"x" * 8)
-    storage = LocalStorage(root, device_id="d1")
-    escrituras = _contar_escrituras(monkeypatch)
-    individuales: list[str] = []
-    real_save = LocalStorage.save_silence
-
-    def contado_save(self, key, record):
-        individuales.append(key)
-        return real_save(self, key, record)
-
-    monkeypatch.setattr(LocalStorage, "save_silence", contado_save)
-    detectar = lambda path: {"lead_s": 0.5, "tail_s": 1.0}  # noqa: E731
-
-    assert silence.BACKFILL_BATCH_SIZE == 50
-    assert backfill_local(storage, detect=detectar) == 120
-    assert len(escrituras) == 3  # ceil(120 / 50), una por tanda
-    assert individuales == [], "el relleno no guarda de a una cancion"
-
-    vista = storage.load_silence()
-    assert len(vista) == 120
-    assert vista["A/f000.mp3"]["lead_s"] == 0.5
-    assert vista["A/f119.mp3"]["tail_s"] == 1.0
-
-    # Segunda pasada: todo ya tiene registro valido para su tamano.
-    escrituras.clear()
-    assert backfill_local(storage, detect=detectar) == 0
-    assert escrituras == []
-
-
-class _StorageContandoListas:
-    """Un storage local minimo que solo cuenta cuantos listados pidio."""
-
-    def __init__(self, root):
-        self.root = root
-        self.listadas = 0
-
-    def list(self):
-        self.listadas += 1
-        return []
-
-    def load_silence(self):
-        return {}
-
-
-def test_el_relleno_espera_antes_de_listar_la_biblioteca(tmp_path, monkeypatch):
-    """Antes de la espera el hilo del relleno no toca el storage: listar en
-    local es recorrer la carpeta, y al arrancar ese recorrido ya lo hicieron
-    la instantanea y la firma."""
-    monkeypatch.setattr(silence, "BACKFILL_DELAY_S", 0.8)
-    storage = _StorageContandoListas(tmp_path)
-
-    hilo = start_local_backfill(storage)
-    assert hilo is not None
-    time.sleep(0.25)
-    assert storage.listadas == 0
-    hilo.join(10)
-    assert not hilo.is_alive()
-    assert storage.listadas == 1
-
-
-def test_el_relleno_con_delay_cero_lista_enseguida(tmp_path, monkeypatch):
-    monkeypatch.setattr(silence, "BACKFILL_DELAY_S", 0)
-    storage = _StorageContandoListas(tmp_path)
-
-    hilo = start_local_backfill(storage)
-    assert hilo is not None
-    hilo.join(10)
-    assert not hilo.is_alive()
-    assert storage.listadas == 1
+    assert analyse_on_demand(storage, "A/x.mp3") is None
+    assert fake.calls == [], "jamas se baja un archivo para analizarlo"
+    assert medidor.rutas == []
 
 
 def test_analizar_clave_no_cacheada_no_baja_nada(tmp_path):

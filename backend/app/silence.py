@@ -25,8 +25,8 @@ El resultado se guarda por dispositivo y por mes, espejo exacto de
 
 con `<clave>` la clave relativa de la biblioteca y cada registro
 `{"lead_s", "tail_s", "bytes", "at"}`. Un registro `0/0` significa "ya
-analizado, sin nada que saltar" (sin el, el relleno reanalizaria para siempre
-las canciones limpias). Si el `bytes` del registro no es el del archivo
+analizado, sin nada que saltar" (sin el, las canciones limpias se volverian a
+medir cada vez). Si el `bytes` del registro no es el del archivo
 actual, el registro describe OTRO contenido y se ignora.
 
 Cuando se analiza (nunca se baja un archivo de la nube solo para esto):
@@ -35,11 +35,12 @@ Cuando se analiza (nunca se baja un archivo de la nube solo para esto):
    bytes ya estan en disco y en Drive son gratis en ese momento. El
    registro se guarda DESPUES de publicar el archivo (best effort, como el
    veredicto de `record_download`): si la subida falla no hay registro
-   huerfano, y el relleno lo cubre.
+   huerfano, y se mide al reproducirlo.
 2. Al terminar un `prefetch` que dejo el archivo en la cache de audio, y al
    completarse en cache un stream que bajo el archivo entero.
-3. Relleno local en segundo plano: de a uno, solo archivos locales, y solo
-   los que todavia no tienen un registro valido para su tamano actual.
+3. A pedido, en un archivo local sin registro: cuando el motor pide
+   `/api/silence` (con «saltar silencios» encendido; apagado no pide nada).
+   No hay barrido de la biblioteca entera: solo se mide lo que va a sonar.
 
 Sin ffmpeg, con timeout o con un error de parseo no hay registro y esta
 funcion devuelve None: jamas levanta hacia quien la llama, y una descarga
@@ -48,7 +49,7 @@ nunca falla por esto. Solo audio: los videos no se analizan en esta version.
 Este modulo es la parte pura (barrido de muestras, validacion, armado del
 registro, el join con la lista) mas el mixin que usan los dos adapters con
 sus hooks de archivo, el analisis oportunista sobre lo que ya esta en el
-dispositivo y el relleno local.
+dispositivo y el analisis a pedido de lo local.
 """
 from __future__ import annotations
 
@@ -65,6 +66,8 @@ import threading
 import time
 import wave
 from array import array
+from collections import deque
+from concurrent.futures import Future
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -123,8 +126,8 @@ HEAD_EOF_MARGIN_S = 0.25
 
 #: Tope de un analisis. Decodificar como mucho 22 s de audio va mucho mas
 #: rapido que el tiempo real incluso en un telefono; pasado esto algo
-#: anda mal y es mejor no tener registro (el relleno reintenta en el
-#: proximo arranque) que colgar el hilo que analiza.
+#: anda mal y es mejor no tener registro (se reintenta en el proximo
+#: arranque) que colgar el hilo que analiza.
 TIMEOUT_S = 120.0
 
 
@@ -197,34 +200,6 @@ def save_record(storage, key: str, record: dict | None) -> bool:
     except Exception as exc:
         log.warning("no se pudo guardar el silencio de %s: %s", key, exc)
         return False
-
-
-def save_records_many(storage, records: dict[str, dict]) -> dict[str, dict]:
-    """Guarda muchos registros en una escritura por archivo mensual.
-
-    Best effort como `save_record`: nunca levanta y devuelve el subconjunto
-    que quedo guardado. Cada escritura a un `silence-*.json` cambia la firma
-    de la biblioteca local, asi que el relleno junta los analisis de a tandas
-    en vez de invalidar la instantanea un archivo tras otro. Un adapter sin
-    `save_silence_many` (solo el mixin lo da, y los dos adapters lo heredan)
-    cae a guardar de a uno.
-    """
-    if not records or storage is None:
-        return {}
-    try:
-        save_many = getattr(storage, "save_silence_many", None)
-        if save_many is not None:
-            save_many(records)
-            return dict(records)
-        saved = {}
-        for key, record in records.items():
-            if save_record(storage, key, record):
-                saved[key] = record
-        return saved
-    except Exception as exc:
-        log.warning("no se pudo guardar el lote de silencios: %s: %s",
-                    type(exc).__name__, exc)
-        return {}
 
 
 # ------------------------------------------------------------ nombres de archivo
@@ -399,8 +374,8 @@ class SilenceStorageMixin:
         Los registros se agrupan por el mes de su `at` (cada uno va al
         `silence-<device>-YYYY-MM.json` de ese mes, como `save_silence`), se
         leen primero TODOS los libros propios que se van a tocar y despues
-        se escribe cada archivo una sola vez: una tanda del relleno invalida
-        la firma de la biblioteca una vez, no una por cancion. Un registro
+        se escribe cada archivo una sola vez: una tanda invalida la firma de
+        la biblioteca una vez, no una por cancion. Un registro
         invalido levanta `ValueError` antes de escribir nada, y un libro
         propio ilegible levanta `RuntimeError`, igual que en `save_silence`.
         Devuelve cuantos registros se entregaron a la escritura; como en
@@ -467,20 +442,19 @@ def edges_from_samples(samples, rate: int) -> dict:
         return {"lead_s": 0.0, "tail_s": 0.0}
     window = max(1, int(round(rate * WINDOW_S)))
     duration = len(samples) / rate
-    first = last = None
-    for start in range(0, len(samples), window):
-        chunk = samples[start:start + window]
+    def loud(index: int) -> bool:
+        chunk = samples[index * window:(index + 1) * window]
         # max/min en C: a 44,1 kHz un bucle por muestra en Python pesa.
-        peak = max(max(chunk), -min(chunk))
-        if peak < SILENCE_PEAK:
-            continue
-        index = start // window
-        if first is None:
-            first = index
-        last = index
+        return max(max(chunk), -min(chunk)) >= SILENCE_PEAK
+
+    # Solo importan la primera y la ultima ventana que suenan: se barre
+    # desde cada extremo hacia adentro y se para ahi, sin mirar el medio.
+    count = (len(samples) + window - 1) // window
+    first = next(filter(loud, range(count)), None)
     if first is None:
         whole = round(duration, 3)
         return {"lead_s": whole, "tail_s": whole}
+    last = next(filter(loud, range(count - 1, first - 1, -1)))
     lead = first * window / rate
     if lead < MIN_SILENCE_S:
         lead = 0.0
@@ -600,7 +574,7 @@ def detect_silence(path, timeout: float = TIMEOUT_S) -> dict | None:
 
     Un `{"lead_s": 0.0, "tail_s": 0.0}` es un resultado valido ("analizado,
     sin nada que saltar"); None es "no se sabe" (sin ffmpeg, timeout,
-    error de decode), y el relleno lo reintenta. Nunca levanta: quien
+    error de decode), y se reintenta mas adelante. Nunca levanta: quien
     llama decide en silencio si una descarga puede seguir sin el registro.
 
     Archivo corto (<= ventana de cabeza segun ffprobe, o una cabeza
@@ -819,131 +793,75 @@ def analysis_pending() -> int:
         return len(_ANALYSIS_PENDING)
 
 
-# ------------------------------------------------------------------ relleno
-#: Espera antes de que el relleno local toque la biblioteca al arrancar.
-#: Listar el storage local ES recorrer la carpeta entera, y el arranque ya
-#: lo hace para la instantanea y la firma: el relleno no puede sumar un
-#: recorrido mas mientras la primera pantalla se esta decidiendo. Sesenta
-#: segundos despues nadie esta esperando eso. Los tests lo bajan a 0; quien
-#: ya espero la entrada (el arranque, en `main`) pasa `delay_s=0`.
-BACKFILL_DELAY_S = 60.0
+# ------------------------------------------------------------------ a pedido
+#: Analisis pedidos por `/api/silence` a la vez, y cuantos esperan turno.
+#: Mas de eso son saltos rapidos: se suelta el pedido mas viejo, que ya no es
+#: la pista que esta por sonar.
+DEMAND_WORKERS = 2
+DEMAND_PENDING = 2
 
-#: Registros analizados entre escritura y escritura del relleno. Cada
-#: escritura a un `silence-*.json` invalida la firma de la biblioteca y la
-#: siguiente `/api/library` vuelve a recorrer la carpeta: guardar de a uno
-#: un relleno de 1000 canciones serian hasta 1000 recorridos. Por tandas,
-#: como mucho uno cada 50 canciones.
-BACKFILL_BATCH_SIZE = 50
+_DEMAND_READY = threading.Condition()
+#: Un `Future` por archivo (ruta, tamano, mtime), para todo el proceso: dos
+#: pedidos del mismo comparten uno, y uno que no se pudo medir (None) no se
+#: vuelve a intentar en cada pedido.
+_DEMAND: dict[tuple[str, int, int], Future] = {}
+_DEMAND_QUEUE: deque = deque()
+_DEMAND_THREADS: list[threading.Thread] = []
 
 
-def backfill_local(storage, *, detect=detect_silence,
-                   batch_size: int = BACKFILL_BATCH_SIZE) -> int:
-    """Analiza los archivos LOCALES que aun no tienen registro valido.
+def _demand_worker() -> None:
+    while True:
+        with _DEMAND_READY:
+            while not _DEMAND_QUEUE:
+                _DEMAND_READY.wait()
+            # El mas nuevo primero: es el que alguien esta por escuchar.
+            ident, storage, key = _DEMAND_QUEUE.pop()
+            future = _DEMAND[ident]
+        path, size, _mtime = ident
+        record = None
+        try:
+            record = make_record(detect_silence(path), size, time.time())
+            save_record(storage, key, record)
+        finally:
+            future.set_result(record)
 
-    De a uno y en el hilo que llama (quien lo lanza en segundo plano es
-    `start_local_backfill`): el analisis si es de a uno, pero el guardado
-    va por tandas de `batch_size` (y una ultima al terminar), una escritura
-    por archivo mensual por tanda. Un adapter sin disco local (la nube)
-    devuelve 0 sin tocar la red: nunca se baja un archivo solo para
-    analizarlo. Un archivo que no se puede medir queda sin registro y no
-    frena el barrido. Devuelve cuantos registros nuevos guardo.
+
+def analyse_on_demand(storage, key: str) -> Future | None:
+    """El analisis de `key`, un archivo LOCAL sin registro, en segundo plano.
+
+    Devuelve el `Future` con el registro (None si no se pudo medir), o None si
+    no hay nada que medir aca: no es audio, no es un archivo del disco de este
+    adapter (en la nube sigue como siempre: se mide lo que ya quedo en la
+    cache, via `schedule_analysis`). Los hilos son daemon: cerrar la app no
+    espera a nadie, y la escritura del registro es atomica.
     """
-    root = getattr(storage, "root", None)
-    if root is None:
-        return 0
-    try:
-        records = _records_of(storage)
-    except Exception as exc:
-        log.warning("relleno de silencio: no se pudo leer el libro: %s", exc)
-        records = {}
-    try:
-        entries = list(storage.list())
-    except Exception as exc:
-        log.warning("relleno de silencio: no se pudo listar: %s", exc)
-        return 0
-    try:
-        batch_size = max(1, int(batch_size))
-    except (TypeError, ValueError):
-        batch_size = BACKFILL_BATCH_SIZE
-    analysed = 0
-    pending: dict[str, dict] = {}
-
-    def flush() -> None:
-        nonlocal analysed
-        if not pending:
-            return
-        saved = save_records_many(storage, pending)
-        if saved:
-            records.update(saved)
-            analysed += len(saved)
-        pending.clear()
-
-    try:
-        for entry in entries:
-            key = entry.key
-            if not is_audio_key(key):
-                continue
-            if valid_record(records, key, entry.size):
-                continue
-            path = Path(root) / key
-            try:
-                if not path.is_file():
-                    continue
-                detected = detect(path)
-            except Exception as exc:
-                log.warning("relleno de silencio: %s no se pudo analizar: %s",
-                            key, exc)
-                continue
-            record = make_record(detected, entry.size, time.time())
-            if record is None:
-                continue
-            pending[key] = record
-            if len(pending) >= batch_size:
-                flush()
-    finally:
-        flush()
-    return analysed
-
-
-_BACKFILL_LOCK = threading.Lock()
-_BACKFILL_STARTED: set[int] = set()
-
-
-def _backfill_guarded(storage, delay_s: float) -> None:
-    try:
-        if delay_s > 0:
-            time.sleep(delay_s)
-        backfill_local(storage)
-    except Exception as exc:
-        log.warning("relleno de silencio fallo: %s: %s",
-                    type(exc).__name__, exc)
-    finally:
-        with _BACKFILL_LOCK:
-            _BACKFILL_STARTED.discard(id(storage))
-
-
-def start_local_backfill(storage, *, delay_s: float | None = None
-                         ) -> threading.Thread | None:
-    """Lanza el relleno local en un hilo de fondo (uno por adapter), tras
-    esperar `delay_s` segundos (por defecto `BACKFILL_DELAY_S`).
-
-    La espera es antes de tocar el storage: listar la biblioteca local es
-    recorrer la carpeta entera, y al arrancar ese recorrido ya lo hacen la
-    instantanea y la firma. None si el storage no es local o ya hay un
-    relleno corriendo (o esperando) para el. Quien ya espero antes de
-    llamar pasa `delay_s=0` (el arranque lo hace en `main`, donde la
-    espera se puede cancelar al cerrar la app).
-    """
-    if storage is None or getattr(storage, "root", None) is None:
+    if not is_audio_key(key):
         return None
-    if delay_s is None:
-        delay_s = BACKFILL_DELAY_S
-    with _BACKFILL_LOCK:
-        if id(storage) in _BACKFILL_STARTED:
-            return None
-        _BACKFILL_STARTED.add(id(storage))
-    thread = threading.Thread(target=_backfill_guarded,
-                              args=(storage, delay_s),
-                              name="silence-backfill", daemon=True)
-    thread.start()
-    return thread
+    local = _local_on_device(storage, key)
+    if local is None:
+        return None
+    path, size = local
+    try:
+        ident = (str(path), size, path.stat().st_mtime_ns)
+    except OSError:
+        return None
+    with _DEMAND_READY:
+        future = _DEMAND.get(ident)
+        if future is not None:
+            return future
+        future = _DEMAND[ident] = Future()
+        _DEMAND_QUEUE.append((ident, storage, key))
+        dropped = []
+        while len(_DEMAND_QUEUE) > DEMAND_PENDING:
+            old = _DEMAND_QUEUE.popleft()[0]
+            dropped.append(_DEMAND.pop(old))
+        if len(_DEMAND_THREADS) < DEMAND_WORKERS:
+            thread = threading.Thread(
+                target=_demand_worker, daemon=True,
+                name=f"silence-demand-{len(_DEMAND_THREADS)}")
+            _DEMAND_THREADS.append(thread)
+            thread.start()
+        _DEMAND_READY.notify()
+    for old_future in dropped:
+        old_future.set_result(None)
+    return future

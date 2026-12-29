@@ -1773,7 +1773,8 @@ describe("cambio sin silencio y crossfade (P-time-to-audio-8 / R1)", () => {
       expect(second.currentTime).toBe(2);
       expect(engine.getState().time).toBe(2);
       expect(second.srcSets).toBe(1);
-      expect(silenceFetches).toEqual([]);
+      /* Solo la que no traia dato (A); de `b` la biblioteca ya lo sabe. */
+      expect(silenceFetches.map((f) => f.url)).toEqual(["/api/silence?key=a"]);
     });
 
     it("the crossfade starts at the trimmed end minus the fade", withCrossfade(4, () => {
@@ -1918,6 +1919,38 @@ describe("cambio sin silencio y crossfade (P-time-to-audio-8 / R1)", () => {
       expect(noData.engine.getState().playing).toBe(true);
     });
 
+    it("a tapped track with no data skips its silence when the answer arrives in time", async () => {
+      const reply = (url) =>
+        String(url).includes("/silence?")
+          ? Promise.resolve({ ok: true, status: 200, json: async () => ({ lead_s: 2, tail_s: 0 }) })
+          : Promise.resolve({ ok: true });
+      const early = setup({ reply });
+      early.engine.play(A);
+      early.audio().currentTime = 0.3;
+      await flush();
+      expect(early.audio().currentTime).toBe(2);
+
+      /* Si ya paso el silencio, no se toca: seria cortar musica que suena. */
+      const late = setup({ reply });
+      late.engine.play(A);
+      late.audio().currentTime = 2.5;
+      await flush();
+      expect(late.audio().currentTime).toBe(2.5);
+    });
+
+    it("an answer for a track that is no longer current moves nothing", async () => {
+      const reply = (url) =>
+        String(url).includes("key=a")
+          ? Promise.resolve({ ok: true, status: 200, json: async () => ({ lead_s: 2, tail_s: 0 }) })
+          : Promise.resolve({ ok: true, status: 204 });
+      const { engine, audio } = setup({ reply });
+      engine.play(A, { queue: [A, B] });
+      engine.next();
+      await flush();
+      expect(engine.getState().track).toBe(B);
+      expect(audio().currentTime).toBe(0);
+    });
+
     it("asks /api/silence for the next track once per key and swaps at its cached lead", async () => {
       const reply = (url) =>
         String(url).includes("/silence?")
@@ -1925,17 +1958,17 @@ describe("cambio sin silencio y crossfade (P-time-to-audio-8 / R1)", () => {
           : Promise.resolve({ ok: true });
       const { engine, audios, silenceFetches } = setupReady({ reply });
       engine.play(A, { queue: [A, B] });
-      expect(silenceFetches.map((f) => f.url)).toEqual(["/api/silence?key=b"]);
+      expect(silenceFetches.map((f) => f.url).sort()).toEqual(["/api/silence?key=a", "/api/silence?key=b"]);
       audios[0].tick(1);
       audios[0].tick(2);
-      expect(silenceFetches).toHaveLength(1);
+      expect(silenceFetches).toHaveLength(2);
       await flush();
       audios[1].ready();
       audios[0].finish();
       expect(engine.getState().track).toBe(B);
       expect(audios[1].currentTime).toBe(2);
       expect(engine.getState().time).toBe(2);
-      expect(silenceFetches).toHaveLength(1);
+      expect(silenceFetches).toHaveLength(2);
       /* La cola cacheada (4 s) manda al llegar el fin util, sin `ended`. */
       audios[1].tick(177);
       expect(engine.getState().playing).toBe(false);
@@ -1949,15 +1982,15 @@ describe("cambio sin silencio y crossfade (P-time-to-audio-8 / R1)", () => {
       const { engine, audios, silenceFetches } = setupReady({ reply });
       engine.play(A, { queue: [A, B] });
       await flush();
-      expect(silenceFetches).toHaveLength(1);
+      expect(silenceFetches).toHaveLength(2);
       audios[1].ready();
       audios[0].finish();
-      expect(silenceFetches).toHaveLength(2);
+      expect(silenceFetches).toHaveLength(3);
       expect(engine.getState().track).toBe(B);
       expect(audios[1].currentTime).toBe(0);
     });
 
-    it("asks for the current track ~20 s before the end, once per key", async () => {
+    it("asks for the current track as it loads, once per key, and trims its tail", async () => {
       const reply = (url) =>
         String(url).includes("/silence?")
           ? Promise.resolve({ ok: true, status: 200, json: async () => ({ lead_s: 1, tail_s: 10 }) })
@@ -1965,8 +1998,6 @@ describe("cambio sin silencio y crossfade (P-time-to-audio-8 / R1)", () => {
       const { engine, audio, silenceFetches } = setup({ reply });
       engine.play(A);
       tick(audio(), 100);
-      expect(silenceFetches).toEqual([]);
-      tick(audio(), 161);
       expect(silenceFetches.map((f) => f.url)).toEqual(["/api/silence?key=a"]);
       await flush();
       tick(audio(), 165);
@@ -1974,6 +2005,17 @@ describe("cambio sin silencio y crossfade (P-time-to-audio-8 / R1)", () => {
       tick(audio(), 171);
       expect(engine.getState().playing).toBe(false);
       expect(audio().paused).toBe(true);
+    });
+
+    it("a restored track is never loaded, so it is asked ~20 s before its end", () => {
+      const { engine, audio, silenceFetches } = setup();
+      engine.restore(A, [A], 0, 30);
+      expect(silenceFetches).toEqual([]);
+      engine.resume();
+      tick(audio(), 100);
+      expect(silenceFetches).toEqual([]);
+      tick(audio(), 161);
+      expect(silenceFetches.map((f) => f.url)).toEqual(["/api/silence?key=a"]);
     });
 
     it("a 204 for the current track leaves it untrimmed and is not repeated", async () => {
@@ -1995,7 +2037,7 @@ describe("cambio sin silencio y crossfade (P-time-to-audio-8 / R1)", () => {
 
     it("never asks /api/silence for previews or streams", () => {
       const { engine, audio, silenceFetches } = setup();
-      engine.play(A, { queue: [A, PREVIEW] });
+      engine.play(PREVIEW);
       engine.play(track("s", "stream"));
       tick(audio(), 161);
       expect(silenceFetches).toEqual([]);
