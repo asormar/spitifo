@@ -5,12 +5,16 @@ descarga del reproductor, los scripts del solver y el proceso `qjs`.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import subprocess
 import sys
+import tempfile
 import threading
 import time
 import types
+from pathlib import Path
 
 import pytest
 
@@ -372,3 +376,250 @@ def test_sin_los_scripts_del_solver(instalada):
     with pytest.raises(SinScripts):
         resolver(provider)
     assert entradas() == []
+
+
+# ------------------------------------------------- el archivo que carga qjs
+LIB = "const lib = {nombre: 'lib'};"
+CORE = ("function jsc(d) { return {type: 'result', responses: d.requests.map(r => "
+        "({type: 'result', data: Object.fromEntries(r.challenges.map(c => "
+        "[c, d.preprocessed_player + lib.nombre + c]))}))}; }")
+RARO = 'function p(){ return "comillas, \\ barra, \u00f1 \u2028 \U0001f600" }\n'
+
+
+class Lanzador:
+    """Hace de `_run_js_runtime` y de `qjs -I`: apunta que se cargo."""
+
+    def __init__(self, motor, monkeypatch):
+        self.motor, self.temporales, self.cargados = motor, 0, []
+        self.falla = None
+        monkeypatch.setattr(cache, "_run_file", self.con_archivo, raising=False)
+
+    def temporal(self, stdin):
+        self.temporales += 1
+        return self.motor.run(stdin)
+
+    def con_archivo(self, qjs, path, call):
+        archivo = path.read_bytes()
+        self.cargados.append((archivo, call))
+        if self.falla is not None:
+            if isinstance(self.falla, BaseException):
+                raise self.falla
+            return self.falla
+        literal = archivo.splitlines()[-1].decode().split(" = ", 1)[1][:-1]
+        assert call.count("globalThis.__spitifo_pp") == 1
+        return self.motor.run(call.replace("globalThis.__spitifo_pp", literal))
+
+
+@pytest.fixture
+def lanzador(instalada, monkeypatch):
+    monkeypatch.setattr(cache, "_split_off", False, raising=False)
+    monkeypatch.setattr(cache, "_WINDOWS", True, raising=False)
+    monkeypatch.setattr(QJS, "runtime_info", types.SimpleNamespace(path="qjs"))
+    return Lanzador(Motor(), monkeypatch)
+
+
+def pedir(lanzador, **kwargs):
+    p = proveedor(lanzador.motor, **kwargs)
+    p._run_js_runtime = lanzador.temporal
+    salida = resolver(p)
+    assert p._run_js_runtime == lanzador.temporal  # queda como estaba
+    return salida
+
+
+def test_con_el_guardado_no_se_vuelve_a_escribir_el_reproductor(lanzador, monkeypatch):
+    # En main: un temporal con el reproductor entero por extraccion.
+    escritos = []
+    real = getattr(cache, "_write", None)
+    monkeypatch.setattr(cache, "_write", raising=False, value=lambda path, data:
+                        escritos.append(len(data)) or real(path, data))
+    assert [pedir(lanzador) for _ in range(5)] == [OK] * 5
+    assert (lanzador.temporales, len(escritos), len(lanzador.cargados)) == (1, 1, 4)
+    assert all(len(call) < 400 and PREPARED not in call
+               for _, call in lanzador.cargados)
+
+
+def test_fuera_de_windows_qjs_se_lanza_como_siempre(lanzador, monkeypatch):
+    monkeypatch.setattr(cache, "_WINDOWS", False)
+    assert [pedir(lanzador) for _ in range(3)] == [OK] * 3
+    assert (lanzador.motor.full, lanzador.temporales, lanzador.cargados) == (1, 3, [])
+
+
+@pytest.mark.parametrize("fallo", [
+    OSError(13, "bloqueado"), RuntimeError("qjs 1: unknown option '-I'"),
+    subprocess.TimeoutExpired("qjs", 15), "", "no es json", '{"type": "error"}',
+], ids=["bloqueado", "sin-I", "colgado", "mudo", "basura", "error"])
+def test_si_qjs_no_puede_con_el_archivo_va_como_siempre(lanzador, fallo):
+    pedir(lanzador)
+    lanzador.falla = fallo
+    assert pedir(lanzador) == OK                       # en la misma llamada
+    assert (lanzador.motor.full, lanzador.temporales, len(entradas())) == (1, 2, 1)
+    assert pedir(lanzador) == OK                       # y no lo vuelve a probar
+    assert len(lanzador.cargados) == 1
+
+
+def test_un_reproductor_rechazado_no_apaga_el_archivo(lanzador):
+    pedir(lanzador)
+    lanzador.motor.on_prepared = "error"
+    assert pedir(lanzador) == OK
+    assert (lanzador.motor.full, cache._split_off) == (2, False)
+
+
+@pytest.mark.parametrize("danar", [
+    lambda p: p.unlink(),
+    lambda p: p.write_bytes(p.read_bytes()[:40]),
+    lambda p: p.write_bytes(p.read_bytes().replace(b"core1", b"CORE1")),
+], ids=["borrado", "cortado", "alterado"])
+def test_qjs_solo_carga_lo_que_iria_en_el_temporal(lanzador, monkeypatch, danar):
+    pedir(lanzador)
+    (entrada,) = entradas()
+    buena = entrada.read_bytes()
+    real = cache._load
+
+    def y_luego_cambia(key):              # entre leerlo y lanzar qjs
+        leido = real(key)
+        danar(entrada)
+        return leido
+
+    monkeypatch.setattr(cache, "_load", y_luego_cambia)
+    assert pedir(lanzador) == OK
+    assert [a for a, _ in lanzador.cargados] == [buena]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="solo Windows lo impide")
+def test_mientras_qjs_corre_no_se_puede_reemplazar_ni_borrar(lanzador, monkeypatch):
+    pedir(lanzador)
+    (entrada,) = entradas()
+    otro = entrada.with_name("otro")
+    otro.write_bytes(b"otro")
+    visto = []
+
+    def intentar(qjs, path, call):
+        for cambiar in (lambda: os.replace(otro, path), path.unlink):
+            with pytest.raises(OSError):
+                cambiar()
+        visto.append(True)
+        return lanzador.con_archivo(qjs, path, call)
+
+    monkeypatch.setattr(cache, "_run_file", intentar)
+    assert pedir(lanzador) == OK
+    assert visto
+
+
+def test_no_se_puede_escribir_el_archivo_pero_se_resuelve(lanzador, monkeypatch):
+    pedir(lanzador)
+    (entrada,) = entradas()
+    vieja = entrada.read_bytes().splitlines()[-1].split(b" = ", 1)[1][:-1]
+    cuerpo = json.loads(vieja).encode()
+    entrada.write_bytes(hashlib.sha256(cuerpo).hexdigest().encode() + b"\n" + cuerpo)
+    monkeypatch.setattr(cache, "_write", lambda *a: False)   # disco lleno
+    assert pedir(lanzador) == OK
+    assert (lanzador.cargados, lanzador.temporales, cache._split_off) == ([], 2, False)
+
+
+def test_una_entrada_del_formato_anterior_se_convierte(lanzador):
+    pedir(lanzador)
+    (entrada,) = entradas()
+    nueva = entrada.read_bytes()
+    cuerpo = PREPARED.encode()
+    entrada.write_bytes(hashlib.sha256(cuerpo).hexdigest().encode() + b"\n" + cuerpo)
+    assert pedir(lanzador) == OK
+    assert (lanzador.motor.full, entradas()) == (1, [entrada])
+    assert entrada.read_bytes() == nueva
+    assert [a for a, _ in lanzador.cargados] == [nueva]
+
+
+@pytest.mark.parametrize("cambio", [
+    lambda self, stdin, extra=None: self.runtime_info and "--script",
+    lambda self, stdin: self.runtime_info and "--otra",
+    lambda self, stdin: "--script",
+], ids=["firma", "orden", "runtime"])
+def test_si_yt_dlp_lanza_qjs_de_otra_forma_no_se_imita(sin_instalar, monkeypatch, cambio):
+    monkeypatch.setattr(QJS, "_run_js_runtime", cambio)
+    assert cache._can_split(QJS) is False
+    assert cache.cache_prepared_player() is True
+    monkeypatch.setattr(cache, "_run_file",
+                        lambda *a: pytest.fail("no debia lanzar qjs"))
+    motor = Motor()
+    assert [resolver(proveedor(motor)) for _ in range(2)] == [OK] * 2
+    assert (motor.full, motor.prepared) == (1, 1)
+
+
+def test_yt_dlp_de_hoy_se_puede_imitar():
+    assert cache._can_split(QJS) is True
+
+
+# ----------------------------------------------------------- con un qjs de verdad
+RAIZ = Path(__file__).resolve().parents[1]
+QJS_REAL = next((str(p) for p in (os.getenv("SPITIFO_QJS"), RAIZ / "desktop/qjs/qjs.exe")
+                 if p and Path(p).is_file()), None)
+
+
+@pytest.mark.skipif(QJS_REAL is None, reason="sin qjs")
+@pytest.mark.parametrize("carpeta", ["con espacios", "Jos\u00e9 Nu\u00f1ez (1) & 100%"])
+def test_qjs_da_lo_mismo_con_el_archivo_que_con_el_temporal(
+        instalada, monkeypatch, tmp_path, carpeta):
+    monkeypatch.setattr(cache, "_split_off", False)
+    monkeypatch.setattr(cache, "_WINDOWS", True)
+    monkeypatch.setenv("SPITIFO_CACHE_DIR", str(tmp_path / carpeta / "cache"))
+    monkeypatch.setattr(QJS, "runtime_info",
+                        types.SimpleNamespace(path=QJS_REAL, name="quickjs-ng",
+                                              version_tuple=(0, 17, 0)))
+    head = f"{LIB}\n{CORE}\n"
+    peticiones = [{"type": "n", "challenges": ["abc", "d\u00e9"]},
+                  {"type": "sig", "challenges": ["xyz"]}]
+    llamada = "console.log(JSON.stringify(jsc(%s)));\n        " % json.dumps(
+        {"type": "preprocessed", "preprocessed_player": RARO, "requests": peticiones})
+    cache.save("a" * 64, RARO, head)
+    p = proveedor(Motor())
+    del p.__dict__["_run_js_runtime"]
+    real = p._run_js_runtime
+    hoy = real(head + llamada)
+
+    class Guardado:
+        head, literal = "", cache._load("a" * 64)[1]
+
+    run = cache._runner(p, lambda stdin: pytest.fail("cayo al temporal"),
+                        Guardado(), "a" * 64)
+    assert run(head + llamada) == hoy
+    assert cache._split_off is False
+
+
+def test_varios_a_la_vez_mientras_otro_la_reescribe(lanzador):
+    pedir(lanzador)
+    (entrada,) = entradas()
+    clave, salidas = entrada.stem.removeprefix("player-"), []
+    hilos = [threading.Thread(target=lambda: salidas.append(pedir(lanzador)))
+             for _ in range(8)]
+    hilos += [threading.Thread(target=cache.save, args=(clave, PREPARED, "// lib1\n"))
+              for _ in range(4)]
+    for h in hilos:
+        h.start()
+    for h in hilos:
+        h.join()
+    assert salidas == [OK] * 8
+    assert (lanzador.motor.full, cache._split_off) == (1, False)
+    assert [p.name for p in cache.directory().iterdir()] == [entrada.name]
+
+
+@pytest.mark.skipif(QJS_REAL is None, reason="sin qjs")
+@pytest.mark.parametrize("head", ["while (true) {}\n", "esto no es js(\n"],
+                         ids=["colgado", "no-carga"])
+def test_un_qjs_de_verdad_que_falla_o_se_cuelga_se_mata(
+        instalada, monkeypatch, tmp_path, head):
+    monkeypatch.setattr(cache, "_split_off", False)
+    monkeypatch.setattr(cache, "_WINDOWS", True)
+    monkeypatch.setattr(cache, "RUN_TIMEOUT_S", 1)
+    monkeypatch.setattr(QJS, "runtime_info", types.SimpleNamespace(path=QJS_REAL))
+    temporales = tmp_path / "tmp"
+    temporales.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(temporales))
+    cache.save("a" * 64, "p", head)
+    bien = json.dumps({"type": "result", "responses": []})
+
+    class Guardado:
+        head, literal = "", cache._load("a" * 64)[1]
+
+    run = cache._runner(proveedor(Motor()), lambda stdin: bien, Guardado(), "a" * 64)
+    assert run(head + 'console.log(JSON.stringify("p"))') == bien
+    assert cache._split_off is True
+    assert list(temporales.iterdir()) == []
