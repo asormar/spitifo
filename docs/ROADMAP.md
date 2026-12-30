@@ -272,7 +272,7 @@ installer downloads from YouTube, uploads to Drive and streams the result.
 
 ### 11. Smaller and signed binaries — done, except code signing (parked)
 
-- **Audio-only ffmpeg — built and published as `ffmpeg-9.0.2-audio-1`.** `scripts/ffmpeg/build.sh`
+- **Audio-only ffmpeg — built and published as `ffmpeg-9.0.2-audio-2`.** `scripts/ffmpeg/build.sh`
   compiles ffmpeg 9.0.2 and LAME 3.100 with `--disable-everything` and an
   allow-list of what Spitifo uses: audio conversion to mp3 and m4a, audio
   extraction, and stream-copy merging of video and audio. The binaries are
