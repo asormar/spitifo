@@ -46,6 +46,10 @@ STATE_DIR = ".spitifo"
 PLAYLISTS_FILE = "playlists.json"
 SAVED_FILE = "library.json"
 ART_FILE = "art.json"
+#: Subcarpeta de `SPITIFO_STATE_DIR` para las miniaturas `<cancion>.jpg`.
+#: Aparte del resto del estado y con ruta fija: Android la saca de la copia de
+#: seguridad (res/xml/*backup*), que tiene tope de 25 MB para toda la app.
+COVERS_DIR = "covers"
 #: Id estable de este dispositivo. Se usa en los nombres de los archivos de
 #: escucha, igual que el `device_id` del conector de nube.
 DEVICE_ID_FILE = "device-id"
@@ -179,6 +183,9 @@ class LocalStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         private = _private_dir("SPITIFO_STATE_DIR", self.root)
         self.state = private or self.root / STATE_DIR
         self._art_root = private or self.root
+        # Las miniaturas junto a la cancion tampoco son audio: van con ello.
+        self._covers = (private and
+                        private.parent / COVERS_DIR / private.name)
         if private is not None:
             adopt(self.root / STATE_DIR, self.root / ART_DIR, private,
                   books={SAVED_FILE: SavedBook, PLAYLISTS_FILE: PlaylistBook,
@@ -232,7 +239,13 @@ class LocalStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         with self._signature_generation_lock:
             self._signature_generation += 1
 
-    def _path(self, key: str) -> Path:
+    def _is_cover(self, key: str) -> bool:
+        """True si `key` es una miniatura que se guarda fuera de la biblioteca."""
+        return (self._covers is not None
+                and not key.startswith(f"{ART_DIR}/")
+                and os.path.splitext(key)[1].lower() in IMAGE_EXTS)
+
+    def _path(self, key: str, *, writing: bool = False) -> Path:
         """Valida la clave y devuelve la ruta local.
 
         Ademas de `validate_key` (que ya prohibe `..` y rutas absolutas) se
@@ -242,6 +255,11 @@ class LocalStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         validate_key(key)
         # Las portadas elegidas (`.art/`) son estado, no musica.
         base = self._art_root if key.startswith(f"{ART_DIR}/") else self.root
+        # Una miniatura se escribe siempre en privado; al leer, la que ya
+        # estuviera en la biblioteca (copiada desde el PC) sigue sirviendo.
+        if self._is_cover(key) and (writing or (self._covers / key).is_file()
+                                    or not (self.root / key).is_file()):
+            base = self._covers
         p = base / key
         if not _resolved(p).is_relative_to(_resolved(base)):
             raise InvalidKey(f"la clave sale de la biblioteca: {key}")
@@ -400,6 +418,10 @@ class LocalStorage(ListensStorageMixin, ArtistInfoStorageMixin,
                 found.append((key, st.st_size, st.st_mtime))
 
         walk(str(self.root), "")
+        if self._covers is not None:
+            library, found = found, []
+            walk(str(self._covers), "")
+            found = list({item[0]: item for item in library + found}.values())
         found.sort()
         return found
 
@@ -596,7 +618,7 @@ class LocalStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         nombre final, para no dejar nunca un archivo a medio copiar en la
         biblioteca. Si falla, borra el temporal y relanza.
         """
-        p = self._path(key)
+        p = self._path(key, writing=True)
         p.parent.mkdir(parents=True, exist_ok=True)
         try:
             same_fs = os.stat(src).st_dev == os.stat(p.parent).st_dev
@@ -615,8 +637,12 @@ class LocalStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         return self._stored(p, key)
 
     def _move_cross_fs(self, src: Path, dst: Path) -> None:
+        # El temporal lleva la extension del destino: bajo Music/, Android no
+        # deja crear nombres que no sean de audio (`.tmp` daba EPERM y ninguna
+        # descarga entraba). Va oculto: si el proceso muere a mitad, `list()`
+        # y el borrado no lo ven. Con `stem` y no `name`, el nombre no crece.
         fd, tmp = tempfile.mkstemp(
-            dir=dst.parent, prefix=f".{dst.name}.part-", suffix=".tmp")
+            dir=dst.parent, prefix=f".{dst.stem}.part-", suffix=dst.suffix)
         tmp_path = Path(tmp)
         try:
             with os.fdopen(fd, "wb") as out, open(src, "rb") as inp:
@@ -690,6 +716,10 @@ class LocalStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         return out
 
     def delete(self, key: str) -> None:
+        validate_key(key)
+        # Miniatura con copia en los dos sitios: se van las dos.
+        if self._is_cover(key) and (self.root / key).is_file():
+            (self._covers / key).unlink(missing_ok=True)
         p = self._path(key)
         existed = p.is_file()
         if existed:

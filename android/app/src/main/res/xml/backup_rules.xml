@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11. Song covers are refetchable and would push likes and playlists
+     over Auto Backup's 25 MB limit. Path: COVERS_DIR in storage/local.py. -->
+<full-backup-content>
+    <exclude domain="file" path="library-state/covers/" />
+</full-backup-content>
