@@ -17,16 +17,17 @@ from pathlib import Path
 from typing import Callable, Iterable, Iterator
 
 from ..artistinfo import ARTISTINFO_PREFIX, ArtistInfoStorageMixin
-from ..art import ArtBook, ArtFormatError
+from ..art import ART_DIR, ArtBook, ArtFormatError
 from ..config import AUDIO_EXTS, IMAGE_EXTS, VIDEO_EXTS
 from ..discover import DISCOVER_PREFIX, DiscoverStorageMixin
 from ..fileinfo import FILEINFO_PREFIX, FileInfoStorageMixin
-from ..listens import ListensStorageMixin
+from ..listens import AGG_PREFIX, MONTH_PREFIX, ListensStorageMixin
 from ..made_book import MADE_PREFIX, MadeStorageMixin
 from ..playlists import PlaylistBook, PlaylistFormatError
 from ..saved import SavedBook, SavedFormatError
 from ..silence import SILENCE_PREFIX, SilenceStorageMixin
 from . import InvalidKey, StoredFile, validate_key
+from .adopt import adopt
 from .media_cache import MediaCache
 
 log = logging.getLogger(__name__)
@@ -137,21 +138,31 @@ def _resolved(path: Path) -> Path:
     return Path(real.removeprefix("\\\\?\\"))
 
 
+def _private_dir(variable: str, root: Path) -> Path | None:
+    """Subcarpeta de `root` dentro de la carpeta privada que diga `variable`.
+
+    Una por biblioteca (sha256 de su ruta): las claves son relativas y una
+    carpeta no puede servir lo de otra. Si la biblioteca cambia de ruta empieza
+    de cero y lo de la ruta anterior queda guardado donde estaba.
+    """
+    base = os.getenv(variable)
+    if not base:
+        return None
+    digest = hashlib.sha256(os.fsencode(Path(root).resolve())).hexdigest()
+    return Path(base) / digest[:16]
+
+
 def scan_cache_dir(root: Path) -> Path:
     """Carpeta de las dos caches que se rehacen solas: etiquetas
     (`media_cache.py`) e instantanea de `/api/library`.
 
     En Android la biblioteca esta en la Music publica, donde el sistema solo
     deja escribir audio, asi que la app pasa `SPITIFO_SCAN_CACHE_DIR`, una
-    carpeta privada. Dentro va una subcarpeta por biblioteca: las claves son
-    relativas y una carpeta no puede servir las fichas de otra. Sin la
-    variable (escritorio, servidor), `.spitifo/` como siempre.
+    carpeta privada. Sin la variable (escritorio, servidor), `.spitifo/` como
+    siempre.
     """
-    base = os.getenv("SPITIFO_SCAN_CACHE_DIR")
-    if not base:
-        return Path(root) / STATE_DIR
-    digest = hashlib.sha256(os.fsencode(Path(root).resolve())).hexdigest()
-    return Path(base) / digest[:16]
+    return (_private_dir("SPITIFO_SCAN_CACHE_DIR", root)
+            or Path(root) / STATE_DIR)
 
 
 class LocalStorage(ListensStorageMixin, ArtistInfoStorageMixin,
@@ -162,6 +173,20 @@ class LocalStorage(ListensStorageMixin, ArtistInfoStorageMixin,
     def __init__(self, root: Path, device_id: str | None = None) -> None:
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
+        # Donde va el estado (guardadas, listas, portadas elegidas, escuchas…):
+        # `.spitifo/` y `.art/` dentro de la biblioteca, salvo en Android, que
+        # pasa `SPITIFO_STATE_DIR` porque bajo Music/ solo deja escribir audio.
+        private = _private_dir("SPITIFO_STATE_DIR", self.root)
+        self.state = private or self.root / STATE_DIR
+        self._art_root = private or self.root
+        if private is not None:
+            adopt(self.root / STATE_DIR, self.root / ART_DIR, private,
+                  books={SAVED_FILE: SavedBook, PLAYLISTS_FILE: PlaylistBook,
+                         ART_FILE: ArtBook},
+                  prefixes=(MONTH_PREFIX, AGG_PREFIX, DISCOVER_PREFIX,
+                            ARTISTINFO_PREFIX, MADE_PREFIX, FILEINFO_PREFIX,
+                            SILENCE_PREFIX),
+                  art_dir=ART_DIR, device_file=DEVICE_ID_FILE)
         self._device_id = device_id
         # Lectura-modificacion-escritura de playlists: dos requests a la vez no
         # pueden perder el cambio de la otra.
@@ -215,8 +240,10 @@ class LocalStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         dentro de la biblioteca podria apuntar afuera.
         """
         validate_key(key)
-        p = self.root / key
-        if not _resolved(p).is_relative_to(_resolved(self.root)):
+        # Las portadas elegidas (`.art/`) son estado, no musica.
+        base = self._art_root if key.startswith(f"{ART_DIR}/") else self.root
+        p = base / key
+        if not _resolved(p).is_relative_to(_resolved(base)):
             raise InvalidKey(f"la clave sale de la biblioteca: {key}")
         return p
 
@@ -449,7 +476,7 @@ class LocalStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         # silencio (`silence-*.json`) lo que agrega `with_silence`
         # (`lead_s`/`tail_s`): un registro nuevo tiene que invalidar la
         # instantanea aunque ningun archivo de audio haya cambiado.
-        state = self.root / STATE_DIR
+        state = self.state
         for prefix, tag in ((FILEINFO_PREFIX, "fi"), (SILENCE_PREFIX, "si")):
             for name, _ref in sorted(self._state_files(prefix)):
                 try:
@@ -724,7 +751,7 @@ class LocalStorage(ListensStorageMixin, ArtistInfoStorageMixin,
 
     # ------------------------------------------------------------- playlists
     def _playlists_path(self) -> Path:
-        return self.root / STATE_DIR / PLAYLISTS_FILE
+        return self.state / PLAYLISTS_FILE
 
     def _read_own_playlists(self) -> tuple[PlaylistBook, bool]:
         """`(libro, ilegible)` desde `.spitifo/playlists.json`.
@@ -786,7 +813,7 @@ class LocalStorage(ListensStorageMixin, ArtistInfoStorageMixin,
 
     # ---------------------------------------------------------------- guardadas
     def _saved_path(self) -> Path:
-        return self.root / STATE_DIR / SAVED_FILE
+        return self.state / SAVED_FILE
 
     def _read_own_saved(self) -> tuple[SavedBook, bool]:
         """`(libro, ilegible)` desde `.spitifo/library.json`.
@@ -865,7 +892,7 @@ class LocalStorage(ListensStorageMixin, ArtistInfoStorageMixin,
 
     # ------------------------------------------------------------------- imagenes
     def _art_path(self) -> Path:
-        return self.root / STATE_DIR / ART_FILE
+        return self.state / ART_FILE
 
     def _read_own_art(self) -> tuple[ArtBook, bool]:
         """`(libro, ilegible)` desde `.spitifo/art.json`.
@@ -929,7 +956,7 @@ class LocalStorage(ListensStorageMixin, ArtistInfoStorageMixin,
     def device_id(self) -> str:
         """Id estable de este dispositivo (se crea la primera vez que hace falta)."""
         if not self._device_id:
-            self._device_id = _device_id(self.root / STATE_DIR)
+            self._device_id = _device_id(self.state)
         return self._device_id
 
     def _listens_device(self) -> str:
@@ -937,7 +964,7 @@ class LocalStorage(ListensStorageMixin, ArtistInfoStorageMixin,
 
     def _listens_list(self) -> list[tuple[str, str]]:
         """`(nombre, nombre)` de los archivos de escucha de `.spitifo/`."""
-        state = self.root / STATE_DIR
+        state = self.state
         try:
             entries = list(os.scandir(state))
         except OSError:
@@ -955,11 +982,11 @@ class LocalStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         return out
 
     def _listens_read(self, ref: str) -> bytes:
-        return (self.root / STATE_DIR / ref).read_bytes()
+        return (self.state / ref).read_bytes()
 
     def _listens_write(self, name: str, data: bytes,
                        ref: str | None = None) -> str:
-        path = self.root / STATE_DIR / name
+        path = self.state / name
         path.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".listens-",
                                    suffix=".tmp")
@@ -977,14 +1004,14 @@ class LocalStorage(ListensStorageMixin, ArtistInfoStorageMixin,
 
     def _listens_delete(self, ref: str) -> None:
         try:
-            (self.root / STATE_DIR / ref).unlink()
+            (self.state / ref).unlink()
         except FileNotFoundError:
             pass
 
     # -------------------------------------------------------- estado por dispositivo
     def _state_files(self, *prefixes: str) -> list[tuple[str, str]]:
         """`(nombre, nombre)` de los JSON de `.spitifo/` con esos prefijos."""
-        state = self.root / STATE_DIR
+        state = self.state
         try:
             entries = list(os.scandir(state))
         except OSError:
@@ -995,7 +1022,7 @@ class LocalStorage(ListensStorageMixin, ArtistInfoStorageMixin,
 
     def _write_state(self, name: str, data: bytes, tag: str) -> str:
         """Temporal en la misma carpeta + `os.replace`: nunca queda a medias."""
-        path = self.root / STATE_DIR / name
+        path = self.state / name
         path.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{tag}-",
                                    suffix=".tmp")
@@ -1021,7 +1048,7 @@ class LocalStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         return self._state_files(ARTISTINFO_PREFIX)
 
     def _artistinfo_read(self, ref: str) -> bytes:
-        return (self.root / STATE_DIR / ref).read_bytes()
+        return (self.state / ref).read_bytes()
 
     def _artistinfo_write(self, name: str, data: bytes,
                           ref: str | None = None) -> str:
@@ -1035,7 +1062,7 @@ class LocalStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         return self._state_files(DISCOVER_PREFIX)
 
     def _discover_read(self, ref: str) -> bytes:
-        return (self.root / STATE_DIR / ref).read_bytes()
+        return (self.state / ref).read_bytes()
 
     def _discover_write(self, name: str, data: bytes,
                         ref: str | None = None) -> str:
@@ -1049,7 +1076,7 @@ class LocalStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         return self._state_files(MADE_PREFIX)
 
     def _made_read(self, ref: str) -> bytes:
-        return (self.root / STATE_DIR / ref).read_bytes()
+        return (self.state / ref).read_bytes()
 
     def _made_write(self, name: str, data: bytes,
                     ref: str | None = None) -> str:
@@ -1063,7 +1090,7 @@ class LocalStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         return self._state_files(FILEINFO_PREFIX)
 
     def _fileinfo_read(self, ref: str) -> bytes:
-        return (self.root / STATE_DIR / ref).read_bytes()
+        return (self.state / ref).read_bytes()
 
     def _fileinfo_write(self, name: str, data: bytes,
                         ref: str | None = None) -> str:
@@ -1077,7 +1104,7 @@ class LocalStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         return self._state_files(SILENCE_PREFIX)
 
     def _silence_read(self, ref: str) -> bytes:
-        return (self.root / STATE_DIR / ref).read_bytes()
+        return (self.state / ref).read_bytes()
 
     def _silence_write(self, name: str, data: bytes,
                        ref: str | None = None) -> str:

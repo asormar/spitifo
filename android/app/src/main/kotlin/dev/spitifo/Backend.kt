@@ -155,6 +155,12 @@ class Backend(private val app: Application) {
             // unlike filesDir it stays out of the cloud backup.
             environ.callAttr("__setitem__", "SPITIFO_SCAN_CACHE_DIR",
                 File(app.noBackupFilesDir, "scan-cache").absolutePath)
+            // Likes, playlists, chosen covers and listening history: user data,
+            // so filesDir. The system never empties it ("Clear cache" leaves
+            // it) and it is in the app's backup; "Clear data" and uninstall
+            // delete it.
+            environ.callAttr("__setitem__", "SPITIFO_STATE_DIR",
+                File(app.filesDir, "library-state").absolutePath)
             environ.callAttr("__setitem__", "SPITIFO_FRONTEND_DIST", dist.absolutePath)
             // Tells the backend it is the embedded shell, not the desktop one:
             // Drive sign-in goes through this app (DriveAuth), not a loopback
