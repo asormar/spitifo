@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import os
 import threading
 import time
 
@@ -243,6 +244,9 @@ def test_download_track_cancel_after_overwriting_counts_as_published(
     previo = lib / "Artista" / "Artista - Tema.ogg"
     previo.parent.mkdir(parents=True)
     previo.write_bytes(b"v" * 64)  # la misma pista, otro contenido
+    # Mismo tamaño: solo la fecha los distingue, y dos escrituras seguidas
+    # pueden caer en el mismo instante del reloj.
+    os.utime(previo, (1_700_000_000, 1_700_000_000))
     cancel = threading.Event()
     real_put = storage.put_file
 
