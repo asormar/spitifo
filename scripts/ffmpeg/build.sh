@@ -84,7 +84,9 @@ tar -xf "src/lame-$LAME_VERSION.tar.gz" -C "$BUILD"
 case "$TARGET" in
   win64)
     HOST="x86_64-w64-mingw32"
-    LAME_CONF=(--host="$HOST")
+    # LAME's configure picks no optimisation level with this cross compiler, and
+    # the encoder then runs about 3x slower (same output).
+    LAME_CONF=(--host="$HOST" CFLAGS="-O3")
     FF_TARGET=(--target-os=mingw32 --arch=x86_64 --enable-cross-compile
                --cross-prefix="$HOST-" --disable-pthreads --enable-w32threads
                --extra-ldflags="-static -static-libgcc")
