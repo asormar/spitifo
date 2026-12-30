@@ -111,6 +111,7 @@ jobs:
             cat dist/SHA256SUMS
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" \
+          # Not "latest": the site and the apps read that one to offer an update.
+          gh release create "$TAG" dist/* --latest=false --repo "$GITHUB_REPOSITORY" \
             --title "Audio-only ffmpeg $TAG" \
             --notes "Trimmed, statically linked ffmpeg and ffprobe built by scripts/ffmpeg/build.sh at ${GITHUB_SHA}. LGPL v2.1: BUILDINFO.txt in each zip lists the exact sources and configure line."
