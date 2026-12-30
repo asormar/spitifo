@@ -149,6 +149,12 @@ class Backend(private val app: Application) {
             environ.callAttr("__setitem__", "SPITIFO_TOKEN", token)
             environ.callAttr("__setitem__", "SPITIFO_LIBRARY", library.absolutePath)
             environ.callAttr("__setitem__", "SPITIFO_TEMP_DIR", temp.absolutePath)
+            // Android rejects non-audio files under Music/, so the tag cache
+            // and the library snapshot need a private folder. noBackupFilesDir:
+            // unlike cacheDir the system never empties it to free space, and
+            // unlike filesDir it stays out of the cloud backup.
+            environ.callAttr("__setitem__", "SPITIFO_SCAN_CACHE_DIR",
+                File(app.noBackupFilesDir, "scan-cache").absolutePath)
             environ.callAttr("__setitem__", "SPITIFO_FRONTEND_DIST", dist.absolutePath)
             // Tells the backend it is the embedded shell, not the desktop one:
             // Drive sign-in goes through this app (DriveAuth), not a loopback

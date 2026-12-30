@@ -90,6 +90,7 @@ from .sources import (ALL_SOURCES, BY_NAME, RESCUE_TIMEOUT_S, _register_ytdlp,
 from .storage import (InvalidKey, built_storage, cloud_storage_pending,
                       get_storage, reset_storage, served_backend,
                       validate_key)
+from .storage.local import scan_cache_dir
 from .suggest import suggestions_from_raw
 
 logging.basicConfig(level=logging.INFO,
@@ -480,7 +481,7 @@ def _open_library_state(storage) -> _LibraryState:
     """El estado de `/api/library` de `storage`, con la instantanea leida."""
     root = getattr(storage, "root", None)
     if root is not None:
-        data_dir = Path(root) / ".spitifo"
+        data_dir = scan_cache_dir(Path(root))
     else:
         from .cloud.tokens import default_data_dir
         data_dir = default_data_dir()
