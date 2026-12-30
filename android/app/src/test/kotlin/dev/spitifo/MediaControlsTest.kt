@@ -106,12 +106,25 @@ class MediaControlsTest {
     }
 
     @Test
+    fun blackBarsOfAYouTubeCover() {
+        fun bar(w: Int, h: Int, dark: (Int) -> Boolean) =
+            MediaControls.blackBar(w, h) { _, y -> if (dark(y)) 0xFF020202.toInt() else 0xFFB04020.toInt() }
+        assertEquals(45, bar(480, 360) { it < 45 || it >= 315 })
+        // A real 4:3 picture, a bar on one side only, and other shapes.
+        assertEquals(0, bar(480, 360) { false })
+        assertEquals(0, bar(480, 360) { it < 45 })
+        assertEquals(0, bar(1000, 1000) { it < 125 || it >= 875 })
+        assertEquals(0, bar(320, 180) { it < 22 || it >= 158 })
+    }
+
+    @Test
     fun theRecordFollowsTheState() {
         fun disc(mode: WidgetMode, art: Art = Art.READY) = MediaControls.widgetLook(mode, art).disc
         assertEquals(Disc.SPIN, disc(WidgetMode.PLAYING))
         assertEquals(Disc.SPIN, disc(WidgetMode.LOADING))
         assertEquals(Disc.STILL, disc(WidgetMode.PAUSED))
-        assertEquals(Disc.SLEEVE, disc(WidgetMode.CLOSED))
+        // Closed too: the cover never leaves the record.
+        assertEquals(Disc.STILL, disc(WidgetMode.CLOSED))
         assertEquals(Disc.STILL, disc(WidgetMode.CLOSED, Art.NONE))
         assertEquals(Disc.STACK, disc(WidgetMode.RECENT, Art.NONE))
         assertEquals(Disc.FIRST, disc(WidgetMode.FIRST, Art.NONE))

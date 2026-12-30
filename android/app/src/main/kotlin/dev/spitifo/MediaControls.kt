@@ -91,6 +91,30 @@ object MediaControls {
         return url.substring(0, cut + 1) + "${size}x$size$suffix.$ext"
     }
 
+    /**
+     * Height of the black bar above and below a 16:9 picture that comes in a
+     * 4:3 frame, as YouTube's hqdefault does (45 of its 360 px); 0 when the
+     * picture has another shape or something is drawn there.
+     */
+    fun blackBar(width: Int, height: Int, pixel: (x: Int, y: Int) -> Int): Int {
+        if (height < 16 || width * 3 != height * 4) return 0
+        val bar = height / 8
+        for (row in 0 until 4) {
+            // The row next to the picture is left out: JPEG blurs it.
+            val y = (bar - 2) * row / 3
+            for (column in 0 until 32) {
+                val x = (width - 1) * column / 31
+                for (line in intArrayOf(y, height - 1 - y)) {
+                    val p = pixel(x, line)
+                    if (maxOf(p shr 16 and 255, p shr 8 and 255, p and 255) > BLACK_MAX) return 0
+                }
+            }
+        }
+        return bar
+    }
+
+    private const val BLACK_MAX = 24
+
     // ------------------------------------------------------------- widgets
 
     enum class WidgetMode { PLAYING, PAUSED, LOADING, RECENT, FIRST, CLOSED }
@@ -115,7 +139,7 @@ object MediaControls {
     enum class Art { READY, PENDING, NONE }
 
     /** How the record is drawn (WidgetDisc). STACK is the only wider one. */
-    enum class Disc { SPIN, STILL, BLANK, FIRST, SLEEVE, STACK }
+    enum class Disc { SPIN, STILL, BLANK, FIRST, STACK }
 
     /** Where the colour comes from; [quiet] turns it down, [waves] rings it. */
     data class WidgetLook(val disc: Disc, val coloured: Boolean, val quiet: Boolean, val waves: Boolean)
@@ -127,8 +151,7 @@ object MediaControls {
     fun widgetLook(mode: WidgetMode, art: Art): WidgetLook = when {
         mode == WidgetMode.FIRST -> WidgetLook(Disc.FIRST, coloured = false, quiet = true, waves = false)
         mode == WidgetMode.RECENT -> WidgetLook(Disc.STACK, coloured = true, quiet = true, waves = false)
-        mode == WidgetMode.CLOSED ->
-            WidgetLook(if (art == Art.READY) Disc.SLEEVE else Disc.STILL, coloured = true, quiet = true, waves = false)
+        mode == WidgetMode.CLOSED -> WidgetLook(Disc.STILL, coloured = true, quiet = true, waves = false)
         art == Art.PENDING -> WidgetLook(Disc.BLANK, coloured = false, quiet = true, waves = false)
         mode == WidgetMode.PAUSED -> WidgetLook(Disc.STILL, coloured = true, quiet = true, waves = false)
         else -> WidgetLook(Disc.SPIN, coloured = true, quiet = false, waves = true)
