@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12+. Same as backup_rules.xml, for the cloud backup only: a
+     device-to-device transfer has no size limit and takes the covers too. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="library-state/covers/" />
+    </cloud-backup>
+</data-extraction-rules>

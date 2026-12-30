@@ -187,3 +187,117 @@ def test_descarga_completa(biblioteca, tmp_path, monkeypatch, ext):
 
     assert result["bytes"] > 0
     assert archivos(biblioteca.root) == [result["key"]]
+
+
+# ------------------------------------------------------------------ portadas
+# `<cancion>.jpg` tampoco se puede crear bajo Music/: con `SPITIFO_STATE_DIR`
+# va a la carpeta privada, y se lee, se lista y se borra con la misma clave.
+
+COVER, SMALL = "A/uno.jpg", "A/uno.s.jpg"
+
+
+@pytest.fixture
+def privada(tmp_path, monkeypatch) -> Path:
+    base = tmp_path / "library-state"
+    monkeypatch.setenv("SPITIFO_STATE_DIR", str(base))
+    return base
+
+
+@pytest.fixture
+def android(privada, tmp_path, monkeypatch) -> LocalStorage:
+    storage = LocalStorage(tmp_path / "Music")
+    solo_audio(monkeypatch, storage.root)
+    return storage
+
+
+def subir(storage, tmp_path, *keys):
+    items = [(key, fuente(tmp_path, f"{i}{Path(key).suffix}", key.encode()))
+             for i, key in enumerate(keys)]
+    return storage.put_files(items)
+
+
+def test_la_cancion_guarda_sus_portadas_fuera_de_la_biblioteca(
+        android, privada, tmp_path):
+    android.put_file("A/uno.mp3", fuente(tmp_path, "0.mp3", b"audio"))
+    sin_portada = android.fast_signature()
+    generation = android.signature_generation
+
+    subir(android, tmp_path, COVER, SMALL)
+
+    assert archivos(android.root) == ["A/uno.mp3"]
+    assert len(list(privada.glob("covers/*/A/*.jpg"))) == 2
+    assert android.stat(COVER).size == len(COVER)
+    assert b"".join(android.open_range(SMALL)) == SMALL.encode()
+    assert [f.key for f in android.list()] == [COVER, "A/uno.mp3", SMALL]
+    assert android.fast_signature() != sin_portada
+    assert android.signature_generation > generation
+    (row,) = downloader.library_scan(android)
+    assert (row["thumb_key"], row["thumb_s"]) == (COVER, True)
+
+
+def test_borrar_la_cancion_borra_las_portadas(android, privada, tmp_path):
+    from backend.app import main
+
+    subir(android, tmp_path, "A/uno.mp3", COVER, SMALL)
+
+    deleted, failed = main._delete_library_files(android, ["A/uno.mp3"])
+
+    assert (deleted, failed) == (["A/uno.mp3"], [])
+    assert list(android.list()) == []
+    assert list(privada.rglob("*.jpg")) == []
+    with pytest.raises(FileNotFoundError):
+        android.delete(COVER)
+
+
+def test_cancelar_tras_el_audio_no_deja_portadas(android, privada, tmp_path):
+    from backend.app.cloud.base import UploadCancelled
+
+    hechos = []
+
+    def cortar(done, total):
+        hechos.append(done)
+        if len(hechos) == 3:  # ya entraron el audio y la primera portada
+            raise UploadCancelled()
+
+    items = [(key, fuente(tmp_path, f"{i}{Path(key).suffix}", b"x"))
+             for i, key in enumerate(["A/uno.mp3", COVER, SMALL])]
+    with pytest.raises(UploadCancelled):
+        android.put_files(items, on_bytes=cortar)
+    assert archivos(android.root) == [] and list(privada.rglob("*.jpg")) == []
+
+
+def test_una_portada_que_ya_estaba_en_la_biblioteca_se_lee_y_se_borra(
+        privada, tmp_path):
+    storage = LocalStorage(tmp_path / "Music")
+    (storage.root / "A").mkdir()
+    (storage.root / COVER).write_bytes(b"del pc")
+    assert b"".join(storage.open_range(COVER)) == b"del pc"
+
+    subir(storage, tmp_path, COVER)  # la nueva gana
+    assert b"".join(storage.open_range(COVER)) == COVER.encode()
+    assert [f.key for f in storage.list()] == [COVER]
+
+    storage.delete(COVER)
+    assert list(storage.list()) == []
+    assert archivos(storage.root) == [] and list(privada.rglob("*.jpg")) == []
+
+
+def test_sin_la_variable_las_portadas_van_junto_a_la_cancion(
+        tmp_path, monkeypatch):
+    monkeypatch.delenv("SPITIFO_STATE_DIR", raising=False)
+    storage = LocalStorage(tmp_path / "Music")
+    subir(storage, tmp_path, COVER, SMALL)
+    assert archivos(storage.root) == [COVER, SMALL]
+
+
+@pytest.mark.parametrize("name", ["backup_rules", "data_extraction_rules"])
+def test_las_portadas_quedan_fuera_de_la_copia_de_seguridad(name):
+    from xml.etree import ElementTree
+
+    main = Path(__file__).resolve().parents[1] / "android/app/src/main"
+    rules = ElementTree.parse(main / f"res/xml/{name}.xml")
+    assert [e.attrib for e in rules.iter("exclude")] == [
+        {"domain": "file", "path": "library-state/covers/"}]
+    assert f"@xml/{name}" in (main / "AndroidManifest.xml").read_text("utf-8")
+    kotlin = main / "kotlin/dev/spitifo/Backend.kt"
+    assert '"library-state"' in kotlin.read_text("utf-8")
