@@ -41,14 +41,21 @@ export async function fetchFormats(url, signal) {
    extraccion de yt-dlp (~3 s) y la descarga la reutiliza. Es una pista, no una
    peticion: no se espera y cada video se avisa una vez mientras el backend la
    guarda (`WARM_TTL_S`, 15 min); uno que falla se repite una vez (el JSON va sin
-   Content-Type: el backend lo lee igual y asi no hay preflight). */
+   Content-Type: el backend lo lee igual y asi no hay preflight). Quien tiene
+   elegido bajar video lo dice: el backend adelanta la extraccion completa, que
+   es la que trae las alturas, y no la rapida de solo audio. */
 const WARM_TTL_MS = 900_000;
 const WARM_CAP = 200;
 const warmed = new Map();
 export function warmDownload(url) {
   if (!url) return;
-  const send = () => fetch(`${API}/download/warm`, { method: "POST", body: JSON.stringify({ url }) });
-  askOnce(warmed, url, send, WARM_TTL_MS, WARM_CAP);
+  /* `DOWNLOAD_MEDIA_KEY` leida a mano: importar `downloadPrefs` cuesta 530 B de
+     bundle. Sin nada guardado no viaja `media`. */
+  let media;
+  try { media = localStorage["spitifo:download-media"]; } catch { /* almacen bloqueado: audio */ }
+  const body = JSON.stringify({ url, media });
+  const send = () => fetch(`${API}/download/warm`, { method: "POST", body });
+  askOnce(warmed, body, send, WARM_TTL_MS, WARM_CAP);
 }
 
 /* Tras buscar, adelanta los 2 primeros resultados que se bajan con yt-dlp (los

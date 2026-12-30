@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { autoSaver, quality } from "../settings/playbackSettings.js";
+import { DOWNLOAD_MEDIA_KEY } from "../settings/downloadPrefs.js";
 import { fetchFormats, formatsCache, prepareTopStreams, warmDownload } from "./api.js";
 
 const json = (data) => ({ ok: true, json: async () => data });
@@ -38,6 +39,27 @@ describe("warmDownload", () => {
     warmDownload("https://y/1");
     warmDownload("https://y/1");
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("dice que quiere video si es lo elegido, y avisa de nuevo al cambiarlo", () => {
+    const fetchMock = vi.fn(async () => json({}));
+    vi.stubGlobal("fetch", fetchMock);
+    const url = "https://y-video/1";
+    const store = {};
+    vi.stubGlobal("localStorage", store);
+    warmDownload(url);
+    store[DOWNLOAD_MEDIA_KEY] = "both";
+    warmDownload(url);
+    warmDownload(url);
+    expect(fetchMock.mock.calls.map(([, o]) => JSON.parse(o.body))).toEqual([{ url }, { url, media: "both" }]);
+  });
+
+  it("con el almacen bloqueado avisa igual, como audio", () => {
+    const fetchMock = vi.fn(async () => json({}));
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("localStorage", new Proxy({}, { get: () => { throw new Error("SecurityError"); } }));
+    warmDownload("https://y-blocked/1");
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ url: "https://y-blocked/1" });
   });
 
   /* El backend guarda la extraccion 15 min (WARM_TTL_S). */
