@@ -3594,9 +3594,18 @@ def _delete_library_files(storage, keys: list[str],
     gone = set(keys)
     # Un audio y su video comparten portada: si sobrevive cualquiera de los dos,
     # los sidecars se quedan. Se mira ANTES de borrar, con una sola lista.
-    stems = {_media_stem(f.key) for f in storage.list()
-             if f.key not in gone
-             and os.path.splitext(f.key)[1].lower() in _DELETE_EXTS}
+    # En disco basta con las carpetas de las claves; si una no se puede leer,
+    # sus sidecars se quedan.
+    near = getattr(storage, "list_near", None)
+    if near is None:
+        present, blind = [f.key for f in storage.list()], set()
+    else:
+        present, blind = near(keys)
+    stems = {_media_stem(key) for key in present
+             if key not in gone
+             and os.path.splitext(key)[1].lower() in _DELETE_EXTS}
+    stems |= {_media_stem(key) for key in keys
+              if key.rpartition("/")[0] in blind}
 
     # Todo en UNA llamada, con UNA escritura del indice en la nube. Las portadas
     # van como seguidoras de su tema: si el tema falla, se quedan con el.

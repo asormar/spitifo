@@ -376,6 +376,48 @@ class LocalStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         found.sort()
         return found
 
+    def _folder_entries(self, folder: str) -> dict[str, os.DirEntry] | None:
+        """Lo que hay en UNA carpeta de la biblioteca (`""` = la raiz), por
+        nombre exacto. `{}` si no existe o el recorrido no la mira (oculta);
+        None si no se pudo leer y por tanto no se sabe que contiene."""
+        if any(part.startswith(".") for part in folder.split("/") if part):
+            return {}
+        try:
+            with os.scandir(self.root / folder if folder else self.root) as it:
+                return {entry.name: entry for entry in it}
+        except (FileNotFoundError, NotADirectoryError):
+            return {}
+        except OSError:
+            return None
+
+    def list_near(self, keys: list[str]) -> tuple[list[str], set[str]]:
+        """Claves de los archivos que hay en las carpetas de `keys`, sin
+        recorrer el resto ni abrir ninguno, y las carpetas que no se pudieron
+        leer. El borrado solo necesita saber que hermanos sobreviven."""
+        found: list[str] = []
+        blind: set[str] = set()
+        root = None
+        for folder in {key.rpartition("/")[0] for key in keys}:
+            entries = self._folder_entries(folder)
+            if entries is None:
+                blind.add(folder)
+                continue
+            for name, entry in entries.items():
+                if name.startswith("."):
+                    continue
+                try:
+                    if entry.is_symlink():
+                        root = root or self.root.resolve()
+                        if not Path(entry.path).resolve().is_relative_to(root):
+                            continue
+                    if not entry.is_file():
+                        continue
+                except OSError:
+                    blind.add(folder)
+                    continue
+                found.append(f"{folder}/{name}" if folder else name)
+        return found, blind
+
     def fast_signature(self) -> str:
         """Firma barata del contenido de la biblioteca, sin leer los archivos.
 
