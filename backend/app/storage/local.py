@@ -615,8 +615,12 @@ class LocalStorage(ListensStorageMixin, ArtistInfoStorageMixin,
         return self._stored(p, key)
 
     def _move_cross_fs(self, src: Path, dst: Path) -> None:
+        # El temporal lleva la extension del destino: bajo Music/, Android no
+        # deja crear nombres que no sean de audio (`.tmp` daba EPERM y ninguna
+        # descarga entraba). Va oculto: si el proceso muere a mitad, `list()`
+        # y el borrado no lo ven. Con `stem` y no `name`, el nombre no crece.
         fd, tmp = tempfile.mkstemp(
-            dir=dst.parent, prefix=f".{dst.name}.part-", suffix=".tmp")
+            dir=dst.parent, prefix=f".{dst.stem}.part-", suffix=dst.suffix)
         tmp_path = Path(tmp)
         try:
             with os.fdopen(fd, "wb") as out, open(src, "rb") as inp:
