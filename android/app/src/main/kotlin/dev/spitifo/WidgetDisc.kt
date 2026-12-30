@@ -4,12 +4,10 @@ import android.graphics.Bitmap
 import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RadialGradient
-import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.SweepGradient
 import dev.spitifo.MediaControls.Disc
@@ -50,7 +48,6 @@ object WidgetDisc {
             Disc.STILL -> record(canvas, 92f, 88f, face, sheen = if (face?.art != null) .14f else .1f)
             Disc.BLANK -> record(canvas, 92f, 88f, null, sheen = .16f)
             Disc.FIRST -> record(canvas, 92f, 88f, null, sheen = .3f)
-            Disc.SLEEVE -> sleeve(canvas, face)
             Disc.STACK -> {
                 for (n in min(3, faces.size - 1) downTo 1) {
                     record(canvas, 92f + n * 13f, 70f, faces[n], turn = 28.6f * n, sheen = .12f)
@@ -62,17 +59,15 @@ object WidgetDisc {
     }
 
     private fun record(
-        canvas: Canvas, cx: Float, r: Float, face: Face?, turn: Float = 0f, sheen: Float, shadow: Boolean = true,
+        canvas: Canvas, cx: Float, r: Float, face: Face?, turn: Float = 0f, sheen: Float,
     ) {
         val cy = 92f
-        if (shadow) {
-            canvas.drawCircle(cx + 1, cy + 2, r + 4, fill().apply {
-                shader = RadialGradient(
-                    cx + 1, cy + 2, r + 4, intArrayOf(alpha(0, .4f), alpha(0, .4f), 0),
-                    floatArrayOf(0f, r * .9f / (r + 4), 1f), Shader.TileMode.CLAMP,
-                )
-            })
-        }
+        canvas.drawCircle(cx + 1, cy + 2, r + 4, fill().apply {
+            shader = RadialGradient(
+                cx + 1, cy + 2, r + 4, intArrayOf(alpha(0, .4f), alpha(0, .4f), 0),
+                floatArrayOf(0f, r * .9f / (r + 4), 1f), Shader.TileMode.CLAMP,
+            )
+        })
         canvas.drawCircle(cx, cy, r, fill(0xFF0C0C12.toInt()))
         val art = face?.art
         if (art != null) {
@@ -100,20 +95,6 @@ object WidgetDisc {
         canvas.drawCircle(cx, cy, .8f * r, gap)
         canvas.drawCircle(cx, cy, r, fill().apply { shader = shine(cx, cy, sheen) })
         canvas.drawCircle(cx, cy, r - .6f * u, line(alpha(255, .22f), u))
-    }
-
-    /** App closed: the record is put away and only its edge shows. */
-    private fun sleeve(canvas: Canvas, face: Face?) {
-        record(canvas, 105f, 78f, face, sheen = .2f, shadow = false)
-        val box = RectF(14f, 14f, 170f, 170f)
-        canvas.drawRoundRect(box, 9f, 9f, fill(0xFF222222.toInt()).apply {
-            setShadowLayer(6f, 2f, 0f, alpha(0, .5f))
-        })
-        val art = face?.art ?: return
-        canvas.drawRoundRect(box, 9f, 9f, fill().apply { shader = cover(art, 92f, 92f, 78f, 0f) })
-        canvas.drawRoundRect(box, 9f, 9f, fill().apply {
-            shader = LinearGradient(150f, 0f, 170f, 0f, alpha(255, 0f), alpha(255, .28f), Shader.TileMode.CLAMP)
-        })
     }
 
     /** The cover, cropped to a square of half side [half] around the centre. */
@@ -147,6 +128,13 @@ object WidgetDisc {
         style = Paint.Style.STROKE
         strokeWidth = width
         this.color = color
+    }
+
+    /** [source] without the black bars YouTube adds above and below a cover. */
+    fun withoutBars(source: Bitmap): Bitmap {
+        val bar = MediaControls.blackBar(source.width, source.height) { x, y -> source.getPixel(x, y) }
+        return if (bar == 0) source
+        else Bitmap.createBitmap(source, 0, bar, source.width, source.height - 2 * bar)
     }
 
     /**

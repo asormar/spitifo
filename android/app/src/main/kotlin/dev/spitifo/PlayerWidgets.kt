@@ -172,6 +172,12 @@ object PlayerWidgets {
         post("move the progress") {
             state = next
             save(app, next)
+            if (!alive) {
+                // Painted "closed" (the task was swiped away) but it still sounds.
+                alive = true
+                paintAll(app)
+                return@post
+            }
             val manager = AppWidgetManager.getInstance(app) ?: return@post
             for (id in ids(app, manager, WidgetSize.PANEL)) {
                 // A widget with no full update yet has nothing to move.
@@ -749,7 +755,7 @@ object PlayerWidgets {
     private const val KEY_ART = "art"
 
     private fun takeArt(context: Context, artwork: String, source: Bitmap?) {
-        val small = source?.let { WidgetDisc.square(it, MediaControls.DISC_PX) }
+        val small = source?.let { WidgetDisc.square(WidgetDisc.withoutBars(it), MediaControls.DISC_PX) }
         art = small
         artFor = artwork
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
