@@ -42,6 +42,7 @@ from .bench import _q
 from .cache import AudioCache, default_cache_dir
 from .drive_merge import FolderMerge
 from .index_journal import claim_legacy, journal_path
+from .keepalive import KeepAliveClient
 from .library_index import IndexEntry
 from .oauth import OAuthError, google_provider
 from .snapshot import RemoteFile, SmallFileSnapshot, snapshot_dir
@@ -611,13 +612,13 @@ def drive_storage_from_env() -> DriveStorage:
     tokens: TokenSource
     if is_android():
         tokens = android_tokens()
-        client = httpx.Client(timeout=httpx.Timeout(60.0, connect=15.0),
-                              follow_redirects=False)
+        client = KeepAliveClient(timeout=httpx.Timeout(60.0, connect=15.0),
+                                 follow_redirects=False)
     else:
         provider = google_provider()
         store = TokenStore(default_token_dir(), default_protector())
-        client = httpx.Client(timeout=httpx.Timeout(60.0, connect=15.0),
-                              follow_redirects=False)
+        client = KeepAliveClient(timeout=httpx.Timeout(60.0, connect=15.0),
+                                 follow_redirects=False)
         tokens = StoredTokenSource(provider, store, provider.name, client)
     cache = AudioCache(
         default_cache_dir(),
