@@ -44,7 +44,7 @@ function fakeEngine() {
   };
 }
 
-function setup({ send } = {}) {
+function setup({ send, windowRef = null } = {}) {
   const engine = fakeEngine();
   const recorded = [];
   const batches = [];
@@ -55,7 +55,7 @@ function setup({ send } = {}) {
       batches.push(events);
       if (send) return send(events);
     },
-    windowRef: null,
+    windowRef,
     navigatorRef: null,
   });
   return { engine, tracker, recorded, batches };
@@ -268,6 +268,60 @@ describe("tracker", () => {
     await tracker.flush();
     expect(tracker.getPending()).toBe(0);
     expect(batches).toHaveLength(1);
+    tracker.stop();
+  });
+});
+
+describe("rest signal (pause or hidden app)", () => {
+  const listen = (engine) => {
+    engine.set({ track: A, duration: 200, playing: true, time: 0 });
+    engine.set({ time: 0.5 });
+    engine.trackEvent({ type: "end" });
+  };
+
+  it("sends the events and then an empty batch after a long pause", async () => {
+    vi.useFakeTimers();
+    const { engine, tracker, batches } = setup();
+    listen(engine);
+    engine.set({ playing: false });
+    await vi.advanceTimersByTimeAsync(60_000);
+    engine.set({ playing: true });
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(batches.map((b) => b.length)).toEqual([1]);
+
+    engine.set({ playing: false });
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(batches.map((b) => b.length)).toEqual([1, 0]);
+
+    engine.set({ time: 1 });
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(batches).toHaveLength(2);
+    tracker.stop();
+    vi.useRealTimers();
+  });
+
+  it("signals at once when hidden while not playing", async () => {
+    let listener;
+    const document = {
+      visibilityState: "visible",
+      addEventListener: (_type, fn) => { listener = fn; },
+      removeEventListener: () => {},
+    };
+    const windowRef = {
+      document,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    };
+    const { engine, tracker, batches } = setup({ windowRef });
+    listen(engine);
+    document.visibilityState = "hidden";
+    listener();
+    expect(batches).toHaveLength(0);
+
+    engine.set({ playing: false });
+    listener();
+    await vi.waitFor(() =>
+      expect(batches.map((b) => b.length)).toEqual([1, 0]));
     tracker.stop();
   });
 });

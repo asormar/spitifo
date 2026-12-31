@@ -256,24 +256,27 @@ class _Tokens:
         pass
 
 
-def _drive(device: str, fake):
+def _drive(device: str, fake, data_dir):
     """`DriveStorage` sobre el Drive falso, sin red."""
     import httpx
 
     from backend.app.cloud.drive import DriveStorage
 
     client = httpx.Client(transport=httpx.MockTransport(fake))
-    return DriveStorage(_Tokens(), client, device, sleep=lambda _s: None)
+    return DriveStorage(_Tokens(), client, device, sleep=lambda _s: None,
+                        journal_dir=data_dir)
 
 
-def test_el_mismo_contrato_funciona_sobre_drive():
+def test_el_mismo_contrato_funciona_sobre_drive(tmp_path):
     from fake_drive import FakeDrive
 
     fake = FakeDrive()
-    uno = _drive(D1, fake)
-    dos = _drive(D2, fake)
+    uno = _drive(D1, fake, tmp_path / "uno")
+    dos = _drive(D2, fake, tmp_path / "dos")
     uno.append_listens([_event(o="play")])
     dos.append_listens([_event(T0 + 100, o="skip", r="next")])
+    uno.flush_listens()
+    dos.flush_listens()
 
     out = uno.load_listens_summary(now=T0 + 100)
     assert out["tracks"]["A/A - Uno.mp3"]["plays"] == 1

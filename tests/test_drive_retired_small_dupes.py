@@ -124,9 +124,11 @@ CASOS = [
     pytest.param(
         "listens",
         ["listens-dev-2026-02.json", "listenagg-dev.json"],
-        lambda s: s.append_listens([_evento(T0, "A/vieja.mp3")], now=T0),
-        lambda s: s.append_listens([_evento(T0 + 10, "A/nueva.mp3")],
-                                   now=T0 + 10),
+        lambda s: (s.append_listens([_evento(T0, "A/vieja.mp3")], now=T0),
+                   s.flush_listens(now=T0)),
+        lambda s: (s.append_listens([_evento(T0 + 10, "A/nueva.mp3")],
+                                    now=T0 + 10),
+                   s.flush_listens(now=T0 + 10)),
         lambda s: {k for k, m in
                    s.load_listens_summary(now=T0 + 100)["tracks"].items()
                    if m["plays"] == 1},

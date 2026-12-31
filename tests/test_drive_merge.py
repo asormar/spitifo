@@ -73,6 +73,7 @@ def _history(storage, tag: str, key: str, at: int = NOW) -> None:
     prefijo."""
     storage.append_listens([{"t": at, "k": key, "d": 1000, "l": 1000,
                              "p": 1000, "r": "end", "o": "play"}], now=at)
+    storage.flush_listens(now=at)
     storage.save_artistinfo({tag: {"name": tag, "status": "unknown",
                                    "fetched_at": at}})
     storage.dismiss_artist(f"no {tag}", now=at)
